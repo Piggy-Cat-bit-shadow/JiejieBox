@@ -875,6 +875,122 @@ func TestPressureGCGateAuthorityWarningLineNoiseDoesNotResetGCBand(t *testing.T)
 	}
 }
 
+// newAuthorityCriticalGCProbe starts the real Service + BudgetAuthority + executor at a fixed
+// 46 MiB Triggered footprint. The initial poll accounts for the original crisis action; callers
+// take their baseline after it.
+func newAuthorityCriticalGCProbe(t *testing.T) (*Service, *adaptiveTimer, *atomic.Uint64, *atomic.Int32) {
+	t.Helper()
+	service, timer := newAuthorityPollService(t)
+	t.Cleanup(service.stopTimer)
+	var usage atomic.Uint64
+	usage.Store(46 * 1024 * 1024)
+	timer.sampleFunc = func() memorySample { return memorySample{usage: usage.Load()} }
+	timer.readUsage = usage.Load
+	timer.runtimeReclaimable = func() uint64 { return 0 }
+	var forced atomic.Int32
+	timer.freeOSMemory = func() { forced.Add(1) }
+	timer.poll()
+	pressureGCWaitIdle(t, timer)
+	require.Equal(t, pressureStateTriggered, readTimerPressureState(timer))
+	return service, timer, &usage, &forced
+}
+
+// TestPressureGCGateAuthorityCriticalPlateauReboundDoesNotReopen is the round-9 probe: inside
+// the same Critical episode the footprint alternates 46 -> 41 -> 46 MiB. The 46 -> 41 drop is
+// meaningful by hasMeaningfulDrop alone, but has not exited Critical (41 MiB is above the
+// 35 MiB exit line). It must not clear the retained high watermark/used no-yield quota; six
+// pressure notifications then produce one pressure GC (the original crisis action is separate).
+func TestPressureGCGateAuthorityCriticalPlateauReboundDoesNotReopen(t *testing.T) {
+	service, timer, usage, forced := newAuthorityCriticalGCProbe(t)
+	baseline := forced.Load()
+	for index, value := range []uint64{46, 41, 46, 41, 46, 41} {
+		usage.Store(value * 1024 * 1024)
+		timer.poll()
+		pressureGCWaitIdle(t, timer)
+		require.Equal(t, pressureStateTriggered, readTimerPressureState(timer),
+			"all readings 41..46 MiB remain inside the same Critical band")
+		timer.notifyPressure()
+		pressureGCWaitIdle(t, timer)
+		strikes, level, watermark := pressureGCNumbers(timer)
+		t.Logf("step=%d footprint=%d MiB forcedPressureGC=%d strike=%d GC band=%v watermark=%d MiB",
+			index+1, value, forced.Load()-baseline, strikes, level, watermark/(1024*1024))
+		require.EqualValues(t, 1, strikes)
+		require.Equal(t, pressureStateTriggered, level)
+		require.Equal(t, uint64(46*1024*1024), watermark,
+			"the high watermark must survive a drop inside the same Critical episode")
+		require.EqualValues(t, 1, forced.Load()-baseline,
+			"a rebound inside the same Critical band must not refund the no-yield GC quota")
+	}
+	snapshot := service.reclaim.snapshot(timer.clockNow())
+	require.EqualValues(t, 1, snapshot.CrisisActions)
+	require.EqualValues(t, 0, snapshot.IdleActions)
+	require.EqualValues(t, 6, snapshot.PressureActions)
+	require.EqualValues(t, 1, forced.Load()-baseline)
+}
+
+// TestPressureGCGateAuthorityCriticalExitThenReentryReopens: a measured exit below the 35 MiB
+// Critical band ends the episode and clears its no-yield ledger. A later valid rise back into
+// Critical is then allowed to submit a new pressure action instead of inheriting the old quota.
+func TestPressureGCGateAuthorityCriticalExitThenReentryReopens(t *testing.T) {
+	service, timer, usage, forced := newAuthorityCriticalGCProbe(t)
+	baseline := forced.Load()
+	timer.notifyPressure()
+	pressureGCWaitIdle(t, timer)
+	require.EqualValues(t, baseline+1, forced.Load())
+	require.EqualValues(t, 1, pressureGCNumbersOnly(t, timer))
+
+	usage.Store(32 * 1024 * 1024)
+	timer.poll()
+	pressureGCWaitIdle(t, timer)
+	require.Equal(t, pressureStateArmed, readTimerPressureState(timer))
+	require.Equal(t, pressureStateArmed, pressureGCConfirmedBand(timer))
+	require.Zero(t, pressureGCNumbersOnly(t, timer), "a real measured exit from Critical ends the old episode")
+	require.Equal(t, resourceguard.LevelArmed, service.authority.Snapshot().Level)
+
+	usage.Store(46 * 1024 * 1024)
+	timer.poll()
+	pressureGCWaitIdle(t, timer)
+	require.Equal(t, pressureStateTriggered, readTimerPressureState(timer))
+	require.Equal(t, resourceguard.LevelCritical, service.authority.Snapshot().Level)
+	require.Zero(t, pressureGCNumbersOnly(t, timer))
+	beforeNotify := forced.Load()
+	timer.notifyPressure()
+	pressureGCWaitIdle(t, timer)
+	require.Equal(t, beforeNotify+1, forced.Load(),
+		"after genuinely exiting Critical, a new measured rise may reclaim again")
+}
+
+// TestPressureGCGateAuthorityCriticalHigherHighWaterReopens: within Critical, a drop retains
+// the high watermark, and a later MEANINGFUL rise above that watermark is new evidence and
+// reopens the gate for another pressure GC.
+func TestPressureGCGateAuthorityCriticalHigherHighWaterReopens(t *testing.T) {
+	_, timer, usage, forced := newAuthorityCriticalGCProbe(t)
+	baseline := forced.Load()
+	usage.Store(46 * 1024 * 1024)
+	timer.poll()
+	pressureGCWaitIdle(t, timer)
+	timer.notifyPressure()
+	pressureGCWaitIdle(t, timer)
+	require.EqualValues(t, baseline+1, forced.Load())
+
+	usage.Store(41 * 1024 * 1024)
+	timer.poll()
+	pressureGCWaitIdle(t, timer)
+	require.EqualValues(t, 1, pressureGCNumbersOnly(t, timer))
+	require.EqualValues(t, baseline+1, forced.Load())
+
+	usage.Store(56 * 1024 * 1024)
+	timer.poll()
+	pressureGCWaitIdle(t, timer)
+	require.Equal(t, pressureStateTriggered, readTimerPressureState(timer))
+	require.Zero(t, pressureGCNumbersOnly(t, timer),
+		"a meaningful rise above the Critical high watermark is new pressure evidence")
+	beforeNotify := forced.Load()
+	timer.notifyPressure()
+	pressureGCWaitIdle(t, timer)
+	require.Equal(t, beforeNotify+1, forced.Load())
+}
+
 func pressureGCConfirmedBand(timer *adaptiveTimer) pressureState {
 	timer.access.Lock()
 	defer timer.access.Unlock()

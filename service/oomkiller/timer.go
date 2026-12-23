@@ -3018,16 +3018,28 @@ func (t *adaptiveTimer) shouldForcePressureGC() (collect bool, runtimeReclaimabl
 	return runtimeReclaimable-consumed >= defaultIdleBenefitFloor, runtimeReclaimable
 }
 
-// notePressureGCObservationLocked re-opens a suppressed pressure-GC gate on new evidence from a
-// poll. A transition of the GC measurement band INTO Triggered (Critical) is real evidence and
-// reopens. A transition between the non-critical Normal and Armed (Warning) bands needs also a
-// MEANINGFUL footprint change (hasMeaningfulRise OR hasMeaningfulDrop against the no-yield
-// watermark: at least 10% / the 16-byte floor); a few-KiB wobble crossing the 30 MiB Warning line
-// is threshold noise, not new usage evidence, and must not clear the strike ledger. The admission
-// band itself toggling Critical (notifyPressure) and Warning (next unchanged poll) restores the
-// recorded confirmed baseline and does not clear it either. One byte of drift is noise and does
-// not reopen it. A missing footprint grants at most one bounded retry; it never clears the strike
-// ledger, so repeated missing samples cannot reset the gate. It runs under t.access.
+// notePressureGCObservationLocked is the complete poll-side reopen rule for a suppressed
+// pressure-GC gate. The GC measurement band is independent of admission state:
+//
+//   - a valid poll whose GC measurement band ENTERS Triggered (Critical) from a non-Critical
+//     band is a real pressure escalation and clears the no-yield ledger;
+//   - a valid poll whose GC measurement band EXITS Triggered (back to Armed/Normal) ends that
+//     episode and clears the ledger, so a later new escalation can be handled again;
+//   - inside the SAME Critical band, only a MEANINGFUL RISE above the high watermark reopens.
+//     A fall 46 -> 41 MiB (or any other drop) is NOT new pressure evidence while still above the
+//     35 MiB exit line: it must not clear the high watermark or refund the used GC quota, even
+//     though hasMeaningfulDrop alone would be true. A later rise above the retained high
+//     watermark (by hasMeaningfulRise's 10% / 16-byte floor) can reopen;
+//   - between the non-critical Normal and Armed (Warning) bands, a band flip is not enough:
+//     a MEANINGFUL usage rise OR drop against the no-yield watermark (hasMeaningfulRise /
+//     hasMeaningfulDrop, 10% / 16-byte floor) is also required. A few-KiB wobble across the
+//     30 MiB Warning line is threshold noise and must not clear the strike ledger.
+//
+// The admission band itself toggling Critical (notifyPressure) and Warning (next unchanged poll)
+// restores the recorded confirmed baseline and does not clear the ledger. One byte of drift is
+// noise and does not reopen it. A missing footprint grants at most one bounded retry; it never
+// clears the strike ledger, so repeated missing samples cannot reset the gate. It runs under
+// t.access.
 func (t *adaptiveTimer) notePressureGCObservationLocked(sample memorySample) {
 	if !sample.footprintUnavailable {
 		// Remember the last valid measurement so a missing-outcome gate still has a meaningful
@@ -3054,11 +3066,26 @@ func (t *adaptiveTimer) notePressureGCObservationLocked(sample memorySample) {
 		}
 		return
 	}
-	if t.pressureGCConfirmedLevel == pressureStateTriggered && t.pressureGCLevel != pressureStateTriggered {
+	measuredMemory := t.policyMode == policyModeMemoryLimit || t.policyMode == policyModeNetworkExtension
+	if t.pressureGCConfirmedLevel == pressureStateTriggered {
+		if t.pressureGCLevel != pressureStateTriggered {
+			// GC measurement entered Critical from a non-Critical band: real escalation.
+			t.clearPressureGCGateLocked()
+		} else if measuredMemory && hasMeaningfulRise(int(t.pressureGCWatermark), int(sample.usage)) {
+			// Same Critical episode: only a meaningful new high above the retained watermark
+			// reopens. A drop inside Critical never reaches this branch (and is deliberately not
+			// treated as evidence to refund the no-yield quota).
+			t.clearPressureGCGateLocked()
+		}
+		return
+	}
+	if t.pressureGCLevel == pressureStateTriggered {
+		// The GC measurement band really left Critical: the old Critical episode ended. Clearing
+		// its ledger lets a future genuine re-entry be handled as a fresh escalation.
 		t.clearPressureGCGateLocked()
 		return
 	}
-	if (t.policyMode == policyModeMemoryLimit || t.policyMode == policyModeNetworkExtension) &&
+	if measuredMemory &&
 		(hasMeaningfulRise(int(t.pressureGCWatermark), int(sample.usage)) ||
 			hasMeaningfulDrop(int(t.pressureGCWatermark), int(sample.usage))) {
 		t.clearPressureGCGateLocked()
