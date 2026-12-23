@@ -75,7 +75,6 @@ func idleBenchmarkOwnerReach(snapshot adapter.ResidencySnapshot) int {
 func BenchmarkIdleMaintenanceTickNoEvidence(b *testing.B) {
 	instance, _ := newIdleMaintenanceBenchBox(b)
 	// No evidence means no owner enumeration: zero owners visited per tick.
-	b.ReportMetric(0, "owners-visited/op")
 	b.ReportAllocs()
 	b.ResetTimer()
 	for i := 0; i < b.N; i++ {
@@ -88,7 +87,6 @@ func BenchmarkIdleMaintenanceTickNoEvidence(b *testing.B) {
 func BenchmarkIdleMaintenanceTickCooldownSuppressed(b *testing.B) {
 	instance, _ := newIdleMaintenanceBenchBox(b)
 	instance.IdleMaintenanceArmCooldownForTest(time.Hour)
-	b.ReportMetric(0, "owners-visited/op")
 	b.ReportAllocs()
 	b.ResetTimer()
 	for i := 0; i < b.N; i++ {
@@ -106,9 +104,12 @@ func BenchmarkIdleMaintenanceTickEvidenceAttempt(b *testing.B) {
 	// state are debounced by the owner's MinInterval (30s) and only deliver the boundary request.
 	instance.IdleMaintenanceRunEvidenceAttemptForTest()
 	time.Sleep(50 * time.Millisecond)
-	b.ReportMetric(float64(idleBenchmarkOwnerReach(snapshot)), "owners-visited/op")
 	b.ReportAllocs()
 	b.ResetTimer()
+	// This is a fixed snapshot of owners reachable in this benchmark configuration, NOT a per-op
+	// count of actual visits. Report it after ResetTimer (which clears extra metrics in Go 1.27),
+	// and keep its name distinct from an observed access count.
+	b.ReportMetric(float64(idleBenchmarkOwnerReach(snapshot)), "snapshot-owner-reach")
 	for i := 0; i < b.N; i++ {
 		instance.IdleMaintenanceRunEvidenceAttemptForTest()
 	}
