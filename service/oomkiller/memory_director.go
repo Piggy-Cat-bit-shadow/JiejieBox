@@ -298,6 +298,12 @@ type MemoryDirectorReceipt struct {
 	// Replicate marks a re-delivered/duplicate receipt. It is ignored without closing or
 	// crediting anything, even if it matches the pending action.
 	Replicate bool
+	// OwnerCalled reports that the action reached the holder's execution boundary and the
+	// owner returned a real result or refusal. Local not-executed paths (shared claim busy,
+	// revoked permit/state, generation changed) and a pressure-preempted queued request do not
+	// set it. The crisis-rebound latch is consumed only by a real owner result: a refusal or
+	// low-yield is still managed by the planner's existing failure/low-yield/exhausted state.
+	OwnerCalled bool
 	// Preempted marks a queued action displaced by a higher-priority pass (today: the
 	// system-pressure flush) before it ever reached an owner. It is not an owner refusal or
 	// failure: the planner clears its pending slot (nothing is credited, the action was not

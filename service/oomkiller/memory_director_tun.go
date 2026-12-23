@@ -167,6 +167,7 @@ func memoryDirectorTUNReceipt(action MemoryDirectorAction, permit adapter.TUNMem
 		ActionID:       action.ActionID,
 		CandidateID:    action.CandidateID,
 		Generation:     action.Generation,
+		OwnerCalled:    fresh,
 		RequestedBytes: action.EstimateBytes,
 		WaitKind:       MemoryDirectorWaitNone,
 	}

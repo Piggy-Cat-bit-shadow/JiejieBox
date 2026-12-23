@@ -727,7 +727,10 @@ type adaptiveTimer struct {
 	// that baseline, or above the previous valid sample, is substantive evidence under the
 	// timer's existing idle-benefit floor. A byte of drift, a repeated old sample or a
 	// temporary admission band alone never changes this state. The comparison is recomputed
-	// from each fresh poll sample; leaving Triggered or submitting a new crisis clears it.
+	// only while the latch is unset; once a fresh post-completion sample establishes it the
+	// latch is retained through release-interval waits and executor/pressure occupancy, and is
+	// consumed only by a real owner result or timeout. Leaving Triggered or submitting a new
+	// crisis clears it.
 	memoryDirectorCrisisBaselineValid bool
 	memoryDirectorCrisisBaselineUsage uint64
 	memoryDirectorCrisisLastUsage     uint64
@@ -737,7 +740,8 @@ type adaptiveTimer struct {
 	// sequence is at or below this watermark allocated its sequence before completion, so its
 	// sample may have been read while the crisis was still executing; it is NOT post-action
 	// evidence. Only a strictly newer observation may feed the rebound baseline.
-	memoryDirectorCrisisCompletedSeq  uint64
+	memoryDirectorCrisisCompletedSeq uint64
+	// memoryDirectorCrisisRebound is the retained new-evidence latch (see the helper below).
 	memoryDirectorCrisisRebound       bool
 	memoryDirectorCrisisCooldownUntil time.Time
 	memoryDirectorRestoreRetryAt      time.Time
@@ -978,6 +982,10 @@ func (t *adaptiveTimer) stop() timerState {
 		t.timer = nil
 	}
 	t.reclaimStopped = true
+	// Stop is terminal for this timer/instance: the crisis-rebound latch must not survive as
+	// reusable evidence in a late poll or be mistaken for a live grant by diagnostics. A
+	// reload gets a new timer with zero-valued director state.
+	t.memoryDirectorResetCrisisReboundLocked()
 	// An armed explicit request has not touched anything yet. Closing is exactly the moment not to
 	// start one for a lifecycle that is ending, so it is discarded with the queued requests. The
 	// same goes for the layers a preempted pass handed to a crisis: there is no later pass to give

@@ -80,6 +80,10 @@ func TestMemoryDirectorPressurePreemptionDoesNotSpendTheReboundOpportunity(t *te
 	require.NotContains(t, names, "started", "the preempted queued action must never reach the owner")
 	require.Equal(t, initial.UsedBytes, host.router.MemoryCacheStats().UsedBytes,
 		"the preempted queued action must not release anything")
+	timer.access.Lock()
+	require.True(t, timer.memoryDirectorCrisisRebound,
+		"pressure preemption of a never-started director request must retain the crisis-rebound latch")
+	timer.access.Unlock()
 
 	// Next poll: the preempted receipt is applied (nothing credited), and the same condition is
 	// re-offered to the planner immediately. Without the Preempted distinction the planner
@@ -96,12 +100,24 @@ func TestMemoryDirectorPressurePreemptionDoesNotSpendTheReboundOpportunity(t *te
 		"after a pressure pass finishes, the same still-Critical rebound must be re-offered immediately")
 	require.NotEqual(t, firstID, afterPreempt.ActionID)
 	require.Equal(t, MemoryDirectorKindDNSCacheTrim, afterPreempt.Action.Kind)
+	timer.access.Lock()
+	require.True(t, timer.memoryDirectorCrisisRebound,
+		"applying the pressure-preempted receipt must not consume the retained latch")
+	timer.access.Unlock()
 
 	host.waitDirectorExecuted(t)
 	afterTrim := host.router.MemoryCacheStats()
 	reboundLogf(t, "[preemption] after re-offer owner trim: used=%d entries=%d", afterTrim.UsedBytes, afterTrim.ExactEntries)
 	require.Less(t, afterTrim.UsedBytes, initial.UsedBytes)
 	require.Less(t, afterTrim.ExactEntries, initial.ExactEntries)
+	host.pollStable()
+	afterOwnerReceipt := host.report(t).LastDecision
+	require.True(t, afterOwnerReceipt.ReceiptApplied)
+	require.True(t, afterOwnerReceipt.Receipt.OwnerCalled)
+	timer.access.Lock()
+	require.False(t, timer.memoryDirectorCrisisRebound,
+		"the real owner-returned receipt consumes the latch")
+	timer.access.Unlock()
 	require.True(t, host.clock.Before(reboundCooldownDeadline(timer)),
 		"re-offer after preemption stays inside the old 30s idle cooldown")
 }

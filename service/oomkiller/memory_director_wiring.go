@@ -219,6 +219,7 @@ func memoryDirectorDNSReceipt(action MemoryDirectorAction, policyGeneration, net
 		CandidateID:    action.CandidateID,
 		Generation:     action.Generation,
 		Executed:       trim.Executed,
+		OwnerCalled:    true,
 		RequestedBytes: action.EstimateBytes,
 		WaitKind:       MemoryDirectorWaitNone,
 	}
@@ -246,6 +247,7 @@ func memoryDirectorFlowRetireReceipt(action MemoryDirectorAction, result adapter
 		CandidateID:    action.CandidateID,
 		Generation:     action.Generation,
 		Executed:       result.Status == adapter.FlowRetireAccepted,
+		OwnerCalled:    true,
 		RequestedBytes: action.EstimateBytes,
 		WaitKind:       MemoryDirectorWaitNone,
 	}
@@ -583,27 +585,60 @@ func (t *adaptiveTimer) memoryDirectorObserveCrisisReboundLocked(sample memorySa
 		return
 	}
 	if sample.footprintUnavailable || sample.usage == 0 || !t.memoryDirectorCrisisBaselineValid {
-		t.memoryDirectorCrisisRebound = false
 		return
 	}
 	if !t.memoryDirectorCrisisCompleted {
 		// The pass is still queued/running (or was never submitted by this timer): its own
 		// in-flight flags and the single queue remain the admission gate.
-		t.memoryDirectorCrisisRebound = false
 		return
 	}
 	if observationSequence <= t.memoryDirectorCrisisCompletedSeq {
-		// The sequence was allocated before the completion watermark: the sample may have been
-		// read while the crisis was still executing. Leave the previous valid usage baseline
-		// untouched; a later poll with a strictly newer sequence may provide fresh evidence.
-		t.memoryDirectorCrisisRebound = false
+		// A sample allocated at or below the completion watermark may have been read while the
+		// crisis was still executing. It is ignored; it neither creates nor clears a latch.
+		return
+	}
+	if t.memoryDirectorCrisisRebound {
+		// The valid new-evidence latch is retained through release-interval waits, executor
+		// occupation and pressure preemption. Later same-level or lower samples with no new
+		// information must not erase it. Keep tracking the latest valid usage for the
+		// post-consumption baseline.
+		t.memoryDirectorCrisisLastUsage = sample.usage
 		return
 	}
 	worse := sample.usage >= t.memoryDirectorCrisisBaselineUsage+defaultIdleBenefitFloor ||
 		(t.memoryDirectorCrisisLastUsage > 0 &&
 			sample.usage >= t.memoryDirectorCrisisLastUsage+defaultIdleBenefitFloor)
-	t.memoryDirectorCrisisRebound = worse
+	if worse {
+		t.memoryDirectorCrisisRebound = true
+	}
 	t.memoryDirectorCrisisLastUsage = sample.usage
+}
+
+// memoryDirectorConsumeCrisisReboundLocked closes the one-evidence/one-attempt latch after a
+// director action actually reached an owner and returned a result (accepted, refused, or
+// low-yield) or the planner timed the pending action out. A pressure-preempted or locally
+// not-executed request never calls this. The current measured level becomes the new
+// baseline/anchor so the high sample that justified the consumed action cannot immediately
+// re-open the same latch again; a later, genuinely worse fresh sample may establish a new one.
+func (t *adaptiveTimer) memoryDirectorConsumeCrisisReboundLocked(sampleUsage uint64) {
+	if !t.memoryDirectorCrisisRebound {
+		return
+	}
+	t.memoryDirectorCrisisRebound = false
+	if !t.memoryDirectorCrisisBaselineValid {
+		return
+	}
+	anchor := sampleUsage
+	if anchor == 0 {
+		anchor = t.memoryDirectorCrisisLastUsage
+	}
+	if anchor == 0 {
+		anchor = t.memoryDirectorCrisisBaselineUsage
+	}
+	if anchor > 0 {
+		t.memoryDirectorCrisisBaselineUsage = anchor
+		t.memoryDirectorCrisisLastUsage = anchor
+	}
 }
 
 // memoryDirectorCanOfferLocked is the arbitration gate between the old ordinary paths and
@@ -880,6 +915,14 @@ func (t *adaptiveTimer) memoryDirectorStepWithFlowsAndTUNLocked(sample memorySam
 		// by the last accepted action instead of dropping them; the next accepted observation
 		// will apply them. An accepted Next always assigns sequence >= 1 before touching receipts.
 		t.memoryDirectorReceipts = receipts
+	}
+	// Consume the crisis-rebound latch only when an action really reached an owner (the receipt
+	// carries OwnerCalled) or the planner timed out the pending action. A pressure-preempted
+	// request and every local not-executed path keep the latch for a later safe re-offer; the
+	// planner's failure/low-yield/exhausted state (not the latch) bounds those retries.
+	if (decision.ReceiptApplied && decision.Receipt.OwnerCalled) ||
+		decision.Outcome == MemoryDirectorOutcomeTimedOut {
+		t.memoryDirectorConsumeCrisisReboundLocked(sample.usage)
 	}
 	if flowReturnPending != nil && decision.Kind == MemoryDirectorDecisionStop {
 		decision.Kind = MemoryDirectorDecisionWait
