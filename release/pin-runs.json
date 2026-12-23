@@ -3423,12 +3423,12 @@
     {
       "repo": "Piggy-Cat-bit-shadow/sing-box-for-android",
       "branch": "main",
-      "tip": "a7b19a622872640629ce0be1915b9aa571df955a",
-      "pin": "a7b19a622872640629ce0be1915b9aa571df955a",
+      "tip": "c84975995bbbaad3c512d62cca6cca8eec88dae3",
+      "pin": "c84975995bbb",
       "relation": "identical",
       "policy": "update",
       "observed_at": "2026-12-24",
-      "note": "2026-12-24 JJB-TF-MEM-03 IOS-REBOUND X03: main a7b19a6228 binds v0.1.68 RB-final kernel 0de9a1b4db dual-ABI producers (ARM64 run51394881401, x86_64 run51394949296); consumer lock-only update."
+      "note": "2026-12-24 v0.1.68 CI-release candidate: deterministic bind records ARM64 run51429051036 / x86_64 run51429099894 AARs at kernel dc276675d9a2; client c84975995bbb includes the install-lifecycle fixture fix."
     },
     {
       "repo": "Piggy-Cat-bit-shadow/sing-box-for-desktop",
