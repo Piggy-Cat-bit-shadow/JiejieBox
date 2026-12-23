@@ -21,10 +21,19 @@ import (
 // evidence for the old action/instance; it never turns the timeout into a success, and it is never
 // credited to a new action or a new timer instance.
 const (
-	memoryDirectorFlowReturnHistorySize    = 32
-	memoryDirectorFlowReturnTimeout        = memoryDirectorDefaultActionTimeout // the planner's existing 30 s action timeout, now also the explicit return deadline
-	memoryDirectorFlowReturnWatchInterval  = 2 * time.Millisecond
-	memoryDirectorFlowReturnWatchWallLimit = 2 * time.Minute
+	memoryDirectorFlowReturnHistorySize = 32
+	memoryDirectorFlowReturnTimeout     = memoryDirectorDefaultActionTimeout // the planner's existing 30 s action timeout, now also the explicit return deadline
+	// The completion watcher starts with the fast 2 ms cadence so a normally returning copy-owner
+	// batch/disposal channel is still noticed within milliseconds. When a tick observes no progress
+	// it doubles the interval (2,4,8,...,100 ms), capped at 100 ms, instead of polling at 500 Hz for
+	// the whole 2 minute wall limit. A real CopyOwners/DisposalDone transition resets the fast
+	// cadence so the remaining handle is observed promptly; the 100 ms cap bounds both timeout
+	// detection (30 s) and post-timeout late capture latency. Timer polls refresh the ledger
+	// directly and remain the exact 30 s timeout boundary.
+	memoryDirectorFlowReturnWatchInitialInterval = 2 * time.Millisecond
+	memoryDirectorFlowReturnWatchMaxInterval     = 100 * time.Millisecond
+	memoryDirectorFlowReturnWatchBackoffFactor   = 2
+	memoryDirectorFlowReturnWatchWallLimit       = 2 * time.Minute
 )
 
 // MemoryDirectorSignalFlowReturn is the wake-up/wait reason for a retired flow whose copy owners
@@ -334,24 +343,41 @@ func (t *adaptiveTimer) memoryDirectorPendingFlowReturnLocked() *memoryDirectorF
 // it holds only the old timer pointer, polls the owner's atomic Remaining() and non-blocking
 // disposal channel, and writes to this instance's ledger. A reloaded timer has a different slice
 // and instance identity, so a late old completion can never touch or credit the new instance.
-// The wall-clock bound prevents a permanently never-returning copy from pinning a goroutine
-// forever; after it expires the explicit scheduler timeout remains the reported outcome.
+//
+// Cadence: starts at 2 ms (normal terminal path), doubles on every tick without handle progress
+// up to the 100 ms cap, and resets to 2 ms when CopyOwnersDone or DisposalDone flips. It never
+// sleeps beyond the 2 minute wall deadline. That keeps a stuck watcher at <=10 Hz for almost the
+// entire wall window (instead of 500 Hz) while still detecting the 30 s timeout within the 100 ms
+// cap and observing a late completion before the wall limit. The wall-clock bound prevents a
+// permanently never-returning copy from pinning a goroutine forever; after it expires the
+// explicit scheduler timeout remains the reported outcome.
 func (t *adaptiveTimer) memoryDirectorWatchFlowReturn(actionID string) {
-	ticker := time.NewTicker(memoryDirectorFlowReturnWatchInterval)
-	defer ticker.Stop()
+	interval := memoryDirectorFlowReturnWatchInitialInterval
 	wallDeadline := time.Now().Add(memoryDirectorFlowReturnWatchWallLimit)
-	for range ticker.C {
+	timer := time.NewTimer(interval)
+	defer timer.Stop()
+	for {
+		<-timer.C
+		if !time.Now().Before(wallDeadline) {
+			t.access.Lock()
+			if record := t.memoryDirectorFlowReturnByIDLocked(actionID); record != nil {
+				record.watcherActive = false
+			}
+			t.access.Unlock()
+			return
+		}
 		t.access.Lock()
 		record := t.memoryDirectorFlowReturnByIDLocked(actionID)
 		if record == nil {
 			t.access.Unlock()
 			return
 		}
+		hadCopyOwnersDone := record.CopyOwnersDone
+		hadDisposalDone := record.DisposalDone
 		t.memoryDirectorUpdateFlowReturnLocked(record, t.clockNow())
 		stop := record.CompletedAt != nil || record.LateCompletedAt != nil
-		if time.Now().After(wallDeadline) {
-			stop = true
-		}
+		progressed := (!hadCopyOwnersDone && record.CopyOwnersDone) ||
+			(!hadDisposalDone && record.DisposalDone)
 		if stop {
 			record.watcherActive = false
 		}
@@ -359,6 +385,22 @@ func (t *adaptiveTimer) memoryDirectorWatchFlowReturn(actionID string) {
 		if stop {
 			return
 		}
+		if progressed {
+			interval = memoryDirectorFlowReturnWatchInitialInterval
+		} else {
+			interval *= memoryDirectorFlowReturnWatchBackoffFactor
+			if interval > memoryDirectorFlowReturnWatchMaxInterval {
+				interval = memoryDirectorFlowReturnWatchMaxInterval
+			}
+		}
+		wait := interval
+		if remaining := time.Until(wallDeadline); remaining < wait {
+			wait = remaining
+			if wait < 0 {
+				wait = 0
+			}
+		}
+		timer.Reset(wait)
 	}
 }
 
