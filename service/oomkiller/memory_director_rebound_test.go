@@ -51,8 +51,10 @@ func reboundLogState(t *testing.T, host *memoryDirectorHostFixture, label string
 	crisisBaselineUsage := timer.memoryDirectorCrisisBaselineUsage
 	crisisLastUsage := timer.memoryDirectorCrisisLastUsage
 	crisisCompleted := timer.memoryDirectorCrisisCompleted
+	crisisCompletedSeq := timer.memoryDirectorCrisisCompletedSeq
 	crisisRebound := timer.memoryDirectorCrisisRebound
 	crisisCooldownUntil := timer.memoryDirectorCrisisCooldownUntil
+	lastAppliedObservation := timer.lastAppliedObservation
 	gate := timer.memoryDirectorCanOfferLocked(state, false, now)
 	timer.access.Unlock()
 
@@ -64,9 +66,9 @@ func reboundLogState(t *testing.T, host *memoryDirectorHostFixture, label string
 	reboundLogf(t, "[%s] idleCooldownUntil=%s remaining=%s lastRelease=%s releaseAge=%s memoryDirectorIdleCooldown=%s",
 		label, idleCooldown.Format(time.RFC3339Nano), idleCooldown.Sub(now), lastRelease.Format(time.RFC3339Nano),
 		now.Sub(lastRelease), directorIdleCooldown.Format(time.RFC3339Nano))
-	reboundLogf(t, "[%s] gate=%t crisisBaselineValid=%t baseline=%d last=%d completed=%t rebound=%t crisisCooldownUntil=%s dnsCandidateDerivable=%t",
-		label, gate, crisisBaselineValid, crisisBaselineUsage, crisisLastUsage, crisisCompleted, crisisRebound,
-		crisisCooldownUntil.Format(time.RFC3339Nano), candidateOK)
+	reboundLogf(t, "[%s] gate=%t crisisBaselineValid=%t baseline=%d last=%d completed=%t completedSeq=%d lastAppliedObservation=%d rebound=%t crisisCooldownUntil=%s dnsCandidateDerivable=%t",
+		label, gate, crisisBaselineValid, crisisBaselineUsage, crisisLastUsage, crisisCompleted, crisisCompletedSeq,
+		lastAppliedObservation, crisisRebound, crisisCooldownUntil.Format(time.RFC3339Nano), candidateOK)
 	reboundLogf(t, "[%s] queue: pending=%t inFlight=%s crisisInFlight=%t pressureInFlight=%t idleInFlight=%t postCloseInFlight=%t goroutines=%d connections=%d",
 		label, pending, reclaimKindName(inFlight), crisisInFlight, pressureInFlight, idleInFlight, postCloseInFlight, lastGoroutines, lastConnections)
 	reboundLogf(t, "[%s] dns: available=%t used=%d entries=%d limit=%d configured=%d policyGen=%d networkGen=%d exchanges=%d",

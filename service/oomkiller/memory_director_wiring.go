@@ -536,6 +536,7 @@ func (t *adaptiveTimer) memoryDirectorResetCrisisReboundLocked() {
 	t.memoryDirectorCrisisBaselineUsage = 0
 	t.memoryDirectorCrisisLastUsage = 0
 	t.memoryDirectorCrisisCompleted = false
+	t.memoryDirectorCrisisCompletedSeq = 0
 	t.memoryDirectorCrisisRebound = false
 	t.memoryDirectorCrisisCooldownUntil = time.Time{}
 }
@@ -546,6 +547,7 @@ func (t *adaptiveTimer) memoryDirectorResetCrisisReboundLocked() {
 // pass has completed and the pick-up boundary is safe.
 func (t *adaptiveTimer) memoryDirectorNoteCrisisSubmittedLocked(sample memorySample) {
 	t.memoryDirectorCrisisCompleted = false
+	t.memoryDirectorCrisisCompletedSeq = 0
 	t.memoryDirectorCrisisRebound = false
 	t.memoryDirectorCrisisCooldownUntil = time.Time{}
 	if sample.footprintUnavailable || sample.usage == 0 {
@@ -569,7 +571,13 @@ func (t *adaptiveTimer) memoryDirectorNoteCrisisSubmittedLocked(sample memorySam
 // cannot open the gate. The state is cleared when pressure leaves Triggered or a new crisis
 // is submitted; a fresh sample is required after the action completed (a measurement taken
 // only while the action was running is not converted into evidence by the completion).
-func (t *adaptiveTimer) memoryDirectorObserveCrisisReboundLocked(sample memorySample, state pressureState) {
+//
+// The completed-sequence fence is the strict sampling-order check for the concurrent poll:
+// poll() allocates observationSeq before readSample() and only later takes t.access. If the
+// crisis worker publishes completion while such a poll is between readSample() and its lock,
+// the poll's sequence is at or below memoryDirectorCrisisCompletedSeq and must not become
+// "post-action evidence" even though it now sees Completed=true and enough fake time passed.
+func (t *adaptiveTimer) memoryDirectorObserveCrisisReboundLocked(sample memorySample, state pressureState, observationSequence uint64) {
 	if state != pressureStateTriggered {
 		t.memoryDirectorResetCrisisReboundLocked()
 		return
@@ -581,6 +589,13 @@ func (t *adaptiveTimer) memoryDirectorObserveCrisisReboundLocked(sample memorySa
 	if !t.memoryDirectorCrisisCompleted {
 		// The pass is still queued/running (or was never submitted by this timer): its own
 		// in-flight flags and the single queue remain the admission gate.
+		t.memoryDirectorCrisisRebound = false
+		return
+	}
+	if observationSequence <= t.memoryDirectorCrisisCompletedSeq {
+		// The sequence was allocated before the completion watermark: the sample may have been
+		// read while the crisis was still executing. Leave the previous valid usage baseline
+		// untouched; a later poll with a strictly newer sequence may provide fresh evidence.
 		t.memoryDirectorCrisisRebound = false
 		return
 	}
@@ -786,7 +801,7 @@ func (t *adaptiveTimer) memoryDirectorStepWithFlowsLocked(sample memorySample, c
 func (t *adaptiveTimer) memoryDirectorStepWithFlowsAndTUNLocked(sample memorySample, connections int, state pressureState, triggered bool, stats adapter.MemoryCacheStats, flows []adapter.FlowObservation, flowSummary adapter.FlowReclaimSummary, tunObservation adapter.TUNMemoryObservation, observationSequence uint64) MemoryDirectorDecision {
 	now := t.clockNow()
 	t.memoryDirectorEnsureInstanceLocked()
-	t.memoryDirectorObserveCrisisReboundLocked(sample, state)
+	t.memoryDirectorObserveCrisisReboundLocked(sample, state, observationSequence)
 	t.memoryDirectorRefreshFlowReturnsLocked(now, observationSequence)
 	flowReturnPending := t.memoryDirectorPendingFlowReturnLocked()
 	if !t.memoryDirectorHaveDNSGeneration || stats.PolicyGeneration != t.memoryDirectorDNSPolicyGeneration || stats.NetworkGeneration != t.memoryDirectorDNSNetworkGeneration {

@@ -732,6 +732,12 @@ type adaptiveTimer struct {
 	memoryDirectorCrisisBaselineUsage uint64
 	memoryDirectorCrisisLastUsage     uint64
 	memoryDirectorCrisisCompleted     bool
+	// memoryDirectorCrisisCompletedSeq is the observation sequence allocated when the crisis
+	// completion was published under t.access (after Completed was set). A poll whose own
+	// sequence is at or below this watermark allocated its sequence before completion, so its
+	// sample may have been read while the crisis was still executing; it is NOT post-action
+	// evidence. Only a strictly newer observation may feed the rebound baseline.
+	memoryDirectorCrisisCompletedSeq  uint64
 	memoryDirectorCrisisRebound       bool
 	memoryDirectorCrisisCooldownUntil time.Time
 	memoryDirectorRestoreRetryAt      time.Time
@@ -2235,6 +2241,11 @@ func (t *adaptiveTimer) finishReclaimLocked(kind reclaimKind) {
 		t.lastRelease = now
 		t.idleCooldownUntil = now.Add(defaultIdleCooldown)
 		t.memoryDirectorCrisisCompleted = true
+		// Publish the sampling fence AFTER Completed is set. Polls allocate their observation
+		// sequence before reading the footprint and before taking t.access, so a sequence at or
+		// below this value may belong to a sample read while the crisis was still in flight.
+		// Only an observation with a strictly larger sequence is post-completion evidence.
+		t.memoryDirectorCrisisCompletedSeq = t.observationSeq.Load()
 		t.memoryDirectorCrisisCooldownUntil = t.idleCooldownUntil
 	case reclaimDirector:
 		// The director owns its own receipt/cooldown accounting; nothing in the legacy
