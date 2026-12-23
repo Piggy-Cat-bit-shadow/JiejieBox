@@ -82,3 +82,50 @@ func TestResolvedDetourPinsOnlyItsCachedProviderGenerationUntilReleased(t *testi
 	require.Zero(t, generations[3].closed.Load(), "releasing a reference must never close the published generation")
 	require.Empty(t, manager.retired)
 }
+
+// TestLastCachedDetourReleasesRetiredGenerationAndReconnectResolvesCurrent is the multi-holder
+// half of the provider-generation contract: two real common/dialer.DetourDialer caches (the same
+// owner the DNS transports use for their `detour`) resolve the same retired generation. Removing
+// the first owner releases only its lease; the object stays usable through the second. Removing
+// the last owner closes the retired generation exactly once. A new detour consumer then resolves
+// the currently published generation (a reconnect uses the current object, never the retired
+// one) and the retired object is not rebuilt or resurrected.
+func TestLastCachedDetourReleasesRetiredGenerationAndReconnectResolvesCurrent(t *testing.T) {
+	manager := newGraphManager(t)
+	require.NoError(t, replaceOwnedNode(t, manager, "p/X", "p"))
+	firstObject, loaded := manager.Outbound("p/X")
+	require.True(t, loaded)
+	first := firstObject.(*graphNode)
+
+	firstAnchor := installDetourAnchor(t, manager, "dns-like-1", "p/X")
+	secondAnchor := installDetourAnchor(t, manager, "dns-like-2", "p/X")
+	firstResolved, err := firstAnchor.detour.Dialer()
+	require.NoError(t, err)
+	require.Same(t, first, firstResolved)
+	secondResolved, err := secondAnchor.detour.Dialer()
+	require.NoError(t, err)
+	require.Same(t, first, secondResolved)
+
+	require.NoError(t, replaceOwnedNode(t, manager, "p/X", "p"))
+	require.NoError(t, manager.CompletePublication("p", []string{"p/X"}))
+	currentObject, loaded := manager.Outbound("p/X")
+	require.True(t, loaded)
+	current := currentObject.(*graphNode)
+	require.NotSame(t, first, current)
+	require.Zero(t, first.closed.Load(), "two exact-object detour leases pin the retired generation")
+	require.Zero(t, current.closed.Load())
+
+	require.NoError(t, manager.Remove("dns-like-1"))
+	require.Zero(t, first.closed.Load(), "the second cached holder still owns a lease")
+	require.NoError(t, manager.Remove("dns-like-2"))
+	require.EqualValues(t, 1, first.closed.Load(), "the last cached holder releases the retired generation exactly once")
+	require.Zero(t, current.closed.Load(), "releasing a retired generation must not close the published one")
+	require.Empty(t, manager.retired)
+
+	thirdAnchor := installDetourAnchor(t, manager, "dns-like-3", "p/X")
+	reconnected, err := thirdAnchor.detour.Dialer()
+	require.NoError(t, err)
+	require.Same(t, current, reconnected, "a reconnect after the last release must resolve the current generation")
+	require.EqualValues(t, 1, first.closed.Load(), "the retired generation is not rebuilt or resurrected")
+	require.Zero(t, current.closed.Load())
+}

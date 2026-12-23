@@ -6,9 +6,12 @@ import (
 	"fmt"
 	"io"
 	"net"
+	"net/http"
+	"net/http/httptest"
 	"os"
 	"strconv"
 	"strings"
+	"sync"
 	"sync/atomic"
 	"testing"
 	"time"
@@ -17,8 +20,11 @@ import (
 	box "github.com/sagernet/sing-box"
 	"github.com/sagernet/sing-box/adapter"
 	"github.com/sagernet/sing-box/adapter/outbound"
+	"github.com/sagernet/sing-box/common/resourceguard"
+	C "github.com/sagernet/sing-box/constant"
 	"github.com/sagernet/sing-box/route"
 	M "github.com/sagernet/sing/common/metadata"
+	"github.com/sagernet/sing/service"
 	"github.com/stretchr/testify/require"
 )
 
@@ -37,6 +43,13 @@ import (
 type idleObservedExpansion interface {
 	outbound.DeferredExpansion
 	Builds() int
+}
+
+func serviceReporter(t *testing.T, ctx context.Context) adapter.ResidencyReporter {
+	t.Helper()
+	reporter := service.FromContext[adapter.ResidencyReporter](ctx)
+	require.NotNil(t, reporter, "a started Box must publish its residency reporter on its context")
+	return reporter
 }
 
 type idleEchoServer struct {
@@ -352,6 +365,31 @@ func TestRealBoxIdleMaintenanceStandsDownWhenOOMKillerServiceExists(t *testing.T
 	require.Zero(t, instance.IdleMaintenanceStats().Attempts)
 }
 
+// The endpoint class is reachable by the shared retirement enumeration but exposes no
+// IdleConnectionReleaser: no production endpoint type implements CloseIdleConnections. This is a
+// live snapshot from a started Box that publishes the real masque-client endpoint (the no-tag
+// registry), not just a comment: the class is visited, the L2 walk cannot act on it, and its
+// deferred heavy object is reclaimed only by the completed-walk boundary request (see the separate
+// with_wireguard real-Box test).
+func TestRealBoxResidencySnapshotShowsEndpointClassIsReachableButNotIdleReleasable(t *testing.T) {
+	ctx, options := decodeBoxOptions(t, masqueEndpointBoxConfig)
+	instance, newErr := box.New(box.Options{Context: ctx, Options: options})
+	require.NoError(t, newErr)
+	t.Cleanup(func() { _ = instance.Close() })
+	require.NoError(t, instance.Start())
+	snapshot := serviceReporter(t, ctx).ResidencySnapshot()
+	require.GreaterOrEqual(t, snapshot.Endpoints.Reachable, 1,
+		"the real masque-client endpoint must be enumerated by the shared owner walk")
+	require.Zero(t, snapshot.Endpoints.Releasable,
+		"the endpoint class has no IdleConnectionReleaser implementation; a releasable count here would be a false claim")
+	endpoints := instance.Endpoint().Endpoints()
+	require.NotEmpty(t, endpoints)
+	for _, endpoint := range endpoints {
+		_, isIdleReleaser := endpoint.(adapter.IdleConnectionReleaser)
+		require.False(t, isIdleReleaser, "endpoint %T unexpectedly implements IdleConnectionReleaser", endpoint)
+	}
+}
+
 // The generic pass' L1 call is TrimExpiredCaches. This is a real DNS round trip through a real Box
 // and its real dns.Router: the answer is cached, a first low-activity pass while it is still valid
 // must keep it (no upstream query), and after its TTL has lapsed the automatic pass must remove it
@@ -561,4 +599,257 @@ func TestRealBoxIdleMaintenanceDefaultIntervalWallClock(t *testing.T) {
 	require.GreaterOrEqual(t, stats.SuppressedTicks, uint64(1))
 	t.Logf("default interval wall-clock: next tick after %s saw new flows, did not sweep; attempts=1 suppressedTicks=%d lowYieldStreak=%d",
 		secondElapsed.Round(time.Millisecond), stats.SuppressedTicks, stats.LowYieldStreak)
+}
+
+// Real DNS transport class: a started Box owns a real UDP DNS transport and a real serial pool.
+// With caching disabled on each lookup, two lookups before the automatic pass come from the SAME
+// UDP source port (the pooled idle connection is reused). A new inbound flow then triggers the
+// automatic walk; its L2 owner enumeration calls the transport's real CloseIdleConnections, the
+// old UDP socket is closed, and the next lookup must come from a different source port (a fresh
+// dial). This observes the real socket release, not a fake counter.
+func TestRealBoxAutomaticIdleMaintenanceReachesRealDNSTransportPool(t *testing.T) {
+	packetConn, err := net.ListenPacket("udp4", "127.0.0.1:0")
+	require.NoError(t, err)
+	dnsPort := packetConn.LocalAddr().(*net.UDPAddr).Port
+	var aQueries atomic.Int32
+	var lastSourcePort atomic.Int32
+	serveMux := dns.NewServeMux()
+	serveMux.HandleFunc(".", func(writer dns.ResponseWriter, request *dns.Msg) {
+		response := new(dns.Msg)
+		response.SetReply(request)
+		if len(request.Question) == 1 && request.Question[0].Qtype == dns.TypeA {
+			aQueries.Add(1)
+			if remote, isUDP := writer.RemoteAddr().(*net.UDPAddr); isUDP {
+				lastSourcePort.Store(int32(remote.Port))
+			}
+			record, recordErr := dns.NewRR("transport-pool.test. 60 IN A 127.0.0.1")
+			if recordErr == nil {
+				response.Answer = append(response.Answer, record)
+			}
+		}
+		_ = writer.WriteMsg(response)
+	})
+	dnsServer := &dns.Server{PacketConn: packetConn, Handler: serveMux}
+	go func() { _ = dnsServer.ActivateAndServe() }()
+	t.Cleanup(func() { _ = dnsServer.Shutdown() })
+
+	echo := startIdleEchoServer(t)
+	socksPort := int(freeTCPPorts(t, 1)[0])
+	config := fmt.Sprintf(`{
+  "log": {"disabled": true},
+  "inbounds": [{"type":"socks","tag":"socks-in","listen":"127.0.0.1","listen_port":%d}],
+  "outbounds": [{"type":"direct","tag":"direct"}],
+  "route": {"final":"direct"},
+  "dns": {
+    "servers": [{"type":"udp","tag":"local","server":"127.0.0.1","server_port":%d}],
+    "final": "local"
+  }
+}`, socksPort, dnsPort)
+	ctx, options := decodeBoxOptions(t, config)
+	instance, newErr := box.New(box.Options{Context: ctx, Options: options})
+	require.NoError(t, newErr)
+	t.Cleanup(func() { _ = instance.Close() })
+	instance.SetIdleMaintenanceIntervalForTest(10 * time.Millisecond)
+	require.NoError(t, instance.Start())
+
+	snapshot := serviceReporter(t, ctx).ResidencySnapshot()
+	require.GreaterOrEqual(t, snapshot.DNSTransports.Reachable, 1,
+		"the real UDP DNS transport must be enumerated by the shared owner walk")
+	require.Equal(t, snapshot.DNSTransports.Reachable, snapshot.DNSTransports.Releasable,
+		"the real UDP DNS transport implements the releaser capability the walk asserts")
+
+	router, isRouter := instance.Router().(*route.Router)
+	require.True(t, isRouter)
+	lookupAndPort := func() int {
+		before := aQueries.Load()
+		addresses, lookupErr := router.LookupDomain(context.Background(), "transport-pool.test",
+			adapter.DNSQueryOptions{DisableCache: true, LookupStrategy: C.DomainStrategyIPv4Only})
+		require.NoError(t, lookupErr)
+		require.NotEmpty(t, addresses)
+		require.Equal(t, before+1, aQueries.Load(), "each uncached lookup must reach the local DNS server once")
+		return int(lastSourcePort.Load())
+	}
+	firstPort := lookupAndPort()
+	require.NotZero(t, firstPort)
+	secondPort := lookupAndPort()
+	require.Equal(t, firstPort, secondPort,
+		"before any idle pass the real DNS transport serial pool must reuse its pooled UDP socket")
+
+	active := idleDialSOCKS5(t, fmt.Sprintf("127.0.0.1:%d", socksPort), echo.address)
+	idleEchoRoundTrip(t, active, "dns-transport-sibling-before")
+	idleWaitForAttempts(t, instance, 1)
+	var thirdPort int
+	require.Eventually(t, func() bool {
+		thirdPort = lookupAndPort()
+		return thirdPort != firstPort
+	}, 5*time.Second, 20*time.Millisecond,
+		"the automatic walk must actually close the idle DNS transport socket; a lookup after the pass must dial a new source port")
+	require.NotZero(t, thirdPort)
+	idleEchoRoundTrip(t, active, "dns-transport-sibling-after")
+}
+
+// Real HTTP client manager class, through its actual production consumer: a remote provider
+// downloads its subscription through the Box's shared default HTTP transport. The test observes
+// the real TCP connection at the local httptest server (ConnState): after the initial fetch the
+// keep-alive connection is idle; while there is no flow evidence the automatic trigger leaves it
+// idle; a real inbound flow triggers the walk, whose owner enumeration calls the HTTP client
+// manager's CloseIdleConnections and the server sees that connection close; a manual provider
+// update then opens a NEW connection (real reconnect) and fetches again.
+// Real HTTP client manager pool, through the API every shared consumer uses: DefaultTransport().
+// (Provider and rule-set fetches close their own shared-ref idle connections at the end of each
+// update, so they do not leave an idle connection for the walk to close. This test therefore drives
+// the manager's actual shared transport with an http.Client and observes the real TCP socket at the
+// local httptest server through ConnState.)
+func TestRealBoxAutomaticIdleMaintenanceReachesRealHTTPClientPool(t *testing.T) {
+	var requests, newConns, idleConns, closedConns atomic.Int32
+	server := httptest.NewUnstartedServer(http.HandlerFunc(func(writer http.ResponseWriter, request *http.Request) {
+		requests.Add(1)
+		_, _ = writer.Write([]byte("ok"))
+	}))
+	server.Config.ConnState = func(_ net.Conn, state http.ConnState) {
+		switch state {
+		case http.StateNew:
+			newConns.Add(1)
+		case http.StateIdle:
+			idleConns.Add(1)
+		case http.StateClosed:
+			closedConns.Add(1)
+		}
+	}
+	server.Start()
+	t.Cleanup(server.Close)
+
+	echo := startIdleEchoServer(t)
+	socksPort := int(freeTCPPorts(t, 1)[0])
+	config := fmt.Sprintf(`{
+  "log": {"disabled": true},
+  "inbounds": [{"type":"socks","tag":"socks-in","listen":"127.0.0.1","listen_port":%d}],
+  "outbounds": [{"type":"direct","tag":"direct"}],
+  "route": {"final":"direct"}
+}`, socksPort)
+	ctx, options := decodeBoxOptions(t, config)
+	instance, newErr := box.New(box.Options{Context: ctx, Options: options})
+	require.NoError(t, newErr)
+	t.Cleanup(func() { _ = instance.Close() })
+	instance.SetIdleMaintenanceIntervalForTest(10 * time.Millisecond)
+	require.NoError(t, instance.Start())
+
+	httpClientManager := service.FromContext[adapter.HTTPClientManager](ctx)
+	require.NotNil(t, httpClientManager)
+	httpTransport := httpClientManager.DefaultTransport()
+	require.NotNil(t, httpTransport, "the real Box must construct its shared default HTTP transport")
+	client := &http.Client{Transport: httpTransport, Timeout: 5 * time.Second}
+	doRequest := func() {
+		response, requestErr := client.Get(server.URL)
+		require.NoError(t, requestErr)
+		_, _ = io.Copy(io.Discard, response.Body)
+		require.NoError(t, response.Body.Close())
+	}
+	doRequest()
+	require.Eventually(t, func() bool {
+		return requests.Load() >= 1 && idleConns.Load() >= 1
+	}, 10*time.Second, 5*time.Millisecond,
+		"the real shared HTTP transport must fetch and leave its keep-alive connection idle")
+
+	snapshot := serviceReporter(t, ctx).ResidencySnapshot()
+	require.GreaterOrEqual(t, snapshot.HTTPClients.Reachable, 1)
+	require.GreaterOrEqual(t, snapshot.HTTPClients.Releasable, 1,
+		"the real HTTP client manager must expose the idle-releaser capability the walk asserts")
+
+	requestsBefore := requests.Load()
+	newConnsBefore := newConns.Load()
+	closedBefore := closedConns.Load()
+	// No flow evidence: the idle connection must stay (the automatic trigger does not walk).
+	time.Sleep(100 * time.Millisecond)
+	require.Equal(t, closedBefore, closedConns.Load(),
+		"without flow evidence the keep-alive connection must remain idle rather than being closed")
+	require.Equal(t, newConnsBefore, newConns.Load())
+
+	active := idleDialSOCKS5(t, fmt.Sprintf("127.0.0.1:%d", socksPort), echo.address)
+	idleEchoRoundTrip(t, active, "http-pool-sibling-before")
+	idleWaitForAttempts(t, instance, 1)
+	require.Eventually(t, func() bool {
+		return closedConns.Load() > closedBefore
+	}, 5*time.Second, 5*time.Millisecond,
+		"the automatic walk must reach the real HTTP client manager and close its idle keep-alive connection")
+	require.Equal(t, requestsBefore, requests.Load(),
+		"closing the idle HTTP connection must not itself issue a new request")
+
+	// A real consumer demand on the same shared transport must reconnect once and fetch again.
+	doRequest()
+	require.Eventually(t, func() bool {
+		return requests.Load() > requestsBefore && newConns.Load() > newConnsBefore
+	}, 5*time.Second, 5*time.Millisecond,
+		"after the idle connection was closed the shared transport must open a new connection and fetch again")
+	idleEchoRoundTrip(t, active, "http-pool-sibling-after")
+}
+
+// Independent boundary, real Box / real outbound.Manager: an explicit sweep is parked inside its
+// pressure read (the sweep is already in flight). A new inbound flow then drives the automatic
+// attempt. Its TrimIdlePools runs BeginIdleWalk/EndIdleWalk and sends the completed-walk boundary
+// request after EndIdleWalk; because a sweep is in flight, that independent request must set the
+// coalesced rerun rather than be swallowed by the open batch. Releasing the parked sweep must
+// therefore produce one follow-up sweep that sees the now-eligible idle expansion and evicts it.
+func TestRealBoxAutomaticIdleMaintenanceBoundaryDuringInFlightSweepReruns(t *testing.T) {
+	echo := startIdleEchoServer(t)
+	socksPort := int(freeTCPPorts(t, 1)[0])
+	closedPort := int(freeTCPPorts(t, 1)[0])
+	instance := newIdleMaintenanceTestBox(t, socksPort, idleLazyTrojanConfig("boundary-lazy", closedPort))
+	instance.SetIdleMaintenanceIntervalForTest(10 * time.Millisecond)
+	require.NoError(t, instance.Start())
+	require.True(t, instance.IdleMaintenanceStats().Installed)
+	manager, isManager := instance.Outbound().(*outbound.Manager)
+	require.True(t, isManager)
+	lazy := idleExpandLazy(t, manager, "boundary-lazy", closedPort)
+	require.Equal(t, 1, instance.DeferredExpansionCount())
+	idleSetDefaultExpansionCapZero(t, manager)
+
+	sweepEntered := make(chan struct{})
+	releaseSweep := make(chan struct{})
+	var pressureReads atomic.Int32
+	var enterOnce sync.Once
+	var releaseOnce sync.Once
+	release := func() { releaseOnce.Do(func() { close(releaseSweep) }) }
+	t.Cleanup(release)
+	manager.SetDeferredReclaimPressure(func(context.Context) resourceguard.Level {
+		if pressureReads.Add(1) == 1 {
+			enterOnce.Do(func() { close(sweepEntered) })
+			<-releaseSweep
+		}
+		return resourceguard.LevelNormal
+	})
+	// Start an independent explicit sweep and park it in its first pressure read.
+	manager.RequestDeferredReclaim(context.Background(), outbound.ReclaimCauseExplicit)
+	select {
+	case <-sweepEntered:
+	case <-time.After(5 * time.Second):
+		t.Fatal("the parked explicit sweep never started")
+	}
+
+	skippedBefore := instance.IdleMaintenanceStats().SkippedNoEvidence
+	active := idleDialSOCKS5(t, fmt.Sprintf("127.0.0.1:%d", socksPort), echo.address)
+	idleEchoRoundTrip(t, active, "boundary-sibling-before")
+	idleWaitForAttempts(t, instance, 1)
+	// Wait for an evidence-free tick after the automatic attempt: only then has its TrimIdlePools
+	// returned (the timer rearms after run), so the boundary request has been delivered.
+	require.Eventually(t, func() bool {
+		return instance.IdleMaintenanceStats().SkippedNoEvidence > skippedBefore
+	}, 5*time.Second, 2*time.Millisecond,
+		"the automatic attempt did not finish its walk while the explicit sweep was parked")
+	require.EqualValues(t, 1, pressureReads.Load(), "the parked sweep is still the only sweep so far")
+
+	release()
+	require.Eventually(t, func() bool {
+		return pressureReads.Load() >= 2
+	}, 5*time.Second, 2*time.Millisecond,
+		"the completed-walk boundary request during the in-flight sweep was swallowed instead of scheduling a rerun")
+	require.Eventually(t, func() bool {
+		return instance.DeferredExpansionCount() == 0 &&
+			lazy.ExpansionObservation().State == outbound.LazyStateNeverBuilt
+	}, 5*time.Second, 2*time.Millisecond,
+		"the rerun/coordinated sweep must actually retire the idle expansion")
+	require.Eventually(t, func() bool {
+		return instance.IdleMaintenanceStats().DeferredEvictionsSeen >= 1
+	}, 5*time.Second, 2*time.Millisecond)
+	idleEchoRoundTrip(t, active, "boundary-sibling-after")
 }
