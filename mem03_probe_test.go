@@ -152,7 +152,12 @@ func mem03ProbeSummary(durations []time.Duration) (p50, p95, p99, max, mean time
 //
 // The same test file is run against the a900 baseline ("old") and the candidate ("new") with
 // MEM03_PROBE_LABEL; only the label differs. Numbers are host measurements, not device savings.
+// It is opt-in (MEM03_PROBE_DNS=1) so ordinary and -race suites do not spend seconds populating
+// TTL-bound entries; a race-instrumented run is slower and must not carry a fixed 3s budget.
 func TestMem03ProbeDNSLookupCostAndHitRate(t *testing.T) {
+	if os.Getenv("MEM03_PROBE_DNS") != "1" {
+		t.Skip("set MEM03_PROBE_DNS=1 to run the ~4s DNS lookup-cost TTL probe")
+	}
 	const (
 		ttlSeconds = 3
 		hitCount   = 500
@@ -237,7 +242,6 @@ func TestMem03ProbeDNSLookupCostAndHitRate(t *testing.T) {
 	for i := 0; i < nameCount; i++ {
 		names = append(names, fmt.Sprintf("probe-%03d.test", i))
 	}
-	firstPopulate := time.Now()
 	populateBatchStart := time.Now()
 	populateDurations := make([]time.Duration, 0, nameCount)
 	for _, name := range names {
@@ -246,13 +250,16 @@ func TestMem03ProbeDNSLookupCostAndHitRate(t *testing.T) {
 		populateDurations = append(populateDurations, duration)
 	}
 	populateElapsed := time.Since(populateBatchStart)
+	lastPopulate := time.Now()
 	require.EqualValues(t, 1+nameCount, aQueries.Load(), "each unique cold name must query upstream once")
 	_, _, _, _, _ = mem03ProbeSummary(populateDurations)
 	populateNsPerLookup := populateElapsed.Nanoseconds() / nameCount
 
-	// Let every populated entry lapse. No lookup is made during this wait: the removal below must be
-	// TrimCaches' own work, not read-path expiry.
-	if remaining := time.Until(firstPopulate.Add((ttlSeconds + 1) * time.Second)); remaining > 0 {
+	// Let every populated entry lapse, measured from the LAST write rather than the first: a
+	// race-instrumented or loaded host can take longer than the TTL to populate all 3000 names.
+	// No lookup is made during this wait: the removal below must be TrimCaches' own work, not
+	// read-path expiry.
+	if remaining := time.Until(lastPopulate.Add((ttlSeconds + 1) * time.Second)); remaining > 0 {
 		time.Sleep(remaining)
 	}
 	releaser, hasReleaser := instance.Network().(adapter.CacheMemoryReleaser)
