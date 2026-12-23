@@ -77,12 +77,12 @@ gh workflow run apple-testflight.yml -R $repo --ref testing -f source=release -f
 - **TestFlight**：`preflight` 也解锁钥匙串/签探针，和 `upload` 一样要受保护审批与最新证据，并须显式 `build_number` 才能 upload；候选只接受 `platform=ios` 和原 frozen tuple（含原 `apple_run_attempt`），`mode=verify` 是唯一无签名副作用的只读检查（仅候选、无需审批/secrets）。同来源身份 + 同 build number 的新 dispatch，已 `uploaded` 或经 ASC 导入为 `processed`/`internal-testing` 的平台由 durable 账本跳过（不重新 archive/sign/export/upload）；`uploading`/`upload-uncertain`/`failed` 阻断，安全恢复只有真实 ASC readback（`import-asc`，workflow 不自动查询）或显式新 `build_number`，不能盲目重传。Actions artifact 只是审计副本，commit 账本在它过期/被清掉后仍是权威；若既无 durable 又无有效旧 artifact，无法证明历史上从未上传，必须 ASC 确认或新号，不能无证同号重传。批准/回执/ASC 三层与命令见 [GitHub TF](TESTFLIGHT-GITHUB.md)。
 - **授权边界**：不把 `dry_run`、候选 `mode=verify`、本地自测或 Satelite 预检说成已发布；`preflight` 已不是无审批探测。不要为了排障改 `release-approval` Environment、分支保护、权限或 secrets；需要所有者另行明确授权。不改历史 tag、不覆盖公开资产、不改写审批记录；证据缺失写清缺口、复查命令与恢复条件。
 
-## 4. 为什么正常路径不用 `create_tag=true`
+## 4. `create_tag=true` 已被 fail-closed 禁用，正常路径始终 `false`
 
-`release-prepare` 的 `create_tag=true` 在 [workflow](../.github/workflows/release-prepare.yml) 最后直接创建并推送不可移的 `v<version>` tag，受 exact-SHA 证据约束，但**不检查 `release-approval`**。而 `release-approval.yml` 对一个版本已有正式 tag 的候选拒绝建立审批（`v<version>` 已占用）。因此：
+[release-prepare](../.github/workflows/release-prepare.yml) 历史上会在最后直接创建并推送不可移的 `v<version>` tag，受 exact-SHA 证据约束但不检查 `release-approval`；而 `release-approval.yml` 对一个版本已有正式 tag 的候选拒绝建立审批。现在该开关已被封堵：传入 `create_tag=true` 会在任何写 tag 的步骤之前直接失败，不创建或推送 tag。
 
 - 正常路径始终 `create_tag=false`；正式 tag 由 `kernel-release` 的 `publish` 在审批通过后创建（[§1](#1-正常发布一条主路径)）。
-- 如果维护者使用 `create_tag=true`，它只能作为**已有本轮 approval 后的受控 tag 入口**，不是“CI 绿后多按一下”的下一步；提前执行会同时造出不能移的 tag 和无法再补的审批。不要把这条旁路写进常规指引。
+- 不要用 `create_tag=true` 作为“CI 绿后多按一下”的下一步；即使已有批准，它也会拒绝。正常顺序仍是 `prepare(create_tag=false)` → 保护审批 → `kernel-release` 生成正式 tag 并公开。
 - 版本号已被 tag、Release（包括 draft/prerelease）或审批占用时，按状态读回后使用下一个未占用号；不得移动/覆盖旧身份。
 
 ## 5. 发布后：Satelite、TF、交接与知识
