@@ -137,6 +137,14 @@ on:
       - "scripts/ci/test-check-libbox-abi.sh"
       - "scripts/ci/test-sing-ffi-toolchain.sh"
       - "scripts/ci/test-android-binding-inputs.py"
+      - "scripts/ci/android-libbox-binding.py"
+      - "scripts/ci/android_libbox_binding_bind.py"
+      - "scripts/ci/android_libbox_binding_abi.py"
+      - "scripts/ci/check-android-client-libbox-lock.py"
+      - "scripts/ci/test-android-binding-bind.py"
+      - "scripts/ci/test-android-binding-preflight.py"
+      - ".github/workflows/android-libbox-binding.yml"
+      - "release/android-libbox-binding.json"
       - "experimental/libbox/ffi.json"
       - "scripts/publish-apple-beta.sh"
       - "scripts/ci/version.sh"
@@ -388,6 +396,23 @@ jobs:
           rc="${PIPESTATUS[0]}"
           set -e
           echo "$rc" > verify-logs/pin-runs.exit
+          exit "$rc"
+
+      # E06's deterministic P -> C -> B export. The fixture is a real miniature superproject
+      # with a nested Android client and realistic producer material bundles: it drives the
+      # preview/write path, the strict post-commit readback, idempotence, partial-failure
+      # resume and the required negative controls (source/native/NDK/version moves, bad
+      # payloads, swapped profiles, wrong run attempt/head/expiry, wrong consumer chain).
+      - name: the Android binding P -> C -> B export's behavioural suite
+        if: always()
+        run: |
+          set -uo pipefail
+          mkdir -p verify-logs
+          set +e
+          python3 scripts/ci/test-android-binding-bind.py 2>&1 | tee verify-logs/android-binding-bind.log
+          rc="${PIPESTATUS[0]}"
+          set -e
+          echo "$rc" > verify-logs/android-binding-bind.exit
           exit "$rc"
 
       - name: the Apple client source override's behaviour

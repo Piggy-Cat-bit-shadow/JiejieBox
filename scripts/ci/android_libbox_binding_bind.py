@@ -61,15 +61,19 @@ ignored (the committed HEAD copy is the base) and overwritten; if the client com
 exists but the root commit does not, the next run reuses C and only creates B. The result
 reports what each repository now contains (`client.commit`, `root.commit`, `writes`).
 
-selector_proof is NEVER written here. It is a separate audited claim that only
-`record-coverage` may record after both real `covers --require-native --require-embed`
-runs pass. bind leaves a recorded proof untouched; if source digest / selector inputs /
-verifier bytes changed it is reported `stale` and the next action is to run covers and
-`record-coverage` (the binding workflow falls back to the full graph in that case). It is
-no more forgeable than any other reviewed field of the binding: the proof is keyed to the
-tree/verifier identity, and a false proof written by hand is a dishonest commit that a
-reviewer has to catch, not something this command can bless. bind refuses to advance when a
-valid proof's profile tags contradict the producer's own recorded build tags.
+selector_proof is NEVER written here. It is a separate audited claim (schema 2): the binding
+workflow runs both real `covers --require-native --require-embed` checks, emits
+`selector-proof.json` with a `SELECTOR_PROOF_V2=<digest>` job-log marker, and
+`record-coverage --proof ... --fetch-evidence` adopts it only after the GitHub run,
+attempt, job, covers step and log marker verify. bind leaves a recorded proof byte-for-byte
+untouched. If the source/selector/verifier identity or the candidate/binding identity moved,
+the proof is reported stale/unverified and the next action is to use the proof the workflow
+emits (the binding workflow falls back to the full graph in that case). It is no more
+forgeable than any other reviewed field of the binding: the proof is keyed to the
+tree/verifier/binding identity and to a GitHub run step's log, and a false proof written by
+hand is a dishonest commit that a reviewer has to catch, not something this command can
+bless. bind refuses to advance when a locally valid proof's profile tags contradict the
+producer's own recorded build tags.
 """
 
 import copy
@@ -1109,6 +1113,38 @@ def _proof_tag_problems(authority, proof, arm, x86):
     return problems
 
 
+def _local_proof_state(command, root, document, proof_state):
+    """The local part of the proof state (`unverified` means local identity matches but the
+    GitHub run evidence was not checked here). Kept compatible with the E05 schema-2 API."""
+    if proof_state == "valid":
+        return "valid"
+    local = getattr(command, "_selector_proof_local_state", None)
+    if local is None or not isinstance(document.get("selector_proof"), dict):
+        return proof_state
+    try:
+        state, _problems = local(root, document, document.get("selector_proof"))
+        return state
+    except Exception:
+        return proof_state
+
+
+def _proof_next_step(proof_state):
+    if proof_state == "valid":
+        return None
+    if proof_state == "unverified":
+        return (
+            "selector_proof is locally consistent but its GitHub run evidence was not checked here: "
+            "`preflight --check-evidence` / the binding workflow verifies the run attempt, covers "
+            "step and SELECTOR_PROOF_V2 log marker before reusing it; otherwise covers is recomputed."
+        )
+    return (
+        "selector_proof is %s: the binding workflow recomputes both profile covers and emits "
+        "`selector-proof.json` (android-selector-proof-<sha>); adopt it with "
+        "`android-libbox-binding.py record-coverage --proof <file> --fetch-evidence` once the run "
+        "facts verify. bind never writes or forges the proof." % proof_state
+    )
+
+
 # ---------------------------------------------------------------------------
 # material discovery from a download directory
 # ---------------------------------------------------------------------------
@@ -1477,8 +1513,11 @@ def bind(command, root=".", client_tree=None, arm64=None, x86=None, write=False,
     # selector proof never gets written; evaluate what the post-bind tree will have
     proof_state, proof_problems = command.selector_proof_state(root, document_at_head)
     result["selector_proof"] = {"status": proof_state, "problems": proof_problems}
+    local_proof_state = _local_proof_state(command, root, document_at_head, proof_state)
+    if local_proof_state != proof_state:
+        result["selector_proof"]["local_status"] = local_proof_state
     proof_tag_problems = []
-    if proof_state == "valid":
+    if local_proof_state == "valid":
         proof_tag_problems = _proof_tag_problems(command, document_at_head.get("selector_proof"), arm, x86m)
 
     root_needs_commit = True
@@ -1497,11 +1536,12 @@ def bind(command, root=".", client_tree=None, arm64=None, x86=None, write=False,
     except (command.Failure, ValueError, OSError):
         root_needs_commit = True
 
-    if proof_tag_problems and proof_state == "valid":
+    if proof_tag_problems and local_proof_state == "valid":
         # Do not advance a binding whose "valid" proof contradicts the producer it would name.
         return _reject(result, proof_tag_problems, [
-            "re-record the selector coverage proof with `record-coverage` after the two real "
-            "covers runs (or remove selector_proof) and retry bind."
+            "re-emit the selector coverage proof from the binding workflow's real covers and adopt "
+            "it with `record-coverage --proof <file> --fetch-evidence` (or remove selector_proof) "
+            "and retry bind."
         ])
 
     # ---- preview -----------------------------------------------------------------------------
@@ -1526,11 +1566,9 @@ def bind(command, root=".", client_tree=None, arm64=None, x86=None, write=False,
         if result["status"] == "would-bind":
             next_steps.append("Re-run with --write to commit the client lock C and then the root "
                               "binding/gitlink B; preview itself changes nothing.")
-        if proof_state != "valid":
-            next_steps.append(
-                "selector_proof is %s: after the binding commit run the two-profile covers checks "
-                "and record-coverage; bind never writes or forges the proof." % proof_state
-            )
+        proof_step = _proof_next_step(proof_state)
+        if proof_step:
+            next_steps.append(proof_step)
         result["next"] = next_steps
         return result
 
@@ -1730,12 +1768,9 @@ def bind(command, root=".", client_tree=None, arm64=None, x86=None, write=False,
     result["status"] = "bound"
     result["problems"] = []
     next_steps = []
-    if proof_state != "valid":
-        next_steps.append(
-            "selector_proof is %s: run the two-profile `covers --require-native --require-embed` "
-            "checks and record the proof with `android-libbox-binding.py record-coverage`; the "
-            "binding workflow runs the full graph until then." % proof_state
-        )
+    proof_step = _proof_next_step(proof_state)
+    if proof_step:
+        next_steps.append(proof_step)
     if result["client"]["wrote"]:
         next_steps.append("Push the Android client commit C=%s to the client repository before "
                           "pushing the root commit B (its gitlink names C)." % client_head)

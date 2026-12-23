@@ -131,26 +131,25 @@ scripts/ci/check-libbox-abi.sh --client-root <Apple checkout> --skip-pin
 
 最终候选再 `scripts/ci/check-libbox-abi.sh --pin-only`；同时看客户端实际 iOS/macOS 编译结果，而不是只看语法探针。旧 v0.1.42 preparation 曾用 `git add -A` 让暂存的新 gitlink 被旧 checkout 覆盖；现在以 committed HEAD 的 `git ls-tree` 为准，实际子模块检出与锁不一致就停下。
 
-### A.3 Android AAR、绑定与当前手工入口
+### A.3 Android AAR、绑定与确定性写入入口
 
 `release/JIEJIE_VERSION`、`go.mod`/`go.sum`、两个 AAR workflow、参与 AAR 的 Go/C 源和客户端 NDK 都是 AAR 输入；只改版本号就使旧 producer 字节失效，不能沿用旧锁定产物。`controlled` Cronet 本机库则是另一层，不能为了追版本重编 Chromium。
 
-当前候选新增了便宜的预检（E05，待集成签收）：
+当前候选有便宜的预检（E05）和从真实 producer 材料生成 P → C → B 的确定性入口 `bind`（E06）：
 
 ```powershell
 git submodule update --init clients/android
 python scripts/ci/android-libbox-binding.py preflight --root . --client-tree clients/android --json
 ```
 
-- `bound`：继续完整的 producer 字节与输入链校验；`stale/pending-production` 表示源码输入已越过冻结 producer，preflight 只给缺的 ABI/下一生产入口，**全量 binding 被跳过不是 PASS**；结构/锁/ABI/attempt 错误是 FAIL。
-- `rebind` **仍只重算派生字段**，不产生字节，且当前没有由真实 producer manifest 推导并写回所有绑定字段的自动入口。E05 HEAD 只有 preflight；在 E05/E06 的确定性绑定入口落地前，保留下列手工顺序并让真实 producer 运行和 manifest 作为唯一来源：
+- `bound`：继续完整的 producer 字节与输入链校验；`stale/pending-production` 表示源码/版本/NDK 输入已越过冻结 producer，preflight 只给缺的 ABI/下一生产入口，**全量 binding 被跳过不是 PASS**；结构/锁/ABI/attempt 错误是 FAIL。
+- 只有元数据（`release/android-libbox-binding.json`、`release/source-lock.json`、文档、测试等非 AAR 输入）变化时不需要新 producer；版本、Go/C 源、两个 AAR workflow、参与构建的配置或客户端 `ndkVersion` 变化则必须重建。按下列顺序，不要手工把摘要改成“能过”：
 
-1. 改版本并提交到 `testing`；在最终候选上重新派发受影响的两个 AAR producer（`producer_run_id` 留空，才会真实重建）：`gh workflow run android-core-arm64.yml -R $repo --ref testing`、`gh workflow run android-core-x86_64.yml -R $repo --ref testing`。
-2. `git submodule update --init clients/android` 后运行 `python scripts/ci/android-libbox-binding.py rebind --root . --rev HEAD`（不带 `--write` 只报告差异）；核对差异后加 `--write`。它只更新 `consumer.lock_sha256`、`build_inputs.source_digest/source_count`、`build_inputs.digest/count` 和 `additional_producers[*].build_inputs`，**不产生字节**。
-3. 在 `clients/android` 的 `libbox.lock.properties` 写入真实 producer 的 `coreCommit`、`coreVersion`、`coreRunId`、`coreRunAttempt`、`libboxSha256`、`libboxLegacySha256`（x86_64 对应的 `*X8664` 六键），并更新 `release/android-libbox-binding.json` 的 producer/additional producer 记录。
-4. `python scripts/ci/android-libbox-binding.py verify --client-tree clients/android --manifest <manifest.json> --aar <libbox.aar> --aar-legacy <libbox-legacy.aar>` 直到全 PASS（不给 manifest 的项只是 NOTE，不是通过）。
-
-不要手工把摘要改成“能过”；producer 字节、版本、run/attempt 与输入必须真实相符。E05/E06 落地后，再以确定性 bind 入口替换手工第 2–4 步。
+1. 改版本/源码并提交到 `testing`；在**最终候选**上重新派发受影响的两个 AAR producer（`producer_run_id` 留空才会真实重建）：`gh workflow run android-core-arm64.yml -R $repo --ref testing`、`gh workflow run android-core-x86_64.yml -R $repo --ref testing`。
+2. 下载两个 run 的产物，并保持 `gh run download` 的目录结构（目录名就是 artifact 名，bind 据此还原 artifact identity；把 AAR 拷到别的目录会被拒绝）：`gh run download <arm64 run> --dir <arm64-bundle>`、`gh run download <x86 run> --dir <x86-bundle>`。可选但推荐同时传入 run 回执，bind 会核对 run attempt、head SHA、成功结论以及 artifact 是否缺失/过期：`gh run view <id> --repo $repo --json databaseId,attempt,headSha,workflowPath,status,conclusion` 与 `gh api repos/$repo/actions/runs/<id>/artifacts` 分别用 `--arm64-receipt`/`--x86-receipt` 传入。
+3. 预览（默认不写任何文件、不提交）：`python scripts/ci/android-libbox-binding.py bind --root . --client-tree clients/android --arm64-bundle <dir> --x86-bundle <dir>`。它校验真实 manifest/provenance/BUILD-RECORD/SHA256SUMS 与实际 AAR 字节、版本、run/attempt、artifact 名、ABI/profile/build tags/NDK、producer 提交与当前候选树的 AAR 输入摘要是否相同，并要求当前 binding/consumer 链完整、工作树只有 bind 自己的文件有改动；随后报告将写入的 12 个 lock 字段与 binding 字段。`stale/pending-production` 表示需按第 1 步重建并重新下载；`rejected` 是材料或结构错误。
+4. 确认预览后加 `--write`：bind 先写并提交 `clients/android/libbox.lock.properties`（主六键与六个 `*X8664` 键，保留原注释）为 C，再更新 `release/android-libbox-binding.json`（producer、additional_producers[0]、consumer、build_inputs 及派生摘要）、根 `clients/android` gitlink、`release/source-lock.json` 并提交为 B；随后从 Git 回读并运行 preflight、带 producer 字节的 `verify`、额外 ABI 校验与 lock-vs-manifest checker。**它不会 push**：先 push 客户端提交 C，再 push 根提交 B。重复执行同一输入不产生新提交；若 C 已提交而 B 未落盘（中断/部分失败），重跑只补 B。`rebind` 仍只重算派生字段，且拒绝“树已越过 producer”的旧 AAR，不要用 `rebind` 代替 `bind`。
+5. `selector_proof` 不由 bind 写入或伪造：需要覆盖证明时，由 binding workflow 在真实双 profile `covers --require-native --require-embed` 之后产出 `selector-proof.json`（`android-selector-proof-<sha>` artifact，并打印 `SELECTOR_PROOF_V2=<digest>`），再由 `record-coverage --proof <file> --fetch-evidence` 采纳；preflight `--check-evidence` 会核对 run/attempt/job/covers step 和日志 marker。proof 缺失/stale/未验证时 workflow 会重算 covers，bind 只在报告里列出下一步。
 
 ### A.4 批准环境与读回
 

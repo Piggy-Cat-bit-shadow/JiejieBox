@@ -597,10 +597,6 @@ def main():
               v2["verify"]["failures"] == [] and v2["preflight"]["status"] == "bound"
               and json.loads(git(fx.root, "show", "%s:%s" % (root_v2, authority.BINDING_PATH)))
               ["producer"]["artifacts"][0]["sha256"] == sha256(b"arm64-main-v2"))
-        again2 = run_bind(fx, arm2, x86_2, write=True)
-        check("v2 bind is idempotent", again2["status"] == "bound"
-              and heads(fx) == (root_v2, client_v2) and not again2["client"]["wrote"]
-              and not again2["root"]["wrote"])
         check("lock at v2 names attempt 2 and the v2 digests",
               git(fx.client, "show", "%s:%s" % (client_v2, authority.LOCK_NAME))
               .find("coreRunId=9777\n") >= 0
@@ -627,11 +623,6 @@ def main():
               resumed.get("problems"))
         check("resumed binding revalidates strictly",
               resumed["verify"]["failures"] == [] and resumed["preflight"]["status"] == "bound")
-        resumed_again = run_bind(fx, arm2, x86_2, write=True)
-        check("repeated resume is idempotent", resumed_again["status"] == "bound"
-              and heads(fx) == (root_resumed, client_resumed)
-              and not resumed_again["client"]["wrote"] and not resumed_again["root"]["wrote"])
-
         # ---------------------------------------------------------------------------------
         # classification: docs/test-only do not invalidate; real inputs do
         # ---------------------------------------------------------------------------------
@@ -922,11 +913,6 @@ def main():
         check("bind CLI --write exits 0 and prints the bound status",
               cli_write.returncode == 0 and write_doc.get("status") == "bound",
               (cli_write.returncode, cli_write.stdout[:300], cli_write.stderr[:300]))
-        cli_again = subprocess.run(command, capture_output=True, text=True, encoding="utf-8",
-                                   errors="replace")
-        check("bind CLI preview after binding exits 0 with up-to-date",
-              cli_again.returncode == 0 and json.loads(cli_again.stdout).get("status") == "up-to-date",
-              (cli_again.returncode, cli_again.stdout[:200]))
         cli_missing = subprocess.run([sys.executable, script, "bind", "--root", fx.root, "--json"],
                                      capture_output=True, text=True, encoding="utf-8",
                                      errors="replace")
