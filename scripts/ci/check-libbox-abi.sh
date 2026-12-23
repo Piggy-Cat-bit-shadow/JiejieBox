@@ -60,9 +60,9 @@ CONTRACT_CHECK="$script_dir/libbox-ffi-contract.py"
 # e335846 is a direct child of verified b015124 that changes only libbox.lock.properties;
 # it keeps the verified sing-ffi Kotlin bindings and records the MEM-02 rebuilt kernel AARs.
 VERIFIED_ANDROID_SHA="e33584680c75d34c84270399d921cb46808a5ec9"
-# 890634c is the MEM-02 Apple pin: only Library/Network memory-control files and tests
-# changed on top of verified aaa52c0; no Frameworks/Libbox or sing-ffi binding file moved.
-VERIFIED_APPLE_SHA="890634cc21421fb61bbe35fcce97e68413eafd5a"
+# 3cd7d437 is the MEM-02 Apple pin: memory-control files/tests plus the internal access fix
+# for ExtensionMemoryControl's extension; no Frameworks/Libbox or sing-ffi binding file moved.
+VERIFIED_APPLE_SHA="3cd7d43744cac3affe1aee56b28d920786535daa"
 
 client_root=""
 skip_client=0
