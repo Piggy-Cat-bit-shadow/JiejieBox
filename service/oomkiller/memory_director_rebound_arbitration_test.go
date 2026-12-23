@@ -303,3 +303,161 @@ func TestMemoryDirectorCrisisInFlightRetainsUrgencyAndSerializesHandoff(t *testi
 	require.Equal(t, actionID, receipt.Receipt.ActionID)
 	require.Greater(t, receipt.CreditedBytes, uint64(0))
 }
+
+func reboundReportPointer(timer *adaptiveTimer) (memoryDirectorReport, bool) {
+	produced := timer.memoryDirectorMetadata()
+	report, ok := produced.(memoryDirectorReport)
+	return report, ok
+}
+
+// TestMemoryDirectorCrisisReboundWallClockCadence is the actual wall-clock contrast requested
+// by task book §3.3. It switches the same real-DNS fixture from its manual fake clock to the
+// real adaptiveTimer (time.AfterFunc at the canonical defaultMinInterval=100ms) and drives
+// 45 -> 41 -> 46 with real time:
+//
+//   - the old 30s idle cooldown is stamped against real time at crisis completion;
+//   - the real post-action 46 MiB sample opens the new admission while that cooldown still has
+//     almost all of its 30 seconds left;
+//   - owner accept/start/completion/receipt happen in well under a second (logged as the
+//     difference between the sample instant and each recorded event);
+//   - after the real DNS ledger is drained, a 500ms observation window sees the timer still
+//     sampling at roughly its 100ms cadence and no new action/self-excitation loop.
+//
+// The test is intentionally only a host wall-clock/cadence check; it does not claim device
+// memory reduction or device timing.
+func TestMemoryDirectorCrisisReboundWallClockCadence(t *testing.T) {
+	host := newMemoryDirectorHostFixture(t, 120)
+	timer := host.adaptiveTimer
+	initial := host.router.MemoryCacheStats()
+	require.Greater(t, initial.UsedBytes, int64(6<<20))
+
+	timer.access.Lock()
+	if timer.timer != nil {
+		timer.timer.Stop()
+		timer.timer = nil
+	}
+	timer.minInterval = defaultMinInterval
+	timer.maxInterval = defaultMaxInterval
+	timer.currentInterval = 0
+	timer.now = nil // real wall clock from here on
+	timer.access.Unlock()
+	timer.start(nil)
+	timerStopped := false
+	defer func() {
+		if !timerStopped {
+			timer.stop()
+			timerStopped = true
+		}
+	}()
+
+	require.Eventually(t, func() bool {
+		snapshot := host.observer.snapshot(time.Now())
+		return snapshot.CrisisActions >= 1 && timer.executorIdle()
+	}, 5*time.Second, 5*time.Millisecond, "the real timer must sample 45 MiB and complete the crisis pass")
+	timer.access.Lock()
+	cooldownUntil := timer.idleCooldownUntil
+	timer.access.Unlock()
+	require.Greater(t, time.Until(cooldownUntil), 20*time.Second,
+		"the old 30s idle cooldown is stamped on the real clock at crisis completion")
+
+	host.usage.Store(41 << 20)
+	require.Eventually(t, func() bool {
+		timer.access.Lock()
+		defer timer.access.Unlock()
+		return timer.memoryDirectorCrisisLastUsage == 41<<20 && !timer.memoryDirectorCrisisRebound
+	}, 3*time.Second, 5*time.Millisecond, "the real timer must observe the post-reset 41 MiB sample inside the cooldown")
+
+	sampleSet := time.Now()
+	host.usage.Store(46 << 20)
+	var firstCompleted memoryDirectorEvent
+	require.Eventually(t, func() bool {
+		report, ok := reboundReportPointer(timer)
+		if !ok {
+			return false
+		}
+		for _, event := range report.Events {
+			if event.Event == "completed" && event.ActualReleasedBytes > 0 {
+				firstCompleted = event
+				return true
+			}
+		}
+		return false
+	}, 5*time.Second, 2*time.Millisecond, "the real timer must reach the real DNS owner within the old 30s cooldown")
+	completedSeen := time.Now()
+	timer.access.Lock()
+	stillCooldown := timer.idleCooldownUntil
+	timer.access.Unlock()
+	require.True(t, completedSeen.Before(stillCooldown), "the owner completion happened before the old idle cooldown expired")
+
+	report, ok := reboundReportPointer(timer)
+	require.True(t, ok)
+	var queuedAt, startedAt time.Time
+	for _, event := range report.Events {
+		if event.ActionID != firstCompleted.ActionID {
+			continue
+		}
+		switch event.Event {
+		case "queued":
+			queuedAt = event.At
+		case "started":
+			startedAt = event.At
+		}
+	}
+	reboundLogf(t, "[wallclock] sampleSet=%s firstCompleted=%s queuedAfter=%s startedAfter=%s completedAfter=%s cooldownRemainingAfterComplete=%s firstAction=%s released=%d",
+		sampleSet.Format(time.RFC3339Nano), completedSeen.Format(time.RFC3339Nano),
+		queuedAt.Sub(sampleSet), startedAt.Sub(sampleSet), completedSeen.Sub(sampleSet),
+		time.Until(stillCooldown), firstCompleted.ActionID, firstCompleted.ActualReleasedBytes)
+	require.WithinDuration(t, sampleSet, completedSeen, 5*time.Second,
+		"the first owner completion must be prompt on the real clock")
+
+	// Wait for the real owner ledger to drain (the credited first release re-opens the changed
+	// declaration through the existing planner path) and for the receipt to be applied.
+	require.Eventually(t, func() bool {
+		current := host.router.MemoryCacheStats()
+		if current.UsedBytes != 0 || !timer.executorIdle() {
+			return false
+		}
+		report, ok := reboundReportPointer(timer)
+		return ok && report.CreditedBytes == uint64(initial.UsedBytes)
+	}, 5*time.Second, 5*time.Millisecond, "the real DNS ledger must drain through owner-confirmed actions and receipts")
+
+	time.Sleep(200 * time.Millisecond) // let the final receipt decision settle
+	reportBefore, ok := reboundReportPointer(timer)
+	require.True(t, ok)
+	completedBefore := 0
+	queuedBefore := 0
+	for _, event := range reportBefore.Events {
+		switch event.Event {
+		case "completed":
+			completedBefore++
+		case "queued":
+			queuedBefore++
+		}
+	}
+	observationsBefore := timer.observationSeq.Load()
+	time.Sleep(500 * time.Millisecond)
+	observationsAfter := timer.observationSeq.Load()
+	reportAfter, ok := reboundReportPointer(timer)
+	require.True(t, ok)
+	completedAfter := 0
+	queuedAfter := 0
+	for _, event := range reportAfter.Events {
+		switch event.Event {
+		case "completed":
+			completedAfter++
+		case "queued":
+			queuedAfter++
+		}
+	}
+	reboundLogf(t, "[wallclock] after-drain 500ms observationDelta=%d queuedBefore=%d queuedAfter=%d completedBefore=%d completedAfter=%d used=%d credited=%d cooldownRemaining=%s",
+		observationsAfter-observationsBefore, queuedBefore, queuedAfter, completedBefore, completedAfter,
+		host.router.MemoryCacheStats().UsedBytes, reportAfter.CreditedBytes, time.Until(cooldownUntil))
+	require.GreaterOrEqual(t, observationsAfter-observationsBefore, uint64(2),
+		"the real timer keeps sampling at its 100ms cadence after the continuation")
+	require.LessOrEqual(t, observationsAfter-observationsBefore, uint64(8),
+		"the new admission must not shorten the observation interval or self-excite faster polling")
+	require.Equal(t, queuedBefore, queuedAfter, "no new director action is queued after the real owner ledger is drained")
+	require.Equal(t, completedBefore, completedAfter, "no repeated execution after the real owner ledger is drained")
+	require.True(t, time.Now().Before(cooldownUntil),
+		"the whole wall-clock run, including the 500ms observation window, is still inside the old 30s cooldown")
+}
