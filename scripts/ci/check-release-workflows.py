@@ -40,6 +40,7 @@ still DECLARED, which is the class of mistake an editor makes.
 """
 import argparse
 import io
+import json
 import os
 import re
 import sys
@@ -2409,6 +2410,58 @@ def check_e10_shared_publisher_and_recovery():
            and "artifact_identity()" in artifacts and "verify_planned_artifact()" in artifacts
            and "A re-run is a different artifact set" in artifacts
            and "is no longer the artifact the plan selected" in artifacts)
+
+    # E09 x E10: the kernel run's own recovered reusable-workflow evidence must reach the shared
+    # publisher's evidence-state rechecks with the same run id/attempt that stage and the
+    # pre-publish check used. A tagged recovery run must not forward them.
+    promote_env = promote.get("env") or {}
+    report("E10 kernel: the promote step passes this kernel run's recovery identity to the publisher",
+           promote_env.get("RELEASE_RECOVERY_RUN") == "${{ github.run_id }}"
+           and promote_env.get("RELEASE_RECOVERY_ATTEMPT") == "${{ github.run_attempt }}",
+           str(promote_env))
+    report("E10 publisher: forwards the recovery identity to evidence-state in candidate mode only",
+           'recovery_args=(--recovery-run "$RELEASE_RECOVERY_RUN" --recovery-attempt "$RELEASE_RECOVERY_ATTEMPT")'
+           in publisher
+           and '${recovery_args[@]+"${recovery_args[@]}"}' in publisher
+           and "RELEASE_RECOVERY_RUN and RELEASE_RECOVERY_ATTEMPT must be set together" in publisher
+           and "only valid for the kernel's own candidate run, not a tagged recovery" in publisher
+           and "RELEASE_RECOVERY_RUN" not in release_text
+           and "RELEASE_RECOVERY_ATTEMPT" not in release_text)
+
+    # Historical tag body compatibility: only an approved tagged recovery may use the controlled
+    # manifest-bound note for a tag whose own CHANGELOG predates its version section.
+    history_dir = os.path.join(HERE, "historical-release-notes")
+    manifest_path = os.path.join(history_dir, "manifest.json")
+    try:
+        manifest = json.load(open(manifest_path, encoding="utf-8"))
+    except (OSError, ValueError):
+        manifest = {}
+    entry = (manifest.get("notes") or {}).get("v0.1.67") or {}
+    history_file = os.path.join(history_dir, entry.get("file", "missing"))
+    history_body_ok = False
+    if os.path.isfile(history_file):
+        import hashlib
+        raw = open(history_file, encoding="utf-8-sig").read()
+        normalized = raw.replace("\r\n", "\n").replace("\r", "\n").strip() + "\n"
+        history_body_ok = (
+            hashlib.sha256(normalized.encode("utf-8")).hexdigest() == entry.get("body_sha256"))
+    report("E10 historical notes: v0.1.67 body is manifest-bound to tag, peeled SHA and SHA256",
+           manifest.get("schema") == 1
+           and entry.get("version") == "0.1.67" and entry.get("tag") == "v0.1.67"
+           and entry.get("tag_sha") == "da0687ff6ce7c7f8354a716b40de57b593930471"
+           and history_body_ok,
+           "file=%s" % entry.get("file"))
+    report("E10 historical notes: fallback is recovery-only and checks tag/peeled commit/SHA256",
+           "only accepted with --recovery" in notes
+           and "historical-release-notes" in notes
+           and 'entry.get("tag_sha") != tag_sha' in notes
+           and 'entry.get("body_sha256")' in notes
+           and "historical_body(" in notes)
+    report("E10 notes: recovery workflow supplies the manifest binding; kernel never does",
+           "--history-dir gate-tooling/scripts/ci/historical-release-notes" in release_text
+           and "--recovery" in release_text and "--tag-sha" in release_text
+           and "--history-dir" not in kernel_text
+           and '--recovery --history-dir "$script_dir/historical-release-notes"' in publisher)
 
 
 def main(argv=None):

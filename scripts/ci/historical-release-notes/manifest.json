@@ -1,0 +1,16 @@
+{
+  "schema": 1,
+  "description": "Reviewed release bodies for historical tags whose tag-tree CHANGELOG predates its own version section. Used ONLY by an approved tagged recovery after the tag, its peeled commit SHA and this manifest's body_sha256 match. New candidate releases must derive their body from their own CHANGELOG section and must never use this directory.",
+  "notes": {
+    "v0.1.67": {
+      "version": "0.1.67",
+      "tag": "v0.1.67",
+      "tag_sha": "da0687ff6ce7c7f8354a716b40de57b593930471",
+      "file": "v0.1.67.txt",
+      "body_sha256": "c49f595b6981fbdfb0dc3168590c98ad16687b1d5b09df008cea773c54a2d03b",
+      "source": "GitHub REST GET /repos/Piggy-Cat-bit-shadow/JiejieBox/releases/tags/v0.1.67 (release id 491849204, published 2026-12-21T20:57:55Z); body read 2026-12-24 via gh api",
+      "body_normalization": "CRLF/CR converted to LF, leading/trailing whitespace stripped, one trailing newline; body_sha256 is sha256 over this normalized UTF-8 text",
+      "note": "The public v0.1.67 Release body exactly as served by the GitHub API. The v0.1.67 tag's own CHANGELOG.md has no v0.1.67 section, so this reviewed copy is the only historical exception; it is not used for any new candidate."
+    }
+  }
+}

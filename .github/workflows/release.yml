@@ -361,19 +361,27 @@ jobs:
       # The GitHub Release body is derived from the candidate/tag tree's reviewed CHANGELOG section
       # (heading removed), the same source and extractor the normal kernel release uses. A missing,
       # blank, duplicated or wrong-version section stops here, before any download or release
-      # write, and also makes a dry run report that the release is not publishable yet. The shared
+      # write, and also makes a dry run report that the release is not publishable yet. For a
+      # historical tag whose tag-tree CHANGELOG predates its own section, this RECOVERY-only call
+      # may resolve the controlled historical note after checking the tag, its peeled commit SHA
+      # and the manifest's body SHA256. A new candidate cannot use that fallback. The shared
       # publisher runs the same extractor again before the tag/draft write and reads the API body
       # back against it.
       - name: validate the reviewed release notes for this version
         env:
           RELEASE_VERSION: ${{ steps.version.outputs.version }}
+          RELEASE_TAG: ${{ steps.tag.outputs.tag }}
         run: |
           set -euo pipefail
           python3 gate-tooling/scripts/ci/release-notes.py \
             --changelog CHANGELOG.md \
             --version "$RELEASE_VERSION" \
+            --recovery \
+            --history-dir gate-tooling/scripts/ci/historical-release-notes \
+            --tag "$RELEASE_TAG" \
+            --tag-sha "$(git rev-parse HEAD)" \
             --out release-notes.md
-          echo "reviewed release notes for v$RELEASE_VERSION: $(wc -c < release-notes.md | tr -d ' ') bytes from CHANGELOG.md"
+          echo "reviewed release notes for v$RELEASE_VERSION: $(wc -c < release-notes.md | tr -d ' ') bytes"
           sed 's/^/  | /' release-notes.md
 
       # Computed, never inferred inline. Anything that is not exactly `true` or

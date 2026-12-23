@@ -1,0 +1,32 @@
+## [v0.1.67](https://github.com/Piggy-Cat-bit-shadow/JiejieBox/releases/tag/v0.1.67) — 2026-12-22
+
+从 v0.1.66 到本版，主仓合入 **15 个提交**。本次修复了 HTTP/3 连接结束时可能引起的内核崩溃，以及 Android 应用内更新下载到 100% 后不弹出安装确认的问题。SFA 更新订阅时可使用当前配置的 HTTP 或 Mixed 入站，并可单独关闭代理不可用时的回退。
+
+**旧版 SFA 如果已经卡在 100%，请从下方「下载与升级」下载对应架构的 APK，直接覆盖安装，无需卸载旧版。** 应用内更新的修复从 0.1.67 起生效。
+
+### QUIC 与 HTTP/3
+
+- 修复 HTTP/3 响应已经读完，随后取消读取并再次读取时，内核可能崩溃的问题。接收流正常结束后，重复读取仍会返回文件结束标记（EOF），多次取消也不会改变结果。
+- 修复对端重置 QUIC 流时，跨多个数据帧读取可能越过可靠传输边界的问题。取消读取、关闭连接和迟到的数据帧同时出现时，避免提前释放仍需读取的数据或重复归还流控额度。
+
+### Android 应用内更新
+
+- 「设置 → 应用 → 应用版本」显示新版提示时，点击即可打开更新窗口，长按仍可复制版本信息。
+- 修复启用 Xposed 模块后，即使关闭静默安装也可能强制走 Root，导致下载完成后一直等不到安装确认的问题。关闭静默安装时使用系统安装器。开启后按用户选择的系统安装器、Root 或 Shizuku 检查实际授权。
+- 普通安装缺少「安装未知应用」权限时会引导授权，返回应用后可继续安装。取消安装、拒绝授权或安装失败时会显示结果。Root 或 Shizuku 提交安装后若超时未收到结果，重新打开应用可查看恢复提示，避免重复提交。
+- 修复上一次下载较晚完成时可能覆盖新版 APK 的问题。手动检查和后台更新共用同一套安装逻辑，迟到的系统回执也不会改写已经确认的安装结果。
+
+### Android 订阅更新与分流
+
+- 内核运行时，新建和导入远程配置、首页和编辑页手动更新、后台定时更新都会读取当前生效的 HTTP 或 Mixed 入站地址和端口，支持自定义端口、动态端口和代理认证。订阅域名按当前路由规则选择出口。
+- 「设置 → 服务」新增 **「允许不经订阅代理回退」**，默认开启。没有可用入站或代理无法连接时，允许绕过该代理重试一次，Android VPN/TUN 路由仍然生效。关闭后直接报告失败，不再发起这次请求。
+- 代理认证失败、订阅服务器返回错误或用户取消更新时，不会改走直连。切换配置时会重新获取入站信息，避免向新代理发送旧配置的账号和密码。
+
+### 下载与升级
+
+- **Android** 提供 [ARM64](https://github.com/Piggy-Cat-bit-shadow/JiejieBox/releases/download/v0.1.67/JiejieBox-0.1.67-arm64-v8a.apk) 和 [x86_64](https://github.com/Piggy-Cat-bit-shadow/JiejieBox/releases/download/v0.1.67/JiejieBox-0.1.67-x86_64.apk) 签名 APK，版本号 0.1.67，构建号 755。
+- **Windows** 提供 [x64 桌面安装程序](https://github.com/Piggy-Cat-bit-shadow/JiejieBox/releases/download/v0.1.67/Jiejiebox-v0.1.67-windows-x64.exe)。
+- **Apple** 提供 [iOS 自签用未签名 IPA](https://github.com/Piggy-Cat-bit-shadow/JiejieBox/releases/download/v0.1.67/jiejie-ios-selfsign-unsigned-0.1.67.ipa) 和 [Apple Libbox](https://github.com/Piggy-Cat-bit-shadow/JiejieBox/releases/download/v0.1.67/jiejie-libbox-apple-0.1.67.tar.gz)。iOS、macOS 已上传 TestFlight，测试组可用性待确认。本版附件中的 macOS ARM64 压缩包为命令行内核。
+- 本版同时提供 Android ARM64、Linux AMD64、macOS ARM64 和 Windows AMD64 内核。下载后可对照 [SHA256SUMS](https://github.com/Piggy-Cat-bit-shadow/JiejieBox/releases/download/v0.1.67/SHA256SUMS) 校验文件。
+
+[本版下载](https://github.com/Piggy-Cat-bit-shadow/JiejieBox/releases/tag/v0.1.67) · [扩展配置](https://github.com/Piggy-Cat-bit-shadow/JiejieBox/blob/v0.1.67/docs/FORK-CONFIGURATION.md) · [版本知识页](https://github.com/Piggy-Cat-bit-shadow/JiejieBox/blob/testing/KNOWLEDGE/releases/v0.1.67.md) · [完整代码差异](https://github.com/Piggy-Cat-bit-shadow/JiejieBox/compare/v0.1.66...v0.1.67)

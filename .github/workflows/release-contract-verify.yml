@@ -71,6 +71,8 @@ on:
       - "scripts/ci/test-check-pin-runs.py"
       - "scripts/ci/release-artifacts.sh"
       - "scripts/ci/release-notes.py"
+      - "scripts/ci/historical-release-notes/manifest.json"
+      - "scripts/ci/historical-release-notes/v0.1.67.txt"
       - "scripts/ci/test-android-binding-recovery.sh"
       - "scripts/ci/verify-sfa-apks.py"
       - "scripts/ci/test-sfa-apks.py"

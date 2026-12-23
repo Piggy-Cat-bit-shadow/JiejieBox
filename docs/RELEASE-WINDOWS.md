@@ -16,7 +16,7 @@
 
 普通发布只做下面一条路径；详细校验和故障检查在[附录](#附录-a-当前候选检查与读回)。
 
-1. **一次定稿版本与面向读者的说明。** 需要时更新 `release/JIEJIE_VERSION`，按根 `CHANGELOG.md` 的既有排版定稿本版说明并提交到 `testing`。**正文的唯一来源是候选树中该版本的 `## [vX.Y.Z](...)` 节**：`scripts/ci/release-notes.py` 在 `kernel-release` 的 freeze、`release.yml` 下载前和共享 publisher 每次写入前提取该节（去掉版本标题行）并要求恰好一节、正文非空；缺节、0 字节、纯空白或版本不对都在第一次 tag/draft/公开写入前阻断，dry run 也会显示这一阻断。`.github/RELEASE_NOTES.md` 不再被发布路径读取，也不要改旧文件来绕开审核。**当前 0.1.68 就是这样的发布阻断：`CHANGELOG.md` 还没有 v0.1.68 节**；补写该节会产生新的候选 SHA，必须重新取得同候选的证据与批准。
+1. **一次定稿版本与面向读者的说明。** 需要时更新 `release/JIEJIE_VERSION`，按根 `CHANGELOG.md` 的既有排版定稿本版说明并提交到 `testing`。**新候选正文的唯一来源是候选树中该版本的 `## [vX.Y.Z](...)` 节**：`scripts/ci/release-notes.py` 在 `kernel-release` 的 freeze、`release.yml` 下载前和共享 publisher 每次写入前提取该节（去掉版本标题行）并要求恰好一节、正文非空；缺节、0 字节、纯空白或版本不对都在第一次 tag/draft/公开写入前阻断，dry run 也会显示这一阻断。`.github/RELEASE_NOTES.md` 不再被发布路径读取，也不要改旧文件来绕开审核。**当前 0.1.68 就是这样的发布阻断：`CHANGELOG.md` 还没有 v0.1.68 节**；补写该节会产生新的候选 SHA，必须重新取得同候选的证据与批准。唯一的历史例外是 tag 树尚无自身版本节的历史 tag（当前登记 `v0.1.67`）：只有 tagged recovery 在 `--recovery` 下且经 recovery 批准时，才可用 `scripts/ci/historical-release-notes/` 中 manifest 绑定（版本、tag、剥离 SHA、`body_sha256`、公开来源）的正文；新候选永远不接受该 fallback，未知 tag、错 SHA 或摘要不符都拒绝。
 2. **冻结候选。** 运行 [release-prepare](../.github/workflows/release-prepare.yml)，**只用 `dry_run=false`、`create_tag=false`**：
 
    ```powershell
@@ -69,6 +69,7 @@ gh workflow run apple-testflight.yml -R $repo --ref testing -f source=release -f
   1. 用 `release.yml` 的 `dry_run=true` 对目标 tag 做只读验证（正文、最新证据、产物合同与 bundle 摘要都会校验）；从该 run 的 job summary 读取 `bundle sha256`（该次验证后的 `upload/SHA256SUMS` 的 SHA256）。
   2. 由审核方在 `release-approval` Environment 批准后运行 `release-approval.yml`，使用 `purpose=recovery`、`version=<版本>`、`candidate_sha=<tag 剥离 SHA>`、`bundle_sha256=<上一步值>`、`verdict=pass`、`review_source`、`satelite_version`。它写的是独立的 `refs/tags/release-recovery-approval/v<version>` 附注记录，绑定 tag、剥离 SHA、`source_lock_blob` 与 `bundle_sha256`，不修改也不扩写历史 `release-approval/v<version>`；同版本已有 recovery 记录时拒绝覆盖。
   3. 再派发 `release.yml` 的 `dry_run=false`。共享 publisher 在 tag/draft 写入前要求该 recovery 批准与当前 `bundle_sha256` 精确匹配，并严格读取最新 attempt 的 `Verify`/`Release contract`/`native-macos` 证据；任何同 SHA 后续失败、取消或在途都会阻断。历史 tag 拒绝移动，预发布/draft 以外的公开资产不会覆盖或删除。
+  历史 tag 若 tag 树 `CHANGELOG.md` 没有自身版本节（如 `v0.1.67`），recovery 正文来自受控 `scripts/ci/historical-release-notes/manifest.json` 登记并绑定版本/tag/剥离 SHA/`body_sha256` 的历史 notes（公开 `v0.1.67` Release 正文，2026-12-24 经 GitHub API 读取）；源文件被篡改、SHA 不符、未知 tag 或候选模式冒用都会被拒绝。
   历史 `v0.1.67` 的 tag、附件与旧批准记录保持原样，不因本次改造被改写或删除。
 - **TestFlight**：正式来源按 `platform=ios` 或 `macos`、原 `kernel_tag` 只重试失败平台；候选只接受 `platform=ios` 且必须原 frozen tuple（包括原 `apple_run_attempt`），只能用 `mode=verify`/`preflight`/`upload` 的同一候选身份。Apple 已接收构建号时先查 ASC，状态可能是处理后成功，不要因本地超时重传/重建。完整恢复见 [GitHub TF §恢复](TESTFLIGHT-GITHUB.md#4-恢复)。
 - **授权边界**：不把 `dry_run`、`mode=verify`、`preflight`、本地自测或 Satelite 预检说成已发布。不要为了排障改 `release-approval` Environment、分支保护、权限或 secrets；需要所有者另行明确授权。不改历史 tag、不覆盖公开资产、不改写审批记录；证据缺失写清缺口、复查命令与恢复条件。

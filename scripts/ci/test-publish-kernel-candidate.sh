@@ -226,12 +226,28 @@ new_case() {
 #!/usr/bin/env bash
 if [ "${1:-}" = "evidence-state" ]; then
   printf 'evidence-state %s\n' "$*" >> "${E10_EVIDENCE_LOG:?}"
+  rec_run=""; rec_attempt=""; prev=""
+  for a in "$@"; do
+    case "$prev" in
+      --recovery-run) rec_run="$a" ;;
+      --recovery-attempt) rec_attempt="$a" ;;
+    esac
+    prev="$a"
+  done
+  if [ -n "${E10_EXPECT_RECOVERY_RUN:-}" ] && { [ "$rec_run" != "$E10_EXPECT_RECOVERY_RUN" ] || [ "$rec_attempt" != "${E10_EXPECT_RECOVERY_ATTEMPT:-}" ]; }; then
+    echo "FAIL: evidence-state: recovery identity mismatch (got run='$rec_run' attempt='$rec_attempt', expected '$E10_EXPECT_RECOVERY_RUN'/'${E10_EXPECT_RECOVERY_ATTEMPT:-}')" >&2
+    exit 1
+  fi
+  if [ "${E10_FORBID_RECOVERY_ARGS:-}" = 1 ] && { [ -n "$rec_run" ] || [ -n "$rec_attempt" ]; }; then
+    echo "FAIL: evidence-state: recovery args are not valid for a tagged recovery" >&2
+    exit 1
+  fi
   n=0
   [ -f "${E10_STATE:?}/evidence-count" ] && n="$(cat "$E10_STATE/evidence-count")"
   n=$((n + 1))
   printf '%s\n' "$n" > "$E10_STATE/evidence-count"
   if [ -n "${E10_EVIDENCE_FAIL_ON:-}" ] && [ "$n" = "$E10_EVIDENCE_FAIL_ON" ]; then
-    echo "FAIL: evidence-state: simulated latest-attempt failure" >&2
+    echo "FAIL: evidence-state: ${E10_EVIDENCE_FAIL_TEXT:-simulated latest-attempt failure}" >&2
     exit 1
   fi
   out=""
@@ -425,13 +441,18 @@ sha = sys.argv[3]
 bundle = sys.argv[4]
 rel = doc["releases"].get("v0.1.59")
 upload = fixture / "upload"
-notes = (fixture / "CHANGELOG.md").read_text().split("## [v0.1.59]", 1)[1]
-notes = notes.split("\n", 1)[1].split("\n## [", 1)[0].strip() + "\n"
+parts = (fixture / "CHANGELOG.md").read_text().split("## [v0.1.59]", 1)
+if len(parts) == 2:
+    notes = parts[1].split("\n", 1)[1].split("\n## [", 1)[0].strip() + "\n"
+else:
+    # Historical-notes fixtures have no CHANGELOG section for this version; assertions that need
+    # the body use a literal instead of `notes`.
+    notes = ""
 def digest(name):
     return "sha256:" + hashlib.sha256((upload / name).read_bytes()).hexdigest()
 ok = eval(sys.argv[5])
 if not ok:
-    print("state assertion failed; release=%r" % (rel,), file=sys.stderr)
+    print("state assertion failed; release=%r body=%r" % (rel, rel.get("body") if rel else None), file=sys.stderr)
     sys.exit(1)
 PY
   then ok_case "$name"; else bad_case "$name" "state assertion failed: $expr"; fi
@@ -507,6 +528,11 @@ new_case candidate-happy
 add_approval candidate
 run_publisher candidate
 expect_exit "candidate: fresh release publishes" 0 "PASS: the published release v0.1.59"
+if grep -q -- '--recovery-run' "$EVIDENCE_LOG"; then
+  bad_case "candidate: standalone evidence is checked without inventing an in-run recovery identity" "$(cat "$EVIDENCE_LOG")"
+else
+  ok_case "candidate: standalone evidence is checked without inventing an in-run recovery identity"
+fi
 assert_state "candidate: public stable release has notes, exact assets and digests" \
   "rel and rel['draft'] is False and rel['prerelease'] is False and rel['name'] == 'v0.1.59' and rel['body'].strip() == notes.strip() and set(rel['assets']) == {'jiejie-sing-box-linux-amd64-v0.1.59.tar.gz','jiejie-sing-box-macos-arm64-v0.1.59.tar.gz','Jiejiebox-v0.1.59-windows-x64.exe','SHA256SUMS'} and all(rel['assets'][n]['digest'] == digest(n) for n in rel['assets'])"
 expect_gh_has "candidate: draft was created once" "release create v0.1.59"
@@ -697,7 +723,7 @@ add_release_tag
 add_approval recovery
 # The dispatch ref's GITHUB_SHA is the branch head; tagged recovery passes the tag's verified
 # peeled commit explicitly as PUBLISH_SHA (exactly what release.yml does).
-run_publisher recovery PUBLISH_SHA="$SHA" GITHUB_SHA=0000000000000000000000000000000000000000
+run_publisher recovery PUBLISH_SHA="$SHA" GITHUB_SHA=0000000000000000000000000000000000000000 E10_FORBID_RECOVERY_ARGS=1
 expect_exit "recovery: a valid recovery approval publishes the existing tag" 0 "PASS: the published release v0.1.59"
 assert_state "recovery: the shared publisher produced the same public contract" "rel and rel['draft'] is False and rel['prerelease'] is False and rel['body'].strip() == notes.strip() and len(rel['assets']) == 4"
 if [ "$(git -C "$FIXTURE" ls-remote origin refs/tags/v0.1.59 | awk '{print $1}')" = "$(git -C "$FIXTURE" rev-parse refs/tags/v0.1.59)" ]; then ok_case "recovery: existing tag was not moved"; else bad_case "recovery: tag unchanged" "tag object changed"; fi
@@ -718,6 +744,176 @@ run_publisher recovery E10_EVIDENCE_FAIL_ON=2
 expect_exit "recovery: a later same-SHA failure blocks promotion" 1 "simulated latest-attempt failure"
 assert_state "recovery: revoked evidence leaves the draft unpublished" "rel and rel['draft'] is True"
 if grep -qF "release edit" "$GHCALLS"; then bad_case "recovery: revoked evidence never promotes" "edit was called"; else ok_case "recovery: revoked evidence never promotes"; fi
+
+# ---------------------------------------------------------------------------
+# 8. E09 x E10: the kernel run's own recovery-evidence identity through the publisher.
+# ---------------------------------------------------------------------------
+new_case inrun-recovery-publish
+add_approval candidate
+run_publisher candidate RELEASE_RECOVERY_RUN=7301 RELEASE_RECOVERY_ATTEMPT=2 E10_EXPECT_RECOVERY_RUN=7301 E10_EXPECT_RECOVERY_ATTEMPT=2
+expect_exit "in-run recovery: publisher rechecks accept this kernel run/attempt and publish" 0 "PASS: the published release v0.1.59"
+if [ "$(grep -c -- '--recovery-run 7301 --recovery-attempt 2' "$EVIDENCE_LOG")" -eq 2 ]; then
+  ok_case "in-run recovery: both authority checks carried run 7301 attempt 2"
+else
+  bad_case "in-run recovery: both authority checks carried run 7301 attempt 2" "$(cat "$EVIDENCE_LOG")"
+fi
+assert_state "in-run recovery: the public release is complete" "rel and rel['draft'] is False and len(rel['assets']) == 4"
+
+new_case inrun-recovery-wrong-attempt
+add_approval candidate
+run_publisher candidate RELEASE_RECOVERY_RUN=7301 RELEASE_RECOVERY_ATTEMPT=1 E10_EXPECT_RECOVERY_RUN=7301 E10_EXPECT_RECOVERY_ATTEMPT=2
+expect_exit "in-run recovery: wrong run attempt is rejected by evidence-state" 1 "recovery identity mismatch"
+if [ -s "$GHCALLS" ]; then bad_case "in-run recovery: wrong attempt stops before any GitHub write" "calls: $(cat "$GHCALLS")"; else ok_case "in-run recovery: wrong attempt stops before any GitHub write"; fi
+if git -C "$FIXTURE" ls-remote --exit-code --refs origin refs/tags/v0.1.59 >/dev/null 2>&1; then bad_case "in-run recovery: wrong attempt never pushes a tag" "tag exists"; else ok_case "in-run recovery: wrong attempt never pushes a tag"; fi
+
+new_case inrun-recovery-wrong-run
+add_approval candidate
+run_publisher candidate RELEASE_RECOVERY_RUN=9999 RELEASE_RECOVERY_ATTEMPT=2 E10_EXPECT_RECOVERY_RUN=7301 E10_EXPECT_RECOVERY_ATTEMPT=2
+expect_exit "in-run recovery: wrong run id is rejected by evidence-state" 1 "recovery identity mismatch"
+
+new_case inrun-recovery-half-identity
+add_approval candidate
+run_publisher candidate RELEASE_RECOVERY_RUN=7301
+expect_exit "in-run recovery: run id without attempt is refused" 1 "must be set together"
+
+new_case recovery-rejects-kernel-identity
+add_release_tag
+add_approval recovery
+run_publisher recovery RELEASE_RECOVERY_RUN=7301 RELEASE_RECOVERY_ATTEMPT=2
+expect_exit "recovery: a tagged recovery refuses a kernel-run recovery identity" 1 "only valid for the kernel's own candidate run"
+
+for kind in failure pending cancelled; do
+  new_case "promote-revoked-$kind"
+  add_approval candidate
+  run_publisher candidate RELEASE_RECOVERY_RUN=7301 RELEASE_RECOVERY_ATTEMPT=2 E10_EXPECT_RECOVERY_RUN=7301 E10_EXPECT_RECOVERY_ATTEMPT=2 E10_EVIDENCE_FAIL_ON=2 E10_EVIDENCE_FAIL_TEXT="latest attempt is $kind"
+  expect_exit "in-run recovery: later $kind before promotion blocks publish" 1 "latest attempt is $kind"
+  assert_state "in-run recovery: later $kind leaves the draft unpublished" "rel and rel['draft'] is True"
+  if grep -qF "release edit" "$GHCALLS"; then bad_case "in-run recovery: later $kind never promotes" "edit was called"; else ok_case "in-run recovery: later $kind never promotes"; fi
+done
+
+# ---------------------------------------------------------------------------
+# 9. Historical tag release notes: manifest-bound, recovery-only.
+# ---------------------------------------------------------------------------
+notes_tool="$repo_root/scripts/ci/release-notes.py"
+hist_dir="$repo_root/scripts/ci/historical-release-notes"
+hist_sha="da0687ff6ce7c7f8354a716b40de57b593930471"
+hist_changelog="$work/v0167-CHANGELOG.md"
+git -C "$repo_root" show v0.1.67:CHANGELOG.md > "$hist_changelog"
+if [ -s "$hist_changelog" ] && ! grep -qF '## [v0.1.67]' "$hist_changelog"; then
+  ok_case "history notes: the real v0.1.67 tag-tree CHANGELOG has no v0.1.67 section (the defect being bridged)"
+else
+  bad_case "history notes: v0.1.67 tag-tree CHANGELOG fixture" "tag tag-tree CHANGELOG unexpectedly has a v0.1.67 section"
+fi
+
+notes_ok=0
+python3 "$notes_tool" --changelog "$hist_changelog" --version 0.1.67 --recovery \
+  --history-dir "$hist_dir" --tag v0.1.67 --tag-sha "$hist_sha" \
+  --out "$work/v0167-notes.md" 2>"$work/v0167-notes.err" || notes_ok=$?
+got_sha="$(sha256sum "$work/v0167-notes.md" 2>/dev/null | cut -d' ' -f1)"
+if [ "$notes_ok" -eq 0 ] && [ "$got_sha" = "c49f595b6981fbdfb0dc3168590c98ad16687b1d5b09df008cea773c54a2d03b" ]; then
+  ok_case "history notes: real v0.1.67 resolves to the manifest-bound public body sha256"
+else
+  bad_case "history notes: real v0.1.67 resolves to the manifest-bound public body sha256" "rc=$notes_ok sha=$got_sha $(cat "$work/v0167-notes.err" 2>/dev/null | tail -2)"
+fi
+
+expect_notes_fail() {
+  local name="$1" text="$2"
+  shift 2
+  local out rc=0
+  out="$(python3 "$notes_tool" "$@" 2>&1)" || rc=$?
+  if [ "$rc" -ne 0 ] && [[ "$out" == *"$text"* ]]; then
+    ok_case "$name"
+  else
+    bad_case "$name" "rc=$rc out=$(printf '%s' "$out" | tail -3)"
+  fi
+}
+
+expect_notes_fail "history notes: v0.1.68 (no section, no manifest entry) still fails" "no reviewed historical notes entry" \
+  --changelog "$repo_root/CHANGELOG.md" --version 0.1.68 --recovery --history-dir "$hist_dir" --tag v0.1.68 --tag-sha "$hist_sha"
+expect_notes_fail "history notes: a new candidate with no section has no fallback" "has no '## [v0.1.68]" \
+  --changelog "$repo_root/CHANGELOG.md" --version 0.1.68
+expect_notes_fail "history notes: wrong tag SHA is refused" "bind peeled commit" \
+  --changelog "$hist_changelog" --version 0.1.67 --recovery --history-dir "$hist_dir" --tag v0.1.67 --tag-sha 1111111111111111111111111111111111111111
+expect_notes_fail "history notes: candidate mode may not use the historical fallback" "only accepted with --recovery" \
+  --changelog "$hist_changelog" --version 0.1.67 --history-dir "$hist_dir" --tag v0.1.67 --tag-sha "$hist_sha"
+printf '# Changelog\n\n## [v0.1.58](x) — 2026-12-01\n\nOlder notes.\n' > "$work/no-current-section-changelog.md"
+expect_notes_fail "history notes: an unknown historical tag is refused" "no reviewed historical notes entry" \
+  --changelog "$work/no-current-section-changelog.md" --version 0.1.66 --recovery --history-dir "$hist_dir" --tag v0.1.66 --tag-sha "$hist_sha"
+
+cp -r "$hist_dir" "$work/hist-tampered-sha"
+python3 - "$work/hist-tampered-sha/manifest.json" <<'PY'
+import json, pathlib, sys
+p = pathlib.Path(sys.argv[1]); d = json.loads(p.read_text())
+d["notes"]["v0.1.67"]["body_sha256"] = "0" * 64
+p.write_text(json.dumps(d))
+PY
+expect_notes_fail "history notes: tampered manifest body_sha256 is refused" "manifest binds" \
+  --changelog "$hist_changelog" --version 0.1.67 --recovery --history-dir "$work/hist-tampered-sha" --tag v0.1.67 --tag-sha "$hist_sha"
+cp -r "$hist_dir" "$work/hist-tampered-body"
+printf 'tampered\n' >> "$work/hist-tampered-body/v0.1.67.txt"
+expect_notes_fail "history notes: tampered historical body is refused" "manifest binds" \
+  --changelog "$hist_changelog" --version 0.1.67 --recovery --history-dir "$work/hist-tampered-body" --tag v0.1.67 --tag-sha "$hist_sha"
+cp -r "$hist_dir" "$work/hist-tampered-tag"
+python3 - "$work/hist-tampered-tag/manifest.json" <<'PY'
+import json, pathlib, sys
+p = pathlib.Path(sys.argv[1]); d = json.loads(p.read_text())
+d["notes"]["v0.1.67"]["tag_sha"] = "1" * 40
+p.write_text(json.dumps(d))
+PY
+expect_notes_fail "history notes: manifest tag_sha mismatch is refused" "bind peeled commit" \
+  --changelog "$hist_changelog" --version 0.1.67 --recovery --history-dir "$work/hist-tampered-tag" --tag v0.1.67 --tag-sha "$hist_sha"
+
+# Publisher wiring: a fixture tag whose tree has no own CHANGELOG section can publish through
+# the manifest-bound historical note; the same fixture's candidate mode must not use it.
+prepare_history_fixture() {
+  local name="$1"
+  new_case "$name"
+  python3 - "$FIXTURE/CHANGELOG.md" <<'PY'
+import pathlib, sys
+pathlib.Path(sys.argv[1]).write_text("# Changelog\n\n## [v0.1.58](x) — 2026-12-01\n\nOlder notes.\n")
+PY
+  printf 'Historical fixture body for the recovered tag.\n\n- Kept from the public release.\n' > "$FIXTURE/scripts/ci/history-body.md"
+  git -C "$FIXTURE" add -A
+  git -C "$FIXTURE" commit -qm "historical tag: tag-tree CHANGELOG predates its own version section"
+  SHA="$(git -C "$FIXTURE" rev-parse HEAD)"
+  add_release_tag
+  add_approval recovery
+  mkdir -p "$FIXTURE/scripts/ci/historical-release-notes"
+  cp "$FIXTURE/scripts/ci/history-body.md" "$FIXTURE/scripts/ci/historical-release-notes/v0.1.59.md"
+  python3 - "$FIXTURE/scripts/ci/historical-release-notes" "$SHA" <<'PY'
+import hashlib, json, pathlib, sys
+directory = pathlib.Path(sys.argv[1]); sha = sys.argv[2]
+body = (directory / "v0.1.59.md").read_text(encoding="utf-8").replace("\r\n", "\n").replace("\r", "\n").strip() + "\n"
+(directory / "manifest.json").write_text(json.dumps({"schema": 1, "notes": {"v0.1.59": {
+    "version": "0.1.59", "tag": "v0.1.59", "tag_sha": sha, "file": "v0.1.59.md",
+    "body_sha256": hashlib.sha256(body.encode()).hexdigest()}}}))
+PY
+}
+
+prepare_history_fixture history-recovery
+run_publisher recovery
+expect_exit "history: tagged recovery publishes using the manifest-bound historical note" 0 "PASS: the published release v0.1.59"
+assert_state "history: the public body is the historical body" "rel and rel['draft'] is False and rel['body'].strip() == 'Historical fixture body for the recovered tag.\n\n- Kept from the public release.'"
+
+: > "$GHCALLS"
+run_publisher candidate
+expect_exit "history: candidate mode cannot use the historical note" 1 "has no '## [v0.1.59]"
+if [ -s "$GHCALLS" ]; then bad_case "history: candidate misuse makes no GitHub write" "calls: $(cat "$GHCALLS")"; else ok_case "history: candidate misuse makes no GitHub write"; fi
+
+prepare_history_fixture history-wrong-sha
+python3 - "$FIXTURE/scripts/ci/historical-release-notes/manifest.json" <<'PY'
+import json, pathlib, sys
+p = pathlib.Path(sys.argv[1]); d = json.loads(p.read_text())
+d["notes"]["v0.1.59"]["tag_sha"] = "1" * 40
+p.write_text(json.dumps(d))
+PY
+run_publisher recovery
+expect_exit "history: manifest bound to another peeled commit is refused by the publisher" 1 "bind peeled commit"
+
+prepare_history_fixture history-tampered-body
+printf 'tampered\n' >> "$FIXTURE/scripts/ci/historical-release-notes/v0.1.59.md"
+run_publisher recovery
+expect_exit "history: tampered historical body is refused by the publisher" 1 "manifest binds"
 
 echo
 printf 'passed %d, failed %d\n' "$pass" "$fail"

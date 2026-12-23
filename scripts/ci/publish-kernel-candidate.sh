@@ -85,18 +85,40 @@ expected_file="$tmpdir/expected-assets.txt"
 
 # The GitHub Release body is the version's section of the reviewed candidate CHANGELOG, without the
 # heading. A missing, blank or wrong-version section fails HERE, before any tag, draft or upload.
-python3 "$notes_gate" --changelog CHANGELOG.md --version "$version" --out "$notes_file"
+# A tagged recovery may additionally resolve a manifest-bound historical note (tag + peeled SHA +
+# body SHA256) when its tag tree predates its own CHANGELOG section; a new candidate never can.
+notes_args=(--changelog CHANGELOG.md --version "$version" --out "$notes_file")
+if [ "$mode" = recovery ]; then
+  notes_args+=(--recovery --history-dir "$script_dir/historical-release-notes" --tag "$tag" --tag-sha "$sha")
+fi
+python3 "$notes_gate" "${notes_args[@]}"
 "$gate" expected-assets --tag "$tag" --version "$version" > "$expected_file"
 [ -s "$expected_file" ] || fail "the public asset contract is empty"
 
 # The authority check is shared by both modes and re-run immediately before promotion.
 check_authority() {
+  local -a recovery_args=()
   case "$mode" in
     candidate)
       bash "$approval_gate" check \
         --candidate "$sha" --version "$version" --workflow kernel-release.yml
+      # E09: a kernel release may have recovered its Verify/contract evidence from the reusable
+      # workflow calls inside THIS SAME RUN. `evidence-state` needs the kernel run id and attempt
+      # to accept that evidence; stage and the pre-publish check pass the same identity. The env is
+      # set by kernel-release's publish step only; a tagged recovery is a different workflow run
+      # with no in-run producer evidence and must not forward these values.
+      if [ -n "${RELEASE_RECOVERY_RUN:-}${RELEASE_RECOVERY_ATTEMPT:-}" ]; then
+        [ -n "${RELEASE_RECOVERY_RUN:-}" ] && [ -n "${RELEASE_RECOVERY_ATTEMPT:-}" ] ||
+          fail "RELEASE_RECOVERY_RUN and RELEASE_RECOVERY_ATTEMPT must be set together"
+        [[ "$RELEASE_RECOVERY_RUN" =~ ^[1-9][0-9]*$ && "$RELEASE_RECOVERY_ATTEMPT" =~ ^[1-9][0-9]*$ ]] ||
+          fail "RELEASE_RECOVERY_RUN/RELEASE_RECOVERY_ATTEMPT must be positive integers"
+        recovery_args=(--recovery-run "$RELEASE_RECOVERY_RUN" --recovery-attempt "$RELEASE_RECOVERY_ATTEMPT")
+      fi
       ;;
     recovery)
+      if [ -n "${RELEASE_RECOVERY_RUN:-}${RELEASE_RECOVERY_ATTEMPT:-}" ]; then
+        fail "RELEASE_RECOVERY_RUN/RELEASE_RECOVERY_ATTEMPT are only valid for the kernel's own candidate run, not a tagged recovery"
+      fi
       bash "$approval_gate" check-recovery \
         --candidate "$sha" --version "$version" --tag "$tag" \
         --bundle-sha256 "$bundle_hashes"
@@ -104,6 +126,7 @@ check_authority() {
   esac
   "$evidence_gate" evidence-state \
     --repo "$repo" --sha "$sha" \
+    ${recovery_args[@]+"${recovery_args[@]}"} \
     --workflow verify.yml \
     --workflow release-contract-verify.yml \
     --workflow native-macos.yml \

@@ -463,6 +463,14 @@ jobs:
             --workflow native-macos.yml \
             --out release-evidence-state.json
       - name: Promote the verified bundle to a stable Release
+        env:
+          # E09 x E10: pass the kernel run's own identity so the publisher's evidence-state rechecks
+          # (first authority check and again immediately before promotion) can accept the reusable
+          # Verify/contract evidence recovered inside this same run, exactly as stage and the
+          # pre-publish check do. Never set in Release (tagged recovery): that is a different run
+          # with no in-run producer evidence.
+          RELEASE_RECOVERY_RUN: ${{ github.run_id }}
+          RELEASE_RECOVERY_ATTEMPT: ${{ github.run_attempt }}
         run: bash scripts/ci/publish-kernel-candidate.sh
       - name: Record the Satelite release handoff
         run: |
