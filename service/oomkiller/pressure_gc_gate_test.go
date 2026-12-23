@@ -698,6 +698,67 @@ func TestPressureGCGateAuthoritySustainedMissingMeasurementsAreBounded(t *testin
 	require.False(t, pending)
 }
 
+// TestPressureGCGateAuthorityMissingRetryKeepsConfirmedBaseline is the round-6 probe: at a fixed
+// 33 MiB and zero reclaimable pages, each of three pressure notifications is followed by an
+// unavailable sample and then recovery to the original 33 MiB. The missing retry used to record
+// the post-publication Critical admission band as its GC baseline; restoring Warning at the same
+// 33 MiB then looked like a new state and cleared/re-armed the no-yield ledger. The confirmed
+// valid-measurement baseline must survive the retry: total forced GCs are the first emergency
+// plus one bounded missing retry (2), and the admission band still toggles Critical/Warning.
+func TestPressureGCGateAuthorityMissingRetryKeepsConfirmedBaseline(t *testing.T) {
+	service, timer := newAuthorityPollService(t)
+	t.Cleanup(service.stopTimer)
+	var missing atomic.Bool
+	const usage = 33 * 1024 * 1024
+	timer.sampleFunc = func() memorySample {
+		if missing.Load() {
+			return memorySample{footprintUnavailable: true}
+		}
+		return idleSample(33)
+	}
+	timer.readUsage = func() uint64 {
+		if missing.Load() {
+			return 0
+		}
+		return usage
+	}
+	timer.runtimeReclaimable = func() uint64 { return 0 }
+	var forced atomic.Int32
+	timer.freeOSMemory = func() { forced.Add(1) }
+	timer.poll()
+	pressureGCWaitIdle(t, timer)
+	require.Equal(t, pressureStateArmed, readTimerPressureState(timer))
+	require.Equal(t, resourceguard.LevelArmed, service.authority.Snapshot().Level)
+
+	for index := 0; index < 3; index++ {
+		timer.notifyPressure()
+		pressureGCWaitIdle(t, timer)
+		require.Equal(t, pressureStateTriggered, readTimerPressureState(timer))
+		require.Equal(t, resourceguard.LevelCritical, service.authority.Snapshot().Level)
+		missing.Store(true)
+		timer.poll()
+		pressureGCWaitIdle(t, timer)
+		timer.notifyPressure()
+		pressureGCWaitIdle(t, timer)
+		missing.Store(false)
+		timer.poll()
+		pressureGCWaitIdle(t, timer)
+		strikes, level, watermark := pressureGCNumbers(timer)
+		t.Logf("cycle=%d restored 33 MiB; forced GC=%d strike=%d gate level=%v actual band=%v",
+			index+1, forced.Load(), strikes, level, readTimerPressureState(timer))
+		require.Equal(t, pressureStateArmed, readTimerPressureState(timer))
+		require.Equal(t, resourceguard.LevelArmed, service.authority.Snapshot().Level)
+		require.EqualValues(t, 1, strikes, "the restored 33 MiB Warning band must not clear the ledger")
+		require.Equal(t, pressureStateArmed, level, "the retry must keep the previously confirmed Armed baseline")
+		require.Equal(t, uint64(usage), watermark)
+	}
+	require.EqualValues(t, 2, forced.Load(),
+		"three notifications with missing+restore cycles allow first emergency plus one bounded missing retry")
+	used, pending := pressureGCMissingRetryNumbers(timer)
+	require.EqualValues(t, 1, used, "the one missing retry stays consumed; restoring Warning must not refund it")
+	require.False(t, pending)
+}
+
 func pressureGCNumbersOnly(t *testing.T, timer *adaptiveTimer) uint8 {
 	t.Helper()
 	strikes, _, _ := pressureGCNumbers(timer)
