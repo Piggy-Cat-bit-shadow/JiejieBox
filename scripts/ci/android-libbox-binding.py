@@ -75,6 +75,12 @@ Usage:
     # checked (--fetch-evidence uses `gh`; tests pass a fixture evidence file)
     android-libbox-binding.py record-coverage --root . --proof selector-proof.json --fetch-evidence
 
+    # deterministic P -> C -> B export from real producer materials (preview by default;
+    # --write commits the client lock C, then the root binding/gitlink B; never pushes)
+    android-libbox-binding.py bind --root . --arm64-bundle <arm64 gh-run-download dir> \
+        --x86-bundle <x86_64 gh-run-download dir>            # preview
+    android-libbox-binding.py bind --root . --arm64-bundle <...> --x86-bundle <...> --write
+
     # negative controls
     android-libbox-binding.py selftest
 """
@@ -871,6 +877,21 @@ def _dependency_documents(dependency_list_path):
             if isinstance(package, dict):
                 packages.append(package)
     return packages
+
+
+def _bind_helper():
+    """Load the deterministic P -> C -> B export command that sits beside this script."""
+    import importlib.util
+    path = os.path.join(os.path.dirname(os.path.abspath(__file__)), "android_libbox_binding_bind.py")
+    name = "android_libbox_binding_bind_e06"
+    module = sys.modules.get(name)
+    if module is not None and getattr(module, "__file__", None) == path:
+        return module
+    spec = importlib.util.spec_from_file_location(name, path)
+    module = importlib.util.module_from_spec(spec)
+    sys.modules[name] = module
+    spec.loader.exec_module(module)
+    return module
 
 
 def dependency_graph_summary(root, rev, dependency_list_path):
@@ -2435,6 +2456,12 @@ def main():
     coverage_parser.add_argument("--repository", default=None,
                                  help="owner/repo (defaults to the proof's repository)")
 
+    bind_parser = sub.add_parser(
+        "bind",
+        help="deterministically export P -> C -> B from real producer materials (preview unless --write)",
+    )
+    _bind_helper().add_arguments(bind_parser)
+
     payload_parser = sub.add_parser(
         "bound-payload",
         help="authorise a payload built at the frozen producer to ship under another release SHA",
@@ -2461,6 +2488,8 @@ def main():
                                help="a go list -deps -json dump for one AAR profile")
 
     args = parser.parse_args()
+    if args.command == "bind":
+        return _bind_helper().run(args, sys.modules[__name__])
     if args.command == "preflight":
         binding = args.binding or os.path.join(args.root, BINDING_PATH)
         result = preflight(args.root, binding, args.client_tree, args.expected_producer,
