@@ -95,7 +95,9 @@ jobs:
       - name: check out the product branch with its submodules
         uses: actions/checkout@v4
         with:
-          ref: ${{ inputs.candidate_sha != '' && inputs.candidate_sha || github.sha }}
+          # Empty uses the event's branch ref (testing) and leaves a normal branch checkout; an
+          # explicit candidate SHA checks out detached. Preflight validates both forms together.
+          ref: ${{ inputs.candidate_sha }}
           fetch-depth: 0
           # The nested dashboard pin lives inside clients/desktop, so the freeze reads it from a
           # real checkout rather than an API call.
@@ -120,6 +122,8 @@ jobs:
           INPUT_VERSION: ${{ inputs.version }}
           INPUT_TAG: ${{ inputs.tag }}
           INPUT_CANDIDATE_SHA: ${{ inputs.candidate_sha }}
+          DISPATCH_REF: ${{ github.ref }}
+          DISPATCH_SHA: ${{ github.sha }}
           GH_TOKEN: ${{ github.token }}
         run: |
           set -euo pipefail
@@ -133,6 +137,11 @@ jobs:
 
           pinned=false
           candidate=""
+          head="$(git rev-parse HEAD)"
+          head_branch="$(git symbolic-ref --quiet --short HEAD || true)"
+          python3 scripts/ci/release-prepare-plan.py check-checkout \
+            --dispatch-ref "$DISPATCH_REF" --dispatch-sha "$DISPATCH_SHA" \
+            --candidate "$INPUT_CANDIDATE_SHA" --head "$head" --head-branch "$head_branch"
           if [ -n "$INPUT_CANDIDATE_SHA" ]; then
             if [[ ! "$INPUT_CANDIDATE_SHA" =~ ^[0-9a-f]{40}$ ]]; then
               echo "FAIL: candidate_sha must be a full lowercase 40-character commit id." >&2
@@ -140,10 +149,6 @@ jobs:
             fi
             if [ "$INPUT_DRY_RUN" != "true" ]; then
               echo "FAIL: candidate_sha is a read-only audit; run it with dry_run=true." >&2
-              exit 1
-            fi
-            if [ "$(git rev-parse HEAD)" != "$INPUT_CANDIDATE_SHA" ]; then
-              echo "FAIL: checked out $(git rev-parse HEAD), not requested candidate $INPUT_CANDIDATE_SHA." >&2
               exit 1
             fi
             git fetch --no-tags origin refs/heads/testing:refs/remotes/origin/testing >/dev/null 2>&1 || {
@@ -158,11 +163,6 @@ jobs:
             candidate="$INPUT_CANDIDATE_SHA"
             echo "read-only pinned candidate mode: $candidate"
           else
-            branch="$(git rev-parse --abbrev-ref HEAD)"
-            if [ "$branch" != "testing" ]; then
-              echo "FAIL: release preparation runs from testing, not '$branch'." >&2
-              exit 1
-            fi
             # A prepared candidate is marked in its own commit. Repeated dispatches on the branch
             # head must inspect that frozen SHA, never resolve newer dependency tips and manufacture
             # another commit. The marker only switches to the read-only path; it grants nothing.
@@ -228,8 +228,17 @@ jobs:
           set -euo pipefail
           # This is the explicit recovery/audit path: no resolve, no apply, no local build/vet,
           # no commit and no push. The checked-out candidate is validated against its own lock.
-          python3 scripts/ci/release-freeze.py verify --lock release/source-lock.json --strict
           mkdir -p build
+          verify_rc=0
+          python3 scripts/ci/release-freeze.py verify --lock release/source-lock.json --strict || verify_rc=$?
+          if [ "$verify_rc" -eq 0 ]; then
+            jq -n --arg check "release-freeze.py verify --lock release/source-lock.json --strict" \
+              '{decision: "passed", check: $check, problem: ""}' > build/candidate-validation.json
+          else
+            jq -n --arg check "release-freeze.py verify --lock release/source-lock.json --strict" \
+              --arg problem "strict candidate/source-lock verification failed (exit $verify_rc)" \
+              '{decision: "failed", check: $check, problem: $problem}' > build/candidate-validation.json
+          fi
           printf '%s\n' "$CANDIDATE" > build/candidate-sha
           printf '%s\n' "$CANDIDATE" > build/plan-candidate-sha
           printf 'true\n' > build/plan-pinned
@@ -260,6 +269,7 @@ jobs:
           else
             echo "note: upstream tip observation was unavailable; the pinned candidate stays unchanged" >&2
           fi
+          exit "$verify_rc"
 
       # Every declared dependency's tracked branch tip. This is the ONLY step that asks a remote
       # what its branch points at; everything downstream compares against the recorded answer,
@@ -572,9 +582,14 @@ jobs:
           fi
           if [ "$rc" -eq 0 ]; then
             jq -n '{decision: "passed", problem: ""}' > build/pin-coverage.json
+            jq -n --arg check "normal preparation gates and E04 strict pin coverage" \
+              '{decision: "passed", check: $check, problem: ""}' > build/candidate-validation.json
           else
             jq -n '{decision: "failed", problem: "strict pin evidence or pin-projection coverage failed"}' \
               > build/pin-coverage.json
+            jq -n --arg check "normal preparation gates and E04 strict pin coverage" \
+              --arg problem "strict pin evidence or pin-projection coverage failed" \
+              '{decision: "failed", check: $check, problem: $problem}' > build/candidate-validation.json
           fi
           exit "$rc"
 
@@ -667,11 +682,24 @@ jobs:
                 '{decision: "not-evaluated", problem: $problem}' > build/pin-coverage.json
             fi
           fi
+          if [ -n "$candidate" ] && [ ! -f build/candidate-validation.json ]; then
+            verify_rc=0
+            python3 scripts/ci/release-freeze.py verify --lock release/source-lock.json --strict || verify_rc=$?
+            if [ "$verify_rc" -eq 0 ]; then
+              jq -n --arg check "release-freeze.py verify --lock release/source-lock.json --strict" \
+                '{decision: "passed", check: $check, problem: ""}' > build/candidate-validation.json
+            else
+              jq -n --arg check "release-freeze.py verify --lock release/source-lock.json --strict" \
+                --arg problem "strict candidate/source-lock verification failed (exit $verify_rc)" \
+                '{decision: "failed", check: $check, problem: $problem}' > build/candidate-validation.json
+            fi
+          fi
 
       - name: write the machine-readable preparation plan and summary
         if: ${{ always() && steps.mode.outcome == 'success' && !(inputs.create_tag && !inputs.dry_run) }}
         env:
           PREP_PINNED: ${{ steps.mode.outputs.pinned }}
+          FLOW_STATUS: ${{ job.status }}
         run: |
           set -euo pipefail
           candidate="$(cat build/plan-candidate-sha 2>/dev/null || true)"
@@ -679,6 +707,7 @@ jobs:
             --version "$PREP_VERSION" --tag "$PREP_TAG" --dry-run "$PREP_DRY_RUN"
             --candidate-sha "$candidate"
             --lock-after release/source-lock.json
+            --flow-status "$FLOW_STATUS"
             --out build/release-prepare-plan.json
           )
           [ "$PREP_PINNED" = "true" ] && args+=(--pinned)
@@ -687,6 +716,7 @@ jobs:
           [ ! -f build/evidence-state.json ] || args+=(--evidence-state build/evidence-state.json)
           [ ! -f build/pin-coverage.json ] || args+=(--pin-coverage build/pin-coverage.json)
           [ ! -f build/pinned-upstream-report.json ] || args+=(--upstream-report build/pinned-upstream-report.json)
+          [ ! -f build/candidate-validation.json ] || args+=(--candidate-validation build/candidate-validation.json)
           rc=0
           python3 scripts/ci/release-prepare-plan.py "${args[@]}" || rc=$?
           if [ -f build/release-prepare-plan.json ]; then
@@ -706,6 +736,7 @@ jobs:
                 build/release-prepare-plan.json
               echo ""
               echo "- strict pin coverage: \`$(jq -r .strict_pin_coverage.decision build/release-prepare-plan.json)\`"
+              echo "- candidate validation: \`$(jq -r .candidate_validation.decision build/release-prepare-plan.json)\`"
               echo "- upstream-behind observations: \`$(jq -r '.upstream_observation.behind_updates | length' build/release-prepare-plan.json)\`"
             } >> "$GITHUB_STEP_SUMMARY"
           fi
@@ -741,6 +772,8 @@ jobs:
             build/pin-runs.json
             build/evidence-state.json
             build/pin-coverage.json
+            build/candidate-validation.json
+            build/pinned-upstream-report.json
             build/source-lock-before.json
             build/changed-files.txt
             build/release-prepare-plan.json

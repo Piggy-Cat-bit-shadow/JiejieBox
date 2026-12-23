@@ -246,6 +246,35 @@ def build_plan(args):
                     "release_blockers": list(upstream_doc.get("release_blockers") or []),
                 }
 
+    validation = {
+        "decision": "not-evaluated",
+        "check": "",
+        "problem": "no candidate validation result was supplied",
+    }
+    if args.candidate_validation:
+        try:
+            validation_doc = load_json(args.candidate_validation)
+        except (OSError, ValueError) as exc:
+            problems.append("cannot read candidate validation: %s" % exc)
+        else:
+            if not isinstance(validation_doc, dict):
+                problems.append("candidate validation is not an object")
+            else:
+                validation = {
+                    "decision": validation_doc.get("decision") or "not-evaluated",
+                    "check": validation_doc.get("check") or "",
+                    "problem": validation_doc.get("problem") or "",
+                }
+                if validation["decision"] != "passed":
+                    problems.append("candidate validation is %s: %s" % (
+                        validation["decision"], validation["problem"] or "no passing validation result"))
+    elif candidate:
+        problems.append("candidate exists but no candidate validation result was supplied")
+
+    flow_status = (args.flow_status or "success").strip()
+    if flow_status != "success":
+        problems.append("workflow job status is %s" % flow_status)
+
     if problems:
         state = "failed"
     elif not candidate:
@@ -298,6 +327,8 @@ def build_plan(args):
         "changed": {"pins": pins, "files": files, "any": bool(pins or files)},
         "needed_evidence": needed,
         "strict_pin_coverage": strict_pin,
+        "candidate_validation": validation,
+        "flow_status": flow_status,
         "upstream_observation": upstream,
         "overall_state": state,
         "next": next_text,
@@ -328,11 +359,51 @@ def check_marker(argv):
     return 0 if marker_matches(sys.stdin.read(), args.version, args.lock_blob) else 1
 
 
+def check_checkout(argv):
+    """Validate the dispatch ref, expected checked-out SHA and actual HEAD mode together."""
+    parser = argparse.ArgumentParser(prog="release-prepare-plan.py check-checkout")
+    parser.add_argument("--dispatch-ref", required=True)
+    parser.add_argument("--dispatch-sha", required=True)
+    parser.add_argument("--candidate", default="")
+    parser.add_argument("--head", required=True)
+    parser.add_argument("--head-branch", default="")
+    args = parser.parse_args(argv)
+    errors = []
+    if args.dispatch_ref != "refs/heads/testing":
+        errors.append("workflow dispatch must originate from refs/heads/testing, got %r"
+                      % args.dispatch_ref)
+    if re.fullmatch(r"[0-9a-f]{40}", args.dispatch_sha) is None:
+        errors.append("dispatch SHA is not a full lowercase commit id")
+    if re.fullmatch(r"[0-9a-f]{40}", args.head) is None:
+        errors.append("checked-out HEAD is not a full lowercase commit id")
+    if args.candidate:
+        if re.fullmatch(r"[0-9a-f]{40}", args.candidate) is None:
+            errors.append("candidate_sha is not a full lowercase commit id")
+        if args.head != args.candidate:
+            errors.append("checked-out HEAD %s is not the requested candidate %s"
+                          % (args.head, args.candidate))
+        if args.head_branch:
+            errors.append("explicit candidate checkout must be detached; HEAD is on %r"
+                          % args.head_branch)
+    else:
+        if args.head_branch != "testing":
+            errors.append("normal preparation must be on branch testing; got %r"
+                          % (args.head_branch or "detached HEAD"))
+        if args.head != args.dispatch_sha:
+            errors.append("checked-out HEAD %s is not the dispatched testing SHA %s"
+                          % (args.head, args.dispatch_sha))
+    for error in errors:
+        print("FAIL: %s" % error, file=sys.stderr)
+    return 1 if errors else 0
+
+
 def main(argv=None):
     if argv is None:
         argv = sys.argv[1:]
     if argv and argv[0] == "check-marker":
         return check_marker(argv[1:])
+    if argv and argv[0] == "check-checkout":
+        return check_checkout(argv[1:])
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--version", required=True)
     parser.add_argument("--tag", required=True)
@@ -345,6 +416,8 @@ def main(argv=None):
     parser.add_argument("--evidence-state", default="")
     parser.add_argument("--pin-coverage", default="")
     parser.add_argument("--upstream-report", default="")
+    parser.add_argument("--candidate-validation", default="")
+    parser.add_argument("--flow-status", default="success")
     parser.add_argument("--out", required=True)
     args = parser.parse_args(argv)
     try:

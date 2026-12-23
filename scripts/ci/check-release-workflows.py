@@ -1356,13 +1356,15 @@ def check_release_prepare():
 
     report("release preparation: candidate_sha is a declared read-only audit input",
            "candidate_sha" in declared_inputs
-           and "inputs.candidate_sha != ''" in str((steps[0].get("with") or {}).get("ref") or ""),
+           and str((steps[0].get("with") or {}).get("ref") or "") == "${{ inputs.candidate_sha }}",
            "declared=%s" % sorted(declared_inputs))
     preflight = next((step for step in steps if step.get("id") == "mode"), {})
     preflight_run = preflight.get("run") or ""
     report("release preparation: preflight validates the pinned candidate and detects its marker",
            "INPUT_CANDIDATE_SHA" in preflight_run
            and "release-prepare-plan.py check-marker" in preflight_run
+           and "release-prepare-plan.py check-checkout" in preflight_run
+           and "--dispatch-ref" in preflight_run and "--head-branch" in preflight_run
            and "merge-base --is-ancestor" in preflight_run
            and "pinned=true" in preflight_run
            and "candidate_sha=$candidate" in preflight_run,
@@ -1405,6 +1407,10 @@ def check_release_prepare():
            and "go build" not in pinned_code and "go vet" not in pinned_code
            and "git commit" not in pinned_code and "git push" not in pinned_code,
            "inspect = verify + observation-only resolve/check + evidence-state")
+    report("release preparation: failed strict candidate check is recorded and blocks plan ready",
+           "verify_rc=0" in pinned_code and "candidate-validation.json" in pinned_code
+           and '"failed"' in pinned_code and 'exit "$verify_rc"' in pinned_code,
+           "strict validation status is persisted for plan")
     preevidence = next((step for step in steps if step.get("id") == "preevidence"), {})
     source_gate = next((step for step in steps
                         if step.get("name") == "the frozen pins still satisfy the repository's source gates"), {})
@@ -1431,7 +1437,9 @@ def check_release_prepare():
            and "GITHUB_STEP_SUMMARY" in plan_code
            and "build/release-prepare-plan.json" in plan_paths
            and "build/evidence-state.json" in plan_paths
-           and "--upstream-report" in plan_code,
+           and "--upstream-report" in plan_code
+           and "--candidate-validation" in plan_code and "--flow-status" in plan_code
+           and "candidate-validation.json" in plan_paths,
            "plan includes candidate, changes, needed evidence and next")
 
     # And the writer side of outputs: every `steps.<id>.outputs` must name a declared id, which is

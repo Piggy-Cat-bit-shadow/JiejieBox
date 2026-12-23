@@ -49,7 +49,7 @@ def evidence(head=SHA, verify="passed", contract="passed", **changes):
 
 class PlanTests(unittest.TestCase):
     def run_plan(self, *, candidate=SHA, dry_run="true", pinned=True, before=None, after=None,
-                 ev=None, coverage=None, upstream=None,
+                 ev=None, coverage=None, upstream=None, validation="passed", flow_status="success",
                  files=("go.mod", "go.sum", "release/source-lock.json")):
         self.tmp = tempfile.TemporaryDirectory()
         self.addCleanup(self.tmp.cleanup)
@@ -77,6 +77,12 @@ class PlanTests(unittest.TestCase):
         if upstream is not None:
             (root / "upstream.json").write_text(json.dumps(upstream), encoding="utf-8")
             args += ["--upstream-report", str(root / "upstream.json")]
+        if validation is not None:
+            if validation == "passed":
+                validation = {"decision": "passed", "check": "fixture strict check", "problem": ""}
+            (root / "validation.json").write_text(json.dumps(validation), encoding="utf-8")
+            args += ["--candidate-validation", str(root / "validation.json")]
+        args += ["--flow-status", flow_status]
         done = subprocess.run(args, capture_output=True, text=True)
         plan = json.loads((root / "plan.json").read_text(encoding="utf-8"))
         return done, plan
@@ -183,6 +189,26 @@ class PlanTests(unittest.TestCase):
         self.assertEqual(plan["overall_state"], "failed")
         self.assertIn("required step skipped", plan["strict_pin_coverage"]["problem"])
 
+    def test_failed_candidate_validation_beats_historical_green_ci_evidence(self):
+        done, plan = self.run_plan(
+            ev=evidence(), coverage={"decision": "passed"},
+            validation={"decision": "failed", "check": "release-freeze.py verify --strict",
+                        "problem": "source lock no longer matches this candidate tree"})
+        self.assertEqual(done.returncode, 1)
+        self.assertEqual(plan["overall_state"], "failed")
+        self.assertEqual(plan["candidate_validation"]["decision"], "failed")
+        self.assertEqual(plan["needed_evidence"][0]["decision"], "passed")
+        self.assertEqual(plan["strict_pin_coverage"]["decision"], "passed")
+        self.assertTrue(any("candidate validation is failed" in text for text in plan["problems"]))
+        # A failed workflow job status is also carried into the plan independently of evidence.
+        done, plan = self.run_plan(
+            ev=evidence(), coverage={"decision": "passed"},
+            validation={"decision": "failed", "check": "fixture", "problem": "tree drift"},
+            flow_status="failure")
+        self.assertEqual(done.returncode, 1)
+        self.assertEqual(plan["overall_state"], "failed")
+        self.assertEqual(plan["flow_status"], "failure")
+
     def test_missing_or_malformed_evidence_file_is_never_a_pass(self):
         root = pathlib.Path(tempfile.mkdtemp())
         self.addCleanup(lambda: shutil.rmtree(root, ignore_errors=True))
@@ -196,6 +222,38 @@ class PlanTests(unittest.TestCase):
         plan = json.loads((root / "plan.json").read_text(encoding="utf-8"))
         self.assertEqual(plan["overall_state"], "failed")
         self.assertTrue(any("cannot read evidence-state" in p for p in plan["problems"]))
+
+    def test_candidate_requires_validation_result(self):
+        done, plan = self.run_plan(ev=evidence(), coverage={"decision": "passed"},
+                                   validation=None)
+        self.assertEqual(done.returncode, 1)
+        self.assertEqual(plan["overall_state"], "failed")
+        self.assertTrue(any("no candidate validation result" in p for p in plan["problems"]))
+
+    def test_checkout_identity_normal_branch_and_explicit_detached_candidate(self):
+        base = [sys.executable, str(TOOL), "check-checkout"]
+        normal = subprocess.run(
+            base + ["--dispatch-ref", "refs/heads/testing", "--dispatch-sha", SHA,
+                    "--head", SHA, "--head-branch", "testing"], capture_output=True, text=True)
+        self.assertEqual(normal.returncode, 0, normal.stderr)
+        explicit = subprocess.run(
+            base + ["--dispatch-ref", "refs/heads/testing", "--dispatch-sha", SHA,
+                    "--candidate", OTHER, "--head", OTHER, "--head-branch", ""],
+            capture_output=True, text=True)
+        self.assertEqual(explicit.returncode, 0, explicit.stderr)
+        detached_normal = subprocess.run(
+            base + ["--dispatch-ref", "refs/heads/testing", "--dispatch-sha", SHA,
+                    "--head", SHA, "--head-branch", ""], capture_output=True, text=True)
+        self.assertNotEqual(detached_normal.returncode, 0)
+        wrong_ref = subprocess.run(
+            base + ["--dispatch-ref", "refs/heads/feature", "--dispatch-sha", SHA,
+                    "--head", SHA, "--head-branch", "testing"], capture_output=True, text=True)
+        self.assertNotEqual(wrong_ref.returncode, 0)
+        wrong_candidate = subprocess.run(
+            base + ["--dispatch-ref", "refs/heads/testing", "--dispatch-sha", SHA,
+                    "--candidate", OTHER, "--head", SHA, "--head-branch", ""],
+            capture_output=True, text=True)
+        self.assertNotEqual(wrong_candidate.returncode, 0)
 
     def test_repeat_dispatch_marker_enters_pinned_mode_and_unchanged_candidate_is_ready(self):
         plain = "release: some ordinary change\n"
