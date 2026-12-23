@@ -15,6 +15,7 @@ import (
 	"github.com/sagernet/sing-box/adapter/outbound"
 	"github.com/sagernet/sing-box/common/resourceguard"
 	"github.com/sagernet/sing-box/log"
+	"github.com/sagernet/sing/common/buf"
 	M "github.com/sagernet/sing/common/metadata"
 	"github.com/stretchr/testify/require"
 )
@@ -564,7 +565,7 @@ func TestFlowObservationEstimatesCopyBuffersFromActualGrowth(t *testing.T) {
 	observations := awaitCandidateCopies(t, manager, 1, 2)
 	before := observations[0]
 	require.True(t, before.CopyEstimateKnown)
-	require.Equal(t, int64(2*32*1024), before.EstimatedCopyBytes)
+	require.Equal(t, int64(2*buf.BufferSize), before.EstimatedCopyBytes)
 
 	payload := bytes.Repeat([]byte("x"), 600*1024)
 	written := make(chan error, 1)
