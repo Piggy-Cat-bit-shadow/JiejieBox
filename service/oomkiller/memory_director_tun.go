@@ -164,10 +164,13 @@ func memoryDirectorTUNReceipt(action MemoryDirectorAction, permit adapter.TUNMem
 	fresh := result.Generation == permit.Generation && result.PermissionVersion == permit.PermissionVersion &&
 		result.Receipt.ActionID == permit.PermissionVersion
 	receipt := MemoryDirectorReceipt{
-		ActionID:       action.ActionID,
-		CandidateID:    action.CandidateID,
-		Generation:     action.Generation,
-		OwnerCalled:    fresh,
+		ActionID:    action.ActionID,
+		CandidateID: action.CandidateID,
+		Generation:  action.Generation,
+		// The owner was really called even when its result is stale for this permit/action.
+		// OwnerCalled consumes the crisis-rebound latch once; freshness still decides whether
+		// the planner may credit this receipt (fresh=false keeps the mismatched generation).
+		OwnerCalled:    true,
 		RequestedBytes: action.EstimateBytes,
 		WaitKind:       MemoryDirectorWaitNone,
 	}

@@ -916,12 +916,20 @@ func (t *adaptiveTimer) memoryDirectorStepWithFlowsAndTUNLocked(sample memorySam
 		// will apply them. An accepted Next always assigns sequence >= 1 before touching receipts.
 		t.memoryDirectorReceipts = receipts
 	}
-	// Consume the crisis-rebound latch only when an action really reached an owner (the receipt
-	// carries OwnerCalled) or the planner timed out the pending action. A pressure-preempted
-	// request and every local not-executed path keep the latch for a later safe re-offer; the
-	// planner's failure/low-yield/exhausted state (not the latch) bounds those retries.
-	if (decision.ReceiptApplied && decision.Receipt.OwnerCalled) ||
-		decision.Outcome == MemoryDirectorOutcomeTimedOut {
+	// Consume the crisis-rebound latch when an action really reached an owner (the returned
+	// receipt carries OwnerCalled) or the planner timed out the pending action. This must not
+	// depend on ReceiptApplied: a stale-generation owner return sets Generation=^action and is
+	// ignored by the planner (decision.Receipt stays empty), yet the owner was called and the
+	// one-evidence latch must still be consumed. Scan the raw receipt batch for that fact; we
+	// do not credit it, alter planner business state, or clear its pending action here.
+	ownerCalled := false
+	for index := range receipts {
+		if receipts[index].OwnerCalled && !receipts[index].Replicate {
+			ownerCalled = true
+			break
+		}
+	}
+	if ownerCalled || decision.Outcome == MemoryDirectorOutcomeTimedOut {
 		t.memoryDirectorConsumeCrisisReboundLocked(sample.usage)
 	}
 	if flowReturnPending != nil && decision.Kind == MemoryDirectorDecisionStop {
