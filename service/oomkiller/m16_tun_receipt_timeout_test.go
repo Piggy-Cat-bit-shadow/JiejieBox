@@ -203,3 +203,121 @@ func TestMemoryDirectorTUNUrgentPressureRunsBeforeReceiptAndLateReceiptSettlesOl
 		t.Fatal("stop was not bounded after the urgent action and old TUN receipt")
 	}
 }
+
+// armMemoryDirectorTUNReceiptTest selects one real TUN action and leaves its owner receipt
+// outstanding, returning the captured selection clock's pending deadline. The caller decides
+// whether the fake engine terminal arrives before or at/after that deadline.
+func armMemoryDirectorTUNReceiptTest(t *testing.T) (*zeroIdleFixture, *adaptiveTimer, *memoryDirectorTUNTestControl, tun.TUNMemoryDirective, time.Time) {
+	t.Helper()
+	host := newZeroIdleFixture(t, 45)
+	timer := host.adaptiveTimer
+	control := newMemoryDirectorTUNTestControl()
+	control.autoComplete = false
+	owner := adapter.NewTUNMemoryOwnerHandle(control)
+	wireMemoryDirectorTUN(timer, owner)
+	host.poll()
+	waitForReclaimActions(t, timer, host.observer, host.clock, 1)
+	host.advance(31 * time.Second)
+	host.setUsage(46)
+	host.poll()
+	require.Eventually(t, func() bool { return len(control.trimDirectives()) == 1 }, time.Second, time.Millisecond)
+	timer.access.Lock()
+	deadline, hasDeadline := timer.memoryDirector.PendingDeadline()
+	timer.access.Unlock()
+	require.True(t, hasDeadline)
+	directive := control.trimDirectives()[0]
+	return host, timer, control, directive, deadline
+}
+
+func TestMemoryDirectorTUNReceiptBeforeDeadlineStillCredits(t *testing.T) {
+	host, timer, control, directive, deadline := armMemoryDirectorTUNReceiptTest(t)
+	host.advance(10 * time.Second)
+	control.mu.Lock()
+	control.results[directive.TrimActionID] = tun.TUNMemoryTrimReceipt{
+		ActionID: directive.TrimActionID, DirectiveVersion: directive.Version, Executed: true,
+		Reason: "trimmed-in-time", ReleasedLogicalBytes: 4096,
+	}
+	control.mu.Unlock()
+	waitMemoryDirectorTUNAwaitSettled(t, timer)
+
+	timer.access.Lock()
+	receipts := append([]MemoryDirectorReceipt(nil), timer.memoryDirectorReceipts...)
+	pending, pendingNow := timer.memoryDirector.PendingAction()
+	timer.access.Unlock()
+	require.Len(t, receipts, 1)
+	require.Equal(t, directive.TrimActionID, receipts[0].TUNReceipt.ActionID)
+	require.False(t, receipts[0].ReceivedAt.IsZero(), "timer completion must stamp actual arrival with the injected clock")
+	require.True(t, receipts[0].ReceivedAt.Before(deadline))
+	require.True(t, pendingNow, "callback alone does not consume pending before the next observation")
+	require.Equal(t, MemoryDirectorKindTUNPoolTrim, pending.Kind)
+
+	host.poll()
+	report := tunMemoryDirectorReport(t, timer)
+	require.True(t, report.LastDecision.ReceiptApplied)
+	require.Equal(t, MemoryDirectorOutcomePartial, report.LastDecision.Outcome)
+	require.Greater(t, report.CreditedBytes, uint64(0))
+	require.Empty(t, report.LastDecision.LateReceipts)
+	timer.stop()
+}
+
+// M16 reply3 §2: a real engine receipt generated after the 30 s deadline but delivered to the
+// scheduler BEFORE the next poll must not win because receipt-first ordering runs before timeout.
+// The arrival time on the receipt (injected timer clock) says it is late: preserve its execution
+// fact once, record time-out/no benefit, and keep credit at zero. Delivering the same fact again
+// cannot duplicate or retroactively credit it.
+func TestMemoryDirectorTUNReceiptAfterDeadlineBeforePollIsLateFactOnly(t *testing.T) {
+	host, timer, control, directive, deadline := armMemoryDirectorTUNReceiptTest(t)
+	actionID := directive.TrimActionID
+	host.advance(31 * time.Second) // at least one second past the scheduler deadline; no timeout poll yet
+	control.mu.Lock()
+	control.results[actionID] = tun.TUNMemoryTrimReceipt{
+		ActionID: actionID, DirectiveVersion: directive.Version, Executed: true,
+		Reason: "late-trimmed", ReleasedLogicalBytes: 4096,
+	}
+	control.mu.Unlock()
+	waitMemoryDirectorTUNAwaitSettled(t, timer)
+
+	timer.access.Lock()
+	receipts := append([]MemoryDirectorReceipt(nil), timer.memoryDirectorReceipts...)
+	timer.access.Unlock()
+	require.Len(t, receipts, 1)
+	require.Equal(t, actionID, receipts[0].TUNReceipt.ActionID)
+	require.True(t, receipts[0].Executed)
+	require.Equal(t, uint64(4096), receipts[0].ActualReleasedBytes)
+	require.True(t, !receipts[0].ReceivedAt.Before(deadline), "the real receipt arrived at/after the pending deadline")
+	arrivedAt := receipts[0].ReceivedAt
+
+	host.poll()
+	report := tunMemoryDirectorReport(t, timer)
+	require.Equal(t, MemoryDirectorOutcomeTimedOut, report.LastDecision.Outcome)
+	require.False(t, report.LastDecision.ReceiptApplied, "a late receipt cannot consume the pending action")
+	require.NotEqual(t, MemoryDirectorOutcomePartial, report.LastDecision.Outcome)
+	require.Zero(t, report.CreditedBytes)
+	require.Zero(t, report.LastDecision.CreditedBytes)
+	require.Zero(t, report.LastDecision.RemainingEstimateBytes)
+	require.Len(t, report.LastDecision.LateReceipts, 1, "the real execution fact is still preserved")
+	fact := report.LastDecision.LateReceipts[0]
+	require.Equal(t, actionID, fact.TUNReceipt.ActionID)
+	require.True(t, fact.Executed)
+	require.Equal(t, uint64(4096), fact.ActualReleasedBytes)
+	require.Equal(t, arrivedAt, fact.ReceivedAt)
+	require.Len(t, control.trimDirectives(), 1, "late fact must not repeat execution")
+
+	// Re-delivering the identical late fact cannot create a second fact or credit. It is simply
+	// an ignored duplicate for already-recorded deadline evidence.
+	timer.access.Lock()
+	timer.memoryDirectorReceipts = append(timer.memoryDirectorReceipts, fact)
+	timer.access.Unlock()
+	host.poll()
+	afterDuplicate := tunMemoryDirectorReport(t, timer)
+	require.Zero(t, afterDuplicate.CreditedBytes)
+	require.Empty(t, afterDuplicate.LastDecision.LateReceipts)
+	require.Equal(t, 1, afterDuplicate.LastDecision.IgnoredReceipts)
+	lateFacts := 0
+	for _, decision := range afterDuplicate.Decisions {
+		lateFacts += len(decision.LateReceipts)
+	}
+	require.Equal(t, 1, lateFacts, "the same late execution fact is recorded exactly once")
+	require.Len(t, control.trimDirectives(), 1)
+	timer.stop()
+}

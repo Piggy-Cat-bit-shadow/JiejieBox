@@ -298,6 +298,11 @@ type MemoryDirectorReceipt struct {
 	// Replicate marks a re-delivered/duplicate receipt. It is ignored without closing or
 	// crediting anything, even if it matches the pending action.
 	Replicate bool
+	// ReceivedAt is the scheduler's injected-clock instant when the result reached it (set by
+	// the timer completion path). A receipt whose ReceivedAt is at/after the pending action's
+	// deadline is a late execution fact: it never applies/credits or clears that pending timeout.
+	// Zero is the legacy/manual receipt case and keeps the historical planner ordering.
+	ReceivedAt time.Time
 }
 
 // MemoryDirectorOutcome classifies what a receipt meant. An empty value means the decision
@@ -472,6 +477,10 @@ type MemoryDirectorDecision struct {
 	// Retest is non-nil when this decision consumed a receipt; it is the fresh observation
 	// that re-measured the receipt's action.
 	Retest *MemoryDirectorRetest
+	// LateReceipts preserves execution facts that reached the scheduler at/after the pending
+	// action's receipt deadline. They are recorded once per action, never set ReceiptApplied,
+	// never clear the pending action's timeout and never add credit.
+	LateReceipts []MemoryDirectorReceipt
 }
 
 // MemoryDirectorConfig is the retry/wait policy. Durations are compared only with
@@ -581,6 +590,14 @@ type memoryDirectorSettle struct {
 
 func (s memoryDirectorSettle) active() bool { return s.kind != "" && !s.until.IsZero() }
 
+type memoryDirectorExpiredAction struct {
+	action       MemoryDirectorAction
+	deadline     time.Time
+	factRecorded bool
+}
+
+const memoryDirectorExpiredActionLimit = 64
+
 // MemoryDirectorPlanner is the decision state. Its zero value is usable (default config).
 // See the file header for the value/copy semantics.
 type MemoryDirectorPlanner struct {
@@ -608,6 +625,9 @@ type MemoryDirectorPlanner struct {
 	hasPending      bool
 	pending         MemoryDirectorAction
 	pendingDeadline time.Time
+	// expired keeps bounded timeout adjudication identity so a late execution fact can still
+	// be recorded after the pending account itself has been timed out and cleared.
+	expired []memoryDirectorExpiredAction
 
 	settle memoryDirectorSettle
 
@@ -636,6 +656,14 @@ func (p *MemoryDirectorPlanner) PendingAction() (MemoryDirectorAction, bool) {
 	return p.pending, p.hasPending
 }
 
+// PendingDeadline returns the receipt deadline of the current pending action, if any.
+func (p *MemoryDirectorPlanner) PendingDeadline() (time.Time, bool) {
+	if p == nil || !p.hasPending || p.pendingDeadline.IsZero() {
+		return time.Time{}, false
+	}
+	return p.pendingDeadline, true
+}
+
 // RemainingEstimate reports the planner's remaining estimate for one candidate/generation
 // after credited actual releases. ok is false when no estimate has been recorded.
 func (p *MemoryDirectorPlanner) RemainingEstimate(candidateID string, generation uint64) (uint64, bool) {
@@ -661,6 +689,9 @@ func (p *MemoryDirectorPlanner) clonePrivate() {
 	}
 	if len(p.blocks) > 0 {
 		p.blocks = append([]memoryDirectorGroupBlock(nil), p.blocks...)
+	}
+	if len(p.expired) > 0 {
+		p.expired = append([]memoryDirectorExpiredAction(nil), p.expired...)
 	}
 }
 
@@ -739,6 +770,9 @@ func (p *MemoryDirectorPlanner) Next(obs MemoryDirectorObs, candidates []MemoryD
 		receiptAction = p.pending
 	}
 	for _, receipt := range receipts {
+		if p.adjudicateLateReceipt(receipt, obs.Generation, &decision) {
+			continue
+		}
 		applied, outcome, remaining, ignored := p.applyReceipt(receipt, obs.Generation, obs.At)
 		if !applied {
 			decision.IgnoredReceipts++
@@ -867,6 +901,7 @@ func (p *MemoryDirectorPlanner) Next(obs MemoryDirectorObs, candidates []MemoryD
 		if !p.pendingDeadline.IsZero() && !obs.At.Before(p.pendingDeadline) {
 			cancelled := p.pending
 			deadline := p.pendingDeadline
+			p.noteExpiredAction(cancelled, deadline)
 			p.hasPending = false
 			p.pending = MemoryDirectorAction{}
 			p.pendingDeadline = time.Time{}
@@ -1116,6 +1151,88 @@ func (p *MemoryDirectorPlanner) CancelPending(reason string, at time.Time) Memor
 	return decision
 }
 
+func memoryDirectorWaitKindValid(wait MemoryDirectorWaitKind) bool {
+	if wait == "" {
+		wait = MemoryDirectorWaitNone
+	}
+	switch wait {
+	case MemoryDirectorWaitNone, MemoryDirectorWaitReleasePending, MemoryDirectorWaitPagePending, MemoryDirectorWaitTimeout:
+		return true
+	default:
+		return false
+	}
+}
+
+func sameMemoryDirectorAction(left, right MemoryDirectorAction) bool {
+	return left.ActionID == right.ActionID && left.CandidateID == right.CandidateID &&
+		left.Generation == right.Generation
+}
+
+func (p *MemoryDirectorPlanner) noteExpiredAction(action MemoryDirectorAction, deadline time.Time) int {
+	for i := range p.expired {
+		if sameMemoryDirectorAction(p.expired[i].action, action) {
+			return i
+		}
+	}
+	if len(p.expired) >= memoryDirectorExpiredActionLimit {
+		copy(p.expired, p.expired[1:])
+		p.expired = p.expired[:len(p.expired)-1]
+	}
+	p.expired = append(p.expired, memoryDirectorExpiredAction{action: action, deadline: deadline})
+	return len(p.expired) - 1
+}
+
+// adjudicateLateReceipt is the time-of-arrival gate. A timer-stamped receipt that reaches the
+// scheduler at/after its action's receipt deadline is preserved once as an execution fact, but it
+// cannot consume the pending action, suppress the timeout, or add credit. A receipt stamped
+// before the deadline follows the normal applyReceipt path even if the next poll happens later.
+// Zero ReceivedAt keeps legacy/manual planner receipts on the historical path.
+func (p *MemoryDirectorPlanner) adjudicateLateReceipt(receipt MemoryDirectorReceipt, observedGeneration uint64, decision *MemoryDirectorDecision) bool {
+	if receipt.Replicate || receipt.ReceivedAt.IsZero() || receipt.Generation != observedGeneration {
+		return false
+	}
+	wait := receipt.WaitKind
+	if wait == "" {
+		wait = MemoryDirectorWaitNone
+	}
+	if !memoryDirectorWaitKindValid(wait) {
+		return false
+	}
+	index := -1
+	deadline := time.Time{}
+	if p.hasPending && sameMemoryDirectorAction(receiptToAction(receipt), p.pending) {
+		if receipt.ReceivedAt.Before(p.pendingDeadline) {
+			return false
+		}
+		index = p.noteExpiredAction(p.pending, p.pendingDeadline)
+		deadline = p.pendingDeadline
+	} else {
+		for i := range p.expired {
+			if sameMemoryDirectorAction(receiptToAction(receipt), p.expired[i].action) {
+				index = i
+				deadline = p.expired[i].deadline
+				break
+			}
+		}
+		if index < 0 || receipt.ReceivedAt.Before(deadline) {
+			return false
+		}
+	}
+	if !p.expired[index].factRecorded {
+		p.expired[index].factRecorded = true
+		decision.LateReceipts = append(decision.LateReceipts, receipt)
+	}
+	decision.IgnoredReceipts++
+	if decision.IgnoredReason == "" {
+		decision.IgnoredReason = "receipt arrived at/after the action deadline; recorded as late execution fact only"
+	}
+	return true
+}
+
+func receiptToAction(receipt MemoryDirectorReceipt) MemoryDirectorAction {
+	return MemoryDirectorAction{ActionID: receipt.ActionID, CandidateID: receipt.CandidateID, Generation: receipt.Generation}
+}
+
 // applyReceipt matches one receipt against the single pending action and books exactly
 // one outcome. A receipt that does not match is ignored without mutating anything. A
 // receipt whose generation is not the observed generation is late old-generation evidence:
@@ -1143,18 +1260,18 @@ func (p *MemoryDirectorPlanner) applyReceipt(receipt MemoryDirectorReceipt, obse
 	if wait == "" {
 		wait = MemoryDirectorWaitNone
 	}
-	switch wait {
-	case MemoryDirectorWaitNone, MemoryDirectorWaitReleasePending, MemoryDirectorWaitPagePending, MemoryDirectorWaitTimeout:
-	default:
+	if !memoryDirectorWaitKindValid(wait) {
 		return false, "", 0, fmt.Sprintf("receipt has unknown wait kind %q; ignored", receipt.WaitKind)
 	}
 
 	action := p.pending
+	deadline := p.pendingDeadline
 	p.hasPending = false
 	p.pending = MemoryDirectorAction{}
 	p.pendingDeadline = time.Time{}
 
 	if wait == MemoryDirectorWaitTimeout {
+		p.noteExpiredAction(action, deadline)
 		p.recordTimeout(action, now)
 		p.blockSharedGroup(action)
 		return true, MemoryDirectorOutcomeTimedOut, p.remainingForAction(action), ""

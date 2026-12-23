@@ -325,7 +325,6 @@ func (t *adaptiveTimer) runDirectorFlowRetire(request *reclaimRequest) {
 	}
 	result := t.memoryDirectorFlowRetirePermit(flowID, generation, permit)
 	receipt := memoryDirectorFlowRetireReceipt(action, result)
-	now := t.clockNow()
 	watchFlowReturn := false
 	outcome := MemoryDirectorOutcomeNotExecuted
 	if receipt.Executed {
@@ -336,6 +335,8 @@ func (t *adaptiveTimer) runDirectorFlowRetire(request *reclaimRequest) {
 		}
 	}
 	t.access.Lock()
+	now := t.clockNow()
+	receipt.ReceivedAt = now
 	t.memoryDirectorReceipts = append(t.memoryDirectorReceipts, receipt)
 	if result.Status == adapter.FlowRetireAccepted {
 		watchFlowReturn = t.memoryDirectorAddFlowReturnLocked(action, permit, result, now)
@@ -1046,6 +1047,7 @@ func (t *adaptiveTimer) runDirectorRestore(request *reclaimRequest) {
 // the planner never credits it and does not keep waiting for a receipt that cannot exist.
 func (t *adaptiveTimer) memoryDirectorSupersededLocked(request *reclaimRequest, replacing reclaimKind) {
 	action := request.directorAction
+	now := t.clockNow()
 	t.memoryDirectorReceipts = append(t.memoryDirectorReceipts, MemoryDirectorReceipt{
 		ActionID:       action.ActionID,
 		CandidateID:    action.CandidateID,
@@ -1053,9 +1055,10 @@ func (t *adaptiveTimer) memoryDirectorSupersededLocked(request *reclaimRequest, 
 		Executed:       false,
 		RequestedBytes: action.EstimateBytes,
 		WaitKind:       MemoryDirectorWaitNone,
+		ReceivedAt:     now,
 	})
 	t.memoryDirectorRecordEventLocked(memoryDirectorEvent{
-		At:             t.clockNow(),
+		At:             now,
 		Event:          "queue-superseded",
 		ActionID:       action.ActionID,
 		CandidateID:    action.CandidateID,
@@ -1076,6 +1079,7 @@ func (t *adaptiveTimer) memoryDirectorNotExecuted(request *reclaimRequest, reaso
 	action := request.directorAction
 	t.access.Lock()
 	defer t.access.Unlock()
+	now := t.clockNow()
 	t.memoryDirectorReceipts = append(t.memoryDirectorReceipts, MemoryDirectorReceipt{
 		ActionID:       action.ActionID,
 		CandidateID:    action.CandidateID,
@@ -1083,9 +1087,10 @@ func (t *adaptiveTimer) memoryDirectorNotExecuted(request *reclaimRequest, reaso
 		Executed:       false,
 		RequestedBytes: action.EstimateBytes,
 		WaitKind:       MemoryDirectorWaitNone,
+		ReceivedAt:     now,
 	})
 	t.memoryDirectorRecordEventLocked(memoryDirectorEvent{
-		At:             t.clockNow(),
+		At:             now,
 		Event:          "not-executed",
 		ActionID:       action.ActionID,
 		CandidateID:    action.CandidateID,
@@ -1204,9 +1209,10 @@ func (t *adaptiveTimer) runDirectorReclaim(request *reclaimRequest) {
 		trim = t.memoryDirectorDNSTrim(int64(action.TargetBytes))
 	}
 	receipt, fresh := memoryDirectorDNSReceipt(action, request.directorPolicyGeneration, request.directorNetworkGeneration, trim)
-	now := t.clockNow()
 
 	t.access.Lock()
+	now := t.clockNow()
+	receipt.ReceivedAt = now
 	t.memoryDirectorReceipts = append(t.memoryDirectorReceipts, receipt)
 	outcome := MemoryDirectorOutcomeNotExecuted
 	if trim.Executed {
@@ -1238,7 +1244,7 @@ func (t *adaptiveTimer) runDirectorReclaim(request *reclaimRequest) {
 		ActualReleasedBytes: receipt.ActualReleasedBytes,
 		BudgetVersion:       action.BudgetVersion,
 	})
-	if fresh && trim.Executed && trim.EvictedBytes > 0 {
+	if fresh && trim.Executed && trim.EvictedBytes > 0 && t.memoryDirectorReceiptOnTimeLocked(receipt) {
 		// The drop this action caused must not become an ordinary drop-triggered idle
 		// opportunity. The planner's own continuation is not gated by this field (see
 		// memoryDirectorCanOfferLocked).

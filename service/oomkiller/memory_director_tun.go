@@ -188,6 +188,22 @@ func memoryDirectorTUNReceipt(action MemoryDirectorAction, permit adapter.TUNMem
 	return receipt, true
 }
 
+// memoryDirectorReceiptOnTimeLocked answers whether a stamped receipt reached the scheduler
+// before its matching pending action's receipt deadline. A receipt for an already-timed-out or
+// unrelated action cannot earn timer-level cooldown credit. Zero ReceivedAt preserves older
+// manual/legacy receipts, for which the planner keeps its historical ordering.
+func (t *adaptiveTimer) memoryDirectorReceiptOnTimeLocked(receipt MemoryDirectorReceipt) bool {
+	if receipt.ReceivedAt.IsZero() {
+		return true
+	}
+	pending, ok := t.memoryDirector.PendingAction()
+	if !ok || !sameMemoryDirectorAction(receiptToAction(receipt), pending) {
+		return false
+	}
+	deadline, ok := t.memoryDirector.PendingDeadline()
+	return ok && receipt.ReceivedAt.Before(deadline)
+}
+
 // runDirectorTUNTrim starts on the existing single reclaim executor goroutine under releaseAccess.
 // It validates and dispatches the owner call outside t.access; the permit validation and engine
 // safe-boundary claim remain the owner boundary. An immediate receipt completes inline, while
@@ -313,9 +329,12 @@ func (t *adaptiveTimer) runDirectorTUNTrim(request *reclaimRequest) {
 // it. Clearing AwaitDone and closing callDone happen under t.access before the async token Done.
 func (t *adaptiveTimer) finishMemoryDirectorTUNTrim(action MemoryDirectorAction, permit adapter.TUNMemoryExecutionPermit, result adapter.TUNMemoryTrimResult, callDone chan struct{}) {
 	receipt, fresh := memoryDirectorTUNReceipt(action, permit, result)
-	now := t.clockNow()
 
 	t.access.Lock()
+	// Stamp while holding the same boundary lock as the poll that may timeout this action, so
+	// arrival order and deadline arbitration cannot depend on which goroutine won the lock.
+	now := t.clockNow()
+	receipt.ReceivedAt = now
 	t.memoryDirectorReceipts = append(t.memoryDirectorReceipts, receipt)
 	outcome := MemoryDirectorOutcomeNotExecuted
 	if fresh && receipt.Executed {
@@ -341,7 +360,7 @@ func (t *adaptiveTimer) finishMemoryDirectorTUNTrim(action MemoryDirectorAction,
 		BudgetVersion:       action.BudgetVersion,
 		TUNReceipt:          receipt.TUNReceipt,
 	})
-	if fresh && receipt.Executed && receipt.ActualReleasedBytes > 0 {
+	if fresh && receipt.Executed && receipt.ActualReleasedBytes > 0 && t.memoryDirectorReceiptOnTimeLocked(receipt) {
 		until := now.Add(defaultIdleCooldown)
 		if until.After(t.memoryDirectorIdleCooldown) {
 			t.memoryDirectorIdleCooldown = until
