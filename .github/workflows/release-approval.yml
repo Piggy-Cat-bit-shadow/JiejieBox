@@ -156,6 +156,26 @@ jobs:
           done
           echo "APPROVAL_EVIDENCE=$evidence" >> "$GITHUB_ENV"
 
+      # Q42 strict final gate before a verdict becomes a durable approval record. This reads the
+      # exact candidate's newest real Verify run (attempt/jobs/steps) and its commit's lock; the
+      # pin projection must equal the candidate's. A missing, in-flight, failed, cancelled or
+      # skipped run/job/step, another repo/workflow or a newer same-SHA failure blocks approval.
+      # The approval reader and every publication path keep their own exact-SHA checks too.
+      - name: require strict pin-run coverage at this candidate
+        env:
+          GH_TOKEN: ${{ github.token }}
+          CANDIDATE: ${{ inputs.candidate_sha }}
+        run: |
+          set -euo pipefail
+          ./scripts/ci/release-artifacts.sh pin-evidence \
+            --repo "$GITHUB_REPOSITORY" \
+            --sha "$CANDIDATE" \
+            --out build/pin-evidence.json
+          python3 scripts/ci/check-pin-runs.py --repo . --at "$CANDIDATE" \
+            --repository "$GITHUB_REPOSITORY" --fetch-missing \
+            --evidence build/pin-evidence.json \
+            --json build/pin-runs.json
+
       - name: refuse to replace an existing record
         env:
           GH_TOKEN: ${{ github.token }}

@@ -1133,7 +1133,7 @@ def check_gh_token():
     # `macos-dmg` is here because it resolves a workflow and lists a run's artifacts before
     # downloading one; leaving it out would let a future edit drop the step's GH_TOKEN and fail the
     # step with a message naming the workflow rather than the token.
-    api_subcommands = {"evidence", "plan", "download", "desktop", "macos-dmg"}
+    api_subcommands = {"evidence", "pin-evidence", "plan", "download", "desktop", "macos-dmg"}
 
     offenders = []
     authenticated = 0
@@ -1349,7 +1349,7 @@ def check_release_prepare():
     commit_step = next((step for step in steps if step.get("id") == "push"), {})
     stage_lines = re.findall(r"^\s*(git add .+)$", commit_step.get("run", ""), re.M)
     report("release preparation: staging preserves the client gitlinks",
-           stage_lines == ["git add -- go.mod go.sum test/go.mod test/go.sum release/source-lock.json"],
+           stage_lines == ["git add -- go.mod go.sum test/go.mod test/go.sum release/source-lock.json release/pin-runs.json"],
            str(stage_lines))
     commit_index = next((index for index, step in enumerate(steps) if step is commit_step), -1)
     push_index = next((index for index, step in enumerate(steps)
@@ -1919,6 +1919,119 @@ def check_apple_libbox_single_implementation():
            "test-apple-beta-publish.sh must count the action and both call sites")
 
 
+def check_q42_completion_gate():
+    """Q42: Verify preflights a new pin set; actual release exits consume strict run evidence."""
+    print("== Q42 completion gate: preflight vs strict final ==")
+    _text, verify_document, _on = load(SOURCE_VERIFY)
+    verify_steps = [step for job in (verify_document.get("jobs") or {}).values()
+                    for step in (job.get("steps") or [])]
+    preflight = [step for step in verify_steps
+                 if "check-pin-runs.py" in (step.get("run") or "")]
+    report("Q42 Verify: exactly one pin-run gate step", len(preflight) == 1, "%d found" % len(preflight))
+    if preflight:
+        body = preflight[0].get("run") or ""
+        report("Q42 Verify: the push gate is explicit preflight, not strict final",
+               "--preflight" in body and "--evidence" not in body,
+               "the first Verify pass must be allowed to run while evidence is pending")
+        report("Q42 Verify: preflight binds the repository identity",
+               '--repository "$GITHUB_REPOSITORY"' in body, body.strip()[:160])
+
+    entries = (
+        ("tagged recovery", RELEASE),
+        ("release preparation", PREPARE),
+        ("kernel release", os.path.join(WF, "kernel-release.yml")),
+        ("release approval", os.path.join(WF, "release-approval.yml")),
+    )
+    for label, path in entries:
+        _text, workflow, _on = load(path)
+        steps = [step for job in (workflow.get("jobs") or {}).values()
+                 for step in (job.get("steps") or [])]
+        collect = [step for step in steps
+                   if "release-artifacts.sh pin-evidence" in (step.get("run") or "")]
+        gates = [step for step in steps
+                 if "check-pin-runs.py" in (step.get("run") or "")
+                 and "--evidence" in (step.get("run") or "")]
+        report("Q42 %s: collects real Verify run evidence" % label, len(collect) == 1,
+               "%d pin-evidence step(s)" % len(collect))
+        report("Q42 %s: has exactly one strict evidence gate" % label, len(gates) == 1,
+               "%d evidence gate(s)" % len(gates))
+        if gates:
+            body = gates[0].get("run") or ""
+            report("Q42 %s: strict final gate uses --at and --evidence, never --preflight"
+                   % label,
+                   "--at" in body and "--evidence" in body and "--preflight" not in body,
+                   body.strip()[:180])
+        if collect:
+            env = collect[0].get("env") or {}
+            report("Q42 %s: pin-evidence authenticates gh" % label,
+                   any(str(key).upper() in ("GH_TOKEN", "GITHUB_TOKEN") for key in env),
+                   "env=%s" % sorted(env))
+
+    # Release preparation and approval must gate BEFORE their irreversible boundary.
+    _text, prepare_document, _on = load(PREPARE)
+    prepare_steps = (prepare_document.get("jobs") or {}).get("prepare", {}).get("steps") or []
+    prepare_pin = next((index for index, step in enumerate(prepare_steps)
+                        if "release-artifacts.sh pin-evidence" in (step.get("run") or "")), -1)
+    prepare_tag = next((index for index, step in enumerate(prepare_steps)
+                        if step.get("name") == "create the immutable release tag at the frozen candidate"),
+                       -1)
+    report("Q42 release preparation: strict pin gate runs before the tag is created",
+           0 <= prepare_pin < prepare_tag, "pin=%d tag=%d" % (prepare_pin, prepare_tag))
+    prepare_obs = next((index for index, step in enumerate(prepare_steps)
+                        if "--update-observations" in (step.get("run") or "")), -1)
+    prepare_change = next((index for index, step in enumerate(prepare_steps)
+                           if step.get("id") == "change"), -1)
+    report("Q42 release preparation: moved pins refresh observed_tips before change detection/"
+           "commit",
+           0 <= prepare_obs < prepare_change,
+           "observation update=%d change=%d" % (prepare_obs, prepare_change))
+    prepare_commit = next((step for step in prepare_steps if step.get("id") == "push"), {})
+    report("Q42 release preparation: the refreshed pin-runs record is committed with the pin move",
+           "release/pin-runs.json" in (prepare_commit.get("run") or ""),
+           "git add list must include release/pin-runs.json")
+
+    _text, approval_document, _on = load(os.path.join(WF, "release-approval.yml"))
+    approval_steps = [step for job in (approval_document.get("jobs") or {}).values()
+                      for step in (job.get("steps") or [])]
+    approval_pin = next((index for index, step in enumerate(approval_steps)
+                         if "release-artifacts.sh pin-evidence" in (step.get("run") or "")), -1)
+    approval_write = next((index for index, step in enumerate(approval_steps)
+                           if step.get("name") == "write the approval record"), -1)
+    report("Q42 release approval: strict pin gate runs before the approval record is written",
+           0 <= approval_pin < approval_write,
+           "pin=%d write=%d" % (approval_pin, approval_write))
+
+    _text, kernel_document, _on = load(os.path.join(WF, "kernel-release.yml"))
+    freeze_steps = (kernel_document.get("jobs") or {}).get("freeze", {}).get("steps") or []
+    freeze_pin = next((index for index, step in enumerate(freeze_steps)
+                       if "check-pin-runs.py" in (step.get("run") or "")
+                       and "--evidence" in (step.get("run") or "")), -1)
+    report("Q42 kernel release: the freeze job itself requires completed prior Verify evidence",
+           freeze_pin >= 0, "freeze step %d" % freeze_pin)
+
+    _text, release_document, _on = load(RELEASE)
+    release_jobs = release_document.get("jobs") or {}
+    release_steps = [step for job in release_jobs.values() for step in (job.get("steps") or [])]
+    release_pin = next((index for index, step in enumerate(release_steps)
+                        if "release-artifacts.sh pin-evidence" in (step.get("run") or "")), -1)
+    release_write = next((index for index, step in enumerate(release_steps)
+                          if "gh release create" in (step.get("run") or "")), -1)
+    report("Q42 tagged recovery: strict pin gate runs before the first Release write",
+           0 <= release_pin < release_write, "pin=%d write=%d" % (release_pin, release_write))
+    report("Q42 tagged recovery: the new gate is workflow-pinned so historical tags stay recoverable",
+           "gate-tooling/scripts/ci/release-artifacts.sh pin-evidence" in
+           (release_steps[release_pin].get("run") or "")
+           if release_pin >= 0 else False,
+           "old immutable tag tooling predates pin-evidence")
+    gate_checkout = [step for step in release_steps
+                     if step.get("uses", "").startswith("actions/checkout")
+                     and (step.get("with") or {}).get("path") == "gate-tooling"]
+    report("Q42 tagged recovery: gate-tooling checkout is pinned to github.workflow_sha",
+           len(gate_checkout) == 1
+           and "github.workflow_sha" in str((gate_checkout[0].get("with") or {}).get("ref", "")),
+           "checkout=%s" % (gate_checkout[0].get("with") if gate_checkout else None))
+
+
 def main(argv=None):
     parser = argparse.ArgumentParser(
         prog="check-release-workflows.py",
@@ -1974,6 +2087,8 @@ def main(argv=None):
     check_producer_concurrency()
     print()
     check_gh_token()
+    print()
+    check_q42_completion_gate()
     print()
     check_release_prepare()
     print()

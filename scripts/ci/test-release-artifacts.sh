@@ -237,6 +237,8 @@ def api(args):
                     if str(entry["id"]) == parts[5]:
                         document = dict(materialise_run(name, wf, entry))
                         document.setdefault("run_attempt", 1)
+                        document.setdefault("path", wf["path"])
+                        document.setdefault("name", wf.get("name", name))
                         sys.stdout.write(jq_filter(document, filt) if filt else json.dumps(document))
                         return 0
             fail("api: no run %s" % parts[5])
@@ -257,19 +259,47 @@ def api(args):
             return 0
         # `evidence` reads a run's JOBS, because a run can conclude `success` while one of its
         # jobs was skipped - and a skipped job proves nothing about the fact the gate exists for.
-        # The jobs document carries run_id so the consumer can prove it describes THIS run.
-        if len(parts) >= 7 and parts[6].startswith("jobs"):
+        # `pin-evidence` reads the attempt-scoped jobs endpoint. Both documents carry the run id,
+        # attempt, commit and step facts so the consumer can prove they describe THIS attempt.
+        jobs_attempt = None
+        if len(parts) >= 9 and parts[6] == "attempts" and parts[8].startswith("jobs"):
+            rid = parts[5]
+            jobs_attempt = int(parts[7])
+            record("api runs/%s/attempts/%s/jobs" % (rid, parts[7]))
+        elif len(parts) >= 7 and parts[6].startswith("jobs"):
             rid = parts[5]
             record("api runs/%s/jobs" % rid)
+        else:
+            rid = None
+        if rid is not None:
             entry = scenario.get("jobs", {}).get(rid)
             if entry is None:
                 fail("api: no jobs for run %s" % rid, 1)
             entries = entry if isinstance(entry, list) else [entry]
+            if jobs_attempt is None:
+                jobs_attempt = 1
+                for wf in workflows().values():
+                    for candidate in wf.get("runs", []):
+                        if str(candidate["id"]) == rid:
+                            jobs_attempt = int(candidate.get("run_attempt", 1))
+            run_sha = ""
+            for wf in workflows().values():
+                for candidate in wf.get("runs", []):
+                    if str(candidate["id"]) == rid:
+                        run_sha = candidate.get("head_sha", "")
             document = {"total_count": len(entries),
-                        "jobs": [{"name": j["name"],
+                        "jobs": [{"id": j.get("id", 1000 + index),
+                                  "name": j["name"],
                                   "status": j.get("status", "completed"),
                                   "conclusion": j.get("conclusion", "success"),
-                                  "run_id": int(rid)} for j in entries]}
+                                  "run_id": int(rid),
+                                  "run_attempt": int(j.get("run_attempt", jobs_attempt)),
+                                  "head_sha": j.get("head_sha", run_sha),
+                                  "steps": [{"name": s.get("name", "?"),
+                                             "status": s.get("status", "completed"),
+                                             "conclusion": s.get("conclusion", "success")}
+                                            for s in j.get("steps", [])]}
+                                   for index, j in enumerate(entries)]}
             sys.stdout.write(jq_filter(document, filt) if filt else json.dumps(document))
             return 0
         fail("api: unsupported runs path %r" % path)
@@ -759,7 +789,20 @@ scenario = {
     # Jobs for the evidence runs. Every one of these must be completed+success for 'evidence' to
     # pass; the cases below mutate this to prove the ones that must not.
     "jobs": {
-        "9401": [{"name": "verify", "conclusion": "success"}],
+        # The two Verify jobs and the load-bearing steps that make a green Verify run evidence that
+        # the full pin set was actually compiled, tested and raced. pin-evidence collects these
+        # facts; check-pin-runs.py is the authority that rejects a missing/renamed/skipped one.
+        "9401": [
+            {"id": 94011, "name": "verify", "conclusion": "success", "steps": [
+                {"name": "pinned-upstream assumptions"},
+                {"name": "untagged build of every package"},
+                {"name": "tagged build of every package"},
+                {"name": "the naive transport under its own tag, and the pinned codec's own tests"},
+            ]},
+            {"id": 94012, "name": "race checks", "conclusion": "success", "steps": [
+                {"name": "race on the fork's own data paths"},
+            ]},
+        ],
         "9501": [{"name": "release-gate", "conclusion": "success"}],
     },
 }
@@ -1081,6 +1124,99 @@ scenario["workflows"]["verify.yml"]["runs"][0]["head_sha"] = "2" * 40'
 expect_fail "an evidence gate that only ran at another SHA -> FAIL" "no run of .github/workflows/verify.yml exists" -- \
   evidence --repo o/r --sha "$SHA" --out "$work/evidence-othersha.tsv" --interval 1 --timeout 5
 
+# ---------------------------------------------------------------------------
+# Case 2c: `pin-evidence` - completed Verify run/jobs/step/attempt facts for strict Q42
+# ---------------------------------------------------------------------------
+#
+# This is the evidence collector, not the pin projection authority: it reads the REAL run attempt,
+# jobs and steps from the API. The strict projection check (lock at the run's commit) is exercised
+# by test-check-pin-runs.py, and the release wiring invokes both.
+
+write_scenario pin_evidence_ok "pass"
+pe="$work/pin-evidence.json"
+expect_ok "pin-evidence: completed Verify jobs/steps -> PASS" \
+  pin-evidence --repo o/r --sha "$SHA" --out "$pe"
+if python3 - "$pe" "$SHA" <<'PY'
+import json
+import sys
+
+document = json.load(open(sys.argv[1], encoding="utf-8"))
+sha = sys.argv[2]
+assert document["schema"] == 1
+assert document["kind"] == "pin-run-evidence"
+assert document["repo"] == "o/r"
+assert document["workflow"] == ".github/workflows/verify.yml"
+assert document["workflow_id"] == 404
+assert document["run_id"] == 9401 and document["run_number"] == 30
+assert document["run_attempt"] == 1
+assert document["status"] == "completed" and document["conclusion"] == "success"
+assert document["head_sha"] == sha
+assert [job["name"] for job in document["jobs"]] == ["verify", "race checks"]
+assert all(job["run_id"] == 9401 and job["run_attempt"] == 1 and job["head_sha"] == sha
+           and job["status"] == "completed" and job["conclusion"] == "success"
+           for job in document["jobs"])
+steps = {step["name"] for job in document["jobs"] for step in job["steps"]}
+assert {"untagged build of every package", "tagged build of every package",
+        "pinned-upstream assumptions", "race on the fork's own data paths"} <= steps
+PY
+then
+  report "pin-evidence records the run attempt, jobs and step facts" 0 0
+else
+  report "pin-evidence records the run attempt, jobs and step facts" 0 1 "wrong document shape"
+fi
+
+write_scenario pin_evidence_attempt "scenario['workflows']['verify.yml']['runs'][0]['run_attempt'] = 2"
+pe2="$work/pin-evidence-attempt2.json"
+expect_ok "pin-evidence: a successful later attempt is captured with attempt 2" \
+  pin-evidence --repo o/r --sha "$SHA" --out "$pe2"
+if python3 - "$pe2" <<'PY'
+import json
+import sys
+
+document = json.load(open(sys.argv[1], encoding="utf-8"))
+assert document["run_attempt"] == 2
+assert all(job["run_attempt"] == 2 for job in document["jobs"])
+PY
+then
+  report "pin-evidence binds jobs to the chosen attempt, not attempt 1" 0 0
+else
+  report "pin-evidence binds jobs to the chosen attempt, not attempt 1" 0 1 "attempt not bound"
+fi
+
+write_scenario pin_evidence_missing "scenario['workflows']['verify.yml']['runs'] = []"
+expect_fail "pin-evidence: no Verify run at the exact SHA -> FAIL" "no run of .github/workflows/verify.yml exists" -- \
+  pin-evidence --repo o/r --sha "$SHA" --out "$work/pin-evidence-missing.json"
+
+write_scenario pin_evidence_failed \
+  'scenario["workflows"]["verify.yml"]["runs"] = [run(9401, 30, conclusion="failure", workflow_id=404)]'
+expect_fail "pin-evidence: a failed Verify run -> FAIL" "did not succeed" -- \
+  pin-evidence --repo o/r --sha "$SHA" --out "$work/pin-evidence-failed.json"
+
+write_scenario pin_evidence_cancelled \
+  'scenario["workflows"]["verify.yml"]["runs"] = [run(9401, 30, conclusion="cancelled", workflow_id=404)]'
+expect_fail "pin-evidence: a cancelled Verify run -> FAIL" "did not succeed" -- \
+  pin-evidence --repo o/r --sha "$SHA" --out "$work/pin-evidence-cancelled.json"
+
+write_scenario pin_evidence_inflight \
+  'scenario["workflows"]["verify.yml"]["runs"] = [run(9401, 30, status="in_progress", conclusion=None, workflow_id=404)]'
+expect_fail "pin-evidence: an in-flight Verify run is not evidence -> FAIL" "pin evidence needs a completed run" -- \
+  pin-evidence --repo o/r --sha "$SHA" --out "$work/pin-evidence-inflight.json"
+
+# A newer failed run at the SAME SHA must not be bypassed by remembering the earlier success.
+write_scenario pin_evidence_new_failure \
+  'scenario["workflows"]["verify.yml"]["runs"] = [run(9401, 30, workflow_id=404), run(9409, 31, conclusion="failure", workflow_id=404)]'
+expect_fail "pin-evidence: newest same-SHA failure beats an older success -> FAIL" "did not succeed" -- \
+  pin-evidence --repo o/r --sha "$SHA" --out "$work/pin-evidence-new-failure.json"
+
+write_scenario pin_evidence_no_jobs "del scenario['jobs']['9401']"
+expect_fail "pin-evidence: unreadable/missing jobs -> FAIL" "no jobs for run 9401" -- \
+  pin-evidence --repo o/r --sha "$SHA" --out "$work/pin-evidence-no-jobs.json"
+
+write_scenario pin_evidence_wrong_attempt \
+  'scenario["jobs"]["9401"][0]["run_attempt"] = 7'
+expect_fail "pin-evidence: a job from another attempt -> FAIL" "does not belong to run 9401 attempt 1" -- \
+  pin-evidence --repo o/r --sha "$SHA" --out "$work/pin-evidence-wrong-attempt.json"
+
 write_scenario stale_green \
   'scenario["workflows"][macos_wf]["runs"][-1] = run(9103, 22, conclusion="failure", workflow_id=macos_id)'
 expect_fail "latest macOS run failed, older green -> FAIL" "did not succeed" -- \
@@ -1400,7 +1536,10 @@ check_wf "release.yml passes no --macos-dmg* option" 0 "$count"
 count="$(grep -v '^[[:space:]]*#' "$wf" | grep -c 'still carries a macOS disk image' || true)"
 check_wf "release.yml runs the DMG-contract guard" 1 "$count"
 guard_line="$(grep -n 'refuse a public contract that still carries a macOS DMG' "$wf" | head -1 | cut -d: -f1)"
-create_line="$(grep -v '^[[:space:]]*#' "$wf" | grep -n 'gh release create' | head -1 | cut -d: -f1)"
+# Keep the ORIGINAL line numbers while dropping comments: filtering comments before `grep -n`
+# renumbers the file, so adding a comment above an earlier guard made this ordering test report
+# the guard as later than the write even though it still ran first.
+create_line="$(grep -n 'gh release create' "$wf" | grep -v '^[0-9]*:[[:space:]]*#' | head -1 | cut -d: -f1)"
 if [ -n "$guard_line" ] && [ -n "$create_line" ] && [ "$guard_line" -lt "$create_line" ]; then
   report "release.yml runs the DMG-contract guard before the first public write" 0 0 \
     "guard@$guard_line < create@$create_line"

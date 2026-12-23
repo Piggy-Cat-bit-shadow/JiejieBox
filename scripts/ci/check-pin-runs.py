@@ -46,14 +46,49 @@ recorded run stops covering it, on the next push, offline.
     `child_runs` and is validated when present, but its absence is not invented as a pass.
 
 Usage:
-  scripts/ci/check-pin-runs.py                  # offline: a missing run commit fails
-  scripts/ci/check-pin-runs.py --fetch-missing  # CI: fetch the recorded commits, then judge
+  scripts/ci/check-pin-runs.py                  # strict, offline: a missing run commit fails
+  scripts/ci/check-pin-runs.py --fetch-missing  # strict: fetch recorded commits, then judge
+  scripts/ci/check-pin-runs.py --preflight --fetch-missing --repository OWNER/REPO
+  scripts/ci/check-pin-runs.py --at CANDIDATE --repository OWNER/REPO \
+      --evidence build/pin-evidence.json         # strict final acceptance at one candidate
+  scripts/ci/check-pin-runs.py --update-observations build/freeze-after.json
+                                                 # preparation: sync observed_tips for moved pins
   scripts/ci/check-pin-runs.py --json build/pin-runs.json
 
-Exit status: 0 pass, 1 a recorded claim is contradicted, 2 input or environment error.
+# Preflight and strict are the two lifecycle states of the SAME assertions.
+
+`--preflight` runs all static/record checks (lock projection, manifest, observations, declared gaps,
+recorded run identity and reachability). If the current pin projection has no completed, successful
+`Verify` run yet, it reports a structured `pending` result and exits 0 so that run can actually
+compile, test, race and consume the candidate. Pending is not a final pass and never becomes one
+from the in-progress run's own presence. Any contradiction in the record still exits 1.
+
+The default is strict and requires completed coverage by the source verification workflow. A
+successful `Maintenance ledger`, `Upstream merge guard` or single-platform producer run is a real
+fact about its own scope, not proof that every pin was compiled and tested by Verify; such records
+are reported as notes and do not cover the pin set. Only `Verify` runs count here.
+
+Completion evidence is read from real GitHub Actions facts by
+`release-artifacts.sh pin-evidence` (workflow id/path, run id, run attempt, exact head SHA, jobs
+and their steps), then checked here against the lock read from the run's commit. `--at SHA` reads
+the lock/record/manifest/workflows from that commit and requires a covering run at that exact
+candidate, which is the strict release/acceptance form. `--evidence FILE` adds those verified
+completion facts without editing `release/pin-runs.json`; no self-referential evidence commit is
+needed. A record without that structured evidence still works offline and keeps the historical
+pin-projection rule. The live evidence collector, not this offline script, is what detects a later
+failing run/attempt for an already-green exact SHA.
+
+`--update-observations REPORT` is the one preparation-time record update: when release-freeze has
+just lifted a behind pin, the fresh report's resolved tip replaces that repository's stale
+observed_tips row. It never changes parent_runs/evidence, never rewrites an observation whose pin
+did not move, and is a no-op for an idempotent re-run.
+
+Exit status: 0 pass (strict or preflight pending), 1 a claim is contradicted or strict coverage is
+absent, 2 input or environment error.
 """
 
 import argparse
+import datetime
 import hashlib
 import json
 import os
@@ -80,6 +115,32 @@ POLICIES = ("update", "controlled", "report")
 # not evidence at all, and the record has to name a run that completed.
 COVERING_CONCLUSION = "success"
 
+# The one workflow that proves the WHOLE pin set was compiled and tested. Other workflows are real
+# evidence for their own scope, but a Maintenance ledger or Upstream merge guard success cannot
+# stand in for the build/race/consumer gate. Historical records name the workflow by its display
+# name; accept the path as well for records written from API facts.
+VERIFY_WORKFLOW_PATH = ".github/workflows/verify.yml"
+VERIFY_WORKFLOW_NAMES = ("Verify", "verify.yml", VERIFY_WORKFLOW_PATH)
+
+PIN_EVIDENCE_SCHEMA = 1
+PIN_EVIDENCE_KIND = "pin-run-evidence"
+
+# The full-pin-set claim in Verify rests on these jobs and steps actually having run. The set is
+# deliberately small and load-bearing: both build profiles, the pinned-assumption tests, a real
+# consumer test and the race leg. `test-check-pin-runs.py` reads verify.yml and must fail if this
+# list drifts from the workflow (for example after a rename or an `if:` is put on a key step).
+PIN_COVERAGE_JOBS = {
+    "verify": (
+        "pinned-upstream assumptions",
+        "untagged build of every package",
+        "tagged build of every package",
+        "the naive transport under its own tag, and the pinned codec's own tests",
+    ),
+    "race checks": (
+        "race on the fork's own data paths",
+    ),
+}
+
 
 class InputError(Exception):
     """The record or the tree cannot be read: exit status 2."""
@@ -90,7 +151,8 @@ def say(message=""):
 
 
 def git(repo, *args):
-    return subprocess.run(["git", "-C", repo] + list(args), capture_output=True, text=True)
+    return subprocess.run(["git", "-C", repo] + list(args), capture_output=True, text=True,
+                          encoding="utf-8", errors="replace")
 
 
 def load_json(path, what):
@@ -101,6 +163,74 @@ def load_json(path, what):
         raise InputError("%s is missing: %s" % (what, path))
     except ValueError as error:
         raise InputError("%s is not valid JSON (%s): %s" % (what, error, path))
+
+
+def load_json_at(repo, sha, path, what):
+    """Read a JSON input from a commit, the same way lock_at_commit reads the lock."""
+    relative = str(path).replace("\\", "/")
+    result = git(repo, "show", "%s:%s" % (sha, relative))
+    if result.returncode != 0:
+        raise InputError("%s is missing at %s: %s" % (what, sha[:12], relative))
+    try:
+        return json.loads(result.stdout)
+    except ValueError as error:
+        raise InputError("%s at %s is not valid JSON (%s): %s"
+                         % (what, sha[:12], error, relative))
+
+
+def positive_int(value):
+    """True only for a real positive integer (bool is an int subclass in Python)."""
+    return isinstance(value, int) and not isinstance(value, bool) and value > 0
+
+
+def repository_from_url(url):
+    """Return OWNER/REPO from a GitHub repository/run URL, or None when the shape is not one."""
+    if not isinstance(url, str):
+        return None
+    text = url.strip()
+    match = re.match(r"^https?://(?:www\.)?[^/]+/([^/]+/[^/]+?)(?:\.git)?/?$", text)
+    if match:
+        return match.group(1)
+    match = re.match(r"^(?:ssh://)?git@[^:]+:([^/]+/[^/]+?)(?:\.git)?/?$", text)
+    if match:
+        return match.group(1)
+    return None
+
+
+def repository_from_origin(repo):
+    """Infer OWNER/REPO from origin when --repository was not passed. None is not a guess."""
+    result = git(repo, "remote", "get-url", "origin")
+    if result.returncode != 0:
+        return None
+    return repository_from_url(result.stdout.strip())
+
+
+def run_url_problem(where, entry, expected_repo, attempt):
+    """Check the recorded GitHub run URL against repo/run id/attempt; return text or None."""
+    url = entry.get("url")
+    if not isinstance(url, str) or not url:
+        return "%s: no url, so the repository and run identity cannot be checked" % where
+    match = re.match(
+        r"^https://github\.com/([^/]+/[^/]+)/actions/runs/(\d+)(?:/attempts/(\d+))?/?$", url)
+    if match is None:
+        return "%s: url %r is not a GitHub Actions run URL for one repository and run" % (where, url)
+    url_repo, url_run, url_attempt = match.groups()
+    if entry.get("repo") != url_repo:
+        return "%s: repo is %r but its run URL names %r" % (where, entry.get("repo"), url_repo)
+    if expected_repo is not None and url_repo != expected_repo:
+        return "%s: the run is from repository %r, not this repository %r" % (
+            where, url_repo, expected_repo)
+    if str(entry.get("run_id")) != url_run:
+        return "%s: run_id is %r but its URL names run %s" % (
+            where, entry.get("run_id"), url_run)
+    if url_attempt is not None:
+        if attempt is None:
+            return "%s: its URL names attempt %s but the record carries no run_attempt" % (
+                where, url_attempt)
+        if str(attempt) != url_attempt:
+            return "%s: run_attempt is %r but its URL names attempt %s" % (
+                where, attempt, url_attempt)
+    return None
 
 
 # ------------------------------------------------------------------------------------------------
@@ -275,17 +405,23 @@ def undeclared_pins(lock, manifest):
 # Workflow facts: does the compensating job exist, and does it check the submodule out?
 # ------------------------------------------------------------------------------------------------
 
-def workflow_job(repo, workflow, job):
+def workflow_job(repo, workflow, job, at=None):
     """Return one job's text from a workflow file, or None if it is not there.
 
     Job ids sit at two spaces of indentation under `jobs:`; that is enough to isolate a job without
     a YAML parser, and this script keeps its zero third-party imports.
     """
-    path = os.path.join(repo, ".github", "workflows", workflow)
-    if not os.path.exists(path):
-        return None
-    with open(path, "r", encoding="utf-8") as handle:
-        text = handle.read()
+    if at is not None:
+        result = git(repo, "show", "%s:.github/workflows/%s" % (at, workflow))
+        if result.returncode != 0:
+            return None
+        text = result.stdout
+    else:
+        path = os.path.join(repo, ".github", "workflows", workflow)
+        if not os.path.exists(path):
+            return None
+        with open(path, "r", encoding="utf-8") as handle:
+            text = handle.read()
     match = re.search(r"^  %s:\s*$" % re.escape(job), text, re.MULTILINE)
     if match is None:
         return None
@@ -302,7 +438,186 @@ def checks_out_submodules(job_text):
 # Evaluation
 # ------------------------------------------------------------------------------------------------
 
-def evaluate(repo, lock, record, manifest, fetch_missing=False):
+def evidence_coverage(repo, lock, manifest, evidence, expected_repo, current,
+                      fetch_missing=False):
+    """Judge one `release-artifacts.sh pin-evidence` document against the real run facts.
+
+    The collector reads a real workflow run, its attempt, jobs and steps from the Actions API. This
+    function does not trust a pre-computed digest in that file: it reads source-lock.json at the
+    run's head_sha itself and re-derives the projection. Structural claims about the run (repo,
+    workflow file, ids, attempt, status, conclusion, all jobs and the key build/race/consumer
+    steps) are checked here as well, so a green run of another workflow, a skipped job, a failed
+    attempt or a run at another pin set cannot become coverage.
+    """
+    problems = []
+    notes = []
+    fetched = []
+    covering = []
+
+    def bad(message):
+        problems.append("pin evidence: " + message)
+
+    if not isinstance(evidence, dict):
+        return [], ["pin evidence: the document is not a JSON object"], [], []
+    if evidence.get("schema") != PIN_EVIDENCE_SCHEMA:
+        bad("schema is %r; expected %d" % (evidence.get("schema"), PIN_EVIDENCE_SCHEMA))
+    if evidence.get("kind") != PIN_EVIDENCE_KIND:
+        bad("kind is %r; expected %r" % (evidence.get("kind"), PIN_EVIDENCE_KIND))
+
+    evidence_repo = evidence.get("repo")
+    if not isinstance(evidence_repo, str) or evidence_repo.count("/") != 1:
+        bad("repo is %r; expected one OWNER/REPO" % (evidence_repo,))
+    elif expected_repo is None:
+        bad("no expected repository was supplied (--repository), so this evidence's repo cannot "
+            "be checked against the repository being released")
+    elif evidence_repo != expected_repo:
+        bad("is for repository %r, not %r" % (evidence_repo, expected_repo))
+
+    if evidence.get("workflow") != VERIFY_WORKFLOW_PATH:
+        bad("workflow is %r, not the source verification workflow %r"
+            % (evidence.get("workflow"), VERIFY_WORKFLOW_PATH))
+    for key in ("workflow_id", "run_id", "run_number", "run_attempt"):
+        if not positive_int(evidence.get(key)):
+            bad("%s is %r, not a positive integer" % (key, evidence.get(key)))
+    if evidence.get("status") != "completed":
+        bad("run status is %r; an in-flight or otherwise unfinished run is not evidence"
+            % evidence.get("status"))
+    if evidence.get("conclusion") != COVERING_CONCLUSION:
+        bad("run conclusion is %r; only a completed success is evidence"
+            % evidence.get("conclusion"))
+
+    head_sha = evidence.get("head_sha")
+    sha_ok = isinstance(head_sha, str) and re.match(r"^[0-9a-f]{40}$", head_sha) is not None
+    if not sha_ok:
+        bad("head_sha is %r, not a full 40-character commit id" % (head_sha,))
+
+    html_url = evidence.get("html_url")
+    run_id_for_url = evidence.get("run_id")
+    if not isinstance(html_url, str) or (
+            isinstance(evidence_repo, str) and not html_url.startswith(
+                "https://github.com/%s/actions/runs/%s" % (evidence_repo, run_id_for_url))):
+        bad("html_url %r is not the GitHub run URL for repository %r run %r"
+            % (html_url, evidence_repo, run_id_for_url))
+
+    # Every job in the run must be completed and successful, and the job objects must themselves
+    # belong to this run attempt and SHA. A list with a missing/skipped job is not coverage.
+    jobs = evidence.get("jobs")
+    by_name = {}
+    if not isinstance(jobs, list) or not jobs:
+        bad("the run carries no jobs; a green workflow conclusion alone proves nothing")
+    else:
+        for index, job in enumerate(jobs):
+            if not isinstance(job, dict):
+                bad("job %d is not an object" % index)
+                continue
+            name = job.get("name")
+            if not isinstance(name, str) or not name:
+                bad("job %d has no name" % index)
+                continue
+            if name in by_name:
+                bad("job %r appears twice; the job set is ambiguous" % name)
+                continue
+            by_name[name] = job
+            where = "job %r" % name
+            if job.get("run_id") != evidence.get("run_id"):
+                bad("%s reports run_id %r, not %r"
+                    % (where, job.get("run_id"), evidence.get("run_id")))
+            if job.get("run_attempt") != evidence.get("run_attempt"):
+                bad("%s reports run_attempt %r, not %r"
+                    % (where, job.get("run_attempt"), evidence.get("run_attempt")))
+            if job.get("head_sha") != head_sha:
+                bad("%s reports head_sha %r, not %r" % (where, job.get("head_sha"), head_sha))
+            if job.get("status") != "completed":
+                bad("%s status is %r; a job that did not complete is not evidence"
+                    % (where, job.get("status")))
+            if job.get("conclusion") != COVERING_CONCLUSION:
+                bad("%s conclusion is %r; every job in the coverage run must succeed"
+                    % (where, job.get("conclusion")))
+            if not positive_int(job.get("id")):
+                bad("%s id is %r, not a positive integer" % (where, job.get("id")))
+            steps = job.get("steps")
+            if not isinstance(steps, list):
+                bad("%s has no readable steps list" % where)
+                continue
+            for step in steps:
+                if not isinstance(step, dict) or not isinstance(step.get("name"), str) \
+                        or not step.get("name"):
+                    bad("%s has an unnamed or malformed step" % where)
+                    continue
+                if step.get("status") != "completed" \
+                        or step.get("conclusion") != COVERING_CONCLUSION:
+                    bad("%s step %r is %s/%s; every step of a coverage job must complete "
+                        "successfully (skipped and failed steps are not evidence)"
+                        % (where, step.get("name"), step.get("status"), step.get("conclusion")))
+
+    for job_name, required_steps in PIN_COVERAGE_JOBS.items():
+        job = by_name.get(job_name)
+        if job is None:
+            bad("required job %r is missing from the completed run" % job_name)
+            continue
+        steps = job.get("steps")
+        names = [step.get("name") for step in (steps if isinstance(steps, list) else [])
+                 if isinstance(step, dict)]
+        for step_name in required_steps:
+            matches = [step for step in (steps if isinstance(steps, list) else [])
+                       if isinstance(step, dict) and step.get("name") == step_name]
+            if not matches:
+                bad("required job %r did not execute the key step %r" % (job_name, step_name))
+                continue
+            for step in matches:
+                if step.get("status") != "completed" \
+                        or step.get("conclusion") != COVERING_CONCLUSION:
+                    bad("required job %r step %r is %s/%s, not completed/success"
+                        % (job_name, step_name, step.get("status"), step.get("conclusion")))
+
+    if sha_ok:
+        present = git(repo, "cat-file", "-e", "%s^{commit}" % head_sha).returncode == 0
+        if not present:
+            if fetch_missing:
+                run = git(repo, "fetch", "--no-tags", "--depth=1", "origin", head_sha)
+                if run.returncode == 0:
+                    fetched.append(head_sha)
+                    present = True
+                else:
+                    bad("the clone does not contain the evidence commit %s and fetching it "
+                        "failed: %s" % (head_sha[:12],
+                                         (run.stderr or "").strip()[:200]))
+            else:
+                bad("the clone does not contain the evidence commit %s, so its lock cannot be "
+                    "re-read here" % head_sha[:12])
+        if present:
+            theirs, why = lock_at_commit(repo, head_sha)
+            if theirs is None:
+                bad(why)
+            else:
+                their_digest = digest(projection(theirs))
+                if their_digest != current:
+                    bad("completed Verify run %r at %s built pin set %s, but the current lock "
+                        "projects to %s"
+                        % (evidence.get("run_id"), head_sha[:12], their_digest[:12], current[:12]))
+                elif not problems:
+                    covering.append({
+                        "repo": evidence_repo,
+                        "workflow": "Verify",
+                        "workflow_path": VERIFY_WORKFLOW_PATH,
+                        "workflow_id": evidence.get("workflow_id"),
+                        "run_id": evidence.get("run_id"),
+                        "run_number": evidence.get("run_number"),
+                        "run_attempt": evidence.get("run_attempt"),
+                        "head_sha": head_sha,
+                        "url": html_url,
+                        "source": "github-actions-pin-evidence",
+                    })
+                    notes.append("pin evidence: completed successful Verify run %s attempt %s at "
+                                 "%s covers pin set %s"
+                                 % (evidence.get("run_id"), evidence.get("run_attempt"),
+                                    head_sha[:12], current[:12]))
+
+    return covering, problems, notes, fetched
+
+
+def evaluate(repo, lock, record, manifest, fetch_missing=False, preflight=False,
+             evidence=None, expected_repo=None, at=None):
     problems = []
     notes = []
     covering = []
@@ -314,7 +629,7 @@ def evaluate(repo, lock, record, manifest, fetch_missing=False):
     # -- 1. executed runs that carry this pin set -----------------------------------------------
     runs = record.get("parent_runs") or []
     if not runs:
-        problems.append("no parent run is recorded: this lock names pins that nothing built")
+        notes.append("no parent run is recorded in release/pin-runs.json")
     seen = set()
     for entry in runs:
         where = "parent run %s" % entry.get("run_id", "?")
@@ -357,19 +672,58 @@ def evaluate(repo, lock, record, manifest, fetch_missing=False):
             notes.append("%s (%s at %s) ran against a different pin set (lock %s, now %s)"
                          % (where, entry["workflow"], sha[:12], their_digest[:12], current[:12]))
             continue
+        if entry["workflow"] not in VERIFY_WORKFLOW_NAMES:
+            notes.append("%s (%s at %s) carries the current pin set, but it is not the Verify "
+                         "source gate: its success proves only its own scope, not the whole pin "
+                         "set compiled, tested and raced by Verify"
+                         % (where, entry["workflow"], sha[:12]))
+            continue
+        attempt = entry.get("run_attempt")
+        if attempt is not None and not positive_int(attempt):
+            problems.append("%s: run_attempt is %r, not a positive integer" % (where, attempt))
+            continue
+        url_problem = run_url_problem(where, entry, expected_repo, attempt)
+        if url_problem:
+            problems.append(url_problem)
+            continue
         if entry["conclusion"] != COVERING_CONCLUSION:
             problems.append("%s: conclusion is %r; only a completed success is evidence"
                             % (where, entry["conclusion"]))
             continue
         covering.append(entry)
 
+    # -- 1a. completion evidence read from real Actions run/jobs/step facts ---------------------
+    if evidence is not None:
+        extra, evidence_problems, evidence_notes, extra_fetched = evidence_coverage(
+            repo, lock, manifest, evidence, expected_repo, current,
+            fetch_missing=fetch_missing)
+        problems.extend(evidence_problems)
+        notes.extend(evidence_notes)
+        fetched.extend(extra_fetched)
+        existing = {(row.get("repo"), str(row.get("run_id"))): index
+                    for index, row in enumerate(covering)}
+        for row in extra:
+            key = (row.get("repo"), str(row.get("run_id")))
+            if key in existing:
+                # API facts are the richer record of the same successful run.
+                covering[existing[key]] = row
+            else:
+                covering.append(row)
+
     if not covering:
-        # The important failure, and the one that would otherwise read as a pass: the record may
-        # be full of successful runs, but none of them ran against THESE pins. Moving a pin
-        # without recording a run at the new commitment must not leave the gate green.
-        problems.append("no recorded run carries the current pin set: a pin moved and no run was "
-                        "recorded against the new lock, so the sources the lock names have not "
-                        "been built")
+        if not preflight:
+            # The important failure, and the one that would otherwise read as a pass: the record
+            # may be full of successful runs, but none of them ran Verify against THESE pins.
+            problems.append("no recorded run carries the current pin set: a pin moved and no "
+                            "run was recorded against the new lock, so the sources the lock "
+                            "names have not been built")
+
+    if at is not None and not preflight and covering \
+            and not any(row.get("head_sha") == at for row in covering):
+        problems.append("no completed successful Verify run at candidate %s itself covers this "
+                        "pin set: exact-SHA evidence from this candidate is required for final "
+                        "acceptance (same-pin evidence from another commit is not enough)"
+                        % at[:12])
 
     if fetched:
         notes.append("fetched %d recorded commit(s) at depth 1 to read their locks: %s"
@@ -463,7 +817,7 @@ def evaluate(repo, lock, record, manifest, fetch_missing=False):
         if not workflow or not job:
             problems.append("not_covered: %s names no compensating workflow+job" % pin)
             continue
-        job_text = workflow_job(repo, workflow, job)
+        job_text = workflow_job(repo, workflow, job, at=at)
         if job_text is None:
             problems.append("not_covered: %s points at %s:%s, which does not exist"
                             % (pin, workflow, job))
@@ -482,14 +836,42 @@ def evaluate(repo, lock, record, manifest, fetch_missing=False):
                             "checked_by": gaps[pin].get("checked_by")}
         pins.append(entry)
 
+    pending = None
+    if preflight and not covering and not problems:
+        candidate = at or git(repo, "rev-parse", "HEAD").stdout.strip()
+        repository = expected_repo or "<owner/repo>"
+        command_sha = candidate or "<candidate-sha>"
+        pending = {
+            "pin_digest": current,
+            "missing": "a completed successful Verify run (all required jobs and key steps) "
+                       "whose commit source-lock has this pin projection",
+            "workflow": VERIFY_WORKFLOW_PATH,
+            "required_jobs": {name: list(steps)
+                              for name, steps in PIN_COVERAGE_JOBS.items()},
+            "candidate_sha": candidate,
+            "next": ("after Verify finishes: scripts/ci/release-artifacts.sh pin-evidence "
+                     "--repo %s --sha %s --out build/pin-evidence.json, then "
+                     "scripts/ci/check-pin-runs.py --repo . --at %s --repository %s "
+                     "--evidence build/pin-evidence.json"
+                     % (repository, command_sha, command_sha, repository)),
+        }
+
+    status = "fail" if problems else ("pending" if pending is not None else "pass")
     return {
         "schema": 1,
+        "mode": "preflight" if preflight else "strict",
+        "status": status,
+        "repository": expected_repo,
+        "candidate_sha": at,
         "lock": LOCK_PATH,
         "lock_digest": current,
         "covering_runs": [{"workflow": row["workflow"], "run_id": row["run_id"],
-                           "head_sha": row["head_sha"], "repo": row["repo"]} for row in covering],
+                           "head_sha": row["head_sha"], "repo": row["repo"],
+                           "run_attempt": row.get("run_attempt"),
+                           "source": row.get("source", "record")} for row in covering],
         "pins": pins,
         "observations": [tips[slug] for slug in sorted(tips)],
+        "pending": pending,
         "problems": problems,
         "notes": notes,
     }
@@ -513,6 +895,105 @@ def report_rows(result, lock, record, manifest):
         shown = (sha or "?")[:12] if not (sha or "").startswith("mixed(") else sha
         rows.append((pin, shown, coverage))
     return rows
+
+
+def update_observations(record, lock, manifest, report, today=None):
+    """Refresh observed_tips for repositories whose lock pin actually moved.
+
+    A release preparation resolves every branch tip and may lift a behind pin to that tip. The
+    lock then names the new pin, but release/pin-runs.json's observation still names the old pin;
+    preflight would (correctly) reject that stale static record on the first Verify. This fold
+    carries the fresh branch observation from release-freeze's own report into the record, ONLY
+    for a repository whose canonical pin changed (or one with no row yet), so a run where nothing
+    moved changes nothing and does not trigger metadata-only commits. Coverage claims, notes,
+    observed_at of untouched rows, gaps and every other field are preserved.
+
+    Returns (changed, summary rows).
+    """
+    if not isinstance(report, dict):
+        raise InputError("the observation report is not a JSON object")
+    by_slug = {}
+    for section in ("go_modules", "clients", "nested"):
+        rows = report.get(section)
+        if rows is None:
+            continue
+        if not isinstance(rows, list):
+            raise InputError("the observation report's %s is not a list" % section)
+        for row in rows:
+            if isinstance(row, dict) and row.get("slug"):
+                by_slug.setdefault(row["slug"], []).append(row)
+
+    day = today or datetime.date.today().isoformat()
+    observed = record.get("observed_tips")
+    if observed is None:
+        observed = []
+        record["observed_tips"] = observed
+    if not isinstance(observed, list):
+        raise InputError("release/pin-runs.json observed_tips is not a list")
+    existing = {}
+    for index, row in enumerate(observed):
+        if isinstance(row, dict):
+            existing[row.get("repo")] = index
+
+    changed = False
+    summary = []
+    for slug, info in sorted(required_repositories(lock, manifest).items()):
+        expected_pin = pin_sha(lock, info["pins"][0], manifest)
+        if not expected_pin or expected_pin.startswith("mixed("):
+            raise InputError("%s: cannot refresh an observation for a pin without one commit "
+                             "(%r)" % (slug, expected_pin))
+        candidates = [row for row in by_slug.get(slug, [])
+                      if row.get("resolved")
+                      and same_revision(row.get("pinned") or "", expected_pin)]
+        if not candidates:
+            raise InputError("%s: the observation report has no row at the lock's pin %s, so it "
+                             "cannot refresh observed_tips (was the report built from this tree?)"
+                             % (slug, expected_pin))
+        seen = {(row.get("resolved"), row.get("relation")) for row in candidates}
+        if len(seen) != 1:
+            raise InputError("%s: the observation report disagrees with itself about the tip/"
+                             "relation (%s)" % (slug, sorted(seen)))
+        source = candidates[0]
+        tip = source.get("resolved")
+        relation = source.get("relation")
+        if not re.match(r"^[0-9a-f]{40}$", str(tip or "")):
+            raise InputError("%s: the resolved tip %r is not a full 40-character commit id"
+                             % (slug, tip))
+        if relation not in RELATIONS:
+            raise InputError("%s: the report relation %r is not one of %s"
+                             % (slug, relation, ", ".join(RELATIONS)))
+        branch = info.get("branch") or source.get("branch")
+        policy = info.get("policy") or source.get("policy")
+        index = existing.get(slug)
+        old = observed[index] if index is not None else None
+        if isinstance(old, dict):
+            # Pin did not move: leave the row (and its observed_at/note) byte-for-byte alone. A
+            # stale row for an unchanged pin is a static error the verifier should report, not a
+            # reason for preparation to churn metadata on every upstream branch move.
+            if same_revision(old.get("pin") or "", expected_pin):
+                continue
+        new_row = {
+            "repo": slug,
+            "branch": branch,
+            "tip": tip,
+            "pin": expected_pin,
+            "relation": relation,
+            "policy": policy,
+            "observed_at": day,
+        }
+        if isinstance(old, dict) and old.get("note"):
+            # Keep the human observation note as history; it described an earlier observation
+            # and is not a verified claim (the fields above are).
+            new_row["note"] = old.get("note")
+        if index is None:
+            observed.append(new_row)
+            existing[slug] = len(observed) - 1
+        else:
+            observed[index] = new_row
+        changed = True
+        summary.append("%s: %s -> %s (%s)" % (slug, (old or {}).get("pin", "?"), expected_pin,
+                                              relation))
+    return changed, summary
 
 
 # -- the remote readback (NEW-E-02) --------------------------------------------
@@ -573,22 +1054,84 @@ def main(argv):
     parser.add_argument("--verify-tips", action="store_true",
                         help="also compare each observed tip with its branch tip on the remote "
                              "(git ls-remote); needs network, so it is off by default")
+    parser.add_argument("--preflight", action="store_true",
+                        help="Verify preflight: allow a structured pending result when the current "
+                             "pin set has no completed Verify coverage yet; all real record "
+                             "contradictions still fail")
+    parser.add_argument("--evidence", default="",
+                        help="completed Verify run/jobs/step evidence written by "
+                             "release-artifacts.sh pin-evidence")
+    parser.add_argument("--repository", default="",
+                        help="OWNER/REPO being judged; binds evidence and recorded run URLs to the "
+                             "repository. Defaults to origin's URL when it can be read")
+    parser.add_argument("--at", default="",
+                        help="read lock/record/manifest/workflows from this commit and require "
+                             "completed coverage at this exact candidate (final acceptance)")
+    parser.add_argument("--update-observations", default="", metavar="REPORT",
+                        help="release-preparation helper: carry fresh resolved tips from "
+                             "release-freeze.py's check --json report into observed_tips for "
+                             "repositories whose lock pin actually moved, then exit")
     args = parser.parse_args(argv)
 
     repo = os.path.abspath(args.repo)
     if not os.path.exists(os.path.join(repo, ".git")):
         raise InputError("not a git worktree: %s" % repo)
 
-    lock = load_json(os.path.join(repo, args.lock), "the source lock")
-    record = load_json(os.path.join(repo, args.runs), "the run record")
-    manifest = load_json(os.path.join(repo, MANIFEST_PATH), "the dependency manifest")
+    at = ""
+    if args.at:
+        resolved = git(repo, "rev-parse", "--verify", "%s^{commit}" % args.at)
+        if resolved.returncode != 0:
+            raise InputError("--at %s is not a commit in this clone" % args.at)
+        at = resolved.stdout.strip()
+        lock = load_json_at(repo, at, args.lock, "the source lock")
+        record = load_json_at(repo, at, args.runs, "the run record")
+        manifest = load_json_at(repo, at, MANIFEST_PATH, "the dependency manifest")
+    else:
+        lock = load_json(os.path.join(repo, args.lock), "the source lock")
+        record = load_json(os.path.join(repo, args.runs), "the run record")
+        manifest = load_json(os.path.join(repo, MANIFEST_PATH), "the dependency manifest")
 
-    result = evaluate(repo, lock, record, manifest, fetch_missing=args.fetch_missing)
+    expected_repo = args.repository.strip() or repository_from_origin(repo)
+    if args.repository.strip() and expected_repo.count("/") != 1:
+        raise InputError("--repository %r is not one OWNER/REPO" % args.repository)
+    evidence = None
+    if args.evidence:
+        evidence = load_json(os.path.join(repo, args.evidence), "the completed pin evidence")
+
+    if args.update_observations:
+        if args.at or args.evidence or args.preflight:
+            raise InputError("--update-observations is a preparation-time record update; it "
+                             "cannot be combined with --at, --evidence or --preflight")
+        report = load_json(os.path.join(repo, args.update_observations),
+                           "the release-freeze observation report")
+        changed, summary = update_observations(record, lock, manifest, report)
+        if changed:
+            path = os.path.join(repo, args.runs)
+            with open(path, "w", encoding="utf-8", newline="\n") as handle:
+                json.dump(record, handle, indent=2)
+                handle.write("\n")
+            say("pin observations: refreshed %d moved pin(s) from the fresh release-freeze report"
+                % len(summary))
+            for line in summary:
+                say("  %s" % line)
+        else:
+            say("pin observations: every observed_tip for a moved pin is already current; no "
+                "record change")
+        return 0
+
+    result = evaluate(repo, lock, record, manifest, fetch_missing=args.fetch_missing,
+                      preflight=args.preflight, evidence=evidence,
+                      expected_repo=expected_repo, at=at or None)
     if args.verify_tips:
         tips = verify_remote_tips(record)
-        result["problems"].extend(tips)
+        if tips:
+            result["problems"].extend(tips)
+            result["status"] = "fail"
 
     say("pin -> executed-run binding")
+    say("  mode    : %s%s" % (result["mode"],
+                             " (a pending result is not a final pass)" if args.preflight else ""))
+    say("  repo    : %s" % (expected_repo or "(unknown: pass --repository to bind evidence)"))
     say("  lock    : %s (release %s)" % (args.lock, lock.get("release_version") or "-"))
     say("  record  : %s (%d parent run(s), %d observed tip(s), %d declared gap(s))"
         % (args.runs, len(record.get("parent_runs") or []),
@@ -619,9 +1162,23 @@ def main(argv):
         say()
         say("FAILED: %d recorded claim(s) do not hold." % len(result["problems"]))
         return 1
+    if result["status"] == "pending":
+        pending = result["pending"] or {}
+        say()
+        say("PENDING: Verify preflight found no completed coverage for the current pin set.")
+        say("  pin digest: %s" % pending.get("pin_digest"))
+        say("  missing   : %s" % pending.get("missing"))
+        say("  workflow  : %s" % pending.get("workflow"))
+        say("  candidate : %s" % pending.get("candidate_sha"))
+        say("  next      : %s" % pending.get("next"))
+        say()
+        say("PENDING: this is not a final acceptance/publish pass; the tests below this step "
+            "still have to run against this candidate.")
+        return 0
     say()
-    say("PASS: every pin in the lock is carried by an executed run at the same pin set (%s)."
-        % ", ".join(str(row["run_id"]) for row in result["covering_runs"]))
+    say("%s: every pin in the lock is carried by an executed Verify run at the same pin set (%s)."
+        % ("PASS" if not args.preflight else "PASS (preflight)",
+           ", ".join(str(row["run_id"]) for row in result["covering_runs"])))
     return 0
 
 

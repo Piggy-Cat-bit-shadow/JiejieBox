@@ -57,10 +57,19 @@ jobs:
           # same question the same way; behind pins are still printed below, they just do not block.
           jq -e '.release_blockers | length == 0' release-pin-report.json
           jq -r '.behind_updates[]? | "behind (moved by apply): \(.)"' release-pin-report.json
-          # Q42: the pins above were BUILT by a recorded run, not merely frozen. This needs no
-          # network for the pins themselves; `--fetch-missing` brings the recorded run commits into
-          # this one-commit checkout (depth 1) so their lock files can be read.
-          python3 scripts/ci/check-pin-runs.py --fetch-missing --json release-pin-runs.json
+          # Q42 strict final gate. This freeze precedes the reusable Verify call below, so it reads
+          # the candidate's PRIOR independent Verify run from real Actions facts: the newest run for
+          # this exact SHA must be completed with every job and key build/race/consumer step green.
+          # check-pin-runs.py re-reads the lock at the run's commit and requires the run's pin
+          # projection to equal this candidate's; no ledger success and no pin-runs backfill commit
+          # can substitute. `--fetch-missing` still brings older recorded run commits into this
+          # shallow checkout (depth 1) so their lock files can be read. Absence, a newer failed run
+          # or an in-flight attempt fails here before any production or publication starts.
+          bash scripts/ci/release-artifacts.sh pin-evidence \
+            --repo "$GITHUB_REPOSITORY" --sha "$GITHUB_SHA" --out release-pin-evidence.json
+          python3 scripts/ci/check-pin-runs.py --fetch-missing --at "$GITHUB_SHA" \
+            --repository "$GITHUB_REPOSITORY" --evidence release-pin-evidence.json \
+            --json release-pin-runs.json
           # DEP-01: the Android AAR is shipped from a frozen producer, not rebuilt here, because a
           # rebuild at this commit cannot match the client lock (the commit is inside the bytes via
           # `-X constant.Version`). The binding names that producer; the android job consumes it.
@@ -81,6 +90,7 @@ jobs:
           path: |
             release-resolve.tsv
             release-pin-report.json
+            release-pin-evidence.json
             release-pin-runs.json
           overwrite: true
 

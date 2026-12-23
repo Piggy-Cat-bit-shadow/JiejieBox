@@ -284,20 +284,27 @@ jobs:
         # because a green build only proves the pin is consistent, not that it is current.
         run: python3 scripts/ci/release-freeze.py verify --lock release/source-lock.json
 
-      - name: the frozen pins are the ones an executed run built
-        # `verify` above proved the pins are CONSISTENT with the lock. It cannot prove anything
-        # ever BUILT them, and that was the Q42 finding: a consistent pin can be a pin only prose
-        # remembers. release/pin-runs.json records completed runs, and this step re-reads
-        # release/source-lock.json out of each recorded commit - a pin that moved without a new
-        # run loses its coverage here, offline, on the push. It also refuses a pin that sits
-        # outside the gate unless the record names the workflow+job that reads it, and verifies
-        # that job still checks the submodule out (the nested Desktop dashboard gitlink).
+      - name: the frozen pins have completed Verify evidence (preflight)
+        # `verify` above proved the pins are CONSISTENT with the lock. This step is the push-time
+        # PREFLIGHT of the Q42 gate, not final acceptance. It re-reads source-lock.json out of each
+        # recorded run commit, refuses contradictory observations/declared gaps and only accepts a
+        # completed successful Verify run (jobs and key build/race/consumer steps included) as full
+        # pin-set coverage. A ledger, merge guard or single-platform producer success is reported
+        # as its own scope and does NOT count as Verify.
         #
-        # `--fetch-missing`: this checkout is one commit deep, so the recorded run commits are not
-        # here. The gate fetches exactly those commits (depth 1) instead of the whole history - it
-        # reads their lock file and nothing else. Without the flag it refuses to judge a commit it
-        # cannot see, which is what a local run wants.
-        run: python3 scripts/ci/check-pin-runs.py --fetch-missing --json build/pin-runs.json
+        # A new pin set cannot already have a completed run of THIS candidate before this workflow
+        # has run it. In that one case preflight reports a structured pending (pin digest, missing
+        # Verify evidence, next entry) and exits 0, so the real compile, race and consumer tests
+        # below still execute. Pending is not a pass: the strict consumers (release preparation,
+        # approval, tagged recovery and kernel-release freeze) run check-pin-runs.py without
+        # --preflight against the completed run's real API evidence. A green run never vouches for
+        # itself, and no pin-runs.json backfill commit is needed.
+        #
+        # `--fetch-missing`: this checkout is one commit deep, so recorded run commits are not here.
+        # The gate fetches exactly those commits (depth 1) instead of the whole history - it reads
+        # their lock file and nothing else. Without the flag it refuses to judge a commit it cannot
+        # see, which is what a local run wants.
+        run: python3 scripts/ci/check-pin-runs.py --preflight --fetch-missing --repository "$GITHUB_REPOSITORY" --json build/pin-runs.json
 
       - name: every periodic maintenance loop is in the census
         # A ticker is a cadence with an owner, a wake condition and an exit; adding one without

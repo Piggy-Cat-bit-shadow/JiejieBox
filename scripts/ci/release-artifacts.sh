@@ -6,6 +6,7 @@
 #   release-artifacts.sh check-tag  --tag TAG
 #   release-artifacts.sh plan       --repo R --sha SHA --out FILE [--interval N] [--timeout N]
 #   release-artifacts.sh evidence   --repo R --sha SHA --out FILE [--interval N] [--timeout N]
+#   release-artifacts.sh pin-evidence --repo R --sha SHA --out FILE
 #   release-artifacts.sh download   --repo R --plan FILE --dir DIR
 #   release-artifacts.sh macos-dmg  --repo R --sha SHA --version V --out DIR [--run ID]
 #                                   (development entry; NOT part of the public asset contract)
@@ -807,6 +808,163 @@ $(printf '      %s\n' $bad)      A run whose job was skipped or failed did not p
     "the evidence plan has $lines row(s), expected ${#REQUIRED_EVIDENCE[@]}. Refusing to release on partial evidence."
 
   note "PASS: every required evidence gate succeeded, every job included, for $sha"
+}
+
+# ---------------------------------------------------------------------------
+# pin-evidence
+# ---------------------------------------------------------------------------
+#
+# Collects the REAL GitHub Actions facts behind a completed Verify run so the strict Q42 gate can
+# consume them without a self-referential `release/pin-runs.json` backfill commit:
+#
+#   * Verify is resolved by workflow id; the API's returned path must equal verify.yml;
+#   * the NEWEST run for the exact head SHA decides (a newer failure/in-flight run is never papered
+#     over by an older green);
+#   * the run's current attempt and its jobs are read through the attempt-scoped jobs API, and every
+#     job must belong to that run/attempt/SHA and be completed+successful;
+#   * every step of every job is retained, so `check-pin-runs.py` can require the load-bearing
+#     build, pinned-assumption, consumer and race steps actually executed.
+#
+# This command only collects and checks GitHub's facts. The authoritative pin projection is
+# re-derived by check-pin-runs.py from source-lock.json at the run's head commit; no recorded digest
+# or "conclusion" from a mutable working-tree ledger is trusted here.
+cmd_pin_evidence() {
+  local repo="" sha="" out=""
+  while [ "$#" -gt 0 ]; do
+    case "$1" in
+      --repo) repo="${2:-}"; shift 2 ;;
+      --sha) sha="${2:-}"; shift 2 ;;
+      --out) out="${2:-}"; shift 2 ;;
+      *) die "pin-evidence: unknown argument '$1'" ;;
+    esac
+  done
+  [ -n "$repo" ] || die "pin-evidence: --repo is required"
+  [ -n "$sha" ] || die "pin-evidence: --sha is required"
+  [ -n "$out" ] || die "pin-evidence: --out is required"
+  [[ "$sha" =~ ^[0-9a-f]{40}$ ]] || die "pin-evidence: --sha must be a full lowercase commit id"
+
+  local wf=".github/workflows/verify.yml"
+  local wfid newest rid rnum status conclusion created url rsha rwfid
+  wfid="$(resolve_workflow_id "$repo" "$wf")"
+  newest="$(newest_run "$repo" "$wfid" "$sha")"
+  [ -n "$newest" ] || die \
+    "no run of $wf exists for commit $sha, so there is no completed Verify evidence for it. Run Verify at this candidate first: gh workflow run verify.yml --repo $repo --ref $sha"
+  IFS=$'\t' read -r rid rnum status conclusion created url rsha rwfid <<<"$newest"
+  [[ "$rwfid" =~ ^[0-9]+$ ]] || die "could not read the workflow id of the newest Verify run (got '$rwfid'):
+      $newest"
+  [ "$rwfid" = "$wfid" ] || die "the newest run of $wf reports workflow_id $rwfid, not $wfid"
+  [ "$rsha" = "$sha" ] || die "the newest run of $wf reports head_sha $rsha, not $sha"
+  if is_in_flight "$status"; then
+    die "the newest Verify run $rid for $sha is $status; pin evidence needs a completed run. Wait for it to finish and collect again. $url"
+  fi
+  [ "$status" = "completed" ] || die \
+    "the newest Verify run $rid for $sha has unexpected status '$status', not completed. $url"
+  [ "$conclusion" = "success" ] || die \
+    "the newest Verify run $rid for $sha did not succeed: conclusion=$conclusion. A failed, cancelled or skipped run is not pin evidence. Re-run Verify and collect again. $url"
+
+  # Read the one canonical run object for the current attempt. This is the identity that the jobs
+  # query is scoped to; the summary row above must agree with it.
+  local detail_json detail did attempt wid wsha wstatus wconclusion wnum wurl wpath
+  if ! detail_json="$(gh api "repos/$repo/actions/runs/$rid")"; then
+    die "cannot read the current attempt of Verify run $rid. An unreadable answer is not a green one."
+  fi
+  detail="$(printf '%s' "$detail_json" | python3 -c '
+import json, sys
+d = json.load(sys.stdin)
+values = [d.get("id"), d.get("run_attempt"), d.get("workflow_id"), d.get("head_sha"),
+          d.get("status"), d.get("conclusion") or "-", d.get("run_number"),
+          d.get("html_url"), d.get("path") or ""]
+print("\t".join("" if value is None else str(value) for value in values))
+')" || die "cannot parse the Verify run $rid object from the API. An unreadable answer is not a green one."
+  IFS=$'\t' read -r did attempt wid wsha wstatus wconclusion wnum wurl wpath <<<"$detail"
+  [ "$did" = "$rid" ] || die "the run endpoint returned id '$did' while the list selected '$rid'"
+  [ "$wid" = "$wfid" ] || die "Verify run $rid reports workflow_id $wid, not $wfid"
+  [ "$wsha" = "$sha" ] || die "Verify run $rid reports head_sha $wsha, not $sha"
+  [ "$wpath" = "$wf" ] || die "Verify run $rid is workflow path '$wpath', not '$wf'"
+  [ "$wstatus" = "completed" ] || die "Verify run $rid is now '$wstatus', not completed"
+  [ "$wconclusion" = "success" ] || die "Verify run $rid is now conclusion '$wconclusion', not success"
+  [[ "$rnum" =~ ^[0-9]+$ && "$wnum" = "$rnum" ]] || die \
+    "Verify run $rid reports run_number '$wnum', not the listed '$rnum'"
+  [[ "$attempt" =~ ^[1-9][0-9]*$ ]] || die "Verify run $rid has invalid run_attempt '$attempt'"
+
+  # Attempt-scoped jobs: a rerun is a different attempt with its own jobs. Pagination is preserved
+  # with `--paginate` and every page is checked against total_count; the requested attempt/run/SHA
+  # must be the one each job reports.
+  local raw jobs_json
+  if ! raw="$(gh api --paginate "repos/$repo/actions/runs/$rid/attempts/$attempt/jobs?per_page=100")"; then
+    die "cannot read jobs for Verify run $rid attempt $attempt. An unreadable answer is not a green one."
+  fi
+  jobs_json="$(printf '%s\n' "$raw" | python3 -c '
+import json, sys
+text = sys.stdin.read()
+decoder = json.JSONDecoder()
+documents = []
+at = 0
+while True:
+    while at < len(text) and text[at].isspace():
+        at += 1
+    if at >= len(text):
+        break
+    document, at = decoder.raw_decode(text, at)
+    documents.append(document)
+rid, attempt, sha = int(sys.argv[1]), int(sys.argv[2]), sys.argv[3]
+total = max([int(d.get("total_count") or 0) for d in documents] or [0])
+jobs = []
+for document in documents:
+    jobs.extend(document.get("jobs") or [])
+if not jobs or len(jobs) != total:
+    raise SystemExit("job list is empty or does not match total_count (%d != %d)" % (len(jobs), total))
+clean = []
+for job in jobs:
+    if (job.get("run_id") != rid or job.get("run_attempt") != attempt
+            or job.get("head_sha") != sha):
+        raise SystemExit("job %r does not belong to run %d attempt %d at %s"
+                         % (job.get("name"), rid, attempt, sha))
+    clean.append({
+        "id": job.get("id"), "name": job.get("name"), "status": job.get("status"),
+        "conclusion": job.get("conclusion"), "run_id": job.get("run_id"),
+        "run_attempt": job.get("run_attempt"), "head_sha": job.get("head_sha"),
+        "steps": [{"name": step.get("name"), "status": step.get("status"),
+                   "conclusion": step.get("conclusion")} for step in (job.get("steps") or [])],
+    })
+print(json.dumps({"jobs": clean}, separators=(",", ":"), sort_keys=True))
+' "$rid" "$attempt" "$sha")" || die \
+    "Verify run $rid attempt $attempt has missing/unreadable jobs or a job set that does not match total_count/run/attempt/SHA. Refusing to infer coverage from a partial job list."
+
+  mkdir -p "$(dirname "$out")"
+  local tmp="${out}.tmp.$$"
+  printf '%s\n' "$jobs_json" > "${tmp}.jobs.json"
+  python3 - "$tmp" "$repo" "$wf" "$wfid" "$rid" "$wnum" \
+    "$attempt" "$wstatus" "$wconclusion" "$wsha" "$wurl" "${tmp}.jobs.json" <<'PY' || die "cannot write pin evidence to $out"
+import json
+import sys
+
+(out, repo, workflow, workflow_id, run_id, run_number, run_attempt, status,
+ conclusion, head_sha, html_url) = sys.argv[1:12]
+with open(sys.argv[12], encoding="utf-8") as handle:
+    jobs = json.load(handle)["jobs"]
+document = {
+    "schema": 1,
+    "kind": "pin-run-evidence",
+    "repo": repo,
+    "workflow": workflow,
+    "workflow_id": int(workflow_id),
+    "run_id": int(run_id),
+    "run_number": int(run_number),
+    "run_attempt": int(run_attempt),
+    "status": status,
+    "conclusion": conclusion,
+    "head_sha": head_sha,
+    "html_url": html_url,
+    "jobs": jobs,
+}
+with open(out, "w", encoding="utf-8", newline="\n") as handle:
+    json.dump(document, handle, indent=2, sort_keys=True)
+    handle.write("\n")
+PY
+  rm -f "${tmp}.jobs.json"
+  mv "$tmp" "$out"
+  note "pin evidence: Verify run $rid attempt $attempt at $sha, $(printf '%s' "$jobs_json" | python3 -c 'import json,sys; print(len(json.load(sys.stdin)["jobs"]))') job(s) captured in $out"
 }
 
 # ---------------------------------------------------------------------------
@@ -2685,7 +2843,7 @@ cmd_stage_candidate() {
 }
 
 main() {
-  [ "$#" -gt 0 ] || die "usage: release-artifacts.sh <check-tag|release-version|plan|evidence|download|desktop|macos-dmg|verify|flatten|check-upload|publish-flag|expected-assets|self-sign-asset-name|publish-args|verify-public-release> [args]"
+  [ "$#" -gt 0 ] || die "usage: release-artifacts.sh <check-tag|release-version|plan|evidence|pin-evidence|download|desktop|macos-dmg|verify|flatten|check-upload|publish-flag|expected-assets|self-sign-asset-name|publish-args|verify-public-release> [args]"
   local sub="$1"
   shift
   case "$sub" in
@@ -2693,7 +2851,8 @@ main() {
     check-tag) cmd_check_tag "$@" ;;
     release-version) cmd_release_version "$@" ;;
     plan) cmd_plan "$@" ;;
-  evidence) cmd_evidence "$@" ;;
+    evidence) cmd_evidence "$@" ;;
+    pin-evidence) cmd_pin_evidence "$@" ;;
     download) cmd_download "$@" ;;
     desktop) cmd_desktop "$@" ;;
     macos-dmg) cmd_macos_dmg "$@" ;;

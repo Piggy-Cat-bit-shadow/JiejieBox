@@ -218,6 +218,21 @@ jobs:
             --md build/source-lock.md
           python3 scripts/ci/release-freeze.py verify --lock release/source-lock.json
 
+      # Moving a behind pin makes its release/pin-runs.json observed_tips row stale: it still
+      # names the old pin, while the lock now names the fresh resolved tip. The first Verify would
+      # (correctly) reject that static mismatch, recreating the need for a metadata backfill push.
+      # Carry the SAME fresh resolve observation into only the rows whose pin actually moved.
+      # parent_runs (executed coverage) is never touched, untouched observations keep their
+      # observed_at/note, and re-running with no pin move changes nothing.
+      - name: carry moved-pin observations into the pin-run record
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          python3 scripts/ci/release-freeze.py check \
+            --resolve build/resolve.tsv --json build/freeze-after.json
+          python3 scripts/ci/check-pin-runs.py --update-observations build/freeze-after.json
+
       - name: record whether a pin actually moved
         id: change
         run: |
@@ -237,6 +252,7 @@ jobs:
           name: release-freeze-report
           path: |
             build/freeze.json
+            build/freeze-after.json
             build/source-lock.md
             build/resolve.tsv
             release/source-lock.json
@@ -266,7 +282,7 @@ jobs:
           git config user.email "release-prepare@users.noreply.github.com"
           # apply already staged client gitlinks. Staging their worktrees here
           # would replace the new pins with the previous checkouts.
-          git add -- go.mod go.sum test/go.mod test/go.sum release/source-lock.json
+          git add -- go.mod go.sum test/go.mod test/go.sum release/source-lock.json release/pin-runs.json
           git commit -m "release: freeze the dependency sources for $PREP_TAG"
           git rev-parse HEAD > build/candidate-sha
           echo "committed $(cat build/candidate-sha) locally"
@@ -375,6 +391,32 @@ jobs:
             printf '  %-46s run %-12s %s  %s\n' "$wf" "$rid" "$conclusion" "$url"
           done < build/evidence.tsv
 
+      # Q42 strict final gate. `evidence` above proves Verify and the release tooling gate
+      # succeeded at the pushed candidate; this proves the candidate's Verify run actually compiled,
+      # raced and consumed the locked pin set. Real Actions run/attempt/job/step facts are read via
+      # the canonical collector, then check-pin-runs.py re-reads source-lock.json at that exact
+      # candidate and compares the pin projection. A missing, in-flight, failed, cancelled or
+      # skipped run/job/step stops the tag; only a completed successful Verify counts, never a
+      # ledger success and never a pin-runs backfill commit.
+      - name: require strict pin-run coverage at the candidate
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          if [ "$PREP_DRY_RUN" = "true" ]; then
+            echo "dry run: no candidate was pushed, so no pin-run coverage is claimed"
+            exit 0
+          fi
+          sha="$(cat build/candidate-sha)"
+          ./scripts/ci/release-artifacts.sh pin-evidence \
+            --repo "$GITHUB_REPOSITORY" \
+            --sha "$sha" \
+            --out build/pin-evidence.json
+          python3 scripts/ci/check-pin-runs.py --repo . --at "$sha" \
+            --repository "$GITHUB_REPOSITORY" --fetch-missing \
+            --evidence build/pin-evidence.json \
+            --json build/pin-runs.json
+
       # The one irreversible act, and it is last. It is gated on the evidence step above having
       # run for THIS commit, so a tag can only land on a commit whose gates really passed.
       - name: create the immutable release tag at the frozen candidate
@@ -434,3 +476,15 @@ jobs:
             echo "Re-run with \`dry_run: false\` to commit and push the freeze, then with"
             echo "\`dry_run: false\` and \`create_tag: true\` to cut the tag once CI is green."
           } >> "$GITHUB_STEP_SUMMARY"
+
+      - name: upload the candidate evidence records
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: release-candidate-evidence
+          path: |
+            build/evidence.tsv
+            build/pin-evidence.json
+            build/pin-runs.json
+          if-no-files-found: ignore
+          retention-days: 30

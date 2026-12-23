@@ -152,6 +152,23 @@ jobs:
           ref: ${{ inputs.tag }}
           path: tooling
 
+      # The Q42 completion gate is newer than some immutable historical tags. Their tag-pinned
+      # tooling must still judge the product and its existing exact-SHA evidence, but it cannot
+      # contain a flag added after the tag was cut. This separate checkout is the workflow's own
+      # committed gate code (`github.workflow_sha`, recorded by this run), used ONLY for the pin
+      # coverage gate below. It reads immutable run facts and the lock at the tag commit; the tag's
+      # tooling still owns plan/download/verify/publish and its required-evidence gate. A new tag
+      # carries both revisions' gate code; an old tag stays recoverable instead of being failed for
+      # not containing future tooling.
+      - name: check out the workflow's pin coverage gate
+        uses: actions/checkout@v4
+        with:
+          ref: ${{ github.workflow_sha }}
+          path: gate-tooling
+          sparse-checkout: |
+            scripts/ci
+          persist-credentials: false
+
       # Records which revision is judging this release, and asserts it IS the release.
       #
       # This is the half of the trust boundary a pin alone cannot provide. Pinning the tooling to the
@@ -254,6 +271,29 @@ jobs:
             [ -n "$wf" ] || continue
             printf '  %-46s run %-12s #%-4s %s  %s\n' "$wf" "$rid" "$rnum" "$conclusion" "$url"
           done < verify-logs/evidence.tsv
+
+      # Q42 strict final gate for a tagged recovery. `evidence` above proves Verify and the release
+      # tooling gate succeeded at this exact SHA; this step ALSO proves the same candidate's Verify
+      # run actually compiled, raced and consumed the locked pin set. The facts are read from the
+      # real Actions run/attempt/jobs/steps; source-lock.json is re-read at the run's commit and its
+      # pin projection compared with the tag's lock. A missing/in-flight/failed/cancelled run, a
+      # skipped job or key step, another repo/workflow/SHA or a newer failing same-SHA run fails
+      # here. No release/pin-runs.json backfill commit is read or created.
+      - name: require strict pin-run coverage at the candidate
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          mkdir -p verify-logs
+          sha="$(git -C . rev-parse HEAD)"
+          ./gate-tooling/scripts/ci/release-artifacts.sh pin-evidence \
+            --repo "$GITHUB_REPOSITORY" \
+            --sha "$sha" \
+            --out verify-logs/pin-evidence.json
+          python3 gate-tooling/scripts/ci/check-pin-runs.py --repo . --at "$sha" \
+            --repository "$GITHUB_REPOSITORY" --fetch-missing \
+            --evidence verify-logs/pin-evidence.json \
+            --json verify-logs/pin-runs.json
 
       - name: upload the evidence record
         if: always()
