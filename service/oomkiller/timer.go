@@ -782,7 +782,14 @@ type adaptiveTimer struct {
 	// threshold/hysteresis rule (nextStateFrom), never from the admission t.state that
 	// notifyPressure writes Critical. Pressure publications and last-safe unmeasured bands never
 	// update it. This is the stable reference a new no-yield gate is anchored to.
-	pressureGCConfirmedLevel      pressureState
+	pressureGCConfirmedLevel pressureState
+	// pressureGCWatermark is the confirmed high-water footprint for the current no-yield round.
+	// It is a peak, not an execution-time reading: a lower before/after measurement in a later
+	// retry outcome must not replace it (max is monotonic), and an observation that grants a new
+	// retry quota after a meaningful new peak records that observed sample usage immediately.
+	// Drops inside the same measured band retain it. It resets only with a genuine new round
+	// (measurement band enters/exits Critical, a confirmed non-critical band drop, real gain,
+	// explicit/other GC, or a new generation).
 	pressureGCWatermark           uint64
 	pressureGCMissingRetryUsed    uint8
 	pressureGCMissingRetryPending bool
@@ -3031,9 +3038,17 @@ func (t *adaptiveTimer) shouldForcePressureGC() (collect bool, runtimeReclaimabl
 //     though hasMeaningfulDrop alone would be true. A later rise above the retained high
 //     watermark (by hasMeaningfulRise's 10% / 16-byte floor) can reopen;
 //   - between the non-critical Normal and Armed (Warning) bands, a band flip is not enough:
-//     a MEANINGFUL usage rise OR drop against the no-yield watermark (hasMeaningfulRise /
-//     hasMeaningfulDrop, 10% / 16-byte floor) is also required. A few-KiB wobble across the
-//     30 MiB Warning line is threshold noise and must not clear the strike ledger.
+//     a MEANINGFUL usage rise against the no-yield watermark (hasMeaningfulRise, 10% / 16-byte
+//     floor) reopens, while a meaningful drop clears only together with a CONFIRMED GC-band
+//     change. A same-band Warning drop such as 34 -> 30 MiB (both still Armed) must retain its
+//     high watermark/quota, exactly like a same-Critical drop. A few-KiB wobble across the
+//     30 MiB Warning line is threshold noise and must not clear the strike ledger either.
+//
+// Whenever an observation reopens the quota with a real new peak (entering Critical, a Critical
+// high-water rise, a non-critical meaningful rise, or a confirmed band-exit/drop baseline), the
+// peak is recorded as the observed sample usage. A pressure action may execute later after the
+// footprint has dipped: its outcome must never replace a higher confirmed peak with its lower
+// execution-time reading (see notePressureReclaimOutcome's monotonic peak rule).
 //
 // The admission band itself toggling Critical (notifyPressure) and Warning (next unchanged poll)
 // restores the recorded confirmed baseline and does not clear the ledger. One byte of drift is
@@ -3071,11 +3086,15 @@ func (t *adaptiveTimer) notePressureGCObservationLocked(sample memorySample) {
 		if t.pressureGCLevel != pressureStateTriggered {
 			// GC measurement entered Critical from a non-Critical band: real escalation.
 			t.clearPressureGCGateLocked()
+			t.pressureGCWatermark = sample.usage
 		} else if measuredMemory && hasMeaningfulRise(int(t.pressureGCWatermark), int(sample.usage)) {
 			// Same Critical episode: only a meaningful new high above the retained watermark
 			// reopens. A drop inside Critical never reaches this branch (and is deliberately not
 			// treated as evidence to refund the no-yield quota).
 			t.clearPressureGCGateLocked()
+			// Reopening the retry quota must not throw away the just-confirmed higher peak: the
+			// following pressure action may execute after the footprint has already dipped.
+			t.pressureGCWatermark = sample.usage
 		}
 		return
 	}
@@ -3083,12 +3102,21 @@ func (t *adaptiveTimer) notePressureGCObservationLocked(sample memorySample) {
 		// The GC measurement band really left Critical: the old Critical episode ended. Clearing
 		// its ledger lets a future genuine re-entry be handled as a fresh escalation.
 		t.clearPressureGCGateLocked()
+		t.pressureGCWatermark = sample.usage
 		return
 	}
-	if measuredMemory &&
-		(hasMeaningfulRise(int(t.pressureGCWatermark), int(sample.usage)) ||
-			hasMeaningfulDrop(int(t.pressureGCWatermark), int(sample.usage))) {
+	if measuredMemory && hasMeaningfulRise(int(t.pressureGCWatermark), int(sample.usage)) {
 		t.clearPressureGCGateLocked()
+		t.pressureGCWatermark = sample.usage
+		return
+	}
+	if t.pressureGCConfirmedLevel != t.pressureGCLevel && measuredMemory &&
+		hasMeaningfulDrop(int(t.pressureGCWatermark), int(sample.usage)) {
+		// A drop is new evidence only with a confirmed GC-measurement band change. A same-band
+		// Warning drop (e.g. 34 -> 30 MiB both in Armed) must retain the high watermark/quota just
+		// like a same-Critical drop does.
+		t.clearPressureGCGateLocked()
+		t.pressureGCWatermark = sample.usage
 	}
 }
 
@@ -3121,12 +3149,8 @@ func (t *adaptiveTimer) notePressureReclaimOutcome(prior pressureGCGate, runtime
 		if t.pressureGCNoYield < pressureGCMaxNoYield {
 			t.pressureGCNoYield++
 		}
-		if t.pressureGCWatermark == 0 {
-			t.pressureGCWatermark = max(before.bytes, after.bytes)
-		}
-		if t.pressureGCWatermark == 0 {
-			t.pressureGCWatermark = t.pressureGCLastValidUsage
-		}
+		// A lower execution-time reading (or an unmeasured pair) never lowers the confirmed peak.
+		t.pressureGCWatermark = max(t.pressureGCWatermark, before.bytes, after.bytes, t.pressureGCLastValidUsage)
 		if prior.noYield == 0 {
 			// The first emergency attempt itself observed unavailable evidence. That consumes the
 			// one missing-evidence retry; sustained missing samples must not repeat it.
@@ -3152,7 +3176,10 @@ func (t *adaptiveTimer) notePressureReclaimOutcome(prior pressureGCGate, runtime
 		} else {
 			t.pressureGCLevel = prior.level
 		}
-		t.pressureGCWatermark = max(before.bytes, after.bytes)
+		// The outcome is an execution-time lower bound/reading, not the peak that authorized the
+		// attempt. Keep the watermark monotonic: a dip at execution must not erase a higher
+		// sampled peak, otherwise returning to the same old peak looks like a fresh new high.
+		t.pressureGCWatermark = max(t.pressureGCWatermark, before.bytes, after.bytes, t.pressureGCLastValidUsage)
 	}
 	t.pressureGCMissingRetryPending = false
 	t.pressureGCRuntimeConsumed = runtimeReclaimable

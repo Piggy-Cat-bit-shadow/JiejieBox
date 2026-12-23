@@ -991,6 +991,134 @@ func TestPressureGCGateAuthorityCriticalHigherHighWaterReopens(t *testing.T) {
 	require.Equal(t, beforeNotify+1, forced.Load())
 }
 
+// TestPressureGCGateAuthorityRuntimePageRetryAtDipKeepsCriticalHighWater is the round-10 first
+// probe: 46 MiB -> 41 MiB inside Critical, then new reclaimable pages legitimately authorize one
+// retry whose execution-time footprint is the lower 41 MiB. The retry outcome must not lower the
+// confirmed 46 MiB high watermark; returning to the original 46 MiB is the same peak, not a new
+// high. Total pressure GCs are the initial emergency plus that one retry (2), not 3.
+func TestPressureGCGateAuthorityRuntimePageRetryAtDipKeepsCriticalHighWater(t *testing.T) {
+	service, timer := newAuthorityPollService(t)
+	t.Cleanup(service.stopTimer)
+	const MiB = 1024 * 1024
+	var usage atomic.Uint64
+	var pages atomic.Uint64
+	var forced atomic.Int32
+	timer.sampleFunc = func() memorySample { return memorySample{usage: usage.Load()} }
+	timer.readUsage = usage.Load
+	timer.runtimeReclaimable = pages.Load
+	timer.freeOSMemory = func() { forced.Add(1) }
+	doPoll := func(at uint64) {
+		usage.Store(at * MiB)
+		timer.poll()
+		pressureGCWaitIdle(t, timer)
+		require.Equal(t, pressureStateTriggered, readTimerPressureState(timer))
+	}
+	notify := func() {
+		timer.notifyPressure()
+		pressureGCWaitIdle(t, timer)
+	}
+	doPoll(46)
+	baseline := forced.Load()
+	notify() // Initial system pressure GC, high watermark 46.
+	doPoll(41)
+	pages.Store(defaultIdleBenefitFloor)
+	notify() // One retry authorized by new heap pages, at the lower execution-time footprint.
+	strikes, state, watermark := pressureGCNumbers(timer)
+	require.EqualValues(t, 1, strikes)
+	require.Equal(t, pressureStateTriggered, state)
+	require.EqualValues(t, 46*MiB, watermark)
+	doPoll(46)
+	notify() // Original peak again; same reclaimable pages.
+	snap := service.reclaim.snapshot(timer.clockNow())
+	t.Logf("46→41 runtime retry→46: watermark=%d MiB strike=%d band=%v; forced pressure GCs=%d (crisis=%d idle=%d pressure=%d)",
+		watermark/MiB, strikes, state, forced.Load()-baseline, snap.CrisisActions, snap.IdleActions, snap.PressureActions)
+	require.EqualValues(t, 0, snap.IdleActions)
+	require.EqualValues(t, 3, snap.PressureActions)
+	require.EqualValues(t, 2, forced.Load()-baseline)
+	require.EqualValues(t, 46*MiB, watermark)
+}
+
+// TestPressureGCGateAuthoritySameWarningBandDropKeepsLedger is the round-10 Warning probe:
+// 34 -> 30 -> 34 -> ... MiB all stay in Armed (Warning); the 34 -> 30 drop is meaningful only
+// numerically. With no confirmed GC-band change it must not clear the ledger. Six notifications
+// produce the first emergency GC only, with the watermark retained at 34 MiB.
+func TestPressureGCGateAuthoritySameWarningBandDropKeepsLedger(t *testing.T) {
+	service, timer := newAuthorityPollService(t)
+	t.Cleanup(service.stopTimer)
+	const MiB = 1024 * 1024
+	var usage atomic.Uint64
+	var forced atomic.Int32
+	timer.sampleFunc = func() memorySample { return memorySample{usage: usage.Load()} }
+	timer.readUsage = usage.Load
+	timer.runtimeReclaimable = func() uint64 { return 0 }
+	timer.freeOSMemory = func() { forced.Add(1) }
+	// Establish the ordinary post-crisis cooldown so it does not introduce an unrelated idle GC.
+	usage.Store(46 * MiB)
+	timer.poll()
+	pressureGCWaitIdle(t, timer)
+	baseline := forced.Load()
+	for _, value := range []uint64{34, 30, 34, 30, 34, 30} {
+		usage.Store(value * MiB)
+		timer.poll()
+		pressureGCWaitIdle(t, timer)
+		require.Equal(t, pressureStateArmed, pressureGCConfirmedBand(timer))
+		timer.notifyPressure()
+		pressureGCWaitIdle(t, timer)
+		strikes, _, watermark := pressureGCNumbers(timer)
+		t.Logf("warning sample=%d MiB, pressure GC count=%d, strike=%d watermark=%d MiB",
+			value, forced.Load()-baseline, strikes, watermark/MiB)
+		require.EqualValues(t, 1, strikes)
+		require.EqualValues(t, 34*MiB, watermark)
+		require.EqualValues(t, 1, forced.Load()-baseline)
+	}
+	snap := service.reclaim.snapshot(timer.clockNow())
+	require.EqualValues(t, 0, snap.IdleActions)
+	require.EqualValues(t, 6, snap.PressureActions)
+	require.EqualValues(t, 1, forced.Load()-baseline)
+}
+
+// TestPressureGCGateAuthorityObservedCriticalHighSurvivesExecutorDip is the round-10 sampled-peak
+// probe: three times a valid poll observes 56 MiB (meaningful new high over 46), then the
+// execution-time read without another poll is 41 MiB. The first observed 56 peak grants one retry
+// and must be recorded as the high watermark, not overwritten by the 41 outcome; repeated 56
+// observations are therefore the same peak, not new evidence. Total pressure GCs: 2.
+func TestPressureGCGateAuthorityObservedCriticalHighSurvivesExecutorDip(t *testing.T) {
+	service, timer := newAuthorityPollService(t)
+	t.Cleanup(service.stopTimer)
+	const MiB = 1024 * 1024
+	var usage atomic.Uint64
+	var forced atomic.Int32
+	timer.sampleFunc = func() memorySample { return memorySample{usage: usage.Load()} }
+	timer.readUsage = usage.Load
+	timer.runtimeReclaimable = func() uint64 { return 0 }
+	timer.freeOSMemory = func() { forced.Add(1) }
+	usage.Store(46 * MiB)
+	timer.poll()
+	pressureGCWaitIdle(t, timer)
+	baseline := forced.Load()
+	timer.notifyPressure()
+	pressureGCWaitIdle(t, timer)
+	for index := 0; index < 3; index++ {
+		usage.Store(56 * MiB)
+		timer.poll()
+		pressureGCWaitIdle(t, timer)
+		require.Equal(t, pressureStateTriggered, readTimerPressureState(timer))
+		usage.Store(41 * MiB) // Subsequent real read during the pressure action. No intervening poll.
+		timer.notifyPressure()
+		pressureGCWaitIdle(t, timer)
+		strikes, _, watermark := pressureGCNumbers(timer)
+		t.Logf("cycle=%d sampled peak=56 MiB; during action=41 MiB; forced=%d strike=%d watermark=%d MiB",
+			index+1, forced.Load()-baseline, strikes, watermark/MiB)
+		require.EqualValues(t, 56*MiB, watermark)
+		require.EqualValues(t, 1, strikes)
+	}
+	snap := service.reclaim.snapshot(timer.clockNow())
+	require.EqualValues(t, 0, snap.IdleActions)
+	require.EqualValues(t, 4, snap.PressureActions)
+	require.EqualValues(t, 2, forced.Load()-baseline,
+		"same 56 MiB observation cannot reopen GC three times")
+}
+
 func pressureGCConfirmedBand(timer *adaptiveTimer) pressureState {
 	timer.access.Lock()
 	defer timer.access.Unlock()
