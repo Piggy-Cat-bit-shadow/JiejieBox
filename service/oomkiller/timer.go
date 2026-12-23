@@ -775,9 +775,11 @@ type adaptiveTimer struct {
 	pressureGCLastValidUsage      uint64
 	// pressureGCRuntimeConsumed is the runtimeReclaimable reading already consumed by a
 	// pressure-forced GC in this no-yield episode. The absolute reading being above the idle
-	// floor is not fresh evidence by itself: only a reading strictly above this consumed baseline
-	// can reopen the suppressed gate. It resets with the rest of the gate (real gain, state
-	// change, explicit obligation, new generation) so a new episode can respond again.
+	// floor is not fresh evidence by itself: a suppressed gate reopens only after the runtime
+	// reading has grown by at least defaultIdleBenefitFloor (512 KiB) above this consumed
+	// baseline. Sub-floor drift accumulates against the old baseline without being consumed or
+	// resetting it. It resets with the rest of the gate (real gain, state change, explicit
+	// obligation, new generation) so a new episode can respond again.
 	pressureGCRuntimeConsumed uint64
 	// crisisOwed is the crisis-disposition ledger, separate from the effective pressure state.
 	// A system-pressure reclaim may legitimately raise the effective band to Triggered without a
@@ -2969,11 +2971,13 @@ func (t *adaptiveTimer) runtimeReclaimableNow() uint64 {
 // pressure forced GC in an episode is always allowed. Once pressureGCMaxNoYield consecutive
 // collections at the same pressure level produced less than the benefit floor, the next callback
 // still flushes the cache and publishes Critical, but does not force another Go collection unless
-// the runtime reports genuinely NEW reclaimable pages: above the idle floor AND strictly above
-// the reading already consumed by this no-yield episode. The same absolute reading staying high
-// after a zero-gain GC is not new evidence. The return value also carries the runtime reading so
-// the pressure path can charge it to pressureGCRuntimeConsumed after the outcome. Everything else
-// that can reopen the gate is recorded in notePressureGCObservationLocked / the explicit GC paths.
+// the runtime reports genuinely NEW reclaimable pages: at least the existing 512 KiB benefit
+// floor above the reading already consumed by this no-yield episode (and therefore above the idle
+// floor too). Small drift accumulates against the old consumed baseline; it is not consumed or
+// reset until it reaches the floor. The same absolute reading staying high after a zero-gain GC
+// is not new evidence. The return value also carries the runtime reading so the pressure path can
+// charge it to pressureGCRuntimeConsumed after the outcome. Everything else that can reopen the
+// gate is recorded in notePressureGCObservationLocked / the explicit GC paths.
 func (t *adaptiveTimer) shouldForcePressureGC() (collect bool, runtimeReclaimable uint64) {
 	runtimeReclaimable = t.runtimeReclaimableNow()
 	t.access.Lock()
@@ -2989,7 +2993,10 @@ func (t *adaptiveTimer) shouldForcePressureGC() (collect bool, runtimeReclaimabl
 	if !limited {
 		return true, runtimeReclaimable
 	}
-	return runtimeReclaimable >= defaultIdleBenefitFloor && runtimeReclaimable > consumed, runtimeReclaimable
+	if runtimeReclaimable < defaultIdleBenefitFloor || runtimeReclaimable < consumed {
+		return false, runtimeReclaimable
+	}
+	return runtimeReclaimable-consumed >= defaultIdleBenefitFloor, runtimeReclaimable
 }
 
 // notePressureGCObservationLocked re-opens a suppressed pressure-GC gate on new evidence from a

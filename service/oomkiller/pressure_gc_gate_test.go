@@ -235,6 +235,57 @@ func TestPressureGCGateUsesReclaimablePagesAndRealSuccess(t *testing.T) {
 	require.Equal(t, beforeHigherReading+1, forced.Load(), "a genuinely higher reclaimable reading reopens the gate")
 }
 
+// TestPressureGCGateHeapFreePageDriftStaysBounded is the round-4 M16 counterexample: the
+// footprint is fixed at 46 MiB, every GC is credited with zero gain, and runtimeReclaimable adds
+// only one 8 KiB step per notification (starting at 2*floor). Six notifyPressure callbacks may
+// force only the first emergency GC; sub-floor drift must accumulate against the consumed
+// baseline instead of consuming or resetting it on every tick.
+func TestPressureGCGateHeapFreePageDriftStaysBounded(t *testing.T) {
+	host, timer, forced := newPressureGCGateProbe(t)
+	var reclaimable atomic.Uint64
+	timer.runtimeReclaimable = reclaimable.Load
+	baseline := forced.Load()
+	for index := 0; index < 6; index++ {
+		reclaimable.Store(2*defaultIdleBenefitFloor + uint64(index)*8*1024)
+		host.poll()
+		pressureGCWaitIdle(t, timer)
+		pressureGCNotifyAndWait(t, host, timer)
+	}
+	require.EqualValues(t, 1, forced.Load()-baseline,
+		"six notifications with only an 8 KiB heap-free step each must make one emergency GC, not six")
+	require.EqualValues(t, 2*defaultIdleBenefitFloor, pressureGCRuntimeConsumed(timer),
+		"sub-floor drift must not consume or reset the baseline")
+}
+
+// TestPressureGCGateHeapFreePageDriftAccumulatesToFloor: a small drift is ignored on each tick,
+// but it accumulates against the last consumed baseline. At exactly +512 KiB the existing benefit
+// floor is reached and one retry is allowed; that attempt consumes the new reading as baseline,
+// so the next 8 KiB step is again below the floor and stays suppressed.
+func TestPressureGCGateHeapFreePageDriftAccumulatesToFloor(t *testing.T) {
+	host, timer, forced := newPressureGCGateProbe(t)
+	var reclaimable atomic.Uint64
+	timer.runtimeReclaimable = reclaimable.Load
+	baseline := forced.Load()
+	for index := 0; index <= 64; index++ {
+		reclaimable.Store(2*defaultIdleBenefitFloor + uint64(index)*8*1024)
+		host.poll()
+		pressureGCWaitIdle(t, timer)
+		pressureGCNotifyAndWait(t, host, timer)
+		if index == 63 {
+			require.Equal(t, baseline+1, forced.Load(), "504 KiB accumulated is still below the 512 KiB floor")
+			require.EqualValues(t, 2*defaultIdleBenefitFloor, pressureGCRuntimeConsumed(timer))
+		}
+	}
+	require.Equal(t, baseline+2, forced.Load(), "the accumulated drift reaches the 512 KiB floor and permits one retry")
+	require.EqualValues(t, 2*defaultIdleBenefitFloor+512*1024, pressureGCRuntimeConsumed(timer))
+
+	reclaimable.Store(2*defaultIdleBenefitFloor + 65*8*1024)
+	host.poll()
+	pressureGCWaitIdle(t, timer)
+	pressureGCNotifyAndWait(t, host, timer)
+	require.Equal(t, baseline+2, forced.Load(), "after the retry consumes the new reading, the next 8 KiB step is below the floor again")
+}
+
 // TestPressureGCGateUnchangedRuntimeReclaimableReadingIsConsumedOnce is the round-3 M16
 // counterexample: the footprint is fixed at 46 MiB, runtimeReclaimable stays at exactly
 // 2*floor on every poll, and every forced GC is credited with zero gain. Four notifyPressure
