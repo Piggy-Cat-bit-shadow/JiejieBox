@@ -138,6 +138,38 @@ esac
 fail() { echo; echo "FAIL: $*" >&2; exit 1; }
 step() { echo; echo "== $* =="; }
 
+# The workflow never checks out a candidate kernel over its trusted tooling. For an upload it
+# materialises a separate candidate worktree and copies THIS workflow revision's scripts/ over
+# it. Accept exactly that overlay here, and nothing looser: HEAD is the candidate kernel, every
+# path outside scripts/ is the candidate's own tree with no edits or untracked files, and
+# scripts/ is byte-for-byte the trusted revision's scripts. This keeps the dirty-tree gate
+# meaningful instead of turning it off for candidate builds.
+trusted_candidate_tooling_overlay() {
+  local trusted="${APPLE_TRUSTED_TOOLING_SHA:-}"
+  local tmp_index tree actual_tree trusted_tree
+  [ -n "$trusted" ] || return 1
+  [ "$(git rev-parse HEAD 2>/dev/null || true)" = "$candidate_kernel_sha" ] || return 1
+  git cat-file -e "${trusted}^{commit}" 2>/dev/null || return 1
+  git merge-base --is-ancestor "$candidate_kernel_sha" "$trusted" 2>/dev/null || return 1
+  # Compare the ACTUAL scripts/ tree (including files the trusted tree added that the older
+  # candidate never had) with the trusted revision's scripts tree, using a throwaway index.
+  tmp_index="$(mktemp)"
+  if ! GIT_INDEX_FILE="$tmp_index" git read-tree "$trusted" 2>/dev/null \
+     || ! GIT_INDEX_FILE="$tmp_index" git add -A -- scripts 2>/dev/null; then
+    rm -f "$tmp_index"
+    return 1
+  fi
+  tree="$(GIT_INDEX_FILE="$tmp_index" git write-tree 2>/dev/null)"
+  rm -f "$tmp_index"
+  [ -n "$tree" ] || return 1
+  actual_tree="$(git rev-parse "$tree:scripts" 2>/dev/null || true)"
+  trusted_tree="$(git rev-parse "$trusted:scripts" 2>/dev/null || true)"
+  [ -n "$actual_tree" ] && [ "$actual_tree" = "$trusted_tree" ] || return 1
+  git diff --quiet "$candidate_kernel_sha" -- . ':(exclude)scripts' 2>/dev/null || return 1
+  [ -z "$(git ls-files --others --exclude-standard -- . ':(exclude)scripts')" ] || return 1
+  return 0
+}
+
 # ---------------------------------------------------------------------------
 # 1. repository preflight
 # ---------------------------------------------------------------------------
@@ -195,6 +227,8 @@ fi
 if [ -n "$(git status --porcelain)" ]; then
   if [ "$verify_only" = 1 ]; then
     echo "note: --verify-only reads the frozen GitHub artifacts and the explicit inputs, not the local build tree"
+  elif [ "$libbox_source" = candidate ] && trusted_candidate_tooling_overlay; then
+    echo "note: candidate build context has the trusted tooling overlay: scripts/ from ${APPLE_TRUSTED_TOOLING_SHA}, everything else from candidate kernel ${candidate_kernel_sha}"
   else
     echo "The working tree has uncommitted changes:" >&2
     git status --short | sed 's/^/  /' >&2

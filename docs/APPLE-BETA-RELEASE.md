@@ -112,6 +112,9 @@ attempt + 冻结 Apple client 提交 + `producer_ref`），不需要公开 Relea
 是无需签名凭据的纯验证出口；去掉 `--verify-only` 或在 GitHub 的 `Apple TestFlight` 工作流中选
 `source=candidate` 才会在验证通过后进入与正式来源相同的 `release-apple.sh testflight-ios` 签名上传
 出口。候选默认/只验证不签名、不上传，不改变上面的正式来源与既有 `--follow-run` 语义。
+`producer_ref` 当前只允许实际维护分支 `testing`（且 workflow 须从同一分支派发）；验证与驱动始终用
+受信 `GITHUB_SHA` 修订的脚本，候选旧内核仅在 upload 时另建 build context，并以受信 `scripts/` 覆盖其
+旧脚本；Apple client 只按 candidate identity 的 frozen SHA 检出。
 完整输入、Gate 与最小运行说明见 [TestFlight GitHub 入口](TESTFLIGHT-GITHUB.md) §1A。
 
 ## 检查范围

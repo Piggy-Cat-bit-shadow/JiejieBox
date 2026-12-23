@@ -39,7 +39,11 @@ Release、版本 tag、macOS/Android 产物；它验证通过后与正式来源�
 - `apple_run_id`、`apple_run_attempt`：`client-apple.yml` 的那次 `workflow_dispatch` run 及其**确切
   attempt**（重跑后 attempt 递增，旧 attempt 不会被接受）；
 - `apple_client_sha`：该次运行冻结身份（`apple-release.json`）中的 Apple client 提交；
-- `producer_ref`：派发该 Apple 运行的可信分支名（例如 `testing`），必须等于该 run 的 `head_branch`；
+- `producer_ref`：派发该 Apple 运行的可信维护分支名。当前明确 allowlist 只有实际正式维护/默认分支
+  `testing`（也是旧合法 run 51278894703 的 `head_branch`）；它必须等于该 run 的 `head_branch`、
+  在仓库中确实是 `refs/heads/<producer_ref>` 分支，并且本 TF workflow 必须就是从同一分支派发
+  （`GITHUB_REF == refs/heads/$PRODUCER_REF`）。`feature/unreviewed` 之类的任意功能分支即使
+  run 的 `head_branch` 与参数完全相同也会被拒绝；输入相等本身不是信任。
 - `platform=ios`：候选只接受 `ios`，其他值在接触签名环境前失败。
 
 该次运行必须 `status=completed`、`conclusion=success`，`libbox` 与 `ios` 两个 job 均为
@@ -70,9 +74,16 @@ profile 或 Xcode。成功打印 `CANDIDATE VERIFIED - NO SIGNING, NO UPLOAD` �
 - `upload`：唯一会装 profiles、归档并上传到 App Store Connect 的显式选择。
 
 在自托管签名 Mac 派发前，候选内核提交必须是本次 workflow 所属受信分支提交（`GITHUB_SHA`）的祖先：
-请从已包含该内核提交的可信维护线（如 `testing`）派发。候选只有提交已在受信线中，脚本才在签名机执行；
-下载的 run artifact 只作为验证后的 Libbox 字节安装（走既有 `apple-libbox-artifact.sh validate/install`），
-不会被当作签名机的代码或脚本来源。失败/取消后照常执行原有 `restore_clients` 精确清理与钥匙串锁回；
+候选 workflow 必须从 `testing` 派发，`source=candidate` 的其他 `GITHUB_REF` 会在任何 checkout 之前失败。
+**可信工具优先**：workflow 始终检出可信派发修订（`GITHUB_SHA`）并只执行该树的
+`scripts/publish-apple-beta.sh --verify-only` 做候选验证；较旧的候选内核（例如 9d8b3875，其树内脚本
+早于候选入口）绝不会先覆盖工作树或成为驱动脚本。只有显式 `mode=upload` 通过验证后，才会在
+`RUNNER_TEMP` 另建候选内核的 detached git worktree，并把受信 `GITHUB_SHA` 的整个 `scripts/` 覆盖进去
+（该候选 worktree 的其余路径必须保持候选内核原样；dirty gate 只接受这一种精确 overlay）。
+Apple client 只按候选 identity 冻结的 `apple_client_sha` 检出（`APPLE_CLIENT_REF/SHA`），
+候选 gitlink 的 Apple 提交仅作对比报告，不是 build 来源；下载的 run artifact 只作为验证后的
+Libbox 字节安装（走既有 `apple-libbox-artifact.sh validate/install`），不会被当作签名机的代码或
+脚本来源。失败/取消后照常执行原有 `restore_clients` 精确清理、候选 worktree 删除与钥匙串锁回；
 同一时刻仍只有一个 `apple-testflight` 作业（排队不取消）。
 
 候选入口同样沿用原 build number 规则（UTC `YYYYMMDDHHMM`，或显式 `APPLE_BUILD_NUMBER`）；同版本多次

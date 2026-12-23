@@ -33,6 +33,10 @@ SOURCE_MODES = {"latest-main", "explicit-input", "explicit-ref", "explicit-sha"}
 # Release, or a moving branch tip.
 CANDIDATE_REQUIRED_JOBS = ("libbox", "ios")
 CANDIDATE_PLATFORM = "ios"
+# Trusted producer branches for candidate TestFlight sources. This is the repository's real
+# maintenance/default branch, and the branch of the legitimate old producer run 51278894703.
+# A feature branch is never trusted merely because run.head_branch equals the caller's input.
+CANDIDATE_TRUSTED_REFS = frozenset({"testing"})
 
 
 def run(*args, cwd=None, env=None):
@@ -322,6 +326,24 @@ def candidate_manifest_matches(m, c, libbox_dir):
     return m
 
 
+def check_trusted_candidate_ref(repo, ref):
+    """Require an allowlisted producer branch that really is a branch of this repository."""
+    require(ref in CANDIDATE_TRUSTED_REFS,
+            f"producer ref {ref!r} is not a trusted candidate producer ref "
+            f"(allowed: {', '.join(sorted(CANDIDATE_TRUSTED_REFS))})")
+    try:
+        data = api(repo, f"git/ref/heads/{ref}")
+    except subprocess.CalledProcessError as error:
+        raise ValueError(f"producer ref {ref!r} is not an existing branch of {repo}") from error
+    require(isinstance(data, dict) and data.get("ref") == f"refs/heads/{ref}",
+            f"repository {repo} did not confirm branch {ref!r}")
+    obj = data.get("object") or {}
+    require(obj.get("type") == "commit"
+            and re.fullmatch(r"[0-9a-f]{40}", obj.get("sha") or "") is not None,
+            f"producer ref {ref!r} does not resolve to a commit")
+    return ref
+
+
 def candidate_job_gate(jobs):
     """Run the shared target job gate for the candidate's iOS-only target set.
 
@@ -362,6 +384,7 @@ def verify_candidate(args):
     require(args.platform == CANDIDATE_PLATFORM,
             "the candidate TestFlight source is iOS-only; platform must be ios "
             f"(got {args.platform!r})")
+    check_trusted_candidate_ref(repo, ref)
 
     run = check_run(repo, args.run_id, args.attempt, kernel)
     require(run.get("head_branch") == ref,

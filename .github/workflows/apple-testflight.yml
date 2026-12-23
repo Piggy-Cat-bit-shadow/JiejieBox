@@ -108,6 +108,13 @@ concurrency:
 permissions:
   contents: read
 
+env:
+  # Early workflow-side allowlist for candidate producer branches. The authoritative policy is
+  # CANDIDATE_TRUSTED_REFS in scripts/ci/apple-release.py; verify-candidate enforces it again.
+  # The repository's actual maintenance/default branch (and the branch of the legitimate old
+  # producer run 51278894703) is `testing`. A feature branch is never a trusted producer source.
+  CANDIDATE_TRUSTED_PRODUCER_REFS: testing
+
 jobs:
   testflight:
     name: TestFlight ${{ inputs.mode }} (${{ inputs.platform }})
@@ -172,6 +179,17 @@ jobs:
                 echo "FAIL: candidate producer_ref is required and must be a branch name (got '$PRODUCER_REF')." >&2
                 exit 1
               fi
+              # The producer run must come from an allowlisted maintenance branch, and this
+              # workflow itself must be dispatched from that same branch. Matching the run's
+              # head_branch alone is not trust: an unreviewed feature branch could name itself.
+              case " ${CANDIDATE_TRUSTED_PRODUCER_REFS:-} " in
+                *" $PRODUCER_REF "*) ;;
+                *) echo "FAIL: producer_ref '$PRODUCER_REF' is not a trusted candidate producer ref (allowed: ${CANDIDATE_TRUSTED_PRODUCER_REFS:-})." >&2; exit 1 ;;
+              esac
+              if [ "${GITHUB_REF:-}" != "refs/heads/$PRODUCER_REF" ]; then
+                echo "FAIL: a candidate TestFlight workflow must be dispatched from the trusted producer branch refs/heads/$PRODUCER_REF (got '${GITHUB_REF:-}')." >&2
+                exit 1
+              fi
               echo "candidate source inputs validated: kernel $KERNEL_SHA, run $APPLE_RUN_ID attempt $APPLE_RUN_ATTEMPT, ref $PRODUCER_REF"
               ;;
             *)
@@ -221,17 +239,20 @@ jobs:
           print("libbox asset: " + libbox[0])
           PY
 
-      - name: check out the kernel commit to publish
+      - name: check out the trusted tooling revision or the formal release tag
         uses: actions/checkout@v5
         with:
-          # release: the public release tag. candidate: the frozen kernel commit (never a
-          # branch tip). The next step proves the candidate commit is already on the trusted
-          # line this workflow was dispatched from before any signing credential is used.
-          ref: ${{ inputs.source == 'release' && inputs.kernel_tag || inputs.kernel_sha }}
+          # release: the public release tag (unchanged formal source).
+          # candidate: the TRUSTED dispatch revision (GITHUB_SHA), NEVER the candidate kernel
+          # tree. A candidate may predate the candidate-source tooling (for example 9d8b3875),
+          # so checking it out first would replace this workflow's verifier/driver with an old
+          # publish-apple-beta.sh that does not understand candidate options. The candidate
+          # kernel is materialized separately after verification, for an upload only.
+          ref: ${{ inputs.source == 'release' && inputs.kernel_tag || github.sha }}
           submodules: recursive
           fetch-depth: 0
 
-      - name: pin the identity that is about to be signed
+      - name: pin the trusted tooling revision and the frozen candidate identity
         run: |
           set -euo pipefail
           peeled="$(git rev-parse "HEAD^{commit}")"
@@ -239,11 +260,11 @@ jobs:
           echo "peeled SHA : $peeled"
           echo "tree       : $(git rev-parse HEAD^{tree})"
           test -z "$(git status --porcelain)" || { echo "FAIL: working tree is dirty" >&2; exit 1; }
-          version="$(cat release/JIEJIE_VERSION)"
           if [ "$SOURCE" = "candidate" ]; then
-            echo "kernel SHA : $KERNEL_SHA"
-            test "$peeled" = "$KERNEL_SHA" || {
-              echo "FAIL: checkout is $peeled but candidate kernel_sha is $KERNEL_SHA" >&2
+            echo "trusted revision: $GITHUB_SHA"
+            echo "candidate kernel: $KERNEL_SHA"
+            test "$peeled" = "$GITHUB_SHA" || {
+              echo "FAIL: checkout is $peeled but a candidate run must execute the trusted dispatch revision $GITHUB_SHA" >&2
               exit 1
             }
             # TRUSTED LINE. The candidate's tree (and therefore the shell on the signing Mac)
@@ -256,8 +277,10 @@ jobs:
               exit 1
             }
             echo "trusted line: $GITHUB_REF @ $GITHUB_SHA (candidate is an ancestor)"
-            echo "version    : $version (candidate; no tag or Release is required)"
+            candidate_version="$(git show "$KERNEL_SHA:release/JIEJIE_VERSION" | tr -d '[:space:]')"
+            echo "candidate version: $candidate_version (read from the frozen kernel object; its tree is materialized only for an upload)"
           else
+            version="$(cat release/JIEJIE_VERSION)"
             echo "kernel tag : $KERNEL_TAG"
             test "v$version" = "$KERNEL_TAG" || {
               echo "FAIL: release/JIEJIE_VERSION is '$version' but the tag is '$KERNEL_TAG'" >&2
@@ -669,6 +692,40 @@ jobs:
           echo "installed dir count: $(ls -1 "$dest" | wc -l | tr -d ' ')"
           # The sign step's trap and the cleanup step read these lists and the backup directory.
 
+      # A candidate is signed from ITS OWN kernel tree, driven by THIS workflow revision's tools.
+      # Materialize it only after the candidate passed verification, and only for an explicit
+      # upload. It lives in RUNNER_TEMP: it never replaces the trusted checkout this job used to
+      # verify it. The candidate commit's own scripts (which may predate the candidate source)
+      # are removed and replaced with the trusted scripts from GITHUB_SHA.
+      - name: materialize the candidate kernel build context with trusted tooling
+        if: inputs.source == 'candidate' && inputs.mode == 'upload'
+        run: |
+          set -euo pipefail
+          candidate_root="$RUNNER_TEMP/candidate-kernel-$KERNEL_SHA"
+          git worktree remove --force "$candidate_root" 2>/dev/null || true
+          rm -rf "$candidate_root"
+          git worktree prune
+          git worktree add --detach "$candidate_root" "$KERNEL_SHA"
+          # TRUSTED TOOLS WIN. The candidate commit is an ancestor of GITHUB_SHA; its older
+          # publish-apple-beta.sh predates --kernel-sha/--verify-only/verify-candidate and must
+          # never execute on the signing Mac. Replace the whole scripts/ tree with this
+          # workflow revision's scripts; the rest is the candidate kernel build context.
+          rm -rf "$candidate_root/scripts"
+          cp -a "$GITHUB_WORKSPACE/scripts" "$candidate_root/scripts"
+          # Optional owner-local, git-ignored signing configuration read by release-apple.sh.
+          # It is configuration (never executable code); copy only that exact file if present.
+          if [ -f "$GITHUB_WORKSPACE/.env.apple.local" ]; then
+            cp -p "$GITHUB_WORKSPACE/.env.apple.local" "$candidate_root/.env.apple.local"
+            chmod 600 "$candidate_root/.env.apple.local"
+          fi
+          # The Apple client itself is checked out later by the trusted driver at the FROZEN
+          # identity SHA (APPLE_CLIENT_REF/SHA), never from the candidate gitlink by default.
+          # Initialise only the submodule git checkout here so that pinning can move it.
+          git -C "$candidate_root" submodule update --init clients/apple
+          echo "CANDIDATE_BUILD_ROOT=$candidate_root" >> "$GITHUB_ENV"
+          echo "APPLE_TRUSTED_TOOLING_SHA=$GITHUB_SHA" >> "$GITHUB_ENV"
+          echo "candidate build context: $candidate_root (kernel $KERNEL_SHA, scripts from $GITHUB_SHA)"
+
       - name: sign, export and upload
         if: inputs.mode == 'upload'
         env:
@@ -743,6 +800,11 @@ jobs:
             trap - EXIT INT TERM HUP
             rm -rf "$GH_CONFIG_DIR" "$askpass"
             rm -rf "$APPLE_DERIVED_DATA"
+            # For a candidate upload this holds its kernel worktree (plus overlayed trusted
+            # tooling) and the signed archive/products built inside it. Remove it on exit too.
+            if [ -n "${CANDIDATE_BUILD_ROOT:-}" ]; then
+              rm -rf "$CANDIDATE_BUILD_ROOT"
+            fi
             # The profiles are needed only by this step. Removing them here means a cancellation that
             # skips the always() cleanup step still leaves nothing installed; the helper also locks
             # both keychains, which is safe because signing has finished.
@@ -764,8 +826,11 @@ jobs:
           # belongs to this tag, installs the SAME bytes into both clients, and hands off to
           # release-apple.sh for signing, export and upload. For a candidate it validates the
           # frozen iOS-only producer run/identity/bytes and hands off to the same exit with
-          # --platform ios. Nothing about signing is duplicated here.
+          # --platform ios. For a candidate, run the TRUSTED script copy that the previous step
+          # overlaid into the candidate kernel context: the candidate tree's own old scripts are
+          # never executed here.
           if [ "$SOURCE" = "candidate" ]; then
+            cd "$CANDIDATE_BUILD_ROOT"
             ./scripts/publish-apple-beta.sh --libbox-source candidate --platform ios \
               --kernel-sha "$KERNEL_SHA" \
               --apple-run-id "$APPLE_RUN_ID" \
@@ -803,6 +868,17 @@ jobs:
           rm -rf "$RUNNER_TEMP/gh-config-$GITHUB_RUN_ID" \
                  "$RUNNER_TEMP/git-askpass-$GITHUB_RUN_ID.sh" \
                  "$RUNNER_TEMP/sign-probe-$GITHUB_RUN_ID"
+          # Remove the candidate build context (kernel worktree, trusted script overlay and any
+          # signed archive/products inside it) and prune its worktree metadata. Only the path
+          # this run created is touched; release runs have no candidate context.
+          if [ "$SOURCE" = "candidate" ] && [ -n "${KERNEL_SHA:-}" ]; then
+            candidate_root="$RUNNER_TEMP/candidate-kernel-$KERNEL_SHA"
+            if [ -d "$candidate_root" ]; then
+              git worktree remove --force "$candidate_root" 2>/dev/null || rm -rf "$candidate_root"
+              echo "removed candidate build context $candidate_root"
+            fi
+            git worktree prune || true
+          fi
           echo "removed this run's DerivedData and temporary credential files"
 
       # A self-hosted runner is persistent. The job unlocked two keychains; neither may stay unlocked
@@ -860,21 +936,41 @@ jobs:
       actions: read
     env:
       SOURCE: ${{ inputs.source }}
+      PLATFORM: ${{ inputs.platform }}
       KERNEL_SHA: ${{ inputs.kernel_sha }}
       APPLE_RUN_ID: ${{ inputs.apple_run_id }}
       APPLE_RUN_ATTEMPT: ${{ inputs.apple_run_attempt }}
       CANDIDATE_APPLE_SHA: ${{ inputs.apple_client_sha }}
       PRODUCER_REF: ${{ inputs.producer_ref }}
     steps:
-      - name: verify mode is for the candidate source
-        if: ${{ inputs.source != 'candidate' }}
+      # This runs before checkout, before any GitHub artifact download and before anything can
+      # touch a signing machine. The signing job is skipped in mode=verify, so its platform
+      # validation cannot be the only gate: a wrong candidate target must fail here by name.
+      - name: validate the verify request before any download
         run: |
-          echo "FAIL: mode=verify is for source=candidate only; formal Release verification is not this entry." >&2
-          exit 1
+          set -euo pipefail
+          if [ "$SOURCE" != "candidate" ]; then
+            echo "FAIL: mode=verify is for source=candidate only; formal Release verification is not this entry." >&2
+            exit 1
+          fi
+          if [ "$PLATFORM" != "ios" ]; then
+            echo "FAIL: candidate source is iOS-only; pass platform=ios (got '$PLATFORM')." >&2
+            echo "      macOS stays on the formal release source." >&2
+            exit 1
+          fi
+          case " ${CANDIDATE_TRUSTED_PRODUCER_REFS:-} " in
+            *" $PRODUCER_REF "*) ;;
+            *) echo "FAIL: producer_ref '$PRODUCER_REF' is not a trusted candidate producer ref (allowed: ${CANDIDATE_TRUSTED_PRODUCER_REFS:-})." >&2; exit 1 ;;
+          esac
+          if [ "${GITHUB_REF:-}" != "refs/heads/$PRODUCER_REF" ]; then
+            echo "FAIL: a candidate TestFlight workflow must be dispatched from the trusted producer branch refs/heads/$PRODUCER_REF (got '${GITHUB_REF:-}')." >&2
+            exit 1
+          fi
       - name: check out the trusted workflow tree
         if: ${{ inputs.source == 'candidate' }}
         uses: actions/checkout@v5
         with:
+          ref: ${{ github.sha }}
           fetch-depth: 0
       - name: validate the frozen candidate with no signing credentials
         if: ${{ inputs.source == 'candidate' }}
@@ -888,7 +984,7 @@ jobs:
             echo "FAIL: candidate kernel $KERNEL_SHA is not an ancestor of the dispatched trusted commit $GITHUB_SHA." >&2
             exit 1
           }
-          ./scripts/publish-apple-beta.sh --libbox-source candidate --platform ios \
+          ./scripts/publish-apple-beta.sh --libbox-source candidate --platform "$PLATFORM" \
             --kernel-sha "$KERNEL_SHA" \
             --apple-run-id "$APPLE_RUN_ID" \
             --apple-run-attempt "$APPLE_RUN_ATTEMPT" \

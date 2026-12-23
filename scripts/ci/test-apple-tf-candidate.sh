@@ -116,6 +116,7 @@ case "${1:-}" in
   repo) printf 'example/core\n'; exit 0 ;;
   api)
     case "${2:-}" in
+      repos/example/core/git/ref/heads/testing) printf '%s\n' '{"ref":"refs/heads/testing","object":{"type":"commit","sha":"1111111111111111111111111111111111111111"}}' ;;
       repos/example/core/actions/runs/424242) cat "${MOCK_RUN_JSON:?}" ;;
       repos/example/core/actions/runs/424242/attempts/*/jobs*) cat "${MOCK_JOBS_JSON:?}" ;;
       repos/example/core/actions/runs/424242/artifacts*) cat "${MOCK_ARTIFACTS_JSON:?}" ;;
@@ -169,6 +170,7 @@ write_json "$work/artifacts.json" "{\"total_count\":2,\"artifacts\":[{\"id\":700
 # Variants: exactly one changed identity fact each.
 write_json "$work/jobs-ios-skipped.json" '{"total_count":3,"jobs":[{"name":"libbox","status":"completed","conclusion":"success"},{"name":"ios","status":"completed","conclusion":"skipped"},{"name":"macos","status":"completed","conclusion":"skipped"}]}'
 write_json "$work/run-wrong-sha.json" "{\"id\": $RUN_ID, \"run_attempt\": $ATTEMPT, \"path\": \".github/workflows/client-apple.yml\", \"event\": \"workflow_dispatch\", \"head_sha\": \"4444444444444444444444444444444444444444\", \"head_branch\": \"testing\", \"head_repository\": {\"full_name\": \"example/core\"}, \"status\": \"completed\", \"conclusion\": \"success\"}"
+write_json "$work/run-feature-unreviewed.json" "{\"id\": $RUN_ID, \"run_attempt\": $ATTEMPT, \"path\": \".github/workflows/client-apple.yml\", \"event\": \"workflow_dispatch\", \"head_sha\": \"$KERNEL\", \"head_branch\": \"feature/unreviewed\", \"head_repository\": {\"full_name\": \"example/core\"}, \"status\": \"completed\", \"conclusion\": \"success\"}"
 write_json "$work/artifacts-duplicate.json" "{\"total_count\":3,\"artifacts\":[{\"id\":7001,\"name\":\"$IDENTITY_NAME\",\"expired\":false},{\"id\":7002,\"name\":\"$LIBBOX_NAME\",\"expired\":false},{\"id\":7003,\"name\":\"$LIBBOX_NAME\",\"expired\":false}]}"
 write_json "$work/artifacts-expired.json" "{\"total_count\":2,\"artifacts\":[{\"id\":7001,\"name\":\"$IDENTITY_NAME\",\"expired\":false},{\"id\":7002,\"name\":\"$LIBBOX_NAME\",\"expired\":true}]}"
 
@@ -272,6 +274,13 @@ expect_refused wrong-producer-ref --libbox-source candidate --verify-only --plat
   --kernel-sha "$KERNEL" --apple-run-id "$RUN_ID" --apple-run-attempt "$ATTEMPT" \
   --apple-client-sha "$APPLE_SHA" --producer-ref main
 
+# X01 T03 counterexample: run.head_branch == input == an unreviewed feature branch. Equality
+# with the caller's input is not trust; the producer branch must be on the maintenance allowlist.
+RUN_JSON="$work/run-feature-unreviewed.json" \
+  expect_refused untrusted-feature-producer-ref --libbox-source candidate --verify-only --platform ios \
+  --kernel-sha "$KERNEL" --apple-run-id "$RUN_ID" --apple-run-attempt "$ATTEMPT" \
+  --apple-client-sha "$APPLE_SHA" --producer-ref feature/unreviewed
+
 ARTIFACTS_JSON="$work/artifacts-duplicate.json" \
   expect_refused duplicate-same-name-artifact "${candidate_args[@]}"
 
@@ -308,8 +317,8 @@ else
 fi
 
 echo "== the workflow keeps default/preflight non-uploading and the pure verify job secret-free =="
-python3 - "$repo_root/.github/workflows/apple-testflight.yml" "$repo_root/scripts/publish-apple-beta.sh" <<'PY'
-import sys, yaml
+python3 - "$repo_root/.github/workflows/apple-testflight.yml" "$repo_root/scripts/publish-apple-beta.sh" "$repo_root/scripts/ci/apple-release.py" <<'PY'
+import importlib.util, sys, yaml
 doc = yaml.safe_load(open(sys.argv[1], encoding="utf-8"))
 on = doc.get(True) or doc.get("on")
 inputs = on["workflow_dispatch"]["inputs"]
@@ -328,17 +337,71 @@ for name in ("install the App Store profiles for this run", "sign, export and up
     assert step.get("if") == "inputs.mode == 'upload'", (name, step.get("if"))
 release_step = next(s for s in steps if s.get("name") == "the release must already be public")
 assert release_step.get("if") == "inputs.source == 'release'"
+
+# BLOCKER 1 regression: the trusted tooling must be checked out from GITHUB_SHA for a candidate.
+# Never `ref: inputs.kernel_sha` (an old kernel's publish-apple-beta.sh predates candidate flags).
+checkout = next(s for s in steps if s.get("uses") == "actions/checkout@v5")
+ref = checkout["with"]["ref"]
+assert "github.sha" in ref and "inputs.kernel_tag" in ref, ref
+assert "inputs.kernel_sha" not in ref, ref
+
+materialize = next(s for s in steps if s.get("name") == "materialize the candidate kernel build context with trusted tooling")
+assert materialize.get("if") == "inputs.source == 'candidate' && inputs.mode == 'upload'"
+m_index = names.index(materialize["name"])
+sign_index = names.index("sign, export and upload")
+assert check_index < m_index < sign_index, (check_index, m_index, sign_index)
+mtext = materialize["run"]
+assert 'git worktree add --detach "$candidate_root" "$KERNEL_SHA"' in mtext
+assert 'rm -rf "$candidate_root/scripts"' in mtext
+assert 'cp -a "$GITHUB_WORKSPACE/scripts" "$candidate_root/scripts"' in mtext
+assert "APPLE_TRUSTED_TOOLING_SHA=$GITHUB_SHA" in mtext
+assert "submodule update --init clients/apple" in mtext
+sign_text = next(s for s in steps if s.get("name") == "sign, export and upload")["run"]
+assert 'cd "$CANDIDATE_BUILD_ROOT"' in sign_text
+assert 'rm -rf "$CANDIDATE_BUILD_ROOT"' in sign_text
+cleanup_text = next(s for s in steps if s.get("name") == "remove the profiles installed for this run, and the signed build products")["run"]
+assert 'git worktree remove --force "$candidate_root"' in cleanup_text
+assert "git worktree prune" in cleanup_text
+
 assert jobs["testflight"].get("if") == "${{ inputs.mode != 'verify' }}"
 verify = jobs["verify-candidate"]
 assert verify["runs-on"] == "ubuntu-latest"
 assert verify["permissions"].get("actions") == "read"
+assert verify["env"].get("PLATFORM") == "${{ inputs.platform }}"
+vsteps = verify["steps"]
+guard = vsteps[0]
+assert guard.get("name") == "validate the verify request before any download"
+assert "if" not in guard, "the verify-mode platform guard must run unconditionally"
+assert 'if [ "$PLATFORM" != "ios" ]' in guard["run"]
+assert "exit 1" in guard["run"]
+vcheckout = next(s for s in vsteps if s.get("uses") == "actions/checkout@v5")
+assert vcheckout["with"].get("ref") == "${{ github.sha }}"
 text = open(sys.argv[1], encoding="utf-8").read()
 verify_text = text[text.index("  verify-candidate:"):]
 assert "secrets." not in verify_text
 assert "--verify-only" in verify_text
+assert '--platform "$PLATFORM"' in verify_text
+assert "--platform ios" not in verify_text, "verify job must not hard-code the target platform"
 assert "secrets.APPLE_RUNNER_TOKEN" in text
 assert 'git merge-base --is-ancestor "$KERNEL_SHA" "$GITHUB_SHA"' in text
 assert doc["concurrency"] == {"group": "apple-testflight", "cancel-in-progress": False}
+
+# X01 T03 trust gap: producer_ref must be a trusted maintenance branch, not merely equal to
+# run.head_branch (a feature branch could name itself). Both the signing and verify paths guard
+# before the checkout/download; the Python policy is the authoritative allowlist.
+assert doc["env"]["CANDIDATE_TRUSTED_PRODUCER_REFS"] == "testing"
+spec = importlib.util.spec_from_file_location("apple_release_policy", sys.argv[3])
+policy = importlib.util.module_from_spec(spec)
+spec.loader.exec_module(policy)
+assert policy.CANDIDATE_TRUSTED_REFS == {"testing"}
+assert set(doc["env"]["CANDIDATE_TRUSTED_PRODUCER_REFS"].split()) == set(policy.CANDIDATE_TRUSTED_REFS)
+validate_step = next(s for s in steps if s.get("name") == "validate the requested source and its confirmation")
+assert "CANDIDATE_TRUSTED_PRODUCER_REFS" in validate_step["run"]
+assert "GITHUB_REF" in validate_step["run"]
+assert "refs/heads/$PRODUCER_REF" in validate_step["run"]
+assert "CANDIDATE_TRUSTED_PRODUCER_REFS" in guard["run"]
+assert "GITHUB_REF" in guard["run"]
+assert "refs/heads/$PRODUCER_REF" in guard["run"]
 publish = open(sys.argv[2], encoding="utf-8").read()
 assert "--libbox-source candidate" in publish
 branch = publish[publish.index("2a. explicit candidate source"):]
@@ -347,6 +410,133 @@ assert branch.index("CANDIDATE VERIFIED") < branch.index(
 print("workflow structure assertions passed")
 PY
 if [ $? -eq 0 ]; then ok "workflow defaults and candidate no-signing boundary"; else bad "workflow defaults/no-signing assertions"; fi
+
+# ---------------------------------------------------------------------------
+# BLOCKER 1: the workflow must run the TRUSTED revision's tools. A real old candidate kernel
+# (9d8b3875, predating the candidate source) has no --kernel-sha/--verify-only/verify-candidate
+# in its own tree. This is the exact failure the pre-fix workflow would hit after checking out
+# the candidate kernel. It is reproduced from an archive of the real old commit, then the
+# TRUSTED current script (what the fixed workflow actually executes) is asked to verify it.
+# ---------------------------------------------------------------------------
+echo "== old kernel 9d8: trusted tools verify the frozen candidate; old kernel script cannot =="
+OLD_SHA="${APPLE_TF_OLD_KERNEL_SHA:-9d8b38751b78f3de88616bfc5e5769474698455c}"
+old_tree="$work/old-kernel-tree"
+mkdir -p "$old_tree"
+old_tree_ready=0
+if git -C "$repo_root" cat-file -e "$OLD_SHA^{commit}" 2>/dev/null; then
+  git -C "$repo_root" archive "$OLD_SHA" | tar -x -C "$old_tree"
+  old_tree_ready=1
+elif [ -n "${APPLE_TF_OLD_KERNEL_TREE:-}" ] && [ -f "$APPLE_TF_OLD_KERNEL_TREE/scripts/publish-apple-beta.sh" ]; then
+  cp -a "$APPLE_TF_OLD_KERNEL_TREE/." "$old_tree/"
+  old_tree_ready=1
+fi
+
+if [ "$old_tree_ready" = 1 ] && [ -f "$old_tree/scripts/publish-apple-beta.sh" ]; then
+  old_version="$(tr -d '[:space:]' < "$old_tree/release/JIEJIE_VERSION")"
+  if ! grep -q -- '--kernel-sha' "$old_tree/scripts/publish-apple-beta.sh" \
+     && ! grep -q -- '--verify-only' "$old_tree/scripts/publish-apple-beta.sh" \
+     && ! grep -q 'verify-candidate' "$old_tree/scripts/ci/apple-release.py"; then
+    ok "old kernel $OLD_SHA tools predate the candidate source (control: old tree really is old)"
+  else
+    bad "old kernel tooling control" "the archived old kernel unexpectedly already supports candidate options"
+  fi
+  ( cd "$old_tree" && bash ./scripts/publish-apple-beta.sh --libbox-source candidate \
+      --platform ios --verify-only --kernel-sha "$OLD_SHA" --apple-run-id "$RUN_ID" \
+      --apple-run-attempt "$ATTEMPT" --apple-client-sha "$APPLE_SHA" --producer-ref testing ) \
+    > "$work/out-old-kernel-script.log" 2>&1
+  old_script_rc=$?
+  if [ "$old_script_rc" -eq 2 ] && grep -q 'unknown argument' "$work/out-old-kernel-script.log"; then
+    ok "the old kernel checkout's own script fails on candidate flags (the pre-fix workflow failure)"
+  else
+    bad "old kernel script failure control" "rc=$old_script_rc $(tail -2 "$work/out-old-kernel-script.log" | tr '\n' ' ')"
+  fi
+
+  # The trusted current tree (the fixed workflow's GITHUB_SHA checkout) must verify the old
+  # kernel candidate using the real entry point and mocked GitHub metadata for that old SHA.
+  old_dir="$work/old-artifacts"
+  mkdir -p "$old_dir/identity" "$old_dir/libbox"
+  cp -a "$work/libbox/." "$old_dir/libbox/"
+  python3 - "$work/identity.json" "$old_dir/identity/apple-release.json" \
+    "$old_dir/libbox/manifest.json" "$OLD_SHA" "$old_version" <<'PY'
+import json, sys
+src_identity, out_identity, manifest_path, old_sha, old_version = sys.argv[1:6]
+c = json.load(open(src_identity, encoding="utf-8"))
+c["parent_sha"] = old_sha
+c["jj_version"] = old_version
+c["release_tag"] = "v" + old_version
+json.dump(c, open(out_identity, "w", encoding="utf-8"), indent=2)
+m = json.load(open(manifest_path, encoding="utf-8"))
+m["parent_sha"] = old_sha
+m["jj_version"] = old_version
+m["apple_release"] = c
+json.dump(m, open(manifest_path, "w", encoding="utf-8"), indent=2)
+PY
+  write_zip "$old_dir/identity.zip" "$old_dir/identity"
+  write_zip "$old_dir/libbox.zip" "$old_dir/libbox"
+  write_json "$work/old-run.json" "{\"id\": $RUN_ID, \"run_attempt\": $ATTEMPT, \"path\": \".github/workflows/client-apple.yml\", \"event\": \"workflow_dispatch\", \"head_sha\": \"$OLD_SHA\", \"head_branch\": \"testing\", \"head_repository\": {\"full_name\": \"example/core\"}, \"status\": \"completed\", \"conclusion\": \"success\"}"
+  write_json "$work/old-artifacts.json" "{\"total_count\":2,\"artifacts\":[{\"id\":7001,\"name\":\"jiejiebox-apple-release-$OLD_SHA\",\"expired\":false},{\"id\":7002,\"name\":\"jiejiebox-libbox-$OLD_SHA\",\"expired\":false}]}"
+  driver_before="$(sha256sum "$repo_root/scripts/publish-apple-beta.sh" | awk '{print $1}')"
+  RUN_JSON="$work/old-run.json" ARTIFACTS_JSON="$work/old-artifacts.json" \
+  IDENTITY_ZIP="$old_dir/identity.zip" LIBBOX_ZIP="$old_dir/libbox.zip" \
+  expect_ok old-kernel-9d8-trusted-verify --libbox-source candidate --verify-only --platform ios \
+    --kernel-sha "$OLD_SHA" --apple-run-id "$RUN_ID" --apple-run-attempt "$ATTEMPT" \
+    --apple-client-sha "$APPLE_SHA" --producer-ref testing
+
+  # The trusted script must be byte-identical before/after; the old tree's script was never run
+  # as the driver and cannot replace the trusted one.
+  after="$(sha256sum "$repo_root/scripts/publish-apple-beta.sh" | awk '{print $1}')"
+  if [ "$driver_before" = "$after" ] && [ "$(sha256sum "$old_tree/scripts/publish-apple-beta.sh" | awk '{print $1}')" != "$after" ]; then
+    ok "old kernel tree did not overwrite the trusted driver"
+  else
+    bad "trusted driver overwritten by old kernel tree"
+  fi
+
+  # If this checkout can create a git worktree, exercise the exact narrow dirty-gate allowance
+  # used by the upload step: candidate tree + scripts from trusted GITHUB_SHA, nothing else.
+  if git -C "$repo_root" rev-parse --git-dir >/dev/null 2>&1; then
+    old_ctx="$work/old-context"
+    git -C "$repo_root" worktree add --detach "$old_ctx" "$OLD_SHA" >/dev/null 2>&1
+    rm -rf "$old_ctx/scripts"
+    cp -a "$repo_root/scripts" "$old_ctx/scripts"
+    trusted_sha="$(git -C "$repo_root" rev-parse HEAD)"
+    python3 - "$repo_root/scripts/publish-apple-beta.sh" "$work/overlay-fn.sh" <<'PY'
+import sys
+text = open(sys.argv[1], encoding="utf-8").read()
+start = text.index("trusted_candidate_tooling_overlay() {")
+end = text.index("\n}\n", start) + 3
+open(sys.argv[2], "w", encoding="utf-8", newline="\n").write(text[start:end])
+PY
+    overlay_probe() {
+      ( cd "$old_ctx" && env candidate_kernel_sha="$OLD_SHA" APPLE_TRUSTED_TOOLING_SHA="$trusted_sha" \
+          bash -c '. "$1"; trusted_candidate_tooling_overlay' _ "$work/overlay-fn.sh" )
+    }
+    if overlay_probe; then
+      ok "trusted-tooling overlay: candidate kernel + trusted scripts is the accepted build context"
+    else
+      bad "trusted-tooling overlay was not accepted"
+    fi
+    printf '\n# probe edit outside scripts\n' >> "$old_ctx/release/JIEJIE_VERSION"
+    if overlay_probe; then
+      bad "overlay accepted an edit outside scripts/"
+    else
+      ok "overlay refuses an edit outside scripts/"
+    fi
+    git -C "$old_ctx" checkout -- release/JIEJIE_VERSION
+    : > "$old_ctx/untracked-outside-scripts.txt"
+    if overlay_probe; then
+      bad "overlay accepted an untracked file outside scripts/"
+    else
+      ok "overlay refuses an untracked file outside scripts/"
+    fi
+    rm -f "$old_ctx/untracked-outside-scripts.txt"
+    git -C "$repo_root" worktree remove --force "$old_ctx" >/dev/null 2>&1 || true
+    git -C "$repo_root" worktree prune >/dev/null 2>&1 || true
+  else
+    echo "SKIP  trusted-tooling overlay check (local git cannot read this worktree's .git pointer; CI checkout runs it)"
+  fi
+else
+  bad "old kernel $OLD_SHA fixture" "old kernel tree unavailable (need full git history or APPLE_TF_OLD_KERNEL_TREE)"
+fi
 
 echo
 echo "test-apple-tf-candidate: $pass passed, $failed failed"

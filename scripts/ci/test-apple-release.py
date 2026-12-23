@@ -404,7 +404,7 @@ class CandidateVerifyTests(unittest.TestCase):
         ]
 
     def verify(self, tmp, *, run=None, jobs=None, artifacts=None, identity=None,
-               manifest_doc=None, tar_bytes=b"libbox-bytes", args_changes=None):
+               manifest_doc=None, tar_bytes=b"libbox-bytes", args_changes=None, branch_state="ok"):
         identity = identity if identity is not None else self.candidate_identity()
         if manifest_doc is None:
             manifest_doc = self.candidate_manifest(identity, tar_bytes)
@@ -414,6 +414,14 @@ class CandidateVerifyTests(unittest.TestCase):
         artifacts_doc = artifacts if artifacts is not None else self.artifacts()
 
         def api(_repo, suffix):
+            if suffix == "git/ref/heads/testing":
+                if branch_state == "missing":
+                    raise subprocess.CalledProcessError(1, ["gh", "api", suffix])
+                if branch_state == "wrong":
+                    return dict(ref="refs/heads/other", object=dict(type="commit", sha=self.KERNEL))
+                if branch_state == "tag":
+                    return dict(ref="refs/heads/testing", object=dict(type="tag", sha=self.KERNEL))
+                return dict(ref="refs/heads/testing", object=dict(type="commit", sha=self.KERNEL))
             if suffix == "actions/runs/123":
                 return run_doc
             if suffix == "actions/runs/123/attempts/2/jobs?per_page=100":
@@ -470,6 +478,24 @@ class CandidateVerifyTests(unittest.TestCase):
             with self.subTest(change=change), tempfile.TemporaryDirectory() as tmp, \
                  self.assertRaises(ValueError):
                 self.verify(tmp, run=self.candidate_run(**change))
+
+    def test_candidate_rejects_untrusted_feature_branch_even_when_run_matches_the_input(self):
+        # The X01 counterexample: a run actually dispatched on an unreviewed feature branch and
+        # --producer-ref naming that same branch. Equality with run.head_branch is not trust.
+        with tempfile.TemporaryDirectory() as tmp, \
+             self.assertRaisesRegex(ValueError, "not a trusted candidate producer ref"):
+            self.verify(tmp, run=self.candidate_run(head_branch="feature/unreviewed"),
+                        args_changes={"ref": "feature/unreviewed"})
+
+    def test_candidate_producer_ref_allowlist_is_the_maintenance_branch_only(self):
+        self.assertEqual(ar.CANDIDATE_TRUSTED_REFS, frozenset({"testing"}))
+        self.assertNotIn("feature/unreviewed", ar.CANDIDATE_TRUSTED_REFS)
+
+    def test_candidate_rejects_missing_or_non_commit_producer_branch(self):
+        for state in ("missing", "wrong", "tag"):
+            with self.subTest(state=state), tempfile.TemporaryDirectory() as tmp, \
+                 self.assertRaises(ValueError):
+                self.verify(tmp, branch_state=state)
 
     def test_candidate_rejects_green_run_with_skipped_or_failed_ios_or_libbox(self):
         cases = [
@@ -556,6 +582,7 @@ class CandidateVerifyTests(unittest.TestCase):
             dict(apple_client_sha="B" * 40), dict(apple_client_sha=""),
             dict(run_id=0), dict(run_id=-1), dict(attempt=0), dict(attempt=-1),
             dict(ref=""), dict(ref="bad ref"), dict(repo="not-a-repo"),
+            dict(ref="feature/unreviewed"),
         ]
         for change in changes:
             with self.subTest(change=change), tempfile.TemporaryDirectory() as tmp:
