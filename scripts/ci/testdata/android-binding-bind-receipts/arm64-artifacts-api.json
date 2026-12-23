@@ -1,0 +1,65 @@
+{
+  "total_count": 3,
+  "artifacts": [
+    {
+      "id": 17690141762,
+      "node_id": "MDg6QXJ0aWZhY3QxNzY5MDE0MTc2Mg==",
+      "name": "android-core-arm64-records-0de9a1b4db10e8b70eaf226973c50b4b8d26893c",
+      "size_in_bytes": 2260,
+      "url": "https://api.github.com/repos/Piggy-Cat-bit-shadow/JiejieBox/actions/artifacts/17690141762",
+      "archive_download_url": "https://api.github.com/repos/Piggy-Cat-bit-shadow/JiejieBox/actions/artifacts/17690141762/zip",
+      "expired": false,
+      "digest": "sha256:bc02a4e2517817ca275c7ddea8371595e15eb61497e98ea2d3a1ed3253e01c74",
+      "created_at": "2026-12-23T17:44:16Z",
+      "updated_at": "2026-12-23T17:44:16Z",
+      "expires_at": "2027-03-23T17:29:53Z",
+      "workflow_run": {
+        "id": 51394881401,
+        "repository_id": 1383685561,
+        "head_repository_id": 1383685561,
+        "head_branch": "testing",
+        "head_sha": "0de9a1b4db10e8b70eaf226973c50b4b8d26893c"
+      }
+    },
+    {
+      "id": 17689823936,
+      "node_id": "MDg6QXJ0aWZhY3QxNzY4OTgyMzkzNg==",
+      "name": "android-core-arm64-0de9a1b4db10e8b70eaf226973c50b4b8d26893c",
+      "size_in_bytes": 32318363,
+      "url": "https://api.github.com/repos/Piggy-Cat-bit-shadow/JiejieBox/actions/artifacts/17689823936",
+      "archive_download_url": "https://api.github.com/repos/Piggy-Cat-bit-shadow/JiejieBox/actions/artifacts/17689823936/zip",
+      "expired": false,
+      "digest": "sha256:448218c9dc127f8fd11aa77fc9f1893dcc96ae091f3ea2f8e6720b242aa03dd3",
+      "created_at": "2026-12-23T17:44:13Z",
+      "updated_at": "2026-12-23T17:44:13Z",
+      "expires_at": "2027-03-23T17:29:53Z",
+      "workflow_run": {
+        "id": 51394881401,
+        "repository_id": 1383685561,
+        "head_repository_id": 1383685561,
+        "head_branch": "testing",
+        "head_sha": "0de9a1b4db10e8b70eaf226973c50b4b8d26893c"
+      }
+    },
+    {
+      "id": 17689742451,
+      "node_id": "MDg6QXJ0aWZhY3QxNzY4OTc0MjQ1MQ==",
+      "name": "android-core-arm64-legacy-0de9a1b4db10e8b70eaf226973c50b4b8d26893c",
+      "size_in_bytes": 27600038,
+      "url": "https://api.github.com/repos/Piggy-Cat-bit-shadow/JiejieBox/actions/artifacts/17689742451",
+      "archive_download_url": "https://api.github.com/repos/Piggy-Cat-bit-shadow/JiejieBox/actions/artifacts/17689742451/zip",
+      "expired": false,
+      "digest": "sha256:52bce6597c57899411644782ebd03a6168256afc0da8d4b316d50cfcfbdcf142",
+      "created_at": "2026-12-23T17:44:15Z",
+      "updated_at": "2026-12-23T17:44:15Z",
+      "expires_at": "2027-03-23T17:29:53Z",
+      "workflow_run": {
+        "id": 51394881401,
+        "repository_id": 1383685561,
+        "head_repository_id": 1383685561,
+        "head_branch": "testing",
+        "head_sha": "0de9a1b4db10e8b70eaf226973c50b4b8d26893c"
+      }
+    }
+  ]
+}

@@ -79,7 +79,9 @@ Usage:
     # --write commits the client lock C, then the root binding/gitlink B; never pushes)
     android-libbox-binding.py bind --root . --arm64-bundle <arm64 gh-run-download dir> \
         --x86-bundle <x86_64 gh-run-download dir>            # preview
-    android-libbox-binding.py bind --root . --arm64-bundle <...> --x86-bundle <...> --write
+    android-libbox-binding.py bind --root . --arm64-bundle <...> --x86-bundle <...> \
+        --fetch-evidence --write   # --write REQUIRES trusted GitHub run+artifacts evidence
+                                   # for both ABIs (or saved --arm64-receipt/--x86-receipt)
 
     # negative controls
     android-libbox-binding.py selftest

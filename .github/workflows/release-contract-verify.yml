@@ -144,6 +144,7 @@ on:
       - "scripts/ci/check-android-client-libbox-lock.py"
       - "scripts/ci/test-android-binding-bind.py"
       - "scripts/ci/test-android-binding-preflight.py"
+      - "scripts/ci/testdata/android-binding-bind-receipts/**"
       - ".github/workflows/android-libbox-binding.yml"
       - "release/android-libbox-binding.json"
       - "experimental/libbox/ffi.json"

@@ -27,13 +27,25 @@ What this command reads (all read-only until --write):
                          android-core-x86_64-records-<Px>/BUILD-RECORD.txt,
                          .../libbox.provenance, .../SHA256SUMS.txt,
                          android-core-x86_64-<Px>/libbox.aar + libbox-legacy.aar
-    --arm64-run-receipt FILE / --x86-run-receipt FILE (repeatable, optional)
-                         `gh run view <id> --json ...` and/or
-                         `gh api repos/<owner>/<repo>/actions/runs/<id>/artifacts` output:
-                         when supplied, the run's head SHA, attempt, workflow, success
-                         conclusion and the artifacts' existence/expiry are checked too.
-                         They answer the questions the producer's own files cannot
-                         (a fabricated run_attempt or an expired artifact).
+    --arm64-receipt FILE / --x86-receipt FILE (repeatable)
+                         GitHub evidence for the producer run, either
+                         `gh run view <id> --json ...` or the raw REST run object, plus
+                         `gh api repos/<owner>/<repo>/actions/runs/<id>/artifacts` (artifact
+                         ids, names, size, digest, expiry, workflow_run). Both the run and the
+                         artifacts list must be supplied for each ABI before --write.
+    --fetch-evidence     read those two GitHub API objects for both producer runs with
+                         the authenticated `gh api` at bind time (read-only) instead of files.
+
+Trusted production evidence is a HARD requirement for --write: both the ARM64 and x86_64
+run receipts AND artifacts lists must be present and must verify against the GitHub API
+fields - run id, attempt, head SHA, workflow path, status=completed, conclusion=success,
+and every expected artifact by name with a positive integer id, expired=false, a future
+expires_at, size_in_bytes, digest shape and a workflow_run naming the same run/head SHA.
+Any inconsistency, failed/in-progress run, expired artifact, missing/wrong artifact or a
+missing ABI blocks the write before clients/android or the root is touched (the receipts
+are checked before the client lock commit C). A missing receipt is NOT "ok": a preview
+without verified evidence is reported as `unverified-preview` (`preview_only=true`,
+`write_allowed=false`, exit 1) and --write without it is `rejected`.
 
 The bundle layout is not cosmetic: the artifact name (which is how the binding workflow
 downloads the bytes again) is the parent directory name and has to be
@@ -42,7 +54,8 @@ identity unrecoverable and is rejected; re-download with `gh run download` inste
 
 What --write does, in this order:
 
-    1. validates the producer materials and the current binding/consumer chain;
+    1. validates the producer materials, the trusted production evidence for BOTH ABIs and
+       the current binding/consumer chain;
     2. writes clients/android/libbox.lock.properties (12 fields: six primary + six X8664),
        preserving the file's comments, and commits it in clients/android -> C;
     3. updates release/android-libbox-binding.json (producer, additional_producers[0],
@@ -325,20 +338,29 @@ def _producer_tree_digests(command, root, commit, producer_ndk, client_tree):
 # ---------------------------------------------------------------------------
 
 
-def validate_receipts(receipts, label, run_id, run_attempt, commit, workflow_path,
-                      artifact_names, now=None):
-    """Check any supplied `gh run view` / `gh api .../artifacts` JSON against a record.
+def inspect_receipts(receipts, label, run_id, run_attempt, commit, workflow_path,
+                     artifact_names, now=None, repository=None):
+    """Validate GitHub run/artifacts receipts and report whether the evidence is complete.
 
-    Both raw GitHub REST shapes and `gh run view --json` shapes are understood, and a file
-    may also be a wrapper {"run": {...}, "artifacts": [...]}. Returns a list of problems.
+    Both raw GitHub REST shapes and `gh run view --json` shapes are understood; a receipt
+    entry may be a path to a JSON file (or an already-parsed JSON object), and a document
+    may be a wrapper {"run": {...}, "artifacts": [...]}. Returns (problems, evidence).
+    `evidence["complete"]` is true only when a run object AND an artifacts list were
+    supplied for this ABI, every expected artifact is present exactly once with a valid
+    GitHub identity, and nothing about the receipts is inconsistent.
     """
     problems = []
+    evidence = {"has_run": False, "has_artifacts": False, "run": None, "artifacts": {},
+                "missing_artifacts": list(artifact_names), "complete": False}
     if not receipts:
-        return problems
+        return problems, evidence
     run_fields = {}
     artifacts = []
-    for path in receipts:
-        document = _load_json(path, "the producer run receipt", problems)
+    for entry in receipts:
+        if isinstance(entry, dict):
+            document = entry
+        else:
+            document = _load_json(entry, "the %s producer receipt" % label, problems)
         if document is None:
             continue
         if isinstance(document.get("run"), dict):
@@ -346,70 +368,157 @@ def validate_receipts(receipts, label, run_id, run_attempt, commit, workflow_pat
         if isinstance(document.get("artifacts"), list):
             artifacts.extend(document["artifacts"])
         # A raw Actions run object / `gh run view --json` object lives at the top level.
-        if any(key in document for key in ("databaseId", "headSha", "attempt", "workflowPath",
-                                           "run_attempt", "head_sha", "workflow_id")):
+        run_keys = ("databaseId", "headSha", "attempt", "workflowPath", "run_attempt",
+                    "head_sha", "workflow_id", "artifacts_url", "id")
+        recognized = isinstance(document.get("run"), dict) or isinstance(document.get("artifacts"), list)
+        if any(key in document for key in run_keys):
             run_fields.update(document)
+            recognized = True
+        if not recognized:
+            problems.append("%s: a receipt is neither a GitHub run object nor an artifacts list"
+                            % label)
     if not run_fields and not artifacts:
-        problems.append("%s: the receipt names neither a run nor an artifacts list" % label)
-        return problems
+        problems.append("%s: the receipt names neither a GitHub run nor an artifacts list" % label)
+        return problems, evidence
+    moment = now or datetime.datetime.now(datetime.timezone.utc)
 
     if run_fields:
+        evidence["has_run"] = True
+        has_database_id = "databaseId" in run_fields
         receipt_run_id = run_fields.get("databaseId", run_fields.get("id"))
-        if receipt_run_id is not None and str(receipt_run_id) != str(run_id):
+        if receipt_run_id is None:
+            problems.append("%s: the run receipt has no id/databaseId" % label)
+        elif str(receipt_run_id) != str(run_id):
             problems.append("%s: the producer record names run %s but the run receipt names run %s"
                             % (label, run_id, receipt_run_id))
         receipt_attempt = run_fields.get("attempt", run_fields.get("run_attempt"))
-        if receipt_attempt is not None and str(receipt_attempt) != str(run_attempt):
+        if receipt_attempt is None:
+            problems.append("%s: the run receipt has no run attempt" % label)
+        elif str(receipt_attempt) != str(run_attempt):
             problems.append("%s: the producer record says run_attempt %s but the run receipt says attempt %s"
                             % (label, run_attempt, receipt_attempt))
         receipt_sha = run_fields.get("headSha", run_fields.get("head_sha"))
-        if receipt_sha is not None and str(receipt_sha).lower() != str(commit).lower():
+        if receipt_sha is None:
+            problems.append("%s: the run receipt has no head SHA" % label)
+        elif str(receipt_sha).lower() != str(commit).lower():
             problems.append("%s: the producer record names commit %s but the run receipt says head SHA %s"
                             % (label, commit, receipt_sha))
         receipt_workflow = run_fields.get("workflowPath", run_fields.get("path"))
-        if receipt_workflow is not None:
+        if receipt_workflow is None:
+            problems.append("%s: the run receipt names no workflow" % label)
+        else:
             cleaned = str(receipt_workflow).split("@", 1)[0]
             if not cleaned.endswith(workflow_path):
                 problems.append("%s: the run receipt names workflow %r, not %s"
                                 % (label, receipt_workflow, workflow_path))
         status = run_fields.get("status")
-        if status is not None and str(status).lower() != "completed":
+        if status is None:
+            problems.append("%s: the run receipt has no status" % label)
+        elif str(status).lower() != "completed":
             problems.append("%s: the producer run receipt says status %r, not completed" % (label, status))
         conclusion = run_fields.get("conclusion")
-        if conclusion is not None and str(conclusion).lower() != "success":
+        if conclusion is None:
+            problems.append("%s: the run receipt has no conclusion" % label)
+        elif str(conclusion).lower() != "success":
             problems.append("%s: the producer run receipt says conclusion %r, not success"
                             % (label, conclusion))
+        for repo_key in ("repository", "head_repository"):
+            repo_info = run_fields.get(repo_key)
+            if isinstance(repo_info, dict) and repository and repo_info.get("full_name") \
+                    and str(repo_info.get("full_name")).lower() != str(repository).lower():
+                problems.append("%s: the run receipt %s is %r, not %r"
+                                % (label, repo_key, repo_info.get("full_name"), repository))
+        evidence["run"] = {
+            "run_id": str(receipt_run_id), "run_attempt": str(receipt_attempt),
+            "head_sha": str(receipt_sha).lower() if receipt_sha is not None else None,
+            "workflow": str(receipt_workflow) if receipt_workflow is not None else None,
+            "status": status, "conclusion": conclusion,
+            "shape": "gh-run-view" if has_database_id else "github-rest-run",
+        }
 
     if artifacts:
+        evidence["has_artifacts"] = True
         by_name = {}
         for artifact in artifacts:
-            if isinstance(artifact, dict) and artifact.get("name"):
-                by_name.setdefault(str(artifact["name"]), []).append(artifact)
+            if not isinstance(artifact, dict) or not artifact.get("name"):
+                problems.append("%s: the artifacts receipt carries an entry without a name" % label)
+                continue
+            by_name.setdefault(str(artifact["name"]), []).append(artifact)
+        seen_ids = set()
         for name in artifact_names:
             matches = by_name.get(name) or []
             if not matches:
                 problems.append("%s: the run's artifacts do not include %s (missing or expired)"
                                 % (label, name))
                 continue
+            if len(matches) > 1:
+                problems.append("%s: the run lists artifact %s %d times; artifact identity is ambiguous"
+                                % (label, name, len(matches)))
+                continue
             artifact = matches[0]
+            artifact_problems = []
+            artifact_id = artifact.get("id")
+            id_ok = isinstance(artifact_id, int) and not isinstance(artifact_id, bool) and artifact_id > 0
+            if not id_ok:
+                artifact_problems.append("%s: artifact %s has no positive integer id: %r"
+                                         % (label, name, artifact_id))
             if artifact.get("expired") is not False:
-                problems.append("%s: artifact %s says expired=%r; an expired artifact cannot be bound"
-                                % (label, name, artifact.get("expired")))
-            expires_at = _parse_timestamp(artifact.get("expires_at"))
-            if expires_at is not None:
-                moment = now or datetime.datetime.now(datetime.timezone.utc)
-                if moment > expires_at:
-                    problems.append("%s: artifact %s expired at %s" % (label, name, artifact.get("expires_at")))
+                artifact_problems.append("%s: artifact %s says expired=%r; an expired artifact cannot be bound"
+                                         % (label, name, artifact.get("expired")))
+            expires_raw = artifact.get("expires_at")
+            expires_at = _parse_timestamp(expires_raw)
+            if expires_at is None:
+                artifact_problems.append("%s: artifact %s has no parseable expires_at: %r"
+                                         % (label, name, expires_raw))
+            elif moment > expires_at:
+                artifact_problems.append("%s: artifact %s expired at %s" % (label, name, expires_raw))
+            size = artifact.get("size_in_bytes")
+            if not isinstance(size, int) or isinstance(size, bool) or size <= 0:
+                artifact_problems.append("%s: artifact %s has no positive integer size_in_bytes: %r"
+                                         % (label, name, size))
+            digest = artifact.get("digest")
+            if digest is not None and not re.fullmatch(r"sha256:[0-9a-f]{64}", str(digest).lower()):
+                artifact_problems.append("%s: artifact %s has a malformed digest: %r"
+                                         % (label, name, digest))
             workflow_run = artifact.get("workflow_run")
-            if isinstance(workflow_run, dict):
-                if workflow_run.get("id") is not None and str(workflow_run.get("id")) != str(run_id):
-                    problems.append("%s: artifact %s belongs to run %s, not %s"
-                                    % (label, name, workflow_run.get("id"), run_id))
-                head_sha = workflow_run.get("head_sha")
-                if head_sha is not None and str(head_sha).lower() != str(commit).lower():
-                    problems.append("%s: artifact %s was built at %s, not %s"
-                                    % (label, name, head_sha, commit))
-    return problems
+            if not isinstance(workflow_run, dict):
+                artifact_problems.append("%s: artifact %s carries no workflow_run identity" % (label, name))
+            else:
+                if str(workflow_run.get("id")) != str(run_id):
+                    artifact_problems.append("%s: artifact %s belongs to run %s, not %s"
+                                             % (label, name, workflow_run.get("id"), run_id))
+                if str(workflow_run.get("head_sha", "")).lower() != str(commit).lower():
+                    artifact_problems.append("%s: artifact %s was built at %s, not %s"
+                                             % (label, name, workflow_run.get("head_sha"), commit))
+            if id_ok:
+                if artifact_id in seen_ids:
+                    artifact_problems.append("%s: artifact id %s is reused by more than one artifact"
+                                             % (label, artifact_id))
+                seen_ids.add(artifact_id)
+                url = str(artifact.get("url") or "")
+                archive = str(artifact.get("archive_download_url") or "")
+                if url and ("/actions/artifacts/%s" % artifact_id) not in url:
+                    artifact_problems.append("%s: artifact %s url does not name its id %s"
+                                             % (label, name, artifact_id))
+                if archive and ("/actions/artifacts/%s/zip" % artifact_id) not in archive:
+                    artifact_problems.append("%s: artifact %s archive_download_url does not name its id %s"
+                                             % (label, name, artifact_id))
+            problems.extend(artifact_problems)
+            if not artifact_problems:
+                evidence["artifacts"][name] = {
+                    "id": artifact_id, "name": name, "expired": False,
+                    "expires_at": expires_raw, "size_in_bytes": size,
+                    "digest": digest, "workflow_run_id": workflow_run.get("id"),
+                    "head_sha": str(workflow_run.get("head_sha", "")).lower(),
+                }
+        evidence["missing_artifacts"] = [name for name in artifact_names
+                                         if name not in evidence["artifacts"]]
+
+    evidence["complete"] = bool(
+        evidence["has_run"] and evidence["has_artifacts"]
+        and not evidence["missing_artifacts"] and not problems
+    )
+    return problems, evidence
 
 
 # ---------------------------------------------------------------------------
@@ -592,10 +701,11 @@ def _check_arm64(authority, spec, release_version, problems):
                             % (provenance_key, provenance.get(provenance_key), manifest_key,
                                manifest.get(manifest_key)))
 
-    artifact_problems = validate_receipts(
+    receipt_problems, receipt_evidence = inspect_receipts(
         spec.get("receipts"), "the ARM64 producer", run_id, run_attempt, commit,
-        authority.WORKFLOW_PATH, [expected_records, expected_main, expected_legacy], spec.get("now"))
-    problems.extend(artifact_problems)
+        authority.WORKFLOW_PATH, [expected_records, expected_main, expected_legacy],
+        spec.get("now"), repository=repository)
+    problems.extend(receipt_problems)
 
     if problems:
         return None
@@ -630,6 +740,7 @@ def _check_arm64(authority, spec, release_version, problems):
             "sha256": _sha256_bytes(provenance_raw),
         },
         "ndk_version": str(manifest.get("ndk_version", "")),
+        "receipt_evidence": receipt_evidence,
     }
 
 
@@ -753,9 +864,11 @@ def _check_x86(authority, spec, release_version, problems):
             "sha256": digest,
         })
 
-    problems.extend(validate_receipts(
+    receipt_problems, receipt_evidence = inspect_receipts(
         spec.get("receipts"), "the x86_64 producer", run_id, run_attempt, commit,
-        authority.ADDITIONAL_WORKFLOW_PATH, [expected_records, expected_payload], spec.get("now")))
+        authority.ADDITIONAL_WORKFLOW_PATH, [expected_records, expected_payload],
+        spec.get("now"), repository=str(spec.get("repository") or "") or None)
+    problems.extend(receipt_problems)
 
     if problems:
         return None
@@ -784,6 +897,7 @@ def _check_x86(authority, spec, release_version, problems):
             "sha256": _sha256_bytes(provenance_raw),
         },
         "ndk_version": str(record.get("ndk_version", "")),
+        "receipt_evidence": receipt_evidence,
     }
 
 
@@ -845,6 +959,68 @@ def validate_materials(authority, arm64, x86, release_version, client_ndk, now=N
     if problems:
         return None, problems, pending
     return {"arm64": arm, "x86_64": x86_materials}, [], pending
+
+
+def evidence_summary(materials):
+    """Summarise the GitHub production evidence for both ABIs.
+
+    `verified` is true only when BOTH producers carry a complete, internally consistent
+    run+artifacts receipt set (see inspect_receipts). Receipts with a contradiction never
+    reach here: validate_materials turns those into hard problems / rejection.
+    """
+    abi = {}
+    missing = []
+    any_present = False
+    for key in ("arm64", "x86_64"):
+        record = (materials or {}).get(key) or {}
+        evidence = record.get("receipt_evidence") or {}
+        has_run = bool(evidence.get("has_run"))
+        has_artifacts = bool(evidence.get("has_artifacts"))
+        complete = bool(evidence.get("complete"))
+        any_present = any_present or has_run or has_artifacts
+        abi[key] = {
+            "verified": complete,
+            "has_run": has_run,
+            "has_artifacts": has_artifacts,
+            "run": evidence.get("run"),
+            "artifacts": evidence.get("artifacts") or {},
+            "missing_artifacts": list(evidence.get("missing_artifacts") or []),
+        }
+        if not has_run:
+            missing.append("trusted production evidence for the %s producer is missing: no GitHub run "
+                           "receipt was supplied" % key)
+        if not has_artifacts:
+            missing.append("trusted production evidence for the %s producer is missing: no GitHub "
+                           "artifacts receipt with artifact ids was supplied" % key)
+        elif not complete and not has_run:
+            missing.append("the %s producer's artifacts receipt does not cover the expected artifacts"
+                           % key)
+    if all(entry["verified"] for entry in abi.values()):
+        status = "verified"
+    elif any_present:
+        status = "incomplete"
+    else:
+        status = "missing"
+    return {
+        "status": status,
+        "verified": status == "verified",
+        "required_for_write": True,
+        "problems": missing,
+        "abi": abi,
+    }
+
+
+def _evidence_write_problems(evidence):
+    """Human-readable reasons --write is blocked when trusted evidence is incomplete."""
+    if evidence.get("verified"):
+        return []
+    problems = list(evidence.get("problems") or [])
+    problems.append(
+        "--write requires trusted production evidence for BOTH ABIs (ARM64 and x86_64): pass each "
+        "run's GitHub run receipt and its actions/runs/<id>/artifacts list with --arm64-receipt/"
+        "--x86-receipt, or use --fetch-evidence to read them through the authenticated `gh api`"
+    )
+    return problems
 
 
 # ---------------------------------------------------------------------------
@@ -1427,6 +1603,8 @@ def bind(command, root=".", client_tree=None, arm64=None, x86=None, write=False,
         "x86_64": {"commit": x86m["commit"], "run_id": x86m["run_id"],
                    "run_attempt": x86m["run_attempt"], "version": x86m["version"]},
     }
+    evidence = evidence_summary(materials)
+    result["evidence"] = evidence
 
     # ---- the producer tree and the candidate tree must have identical AAR build inputs ------
     try:
@@ -1462,6 +1640,20 @@ def bind(command, root=".", client_tree=None, arm64=None, x86=None, write=False,
             )
     if pending_inputs:
         return _pending_result(result, pending_inputs, arm, x86m, head)
+
+    # ---- trusted production evidence is a hard contract for --write ----------------------------
+    if write and not evidence["verified"]:
+        result["write_allowed"] = False
+        result["preview_only"] = False
+        return _reject(result, _evidence_write_problems(evidence), [
+            "Supply BOTH ABIs' GitHub run and artifacts receipts (for example the output of "
+            "`gh run view <id> --repo <owner>/<repo> --json databaseId,attempt,headSha,"
+            "workflowPath,status,conclusion` and `gh api repos/<owner>/<repo>/actions/runs/<id>/artifacts`) "
+            "with --arm64-receipt/--x86-receipt, or pass --fetch-evidence so bind reads them from "
+            "the GitHub API itself. Re-run with --write only after the evidence is verified.",
+        ])
+    result["write_allowed"] = bool(evidence["verified"])
+    result["preview_only"] = False
 
     # ---- the client lock ----------------------------------------------------------------------
     try:
@@ -1561,9 +1753,24 @@ def bind(command, root=".", client_tree=None, arm64=None, x86=None, write=False,
             "lock_keys": changed_keys,
             "binding_fields": _diff_documents(base_binding, document_at_head),
         }
-        result["status"] = "would-bind" if (client_needs_commit or root_needs_commit) else "up-to-date"
+        if evidence["verified"]:
+            result["status"] = ("would-bind" if (client_needs_commit or root_needs_commit)
+                                else "up-to-date")
+            result["write_allowed"] = True
+            result["preview_only"] = False
+        else:
+            result["status"] = "unverified-preview"
+            result["write_allowed"] = False
+            result["preview_only"] = True
         next_steps = []
-        if result["status"] == "would-bind":
+        if not evidence["verified"]:
+            next_steps.append(
+                "Offline preview only: trusted production evidence for both ABIs is missing or "
+                "incomplete, so --write is blocked and this is NOT a verified production chain. "
+                "Re-run with --fetch-evidence or supply both ABIs' GitHub run + artifacts receipts "
+                "(--arm64-receipt/--x86-receipt) and preview again."
+            )
+        elif result["status"] == "would-bind":
             next_steps.append("Re-run with --write to commit the client lock C and then the root "
                               "binding/gitlink B; preview itself changes nothing.")
         proof_step = _proof_next_step(proof_state)
@@ -1808,6 +2015,77 @@ def _load_checker():
     return module
 
 
+def _gh_api_json(endpoint):
+    """GET one GitHub API endpoint with the authenticated `gh` CLI (strictly read-only)."""
+    try:
+        result = subprocess.run(["gh", "api", endpoint], capture_output=True, text=True,
+                                encoding="utf-8", errors="replace", timeout=120)
+    except FileNotFoundError:
+        raise BindError([
+            "gh is not installed; --fetch-evidence needs the authenticated GitHub CLI "
+            "(`gh api` read-only), or supply saved --arm64-receipt/--x86-receipt files"
+        ])
+    except subprocess.TimeoutExpired:
+        raise BindError(["gh api %s timed out; --fetch-evidence could not complete" % endpoint])
+    if result.returncode != 0:
+        raise BindError(["gh api %s failed: %s" % (endpoint, (result.stderr or "").strip()[:400])])
+    try:
+        return json.loads(result.stdout)
+    except ValueError as exc:
+        raise BindError(["gh api %s did not return JSON: %s" % (endpoint, exc)])
+
+
+def fetch_run_evidence(repository, run_id):
+    """Read one producer run's GitHub API run object and complete artifacts list.
+
+    These are the SAME authoritative fields an operator would save from `gh run view` and
+    `gh api repos/.../actions/runs/<id>/artifacts`: run id, attempt, head SHA, workflow
+    path, status, conclusion, and for every artifact its id/name/expiry/size/digest.
+    """
+    if not repository or not re.fullmatch(r"[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+", str(repository)):
+        raise BindError(["no owner/repo available for --fetch-evidence: %r" % repository])
+    if not str(run_id).isdigit():
+        raise BindError(["--fetch-evidence needs a numeric run id: %r" % run_id])
+    base = "repos/%s/actions/runs/%s" % (repository, run_id)
+    run = _gh_api_json(base)
+    artifacts = []
+    page = 1
+    while page <= 20:
+        document = _gh_api_json(base + "/artifacts?per_page=100&page=%d" % page)
+        items = document.get("artifacts") if isinstance(document, dict) else None
+        if not isinstance(items, list):
+            raise BindError(["gh api %s/artifacts returned no artifacts list" % base])
+        artifacts.extend(items)
+        total = document.get("total_count", len(artifacts))
+        if len(items) < 100 or len(artifacts) >= int(total):
+            break
+        page += 1
+    return [run, {"total_count": len(artifacts), "artifacts": artifacts}]
+
+
+def fetch_evidence_for_specs(arm64, x86):
+    """Read the repository and both run ids from the producer materials for --fetch-evidence."""
+    problems = []
+    manifest = _load_json(arm64.get("manifest"),
+                          "the ARM64 producer manifest for --fetch-evidence", problems) or {}
+    record = _read_properties(x86.get("record"),
+                              "the x86_64 BUILD-RECORD.txt for --fetch-evidence", problems) or {}
+    if problems:
+        raise BindError(problems)
+    workflow_ref = str(manifest.get("workflow", "")).split("@", 1)[0]
+    marker = "/.github/workflows/"
+    if marker not in workflow_ref:
+        raise BindError(["the ARM64 manifest workflow does not name an owner/repo: %r"
+                        % manifest.get("workflow")])
+    repository = workflow_ref.split(marker, 1)[0]
+    arm_run = str(manifest.get("run_id", ""))
+    x86_run = str(record.get("run_id", ""))
+    if not arm_run.isdigit() or not x86_run.isdigit():
+        raise BindError(["--fetch-evidence needs numeric run ids from both producer records: %r/%r"
+                         % (arm_run, x86_run)])
+    return repository, arm_run, x86_run
+
+
 # ---------------------------------------------------------------------------
 # CLI
 # ---------------------------------------------------------------------------
@@ -1832,9 +2110,15 @@ def add_arguments(parser):
     parser.add_argument("--x86-aar-legacy", default=None, help="the x86_64 legacy libbox-legacy.aar")
     parser.add_argument("--x86-sums", default=None, help="defaults to the records dir SHA256SUMS.txt")
     parser.add_argument("--arm64-receipt", action="append", default=[], metavar="FILE",
-                        help="optional `gh run view`/`gh api .../artifacts` JSON for the ARM64 run")
+                        help="GitHub run and/or artifacts JSON for the ARM64 run (both are required "
+                             "for --write; repeatable)")
     parser.add_argument("--x86-receipt", action="append", default=[], metavar="FILE",
-                        help="optional `gh run view`/`gh api .../artifacts` JSON for the x86_64 run")
+                        help="GitHub run and/or artifacts JSON for the x86_64 run (both are required "
+                             "for --write; repeatable)")
+    parser.add_argument("--fetch-evidence", action="store_true",
+                        help="read both producer runs' GitHub run + artifacts receipts via the "
+                             "authenticated `gh api` at bind time (read-only); the normal way to "
+                             "supply the trusted evidence --write requires")
     parser.add_argument("--write", action="store_true",
                         help="write and commit C then B; without it nothing is changed")
     parser.add_argument("--json", action="store_true", help="print only the structured result")
@@ -1868,6 +2152,11 @@ def _print_result(result):
               % (",".join(lock.get("changed_keys") or []) or "(none)", lock.get("sha256")))
     proof = result.get("selector_proof") or {}
     print("selector_proof=%s" % proof.get("status"))
+    evidence = result.get("evidence") or {}
+    if evidence:
+        print("evidence status=%s verified=%s write_allowed=%s preview_only=%s"
+              % (evidence.get("status"), evidence.get("verified"),
+                 result.get("write_allowed"), result.get("preview_only")))
     for problem in result.get("problems") or []:
         print("FAIL  %s" % problem)
     for step in result.get("next") or []:
@@ -1889,6 +2178,21 @@ def run(args, authority=None):
         ])
         _emit(result, args)
         return 1
+    if getattr(args, "fetch_evidence", False):
+        try:
+            repository, arm_run, x86_run = fetch_evidence_for_specs(arm64, x86)
+            arm64["receipts"] = list(arm64.get("receipts") or []) + fetch_run_evidence(repository, arm_run)
+            x86["receipts"] = list(x86.get("receipts") or []) + fetch_run_evidence(repository, x86_run)
+        except BindError as exc:
+            _reject(result, exc.problems + [
+                "--fetch-evidence could not read both producer runs from the GitHub API; "
+                "--write is blocked and nothing was changed."
+            ], [
+                "Check `gh auth status` and the run ids in the producer records, or save the API "
+                "outputs and pass them with --arm64-receipt/--x86-receipt.",
+            ])
+            _emit(result, args)
+            return 1
     try:
         result = bind(authority, root=getattr(args, "root", "."),
                       client_tree=getattr(args, "client_tree", None),

@@ -387,22 +387,55 @@ def make_bundle(work, name, commit, *, version=VERSION, ndk=NDK, run_id=777, att
 
 def write_receipts(directory, label, run_id, attempt, commit, workflow, artifact_names,
                    repo=REPO_SLUG, expired=False, expires_at="2099-01-01T00:00:00Z", sha=None,
-                   omit=()):
+                   omit=(), status="completed", conclusion="success", gh_view=False):
+    """Write GitHub API-shaped run + artifacts receipts.
+
+    The default is the raw REST `actions/runs/<id>` + `actions/runs/<id>/artifacts` shape
+    (id, run_attempt, head_sha, path, status, conclusion, repository.full_name; artifacts
+    with id, name, size_in_bytes, digest, url, archive_download_url, expired,
+    expires_at and workflow_run). `gh_view=True` uses the exact field names of
+    `gh run view <id> --json databaseId,attempt,headSha,workflowPath,status,conclusion`.
+    """
     os.makedirs(directory, exist_ok=True)
     run_path = os.path.join(directory, label + "-run.json")
     artifacts_path = os.path.join(directory, label + "-artifacts.json")
-    write(run_path, json.dumps({
-        "databaseId": int(run_id), "attempt": int(attempt), "headSha": sha or commit,
-        "workflowPath": ".github/workflows/" + workflow, "status": "completed",
-        "conclusion": "success", "url": "https://github.com/%s/actions/runs/%s" % (repo, run_id),
-    }, indent=2) + "\n")
+    head = sha or commit
+    workflow_ref = ".github/workflows/" + workflow
+    html_url = "https://github.com/%s/actions/runs/%s" % (repo, run_id)
+    if gh_view:
+        run_document = {
+            "databaseId": int(run_id), "attempt": int(attempt), "headSha": head,
+            "workflowPath": workflow_ref, "status": status, "conclusion": conclusion,
+            "url": html_url, "name": "Android Core fixture",
+        }
+    else:
+        run_document = {
+            "id": int(run_id), "run_attempt": int(attempt), "head_sha": head,
+            "path": workflow_ref, "status": status, "conclusion": conclusion,
+            "event": "workflow_dispatch", "head_branch": "testing",
+            "repository": {"full_name": repo}, "head_repository": {"full_name": repo},
+            "html_url": html_url,
+            "url": "https://api.github.com/repos/%s/actions/runs/%s" % (repo, run_id),
+            "workflow_id": 1000, "name": "Android Core fixture",
+        }
+    write(run_path, json.dumps(run_document, indent=2) + "\n")
+    artifacts = []
+    for index, name in enumerate(artifact_names):
+        if name in omit:
+            continue
+        artifact_id = 9000000000 + (int(run_id) % 1000000) * 10 + index
+        artifacts.append({
+            "id": artifact_id, "name": name, "size_in_bytes": 100000 + index,
+            "url": "https://api.github.com/repos/%s/actions/artifacts/%s" % (repo, artifact_id),
+            "archive_download_url": "https://api.github.com/repos/%s/actions/artifacts/%s/zip"
+                                    % (repo, artifact_id),
+            "expired": expired, "created_at": "2026-12-23T17:44:16Z",
+            "updated_at": "2026-12-23T17:44:16Z", "expires_at": expires_at,
+            "digest": "sha256:" + sha256(name.encode("utf-8")),
+            "workflow_run": {"id": int(run_id), "head_sha": head, "head_branch": "testing"},
+        })
     write(artifacts_path, json.dumps({
-        "total_count": len([name for name in artifact_names if name not in omit]),
-        "artifacts": [{
-            "name": name, "expired": expired, "expires_at": expires_at,
-            "workflow_run": {"id": int(run_id), "head_sha": sha or commit,
-                             "head_branch": "testing"},
-        } for name in artifact_names if name not in omit],
+        "total_count": len(artifacts), "artifacts": artifacts,
     }, indent=2) + "\n")
     return [run_path, artifacts_path]
 
@@ -440,6 +473,10 @@ def main():
         return (git(fx.root, "rev-parse", "HEAD").strip(),
                 git(fx.client, "rev-parse", "HEAD").strip())
 
+    def clean_tree(fx):
+        return (git(fx.root, "status", "--porcelain", "--untracked-files=no").strip() == ""
+                and git(fx.client, "status", "--porcelain", "--untracked-files=no").strip() == "")
+
     with tempfile.TemporaryDirectory() as work:
         fx = Fixture(work, authority, bindmod)
         state = authority.preflight(fx.root, fx.binding_path, fx.client)
@@ -457,6 +494,83 @@ def main():
         x86["receipts"] = list(raw_x86["receipts"])
 
         # ---------------------------------------------------------------------------------
+        # trusted production evidence is a HARD contract for --write
+        # ---------------------------------------------------------------------------------
+        def without(spec):
+            copy_spec = dict(spec)
+            copy_spec["receipts"] = []
+            return copy_spec
+
+        no_arm = without(arm)
+        no_x86 = without(x86)
+        fetch_repo, fetch_arm_run, fetch_x86_run = bindmod.fetch_evidence_for_specs(arm, x86)
+        check("--fetch-evidence resolves the repository and both run ids from the producer records",
+              fetch_repo == REPO_SLUG and fetch_arm_run == "777" and fetch_x86_run == "888",
+              (fetch_repo, fetch_arm_run, fetch_x86_run))
+        before_evidence = heads(fx)
+        plain = run_bind(fx, no_arm, no_x86)
+        check("preview without GitHub receipts is unverified-preview, never verified",
+              plain["status"] == "unverified-preview" and plain.get("preview_only") is True
+              and plain.get("write_allowed") is False
+              and plain["evidence"]["status"] == "missing"
+              and bool(plain["evidence"]["problems"]),
+              (plain["status"], plain.get("evidence")))
+        check("unverified preview writes nothing", heads(fx) == before_evidence and clean_tree(fx))
+        blocked = run_bind(fx, no_arm, no_x86, write=True)
+        check("--write without trusted receipts is rejected and writes nothing",
+              blocked["status"] == "rejected"
+              and any("trusted production evidence" in problem or "--write requires" in problem
+                      for problem in blocked["problems"])
+              and heads(fx) == before_evidence and clean_tree(fx),
+              (blocked["status"], blocked.get("problems")))
+
+        partial_arm = run_bind(fx, no_arm, x86)
+        check("preview missing only ARM64 receipts is unverified-preview",
+              partial_arm["status"] == "unverified-preview"
+              and partial_arm["evidence"]["abi"]["arm64"]["verified"] is False
+              and partial_arm["evidence"]["abi"]["x86_64"]["verified"] is True,
+              (partial_arm["status"], partial_arm.get("evidence")))
+        blocked_arm = run_bind(fx, no_arm, x86, write=True)
+        check("--write missing ARM64 receipts is rejected with no partial write",
+              blocked_arm["status"] == "rejected" and heads(fx) == before_evidence
+              and clean_tree(fx) and any("arm64" in p for p in blocked_arm["problems"]),
+              (blocked_arm["status"], blocked_arm.get("problems")))
+        partial_x86 = run_bind(fx, arm, no_x86)
+        check("preview missing only x86_64 receipts is unverified-preview",
+              partial_x86["status"] == "unverified-preview"
+              and partial_x86["evidence"]["abi"]["x86_64"]["verified"] is False,
+              (partial_x86["status"], partial_x86.get("evidence")))
+        blocked_x86 = run_bind(fx, arm, no_x86, write=True)
+        check("--write missing x86_64 receipts is rejected with no partial write",
+              blocked_x86["status"] == "rejected" and heads(fx) == before_evidence
+              and clean_tree(fx) and any("x86_64" in p for p in blocked_x86["problems"]),
+              (blocked_x86["status"], blocked_x86.get("problems")))
+
+        arm_run_only = dict(arm)
+        arm_run_only["receipts"] = [arm["receipts"][0]]
+        x86_run_only = dict(x86)
+        x86_run_only["receipts"] = [x86["receipts"][0]]
+        run_only = run_bind(fx, arm_run_only, x86_run_only)
+        check("run receipts without artifact ids/lists are incomplete evidence",
+              run_only["status"] == "unverified-preview"
+              and run_only["evidence"]["status"] == "incomplete"
+              and all(not entry["verified"] for entry in run_only["evidence"]["abi"].values()))
+        blocked_run_only = run_bind(fx, arm_run_only, x86_run_only, write=True)
+        check("--write with run receipts but no artifacts receipts is rejected, nothing written",
+              blocked_run_only["status"] == "rejected" and heads(fx) == before_evidence
+              and clean_tree(fx) and any("artifacts receipt" in p for p in blocked_run_only["problems"]),
+              (blocked_run_only["status"], blocked_run_only.get("problems")[:3]))
+        arm_artifacts_only = dict(arm)
+        arm_artifacts_only["receipts"] = [arm["receipts"][1]]
+        x86_artifacts_only = dict(x86)
+        x86_artifacts_only["receipts"] = [x86["receipts"][1]]
+        blocked_art_only = run_bind(fx, arm_artifacts_only, x86_artifacts_only, write=True)
+        check("--write with artifacts receipts but no run receipts is rejected, nothing written",
+              blocked_art_only["status"] == "rejected" and heads(fx) == before_evidence
+              and clean_tree(fx) and any("run receipt" in p for p in blocked_art_only["problems"]),
+              (blocked_art_only["status"], blocked_art_only.get("problems")[:3]))
+
+        # ---------------------------------------------------------------------------------
         # positive flow
         # ---------------------------------------------------------------------------------
         before = heads(fx)
@@ -464,6 +578,14 @@ def main():
         preview = run_bind(fx, arm, x86)
         check("preview of a valid new producer would bind", preview["status"] == "would-bind",
               preview.get("problems"))
+        check("verified preview marks the trusted evidence complete (both ABIs, artifact ids)",
+              preview["evidence"]["verified"] is True and preview.get("write_allowed") is True
+              and preview.get("preview_only") is False
+              and all(entry["verified"] for entry in preview["evidence"]["abi"].values())
+              and all(isinstance(artifact.get("id"), int) and artifact["id"] > 0
+                      for entry in preview["evidence"]["abi"].values()
+                      for artifact in entry["artifacts"].values()),
+              preview.get("evidence"))
         check("preview writes no repo refs and no files",
               heads(fx) == before and open(fx.binding_path, "rb").read() == binding_before)
         check("preview reports a client commit would be needed",
@@ -723,7 +845,8 @@ def main():
         def rejected(label, arm_arg, x86_arg, expect_in=None):
             before = heads(fx)
             result = run_bind(fx, arm_arg, x86_arg, write=True)
-            ok = result["status"] == "rejected" and bool(result["problems"]) and heads(fx) == before
+            ok = (result["status"] == "rejected" and bool(result["problems"])
+                  and heads(fx) == before and clean_tree(fx))
             if expect_in:
                 ok = ok and any(expect_in in problem for problem in result["problems"])
             check(label, ok, (result["status"], result["problems"][:3]))
@@ -804,6 +927,150 @@ def main():
         bad_receipts["receipts"] = missing_receipts
         material_rejected("a run receipt missing a referenced artifact is rejected", bad_receipts, x86,
                           "do not include")
+
+        # ---------------------------------------------------------------------------------
+        # GitHub receipt tampering (run/attempt/SHA/workflow/status/conclusion, artifact ids,
+        # expiry, content identity). Shape fixtures carry the same fields as the real API.
+        # ---------------------------------------------------------------------------------
+        def mutate_receipts(name, which, mutate):
+            abi_name, index = which
+            arm_copy = dict(arm)
+            x86_copy = dict(x86)
+            target = arm_copy if abi_name == "arm64" else x86_copy
+            new_paths = []
+            for position, path in enumerate(target.get("receipts") or []):
+                document = json.load(open(path, encoding="utf-8"))
+                if position == index:
+                    mutate(document)
+                out = os.path.join(work, "receipt-mutations", name,
+                                   "%s-%d.json" % (abi_name, position))
+                write(out, json.dumps(document, indent=2) + "\n")
+                new_paths.append(out)
+            target["receipts"] = new_paths
+            return arm_copy, x86_copy
+
+        def mutate_artifact(index, mutate):
+            return lambda document: mutate(document["artifacts"][index])
+
+        arm_names = ["android-core-arm64-records-%s" % fx.producer,
+                     "android-core-arm64-%s" % fx.producer,
+                     "android-core-arm64-legacy-%s" % fx.producer]
+
+        bad_arm, _ = mutate_receipts("wrong-run-id", ("arm64", 0),
+                                     lambda doc: doc.__setitem__("id", 999999))
+        material_rejected("a run receipt naming another run is rejected", bad_arm, x86, "names run")
+
+        _, bad_x86 = mutate_receipts("wrong-x86-workflow", ("x86", 0),
+                                     lambda doc: doc.__setitem__("path", ".github/workflows/verify.yml"))
+        material_rejected("an x86 run receipt naming another workflow is rejected",
+                          arm, bad_x86, "names workflow")
+
+        bad_arm, _ = mutate_receipts("wrong-attempt", ("arm64", 0),
+                                     lambda doc: doc.__setitem__("run_attempt", 3))
+        rejected("a run receipt with a wrong attempt is rejected before any write",
+                 bad_arm, x86, "attempt")
+
+        bad_arm, _ = mutate_receipts("wrong-head", ("arm64", 0),
+                                     lambda doc: doc.__setitem__("head_sha", "f" * 40))
+        material_rejected("a run receipt with a different head SHA is rejected",
+                          bad_arm, x86, "head SHA")
+
+        bad_arm, _ = mutate_receipts("wrong-workflow", ("arm64", 0),
+                                     lambda doc: doc.__setitem__("path", ".github/workflows/verify.yml"))
+        material_rejected("a run receipt naming another workflow is rejected",
+                          bad_arm, x86, "names workflow")
+
+        bad_arm, _ = mutate_receipts("failed-run", ("arm64", 0),
+                                     lambda doc: doc.__setitem__("conclusion", "failure"))
+        material_rejected("a run receipt with conclusion=failure is rejected",
+                          bad_arm, x86, "conclusion")
+
+        def in_progress(doc):
+            doc["status"] = "in_progress"
+            doc["conclusion"] = None
+
+        bad_arm, _ = mutate_receipts("in-progress-run", ("arm64", 0), in_progress)
+        material_rejected("an in-progress run receipt is rejected", bad_arm, x86, "status")
+
+        bad_arm, _ = mutate_receipts("cancelled-run", ("arm64", 0),
+                                     lambda doc: doc.__setitem__("conclusion", "cancelled"))
+        material_rejected("a cancelled run receipt is rejected", bad_arm, x86, "conclusion")
+
+        _, bad_x86 = mutate_receipts("wrong-repository", ("x86", 0),
+                                     lambda doc: doc["repository"].__setitem__("full_name", "evil/other"))
+        material_rejected("a run receipt for another repository is rejected",
+                          arm, bad_x86, "repository")
+
+        bad_arm, bad_x86 = mutate_receipts("wrong-artifact-run", ("arm64", 1),
+                                           mutate_artifact(0, lambda a: a["workflow_run"].__setitem__("id", 12345)))
+        material_rejected("an artifact receipt belonging to another run is rejected",
+                          bad_arm, bad_x86, "belongs to run")
+
+        bad_arm, bad_x86 = mutate_receipts("wrong-artifact-sha", ("arm64", 1),
+                                           mutate_artifact(1, lambda a: a["workflow_run"].__setitem__("head_sha", "e" * 40)))
+        material_rejected("an artifact receipt built at another head SHA is rejected",
+                          bad_arm, bad_x86, "was built at")
+
+        bad_arm, _ = mutate_receipts("artifact-id-missing", ("arm64", 1),
+                                     mutate_artifact(0, lambda a: a.pop("id")))
+        material_rejected("an artifact without an id is rejected", bad_arm, x86, "positive integer id")
+
+        bad_arm, _ = mutate_receipts("artifact-id-zero", ("arm64", 1),
+                                     mutate_artifact(1, lambda a: a.__setitem__("id", 0)))
+        material_rejected("an artifact with id 0 is rejected", bad_arm, x86, "positive integer id")
+
+        bad_arm, _ = mutate_receipts("artifact-url-id", ("arm64", 1),
+                                     mutate_artifact(0, lambda a: a.__setitem__("url", "https://api.github.com/repos/fixture/owner/actions/artifacts/1")))
+        material_rejected("an artifact whose url names another id is rejected",
+                          bad_arm, x86, "url does not name its id")
+
+        bad_arm, _ = mutate_receipts("artifact-digest", ("arm64", 1),
+                                     mutate_artifact(0, lambda a: a.__setitem__("digest", "sha256:xyz")))
+        material_rejected("an artifact with a malformed content digest is rejected",
+                          bad_arm, x86, "malformed digest")
+
+        bad_arm, _ = mutate_receipts("artifact-size", ("arm64", 1),
+                                     mutate_artifact(0, lambda a: a.__setitem__("size_in_bytes", 0)))
+        material_rejected("an artifact with a zero size is rejected",
+                          bad_arm, x86, "size_in_bytes")
+
+        def duplicate_artifact(doc):
+            doc["artifacts"].append(json.loads(json.dumps(doc["artifacts"][0])))
+
+        bad_arm, _ = mutate_receipts("artifact-duplicate", ("arm64", 1), duplicate_artifact)
+        material_rejected("a duplicate artifact name is rejected as ambiguous",
+                          bad_arm, x86, "ambiguous")
+
+        forged_dir = os.path.join(work, "receipts-forged")
+        write(os.path.join(forged_dir, "forged-run.json"), json.dumps({"id": 777}) + "\n")
+        bad_arm = dict(arm)
+        bad_arm["receipts"] = [os.path.join(forged_dir, "forged-run.json"), arm["receipts"][1]]
+        material_rejected("a forged minimal run receipt missing API fields is rejected",
+                          bad_arm, x86, "no head SHA")
+
+        bad_arm, bad_x86 = mutate_receipts("artifact-missing", ("x86", 1),
+                                           lambda doc: doc["artifacts"].pop())
+        material_rejected("a missing x86 artifact entry is rejected", bad_arm, bad_x86,
+                          "do not include")
+
+        # gh run view --json field names are accepted for the run half of the evidence.
+        gh_arm_receipts = write_receipts(os.path.join(work, "receipts-ghview"), "arm64",
+                                         777, "1", fx.producer, "android-core-arm64.yml",
+                                         arm_names, gh_view=True)
+        gh_x86_receipts = write_receipts(os.path.join(work, "receipts-ghview"), "x86",
+                                         888, "1", fx.producer, "android-core-x86_64.yml",
+                                         ["android-core-x86_64-records-%s" % fx.producer,
+                                          "android-core-x86_64-%s" % fx.producer], gh_view=True)
+        gh_arm = dict(arm)
+        gh_arm["receipts"] = gh_arm_receipts
+        gh_x86 = dict(x86)
+        gh_x86["receipts"] = gh_x86_receipts
+        gh_view_preview = run_bind(fx, gh_arm, gh_x86)
+        check("gh run view --json shape receipts verify as trusted evidence",
+              gh_view_preview["status"] == "would-bind"
+              and gh_view_preview["evidence"]["verified"] is True
+              and gh_view_preview["evidence"]["abi"]["arm64"]["run"]["shape"] == "gh-run-view",
+              (gh_view_preview["status"], gh_view_preview.get("problems")))
 
         tampered = copy_bundle(work, (arm, x86, bindmod), "badtags")
         with open(tampered[0]["manifest"]) as handle:
@@ -893,8 +1160,26 @@ def main():
         script = os.path.join(REPO, "scripts", "ci", "android-libbox-binding.py")
         arm_bundle = os.path.dirname(os.path.dirname(arm["manifest"]))
         x86_bundle = os.path.dirname(os.path.dirname(x86["record"]))
-        command = [sys.executable, script, "bind", "--root", fx.root, "--client-tree", fx.client,
-                   "--arm64-bundle", arm_bundle, "--x86-bundle", x86_bundle, "--json"]
+        base_command = [sys.executable, script, "bind", "--root", fx.root, "--client-tree", fx.client,
+                        "--arm64-bundle", arm_bundle, "--x86-bundle", x86_bundle, "--json"]
+        cli_unverified = subprocess.run(base_command, capture_output=True, text=True,
+                                         encoding="utf-8", errors="replace")
+        try:
+            unverified_doc = json.loads(cli_unverified.stdout)
+        except ValueError:
+            unverified_doc = {}
+        check("bind CLI preview without receipts is unverified-preview, writes nothing",
+              cli_unverified.returncode == 1
+              and unverified_doc.get("status") == "unverified-preview"
+              and unverified_doc.get("preview_only") is True
+              and unverified_doc.get("write_allowed") is False,
+              (cli_unverified.returncode, cli_unverified.stdout[:300]))
+        receipt_flags = []
+        for path in arm["receipts"]:
+            receipt_flags += ["--arm64-receipt", path]
+        for path in x86["receipts"]:
+            receipt_flags += ["--x86-receipt", path]
+        command = base_command + receipt_flags
         cli_preview = subprocess.run(command, capture_output=True, text=True, encoding="utf-8",
                                      errors="replace")
         try:
@@ -929,11 +1214,24 @@ def main():
     if real_arm and real_x86 and real_lock:
         arm_spec = bindmod.discover_bundle(bindmod.PRIMARY_ABI, real_arm)
         x86_spec = bindmod.discover_bundle(bindmod.ADDITIONAL_ABI, real_x86)
+        receipt_dir = os.path.join(REPO, "scripts", "ci", "testdata",
+                                   "android-binding-bind-receipts")
+        arm_spec["receipts"] = [os.path.join(receipt_dir, "arm64-run-api.json"),
+                                os.path.join(receipt_dir, "arm64-artifacts-api.json")]
+        x86_spec["receipts"] = [os.path.join(receipt_dir, "x86-run-api.json"),
+                                os.path.join(receipt_dir, "x86-artifacts-api.json")]
         materials, problems, pending = bindmod.validate_materials(
             authority, arm_spec, x86_spec, "0.1.68", NDK)
-        check("real RB-final producer materials validate", not problems and not pending and materials,
-              (problems, pending))
+        check("real RB-final producer materials + real GitHub API receipts validate",
+              not problems and not pending and materials, (problems, pending))
         if materials:
+            evidence = bindmod.evidence_summary(materials)
+            check("the real GitHub API receipts verify as complete trusted evidence",
+                  evidence["verified"] is True
+                  and all(isinstance(artifact.get("id"), int) and artifact["id"] > 0
+                          for entry in evidence["abi"].values()
+                          for artifact in entry["artifacts"].values()),
+                  evidence.get("problems"))
             values = bindmod.lock_values_from_binding(
                 bindmod.build_binding({"consumer": {"path": authority.CLIENT_PATH}}, materials,
                                       {"source_digest": "0" * 64, "source_count": 0,
