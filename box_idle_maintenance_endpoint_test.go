@@ -101,7 +101,7 @@ func TestRealBoxAutomaticIdleMaintenanceEvictsHeavyWireGuardEndpoint(t *testing.
 
 	active := idleDialSOCKS5(t, fmt.Sprintf("127.0.0.1:%d", socksPort), echo.address)
 	idleEchoRoundTrip(t, active, "heavy-endpoint-sibling-before")
-	idleWaitForAttempts(t, instance, 1)
+	idleWaitForCompletedAttempts(t, instance, 1)
 	require.Eventually(t, func() bool {
 		return !expansion.ExpansionObservation().Expanded
 	}, 5*time.Second, 2*time.Millisecond,

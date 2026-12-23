@@ -52,6 +52,11 @@ func idleMaintenanceEligible(isIos, isAndroid, hasExistingAutomaticOwner bool) b
 //   - Attempts counts walks that were entered because the evidence advanced. A walk reaching an
 //     owner is not proof that the owner released anything: the owner decides that under its own
 //     lock and through its existing lease rules.
+//   - CompletedAttempts counts walks whose TrimCaches and TrimIdlePools calls have both returned
+//     and whose attempt state (trim count, yield, cooldown) has been recorded. It is the
+//     synchronization point for callers/tests that must not touch an owner while the walk is still
+//     deciding what is idle. It does not wait for the asynchronous deferred-reclaim sweep that
+//     TrimIdlePools may request after its completed-walk boundary.
 //   - SkippedNoEvidence counts ticks that only read the two cheap evidence counters and found them
 //     unchanged. Those ticks did not walk an owner and did not call a trim.
 //   - CacheEntriesTrimmed sums the number of entries TrimExpiredCaches reported. It is an entry
@@ -66,6 +71,7 @@ func idleMaintenanceEligible(isIos, isAndroid, hasExistingAutomaticOwner bool) b
 type IdleMaintenanceStats struct {
 	Installed               bool
 	Attempts                uint64
+	CompletedAttempts       uint64
 	SkippedNoEvidence       uint64
 	SuppressedTicks         uint64
 	LowYieldStreak          uint64
@@ -131,6 +137,7 @@ type idleMaintenance struct {
 	lastSeenConn int
 
 	attempts            uint64
+	completedAttempts   uint64
 	skippedNoEvidence   uint64
 	cacheEntriesTrimmed uint64
 	lastTrimmed         int
@@ -294,6 +301,13 @@ func (m *idleMaintenance) run() {
 		m.lowYieldStreak++
 		m.cooldownUntil = time.Now().Add(m.lowYieldCooldown(m.lowYieldStreak))
 	}
+	// Publish completion only after both synchronous walks returned and all attempt state
+	// (including the yield/cooldown decision) has been recorded. A caller that waits for
+	// CompletedAttempts may then inspect the owners without racing the walk's own close/release
+	// decision. The asynchronous deferred boundary requested by TrimIdlePools is intentionally not
+	// included in this synchronization point; callers observing its result wait on that owner's
+	// actual state instead.
+	m.completedAttempts++
 	m.access.Unlock()
 	if m.box.logger != nil {
 		m.box.logger.Debug("idle maintenance: flowSequence=", seq, " connections=", conn,
@@ -345,6 +359,7 @@ func (s *Box) IdleMaintenanceStats() IdleMaintenanceStats {
 	return IdleMaintenanceStats{
 		Installed:               true,
 		Attempts:                m.attempts,
+		CompletedAttempts:       m.completedAttempts,
 		SkippedNoEvidence:       m.skippedNoEvidence,
 		SuppressedTicks:         m.suppressedTicks,
 		LowYieldStreak:          m.lowYieldStreak,

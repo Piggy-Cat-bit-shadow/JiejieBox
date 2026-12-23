@@ -186,12 +186,12 @@ func idleSetDefaultExpansionCapZero(t *testing.T, manager *outbound.Manager) {
 	manager.SetDeferredReclaimPolicy(policy)
 }
 
-func idleWaitForAttempts(t *testing.T, instance *box.Box, count uint64) {
+func idleWaitForCompletedAttempts(t *testing.T, instance *box.Box, count uint64) {
 	t.Helper()
 	require.Eventually(t, func() bool {
-		return instance.IdleMaintenanceStats().Attempts >= count
+		return instance.IdleMaintenanceStats().CompletedAttempts >= count
 	}, 5*time.Second, 2*time.Millisecond,
-		"the real Box automatic idle-maintenance trigger did not reach attempt %d: %+v",
+		"the real Box automatic idle-maintenance trigger did not complete attempt %d: %+v",
 		count, instance.IdleMaintenanceStats())
 }
 
@@ -209,6 +209,7 @@ func TestRealBoxAutomaticIdleMaintenanceReleasesIdleExpansionWithActiveSibling(t
 	initial := instance.IdleMaintenanceStats()
 	require.True(t, initial.Installed, "a plain desktop/server Box with no oom-killer service must install the trigger")
 	require.Zero(t, initial.Attempts)
+	require.Zero(t, initial.CompletedAttempts)
 	require.Eventually(t, func() bool {
 		return instance.IdleMaintenanceStats().SkippedNoEvidence >= 3
 	}, 5*time.Second, 5*time.Millisecond)
@@ -242,7 +243,7 @@ func TestRealBoxAutomaticIdleMaintenanceReleasesIdleExpansionWithActiveSibling(t
 	idleEchoRoundTrip(t, active, "active-sibling-before")
 	// The new inbound flow's sequence advance is the local evidence. The walk is allowed while
 	// this flow is still active and no pressure/zero-connection condition exists.
-	idleWaitForAttempts(t, instance, 1)
+	idleWaitForCompletedAttempts(t, instance, 1)
 	require.Eventually(t, func() bool {
 		return instance.DeferredExpansionCount() == 0 &&
 			idle.ExpansionObservation().State == outbound.LazyStateNeverBuilt
@@ -259,18 +260,23 @@ func TestRealBoxAutomaticIdleMaintenanceReleasesIdleExpansionWithActiveSibling(t
 		"the idle pass must not reset the network")
 	require.Zero(t, neverExpansion.Builds(), "the idle pass must not build a never-demanded node")
 	require.Equal(t, 1, idle.Builds(), "the idle expansion must not be rebuilt by the pass")
-	attemptsWhileActive := instance.IdleMaintenanceStats().Attempts
+	statsAfterFirst := instance.IdleMaintenanceStats()
+	require.Equal(t, statsAfterFirst.Attempts, statsAfterFirst.CompletedAttempts,
+		"a completed automatic attempt must report both its entry and completion before an owner is read")
+	attemptsWhileActive := statsAfterFirst.CompletedAttempts
 	require.GreaterOrEqual(t, attemptsWhileActive, uint64(1))
 
 	// End the active flow: the tracked-connection count falls, which is new evidence for one more
 	// (now zero-yield) pass. After it consumes that evidence the same counters must not re-arm it.
 	require.NoError(t, active.Close())
 	require.Eventually(t, func() bool {
-		return instance.IdleMaintenanceStats().Attempts > attemptsWhileActive
+		return instance.IdleMaintenanceStats().CompletedAttempts > attemptsWhileActive
 	}, 5*time.Second, 2*time.Millisecond,
 		"the falling tracked-connection count after the last flow ends must reach one more pass")
 	stats := instance.IdleMaintenanceStats()
 	require.Greater(t, stats.Attempts, attemptsWhileActive)
+	require.Equal(t, stats.Attempts, stats.CompletedAttempts,
+		"waiting for CompletedAttempts must mean the whole automatic attempt has returned and recorded its state")
 	require.Eventually(t, func() bool {
 		return instance.IdleMaintenanceStats().SkippedNoEvidence > stats.SkippedNoEvidence+3
 	}, 5*time.Second, 5*time.Millisecond,
@@ -313,7 +319,7 @@ func TestRealBoxAutomaticIdleMaintenanceRespectsLeaseThenRebuildsOnce(t *testing
 	// point of view. The shared lease, not a global pause, is what protects "held".
 	active := idleDialSOCKS5(t, fmt.Sprintf("127.0.0.1:%d", socksPort), echo.address)
 	idleEchoRoundTrip(t, active, "lease-sibling-before")
-	idleWaitForAttempts(t, instance, 1)
+	idleWaitForCompletedAttempts(t, instance, 1)
 	require.Eventually(t, func() bool {
 		return idle.ExpansionObservation().State == outbound.LazyStateNeverBuilt
 	}, 5*time.Second, 2*time.Millisecond, "the unleased idle expansion must be retired")
@@ -326,7 +332,7 @@ func TestRealBoxAutomaticIdleMaintenanceRespectsLeaseThenRebuildsOnce(t *testing
 	// Last holder leaves. The next evidence-backed pass retires the now-idle expansion.
 	releaseLease()
 	require.NoError(t, active.Close())
-	idleWaitForAttempts(t, instance, 2)
+	idleWaitForCompletedAttempts(t, instance, 2)
 	require.Eventually(t, func() bool {
 		return instance.DeferredExpansionCount() == 0 &&
 			held.ExpansionObservation().State == outbound.LazyStateNeverBuilt
@@ -453,7 +459,7 @@ func TestRealBoxAutomaticIdleMaintenanceTrimsExpiredDNSCacheOnly(t *testing.T) {
 	lookup()
 	require.EqualValues(t, 1, aQueries.Load())
 	shortFlow()
-	idleWaitForAttempts(t, instance, 1)
+	idleWaitForCompletedAttempts(t, instance, 1)
 	lookup()
 	require.EqualValues(t, 1, aQueries.Load(),
 		"a valid cached answer must survive the ordinary idle pass (only expired entries are dropped)")
@@ -497,9 +503,9 @@ func TestRealBoxIdleMaintenanceLowYieldCooldownDoesNotRearmPerFlow(t *testing.T)
 		t.Helper()
 		require.Eventually(t, func() bool {
 			stats := instance.IdleMaintenanceStats()
-			return stats.Attempts >= streak && stats.LowYieldStreak >= streak
+			return stats.CompletedAttempts >= streak && stats.LowYieldStreak >= streak
 		}, 5*time.Second, 2*time.Millisecond,
-			"the zero-yield attempt %d did not happen before the next phase", streak)
+			"the zero-yield attempt %d did not complete before the next phase", streak)
 	}
 
 	// First low-activity flow: the ordinary attempt is allowed and proves zero yield (no lazy
@@ -508,6 +514,7 @@ func TestRealBoxIdleMaintenanceLowYieldCooldownDoesNotRearmPerFlow(t *testing.T)
 	waitForLowYield(1)
 	stats := instance.IdleMaintenanceStats()
 	require.EqualValues(t, 1, stats.Attempts)
+	require.EqualValues(t, 1, stats.CompletedAttempts)
 	require.EqualValues(t, 0, stats.CacheEntriesTrimmed)
 	require.EqualValues(t, 1, stats.LowYieldStreak)
 
@@ -533,6 +540,7 @@ func TestRealBoxIdleMaintenanceLowYieldCooldownDoesNotRearmPerFlow(t *testing.T)
 	sendFlow()
 	waitForLowYield(2)
 	require.EqualValues(t, 2, instance.IdleMaintenanceStats().Attempts)
+	require.EqualValues(t, 2, instance.IdleMaintenanceStats().CompletedAttempts)
 	suppressedBeforeSecond := instance.IdleMaintenanceStats().SuppressedTicks
 	for range 5 {
 		sendFlow()
@@ -548,6 +556,7 @@ func TestRealBoxIdleMaintenanceLowYieldCooldownDoesNotRearmPerFlow(t *testing.T)
 	sendFlow()
 	waitForLowYield(3)
 	require.EqualValues(t, 3, instance.IdleMaintenanceStats().Attempts)
+	require.EqualValues(t, 3, instance.IdleMaintenanceStats().CompletedAttempts)
 }
 
 // This is the real production cadence check, opt-in because it waits two real one-minute ticks.
@@ -572,8 +581,8 @@ func TestRealBoxIdleMaintenanceDefaultIntervalWallClock(t *testing.T) {
 	}
 	sendFlow()
 	require.Eventually(t, func() bool {
-		return instance.IdleMaintenanceStats().Attempts >= 1
-	}, 80*time.Second, 50*time.Millisecond, "the real default 60s timer did not produce the first attempt")
+		return instance.IdleMaintenanceStats().CompletedAttempts >= 1
+	}, 80*time.Second, 50*time.Millisecond, "the real default 60s timer did not complete the first attempt")
 	firstElapsed := time.Since(started)
 	require.GreaterOrEqual(t, firstElapsed, 55*time.Second)
 	require.Less(t, firstElapsed, 80*time.Second)
@@ -677,7 +686,7 @@ func TestRealBoxAutomaticIdleMaintenanceReachesRealDNSTransportPool(t *testing.T
 
 	active := idleDialSOCKS5(t, fmt.Sprintf("127.0.0.1:%d", socksPort), echo.address)
 	idleEchoRoundTrip(t, active, "dns-transport-sibling-before")
-	idleWaitForAttempts(t, instance, 1)
+	idleWaitForCompletedAttempts(t, instance, 1)
 	var thirdPort int
 	require.Eventually(t, func() bool {
 		thirdPort = lookupAndPort()
@@ -767,7 +776,7 @@ func TestRealBoxAutomaticIdleMaintenanceReachesRealHTTPClientPool(t *testing.T) 
 
 	active := idleDialSOCKS5(t, fmt.Sprintf("127.0.0.1:%d", socksPort), echo.address)
 	idleEchoRoundTrip(t, active, "http-pool-sibling-before")
-	idleWaitForAttempts(t, instance, 1)
+	idleWaitForCompletedAttempts(t, instance, 1)
 	require.Eventually(t, func() bool {
 		return closedConns.Load() > closedBefore
 	}, 5*time.Second, 5*time.Millisecond,
@@ -829,14 +838,15 @@ func TestRealBoxAutomaticIdleMaintenanceBoundaryDuringInFlightSweepReruns(t *tes
 	skippedBefore := instance.IdleMaintenanceStats().SkippedNoEvidence
 	active := idleDialSOCKS5(t, fmt.Sprintf("127.0.0.1:%d", socksPort), echo.address)
 	idleEchoRoundTrip(t, active, "boundary-sibling-before")
-	idleWaitForAttempts(t, instance, 1)
-	// Wait for an evidence-free tick after the automatic attempt: only then has its TrimIdlePools
-	// returned (the timer rearms after run), so the boundary request has been delivered.
+	idleWaitForCompletedAttempts(t, instance, 1)
+	// CompletedAttempts already proves TrimIdlePools returned and its completed-walk boundary
+	// request was delivered. This extra wait only confirms an evidence-free timer tick ran while
+	// the explicit sweep stayed parked.
+	require.EqualValues(t, 1, pressureReads.Load(), "the parked sweep is still the only sweep so far")
 	require.Eventually(t, func() bool {
 		return instance.IdleMaintenanceStats().SkippedNoEvidence > skippedBefore
 	}, 5*time.Second, 2*time.Millisecond,
-		"the automatic attempt did not finish its walk while the explicit sweep was parked")
-	require.EqualValues(t, 1, pressureReads.Load(), "the parked sweep is still the only sweep so far")
+		"an evidence-free tick did not run after the completed automatic attempt while the explicit sweep was parked")
 
 	release()
 	require.Eventually(t, func() bool {
