@@ -59,7 +59,7 @@ CONTRACT_CHECK="$script_dir/libbox-ffi-contract.py"
 # bindings (Frameworks/Libbox on Apple, the new Kotlin API on Android).
 # 537aa2461f is a direct child of verified f8ef742 that changes only libbox.lock.properties;
 # it keeps the verified sing-ffi Kotlin bindings and records the v0.1.68 signed-kernel AAR producers.
-VERIFIED_ANDROID_SHA="537aa2461f8213c327c8159e1fd745de2dd8ea04"
+VERIFIED_ANDROID_SHA="a7b19a622872640629ce0be1915b9aa571df955a"
 # 3cd7d437 is the MEM-02 Apple pin: memory-control files/tests plus the internal access fix
 # for ExtensionMemoryControl's extension; no Frameworks/Libbox or sing-ffi binding file moved.
 VERIFIED_APPLE_SHA="3cd7d43744cac3affe1aee56b28d920786535daa"
