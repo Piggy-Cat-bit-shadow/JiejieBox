@@ -7,6 +7,7 @@
 #   release-artifacts.sh plan       --repo R --sha SHA --out FILE [--interval N] [--timeout N]
 #   release-artifacts.sh evidence   --repo R --sha SHA --out FILE [--interval N] [--timeout N]
 #   release-artifacts.sh evidence-state --repo R --sha SHA --out FILE [--workflow W]... [--allow-not-ready]
+#                                      [--recovery-run RUN_ID --recovery-attempt ATTEMPT]
 #   release-artifacts.sh pin-evidence --repo R --sha SHA --out FILE
 #   release-artifacts.sh download   --repo R --plan FILE --dir DIR
 #   release-artifacts.sh macos-dmg  --repo R --sha SHA --version V --out DIR [--run ID]
@@ -898,6 +899,7 @@ for job in jobs:
         "id": job.get("id"), "name": job.get("name"), "status": job.get("status"),
         "conclusion": job.get("conclusion"), "run_id": job.get("run_id"),
         "run_attempt": job.get("run_attempt"), "head_sha": job.get("head_sha"),
+        "started_at": job.get("started_at"), "completed_at": job.get("completed_at"),
         "steps": [{"name": step.get("name"), "status": step.get("status"),
                    "conclusion": step.get("conclusion")} for step in (job.get("steps") or [])],
     })
@@ -908,6 +910,7 @@ print(json.dumps({"jobs": clean}, separators=(",", ":"), sort_keys=True))
 }
 
 # evidence-state --repo R --sha SHA --out FILE [--workflow W]... [--allow-not-ready]
+#                [--recovery-run RUN_ID --recovery-attempt ATTEMPT]
 #
 # The immediate, read-only source-evidence decision used before approval is written and before a
 # release authority reuses or writes anything. Unlike `evidence`, it never sleeps and never falls
@@ -920,8 +923,18 @@ print(json.dumps({"jobs": clean}, separators=(",", ":"), sort_keys=True))
 # --allow-not-ready a well-formed pending/failed/missing result returns 0 so a planner can report
 # "do not reuse" and run the missing gates; it never makes that state reusable. Without it, only
 # passed returns 0.
+#
+# --recovery-run/--recovery-attempt adds same-SHA recovery evidence for the two reusable recovery
+# producers: the Verify and Release-contract child jobs called by THIS kernel run attempt. A child
+# job is accepted only after the kernel run itself is proven to be the current repo's
+# kernel-release.yml at this SHA and its referenced_workflows list names the exact gate at this
+# SHA. Verify child jobs must contain the same PIN_COVERAGE_JOBS/key steps as E04 (read from
+# check-pin-runs.py, not a second hand-written list), every job/step completed success. The newest
+# observed fact wins: a later standalone failure/in-flight/cancel revokes an older recovery green,
+# and a recovery success later than an old standalone failure/missing/pending restores acceptance.
+# The offline approval reader never sees these arguments.
 cmd_evidence_state() {
-  local repo="" sha="" out="" allow_not_ready=false
+  local repo="" sha="" out="" allow_not_ready=false recovery_run="" recovery_attempt=""
   local -a workflows=()
   while [ "$#" -gt 0 ]; do
     case "$1" in
@@ -930,6 +943,8 @@ cmd_evidence_state() {
       --out) out="${2:-}"; shift 2 ;;
       --workflow) workflows+=("${2:-}"); shift 2 ;;
       --allow-not-ready) allow_not_ready=true; shift ;;
+      --recovery-run) recovery_run="${2:-}"; shift 2 ;;
+      --recovery-attempt) recovery_attempt="${2:-}"; shift 2 ;;
       *) die "evidence-state: unknown argument '$1'" ;;
     esac
   done
@@ -938,6 +953,10 @@ cmd_evidence_state() {
   [ -n "$out" ] || die "evidence-state: --out is required"
   [[ "$repo" =~ ^[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+$ ]] || die "evidence-state: invalid repository '$repo'"
   [[ "$sha" =~ ^[0-9a-f]{40}$ ]] || die "evidence-state: --sha must be a full lowercase commit id"
+  if [ -n "$recovery_run$recovery_attempt" ]; then
+    [[ "$recovery_run" =~ ^[1-9][0-9]*$ && "$recovery_attempt" =~ ^[1-9][0-9]*$ ]] ||
+      die "evidence-state: --recovery-run and --recovery-attempt must both be positive integers"
+  fi
 
   if [ "${#workflows[@]}" -eq 0 ]; then
     workflows=(
@@ -949,7 +968,7 @@ cmd_evidence_state() {
   local raw existing normalized=() wf base wfid row
   local rid rnum attempt status conclusion created started updated url rsha rwfid
   local detail_json detail did dattempt dwid dsha dstatus dconclusion dnum durl dpath drepo
-  local work items
+  local work items recovery_detail="" recovery_jobs=""
   work="$(mktemp -d "${TMPDIR:-/tmp}/evidence-state.XXXXXX")"
   items="$work/items.tsv"
   : > "$items"
@@ -1014,13 +1033,27 @@ print("\t".join("" if value is None else str(value) for value in values))
       "$created" "$started" "$updated" "$sha" "$url" "$jobsfile" >> "$items"
   done
 
+  if [ -n "$recovery_run" ]; then
+    if ! detail_json="$(gh api "repos/$repo/actions/runs/$recovery_run")"; then
+      die "evidence-state: cannot read recovery kernel run $recovery_run; refusing to infer success."
+    fi
+    recovery_detail="$work/recovery-run.json"
+    printf '%s\n' "$detail_json" > "$recovery_detail"
+    recovery_jobs="$work/recovery-jobs.json"
+    attempt_jobs_for_state "$repo" "$recovery_run" "$recovery_attempt" "$sha" \
+      "kernel recovery run" > "$recovery_jobs"
+  fi
+
   local rc=0 tmpout="${out}.tmp.$$"
-  python3 - "$items" "$repo" "$sha" "$allow_not_ready" "$tmpout" <<'PY' || rc=$?
+  python3 - "$items" "$repo" "$sha" "$allow_not_ready" "$tmpout" \
+    "$recovery_detail" "$recovery_jobs" "$recovery_run" "$recovery_attempt" \
+    "$script_dir/check-pin-runs.py" <<'PY' || rc=$?
 import datetime
 import json
 import sys
 
-items_file, repo, sha, allow, output = sys.argv[1:6]
+items_file, repo, sha, allow, output, recovery_detail_file, recovery_jobs_file, \
+    recovery_run_arg, recovery_attempt_arg, pin_checker_path = sys.argv[1:11]
 in_flight = {"queued", "in_progress", "pending", "requested", "waiting"}
 native_steps = {
     "release macOS unit suite (Darwin tags)",
@@ -1104,15 +1137,9 @@ with open(items_file, encoding="utf-8") as handle:
         row["problem"] = "; ".join(problems)
         rows.append(row)
 
-decisions = [row["decision"] for row in rows]
-if "failed" in decisions:
-    state = "failed"
-elif "pending" in decisions:
-    state = "pending"
-elif "missing" in decisions:
-    state = "missing"
-else:
-    state = "passed"
+# The approval record describes completed standalone workflows. Keep this snapshot before a
+# same-run recovery can replace the effective row: approval is never written from this CLI's
+# recovery arguments (release-approval.yml does not pass them).
 approval_evidence = []
 for row in rows:
     entry = {
@@ -1137,6 +1164,202 @@ for row in rows:
                           if step.get("name") in native_steps],
             })
     approval_evidence.append(entry)
+
+def positive_int(value):
+    return isinstance(value, int) and value > 0
+
+def recovery_group(row, detail, all_jobs):
+    """Return the effective same-run recovery fact for verify/contract, or None if it did not run."""
+    prefixes = {
+        "verify.yml": "verify",
+        "release-contract-verify.yml": "contract",
+    }
+    prefix = prefixes.get(row["workflow"])
+    if prefix is None:
+        return None
+    expected_reference = "%s/%s" % (repo, row["workflow_path"])
+    referenced = any(
+        isinstance(item, dict)
+        and item.get("sha") == sha
+        and str(item.get("path") or "").split("@", 1)[0] == expected_reference
+        for item in (detail.get("referenced_workflows") or [])
+    )
+    selected = [job for job in all_jobs
+                if isinstance(job.get("name"), str)
+                and job["name"].startswith(prefix + " / ")]
+    if not selected:
+        return None
+
+    problems = []
+    if not referenced:
+        problems.append("current kernel run does not reference %s at the candidate SHA" % row["workflow_path"])
+    for job in selected:
+        if (job.get("run_id") != int(recovery_run_arg)
+                or job.get("run_attempt") != int(recovery_attempt_arg)
+                or job.get("head_sha") != sha):
+            problems.append("recovery job %r is not bound to the current run/attempt/SHA" % job.get("name"))
+
+    completed = [job for job in selected if job.get("status") == "completed"]
+    unfinished = [job for job in selected if job.get("status") != "completed"]
+    failed = [job for job in completed if job.get("conclusion") not in ("success", "neutral")]
+    if row["workflow"] == "verify.yml":
+        # E04's strict coverage requires every Verify job/step to be success (no neutral allowance).
+        failed = [job for job in completed if job.get("conclusion") != "success"]
+    if failed:
+        problems.append("recovery job(s) did not succeed: " +
+                        ", ".join("%s=%s" % (job.get("name"), job.get("conclusion")) for job in failed))
+    if unfinished and not problems:
+        problems.append("recovery job(s) are still " +
+                        ", ".join("%s=%s" % (job.get("name"), job.get("status")) for job in unfinished))
+
+    normalized = {}
+    if not problems and row["workflow"] == "verify.yml":
+        for job in selected:
+            short = job["name"][len(prefix) + 3:]
+            if short in normalized:
+                problems.append("duplicate recovery Verify job %r" % short)
+            normalized[short] = job
+        for job in selected:
+            steps = job.get("steps") or []
+            if not steps:
+                problems.append("recovery job %r has no readable steps" % job.get("name"))
+            for step in steps:
+                if step.get("status") != "completed" or step.get("conclusion") != "success":
+                    problems.append("recovery job %r step %r is %s/%s, not completed/success"
+                                    % (job.get("name"), step.get("name"),
+                                       step.get("status"), step.get("conclusion")))
+        coverage = None
+        coverage_error = ""
+        try:
+            import importlib.util
+            spec = importlib.util.spec_from_file_location("e04_pin_coverage", pin_checker_path)
+            module = importlib.util.module_from_spec(spec)
+            spec.loader.exec_module(module)
+            coverage = getattr(module, "PIN_COVERAGE_JOBS", None)
+            if not isinstance(coverage, dict) or not coverage:
+                coverage = None
+                coverage_error = "PIN_COVERAGE_JOBS is absent or empty"
+        except Exception as exc:
+            coverage_error = str(exc)
+        if not coverage:
+            problems.append("cannot read E04 PIN_COVERAGE_JOBS from check-pin-runs.py: %s" % coverage_error)
+        else:
+            for job_name, required_steps in coverage.items():
+                job = normalized.get(job_name)
+                if job is None:
+                    problems.append("required recovery Verify job %r is missing" % job_name)
+                    continue
+                by_step = {step.get("name"): [] for step in job.get("steps") or []}
+                for step in job.get("steps") or []:
+                    by_step.setdefault(step.get("name"), []).append(step)
+                for step_name in required_steps:
+                    matches = by_step.get(step_name) or []
+                    if not matches:
+                        problems.append("required recovery Verify job %r did not execute step %r"
+                                        % (job_name, step_name))
+                    for step in matches:
+                        if step.get("status") != "completed" or step.get("conclusion") != "success":
+                            problems.append("required recovery Verify job %r step %r is %s/%s"
+                                            % (job_name, step_name,
+                                               step.get("status"), step.get("conclusion")))
+
+    times = [job.get("completed_at") or job.get("started_at") for job in selected]
+    times = [value for value in times if value]
+    observed = max(times) if times else (
+        detail.get("updated_at") or detail.get("run_started_at") or detail.get("created_at") or "")
+    if not observed:
+        problems.append("recovery jobs carry no observable timestamp")
+    # A group with problems is never passed. Pending is distinct only when the sole observation is
+    # an unfinished job; malformed identity, a failed/cancelled job or any missing E04 step is failed.
+    if problems:
+        only_unfinished = (unfinished and not failed and len(problems) == 1
+                           and problems[0].startswith("recovery job(s) are still "))
+        decision = "pending" if only_unfinished else "failed"
+    else:
+        decision = "passed"
+    return {
+        "decision": decision,
+        "status": "completed" if not unfinished else "in_progress",
+        "conclusion": "success" if decision == "passed" else ("failure" if decision == "failed" else "-"),
+        "observed_at": observed,
+        "problem": "; ".join(dict.fromkeys(problems)),
+        "jobs": selected,
+        "run_id": int(recovery_run_arg),
+        "run_attempt": int(recovery_attempt_arg),
+    }
+
+if recovery_detail_file:
+    try:
+        recovery_detail = json.load(open(recovery_detail_file, encoding="utf-8"))
+        recovery_doc = json.load(open(recovery_jobs_file, encoding="utf-8"))
+        recovery_run = int(recovery_run_arg)
+        recovery_attempt = int(recovery_attempt_arg)
+    except Exception as exc:
+        raise SystemExit("evidence-state: cannot read recovery kernel run/jobs: %s" % exc)
+    if not isinstance(recovery_detail, dict) or not isinstance(recovery_doc, dict):
+        raise SystemExit("evidence-state: malformed recovery kernel run or jobs document")
+    if (recovery_detail.get("id") != recovery_run
+            or recovery_detail.get("run_attempt") != recovery_attempt
+            or recovery_detail.get("head_sha") != sha
+            or recovery_detail.get("path") != ".github/workflows/kernel-release.yml"
+            or (recovery_detail.get("repository") or {}).get("full_name") != repo
+            or not positive_int(recovery_detail.get("workflow_id"))
+            or not positive_int(recovery_detail.get("run_number"))
+            or not isinstance(recovery_detail.get("referenced_workflows"), list)):
+        raise SystemExit(
+            "evidence-state: recovery run %s attempt %s is not this repo's kernel-release.yml "
+            "run at the candidate SHA with a referenced_workflows list" % (recovery_run_arg, recovery_attempt_arg))
+    recovery_all_jobs = recovery_doc.get("jobs")
+    if not isinstance(recovery_all_jobs, list) or not recovery_all_jobs:
+        raise SystemExit("evidence-state: recovery kernel run has no readable jobs")
+    for job in recovery_all_jobs:
+        if (job.get("run_id") != recovery_run or job.get("run_attempt") != recovery_attempt
+                or job.get("head_sha") != sha):
+            raise SystemExit("evidence-state: recovery kernel jobs are not bound to run/attempt/SHA")
+    for row in rows:
+        row["evidence_source"] = "standalone"
+        row["evidence_workflow_path"] = row["workflow_path"]
+        row["evidence_workflow_id"] = row["workflow_id"]
+        row["standalone_decision"] = row["decision"]
+        row["standalone_observed_at"] = (
+            row.get("updated_at") or row.get("run_started_at") or row.get("created_at") or "")
+        candidate = recovery_group(row, recovery_detail, recovery_all_jobs)
+        if candidate is None:
+            continue
+        row["recovery_candidate"] = {key: value for key, value in candidate.items() if key != "jobs"}
+        standalone_time = row["standalone_observed_at"]
+        recovery_time = candidate["observed_at"]
+        choose_recovery = (not standalone_time or not recovery_time or recovery_time > standalone_time)
+        if standalone_time and recovery_time == standalone_time:
+            if candidate["decision"] != "passed":
+                choose_recovery = True
+            elif row["decision"] != "passed":
+                choose_recovery = False
+        if not choose_recovery:
+            continue
+        row["evidence_source"] = "in-run-recovery"
+        row["evidence_workflow_path"] = recovery_detail.get("path")
+        row["evidence_workflow_id"] = recovery_detail.get("workflow_id")
+        row["run_id"] = recovery_run
+        row["run_number"] = recovery_detail.get("run_number")
+        row["run_attempt"] = recovery_attempt
+        row["status"] = candidate["status"]
+        row["conclusion"] = candidate["conclusion"]
+        row["html_url"] = recovery_detail.get("html_url")
+        row["updated_at"] = recovery_time
+        row["jobs"] = candidate["jobs"]
+        row["decision"] = candidate["decision"]
+        row["problem"] = candidate["problem"]
+
+decisions = [row["decision"] for row in rows]
+if "failed" in decisions:
+    state = "failed"
+elif "pending" in decisions:
+    state = "pending"
+elif "missing" in decisions:
+    state = "missing"
+else:
+    state = "passed"
 document = {
     "schema": 1,
     "kind": "live-evidence-state",
@@ -1146,7 +1369,9 @@ document = {
     "state": state,
     "problems": ["%s: %s" % (row["workflow"], row["problem"]) for row in rows if row["problem"]],
     "workflows": rows,
-    "approval_evidence": approval_evidence,
+    # In-run recovery is valid for release reuse, never as the evidence cited by a new approval:
+    # approval must be based on completed standalone workflow runs read by release-approval.yml.
+    "approval_evidence": approval_evidence if not recovery_detail_file else [],
 }
 with open(output, "w", encoding="utf-8", newline="\n") as handle:
     json.dump(document, handle, indent=2, sort_keys=True)

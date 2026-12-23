@@ -301,6 +301,8 @@ def api(args):
                                   "run_id": int(rid),
                                   "run_attempt": int(j.get("run_attempt", jobs_attempt)),
                                   "head_sha": j.get("head_sha", run_sha),
+                                  "started_at": j.get("started_at"),
+                                  "completed_at": j.get("completed_at"),
                                   "steps": [{"name": s.get("name", "?"),
                                              "status": s.get("status", "completed"),
                                              "conclusion": s.get("conclusion", "success")}
@@ -763,6 +765,44 @@ def run(rid, number, status="completed", conclusion="success", workflow_id=linux
 def wf(wid, path, state_value="active", runs=None):
     return {"id": wid, "path": path, "state": state_value, "name": path,
             "runs": runs if runs is not None else []}
+
+def install_recovery_kernel():
+    """Install a current kernel-release run with its called Verify/contract child jobs.
+
+    The helpers below only model GitHub's actual reusable-workflow shape: the caller run owns the
+    attempt; called jobs are named "caller job id / job name", carry that run id/attempt and
+    candidate SHA, and the run's referenced_workflows names the called workflow at this SHA.
+    """
+    refs = [
+        {"path": "o/r/.github/workflows/" + name + "@" + sha, "sha": sha, "ref": "refs/heads/testing"}
+        for name in ("verify.yml", "release-contract-verify.yml")
+    ]
+    scenario["workflows"]["kernel-release.yml"] = wf(
+        808, ".github/workflows/kernel-release.yml", runs=[{
+            "id": 7301, "run_number": 60, "run_attempt": 1, "status": "in_progress",
+            "conclusion": None, "created_at": "2026-10-08T11:00:00Z",
+            "run_started_at": "2026-10-08T11:00:00Z", "updated_at": "2026-10-08T11:20:00Z",
+            "html_url": "https://example.invalid/runs/7301", "head_sha": sha,
+            "workflow_id": 808, "path": ".github/workflows/kernel-release.yml",
+            "repository": {"full_name": "o/r"}, "referenced_workflows": refs,
+        }])
+    scenario["jobs"]["7301"] = [
+        {"id": 73001, "name": "freeze", "status": "completed", "conclusion": "success",
+         "started_at": "2026-10-08T11:00:00Z", "completed_at": "2026-10-08T11:01:00Z",
+         "steps": [{"name": "Freeze"}]},
+        {"id": 73002, "name": "verify / verify", "status": "completed", "conclusion": "success",
+         "started_at": "2026-10-08T11:01:00Z", "completed_at": "2026-10-08T11:10:00Z",
+         "steps": [{"name": "pinned-upstream assumptions"},
+                   {"name": "untagged build of every package"},
+                   {"name": "tagged build of every package"},
+                   {"name": "the naive transport under its own tag, and the pinned codec's own tests"}]},
+        {"id": 73003, "name": "verify / race checks", "status": "completed", "conclusion": "success",
+         "started_at": "2026-10-08T11:01:00Z", "completed_at": "2026-10-08T11:15:00Z",
+         "steps": [{"name": "race on the fork's own data paths"}]},
+        {"id": 73004, "name": "contract / release helper tests", "status": "completed", "conclusion": "success",
+         "started_at": "2026-10-08T11:01:00Z", "completed_at": "2026-10-08T11:12:00Z",
+         "steps": [{"name": "release helper tests"}]},
+    ]
 
 # Unrelated activity: 70 runs of each product workflow for OTHER commits, plus a
 # third workflow. None of it may influence the selection.
@@ -1364,6 +1404,250 @@ write_scenario evidence_state_native_step_missing \
   'scenario["jobs"]["9601"][0]["steps"] = [{"name": "select the runner"}, {"name": "release macOS unit suite (Darwin tags)"}]'
 expect_fail "evidence-state: native success without both required steps is not reusable" "both required steps" -- \
   evidence-state --repo o/r --sha "$SHA" --out "$work/evidence-state-native-missing.json"
+
+# ---------------------------------------------------------------------------
+# Case 2b-recovery: E09 lifecycle across standalone evidence and reusable-workflow recovery
+# ---------------------------------------------------------------------------
+#
+# The kernel calls verify.yml and release-contract-verify.yml as reusable workflows. Those jobs
+# belong to the kernel run, not to a new standalone run of the called workflow. These fixtures
+# model that real GitHub shape: the current kernel run/attempt, referenced_workflows at the exact
+# SHA, and child jobs named "<caller job id> / <job>". The point is the complete lifecycle:
+#   (1) standalone passed + recovery skipped -> accepted;
+#   (2) failed/missing/pending -> real same-run recovery success -> accepted (not old green);
+#   (3) later newer failure/pending/cancel from either source revokes the previous green.
+
+write_scenario evidence_state_recovery_reuse '
+install_recovery_kernel()
+scenario["jobs"]["7301"] = [scenario["jobs"]["7301"][0]]
+'
+er_reuse="$work/evidence-state-recovery-reuse.json"
+expect_ok "recovery lifecycle 1: standalone passed, called gate skipped -> reuse accepted" \
+  evidence-state --repo o/r --sha "$SHA" --recovery-run 7301 --recovery-attempt 1 \
+  --out "$er_reuse"
+if python3 - "$er_reuse" <<'PY'
+import json
+import sys
+
+document = json.load(open(sys.argv[1], encoding="utf-8"))
+verify = next(row for row in document["workflows"] if row["workflow"] == "verify.yml")
+assert document["state"] == "passed" and verify["decision"] == "passed"
+assert verify["evidence_source"] == "standalone" and verify["run_id"] == 9401
+assert "recovery_candidate" not in verify
+assert document["approval_evidence"] == []
+PY
+then
+  report "recovery lifecycle 1: skipped child jobs still use the valid standalone run" 0 0
+else
+  report "recovery lifecycle 1: skipped child jobs still use the valid standalone run" 0 1 "wrong source"
+fi
+
+write_scenario evidence_state_recovery_failed_missing '
+scenario["workflows"]["verify.yml"]["runs"] = [
+    run(9401, 30, workflow_id=404), run(9402, 31, conclusion="failure", workflow_id=404)]
+scenario["workflows"]["release-contract-verify.yml"]["runs"] = []
+install_recovery_kernel()
+'
+er_recovered="$work/evidence-state-recovery-recovered.json"
+expect_ok "recovery lifecycle 2: failed Verify + missing contract recovered in this run -> PASS" \
+  evidence-state --repo o/r --sha "$SHA" --recovery-run 7301 --recovery-attempt 1 \
+  --out "$er_recovered"
+if python3 - "$er_recovered" <<'PY'
+import json
+import sys
+
+document = json.load(open(sys.argv[1], encoding="utf-8"))
+by_name = {row["workflow"]: row for row in document["workflows"]}
+assert document["state"] == "passed"
+for name in ("verify.yml", "release-contract-verify.yml"):
+    row = by_name[name]
+    assert row["decision"] == "passed" and row["evidence_source"] == "in-run-recovery"
+    assert row["run_id"] == 7301 and row["run_attempt"] == 1
+    assert row["evidence_workflow_path"] == ".github/workflows/kernel-release.yml"
+    assert any(" / " in job["name"] for job in row["jobs"])
+assert by_name["verify.yml"]["recovery_candidate"]["decision"] == "passed"
+assert document["approval_evidence"] == []
+PY
+then
+  report "recovery lifecycle 2: stage accepts actual current-run child jobs, not old green" 0 0
+else
+  report "recovery lifecycle 2: stage accepts actual current-run child jobs, not old green" 0 1 "recovery not consumed"
+fi
+
+write_scenario evidence_state_recovery_after_missing '
+scenario["workflows"]["verify.yml"]["runs"] = []
+install_recovery_kernel()
+'
+exp_missing_recovery="$work/evidence-state-recovery-after-missing.json"
+expect_ok "recovery lifecycle 2: missing standalone Verify is recovered by current-run success" \
+  evidence-state --repo o/r --sha "$SHA" --recovery-run 7301 --recovery-attempt 1 \
+  --out "$exp_missing_recovery"
+
+write_scenario evidence_state_recovery_after_pending '
+scenario["workflows"]["verify.yml"]["runs"].append(
+    run(9402, 31, status="in_progress", conclusion=None, workflow_id=404))
+scenario["workflows"]["verify.yml"]["runs"].append(
+    run(9401, 30, workflow_id=404))
+install_recovery_kernel()
+'
+exp_pending_recovery="$work/evidence-state-recovery-after-pending.json"
+expect_ok "recovery lifecycle 2: latest pending run is superseded by a real current-run success" \
+  evidence-state --repo o/r --sha "$SHA" --recovery-run 7301 --recovery-attempt 1 \
+  --out "$exp_pending_recovery"
+if [ "$(python3 -c 'import json,sys; d=json.load(open(sys.argv[1])); v=[r for r in d["workflows"] if r["workflow"]=="verify.yml"][0]; assert d["state"]=="passed" and v["evidence_source"]=="in-run-recovery" and v["recovery_candidate"]["decision"]=="passed"; print("ok")' "$exp_pending_recovery")" = "ok" ]; then
+  report "recovery lifecycle 2: pending standalone state was not the accepted source" 0 0
+else
+  report "recovery lifecycle 2: pending standalone state was not the accepted source" 0 1 "pending source chosen"
+fi
+
+# A newer failed standalone run after recovery remains the final fact and revokes the old success.
+write_scenario evidence_state_recovery_revoked_new_failure '
+install_recovery_kernel()
+runs = scenario["workflows"]["verify.yml"]["runs"]
+runs.append(run(9402, 31, conclusion="failure", workflow_id=404))
+runs[-1].update(run_started_at="2026-10-08T12:00:00Z", updated_at="2026-10-08T12:00:00Z")
+'
+er_revoked="$work/evidence-state-recovery-revoked.json"
+expect_fail "recovery lifecycle 3: new standalone failure after recovery revokes it" \
+  "live exact-SHA evidence is failed" -- \
+  evidence-state --repo o/r --sha "$SHA" --recovery-run 7301 --recovery-attempt 1 \
+  --out "$er_revoked"
+if python3 - "$er_revoked" <<'PY'
+import json
+import sys
+
+document = json.load(open(sys.argv[1], encoding="utf-8"))
+verify = next(row for row in document["workflows"] if row["workflow"] == "verify.yml")
+assert document["state"] == "failed" and verify["decision"] == "failed"
+assert verify["evidence_source"] == "standalone"
+assert verify["recovery_candidate"]["decision"] == "passed"
+PY
+then
+  report "recovery lifecycle 3: later standalone failure wins over earlier recovery green" 0 0
+else
+  report "recovery lifecycle 3: later standalone failure wins over earlier recovery green" 0 1 "stale recovery green survived"
+fi
+
+write_scenario evidence_state_recovery_revoked_new_pending '
+install_recovery_kernel()
+runs = scenario["workflows"]["verify.yml"]["runs"]
+runs.append(run(9402, 31, status="in_progress", conclusion=None, workflow_id=404))
+runs[-1].update(run_started_at="2026-10-08T12:00:00Z", updated_at="2026-10-08T12:00:00Z")
+'
+expect_fail "recovery lifecycle 3: a newer standalone in-flight attempt revokes recovery green" \
+  "live exact-SHA evidence is pending" -- \
+  evidence-state --repo o/r --sha "$SHA" --recovery-run 7301 --recovery-attempt 1 \
+  --out "$work/evidence-state-recovery-revoked-pending.json"
+
+write_scenario evidence_state_recovery_revoked_new_cancelled '
+install_recovery_kernel()
+runs = scenario["workflows"]["verify.yml"]["runs"]
+runs.append(run(9402, 31, conclusion="cancelled", workflow_id=404))
+runs[-1].update(run_started_at="2026-10-08T12:00:00Z", updated_at="2026-10-08T12:00:00Z")
+'
+expect_fail "recovery lifecycle 3: a newer cancelled standalone run revokes recovery green" \
+  "live exact-SHA evidence is failed" -- \
+  evidence-state --repo o/r --sha "$SHA" --recovery-run 7301 --recovery-attempt 1 \
+  --out "$work/evidence-state-recovery-revoked-cancelled.json"
+
+# The reverse source order: a standalone green does not outlive a newer failed child job group.
+write_scenario evidence_state_recovery_child_failure '
+install_recovery_kernel()
+rjob = scenario["jobs"]["7301"][2]
+rjob.update(status="completed", conclusion="failure", completed_at="2026-10-08T11:25:00Z")
+'
+expect_fail "recovery lifecycle 3: a newer failed child Verify job revokes standalone green" \
+  "live exact-SHA evidence is failed" -- \
+  evidence-state --repo o/r --sha "$SHA" --recovery-run 7301 --recovery-attempt 1 \
+  --out "$work/evidence-state-recovery-child-failure.json"
+
+write_scenario evidence_state_recovery_child_pending '
+install_recovery_kernel()
+rjob = scenario["jobs"]["7301"][1]
+rjob.update(status="in_progress", conclusion=None, started_at="2026-10-08T11:25:00Z", completed_at=None)
+'
+expect_fail "recovery lifecycle 3: a newer in-flight child Verify job blocks standalone green" \
+  "live exact-SHA evidence is pending" -- \
+  evidence-state --repo o/r --sha "$SHA" --recovery-run 7301 --recovery-attempt 1 \
+  --out "$work/evidence-state-recovery-child-pending.json"
+
+# A successful standalone contract run cannot survive a newer failed in-run contract recovery.
+write_scenario evidence_state_recovery_contract_child_failure '
+install_recovery_kernel()
+cjob = scenario["jobs"]["7301"][3]
+cjob.update(status="completed", conclusion="failure", completed_at="2026-10-08T11:25:00Z")
+'
+expect_fail "recovery lifecycle 3: a newer failed in-run contract job revokes standalone green" \
+  "live exact-SHA evidence is failed" -- \
+  evidence-state --repo o/r --sha "$SHA" --recovery-run 7301 --recovery-attempt 1 \
+  --out "$work/evidence-state-recovery-contract-child-failure.json"
+
+# E04 exactness for an in-run Verify: a successful run missing one key step cannot be accepted.
+write_scenario evidence_state_recovery_missing_pin_step '
+install_recovery_kernel()
+scenario["jobs"]["7301"][2]["steps"] = [{"name": "some other step"}]
+'
+er_missing_step="$work/evidence-state-recovery-missing-pin-step.json"
+expect_fail "recovery E04: in-run Verify without a PIN_COVERAGE_JOBS key step is rejected" \
+  "did not execute step" -- \
+  evidence-state --repo o/r --sha "$SHA" --recovery-run 7301 --recovery-attempt 1 \
+  --out "$er_missing_step"
+
+# Removing a whole required Verify child job is likewise not coverage, even if all remaining jobs
+# and the kernel run itself are green.
+write_scenario evidence_state_recovery_missing_pin_job '
+install_recovery_kernel()
+scenario["jobs"]["7301"] = [
+    job for job in scenario["jobs"]["7301"] if job["name"] != "verify / race checks"]
+'
+expect_fail "recovery E04: in-run Verify missing a PIN_COVERAGE_JOBS job is rejected" \
+  "required recovery Verify job 'race checks' is missing" -- \
+  evidence-state --repo o/r --sha "$SHA" --recovery-run 7301 --recovery-attempt 1 \
+  --out "$work/evidence-state-recovery-missing-pin-job.json"
+
+# A run cannot claim a workflow reference at a different SHA. The later malformed recovery
+# candidate fails closed and cannot be hidden by the earlier standalone success.
+write_scenario evidence_state_recovery_wrong_reference '
+install_recovery_kernel()
+scenario["workflows"]["kernel-release.yml"]["runs"][0]["referenced_workflows"][0]["sha"] = "2" * 40
+'
+er_bad_ref="$work/evidence-state-recovery-wrong-reference.json"
+expect_fail "recovery: referenced Verify workflow at another SHA is rejected" \
+  "does not reference" -- \
+  evidence-state --repo o/r --sha "$SHA" --recovery-run 7301 --recovery-attempt 1 \
+  --out "$er_bad_ref"
+if python3 - "$er_bad_ref" <<'PY'
+import json
+import sys
+
+document = json.load(open(sys.argv[1], encoding="utf-8"))
+verify = next(row for row in document["workflows"] if row["workflow"] == "verify.yml")
+assert verify["recovery_candidate"]["decision"] == "failed"
+assert "does not reference" in verify["recovery_candidate"]["problem"]
+PY
+then
+  report "recovery: wrong referenced-workflow SHA is recorded as a failed candidate" 0 0
+else
+  report "recovery: wrong referenced-workflow SHA is recorded as a failed candidate" 0 1 "bad reference accepted"
+fi
+
+write_scenario evidence_state_recovery_wrong_run_sha '
+install_recovery_kernel()
+scenario["workflows"]["kernel-release.yml"]["runs"][0]["head_sha"] = "2" * 40
+'
+expect_fail "recovery: kernel run at another SHA never supplies evidence" \
+  "does not belong to" -- \
+  evidence-state --repo o/r --sha "$SHA" --recovery-run 7301 --recovery-attempt 1 \
+  --out "$work/evidence-state-recovery-wrong-run-sha.json"
+
+write_scenario evidence_state_recovery_wrong_attempt '
+install_recovery_kernel()
+scenario["jobs"]["7301"][1]["run_attempt"] = 2
+'
+expect_fail "recovery: child job from another attempt is rejected" \
+  "does not belong to" -- \
+  evidence-state --repo o/r --sha "$SHA" --recovery-run 7301 --recovery-attempt 1 \
+  --out "$work/evidence-state-recovery-wrong-attempt.json"
 
 # ---------------------------------------------------------------------------
 # Case 2c: `pin-evidence` - completed Verify run/jobs/step/attempt facts for strict Q42

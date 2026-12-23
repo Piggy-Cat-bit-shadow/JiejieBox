@@ -59,19 +59,11 @@ jobs:
           # same question the same way; behind pins are still printed below, they just do not block.
           jq -e '.release_blockers | length == 0' release-pin-report.json
           jq -r '.behind_updates[]? | "behind (moved by apply): \(.)"' release-pin-report.json
-          # Q42 strict final gate. This freeze precedes the reusable Verify call below, so it reads
-          # the candidate's PRIOR independent Verify run from real Actions facts: the newest run for
-          # this exact SHA must be completed with every job and key build/race/consumer step green.
-          # check-pin-runs.py re-reads the lock at the run's commit and requires the run's pin
-          # projection to equal this candidate's; no ledger success and no pin-runs backfill commit
-          # can substitute. `--fetch-missing` still brings older recorded run commits into this
-          # shallow checkout (depth 1) so their lock files can be read. Absence, a newer failed run
-          # or an in-flight attempt fails here before any production or publication starts.
-          bash scripts/ci/release-artifacts.sh pin-evidence \
-            --repo "$GITHUB_REPOSITORY" --sha "$GITHUB_SHA" --out release-pin-evidence.json
-          python3 scripts/ci/check-pin-runs.py --fetch-missing --at "$GITHUB_SHA" \
-            --repository "$GITHUB_REPOSITORY" --evidence release-pin-evidence.json \
-            --json release-pin-runs.json
+          # E04's strict final pin gate is deliberately in `stage`, after the optional recovery
+          # Verify call. A missing/pending/failed standalone run must be allowed to reach that real
+          # recovery; the final gate then validates either the reused standalone run or the exact
+          # in-run Verify child jobs/required steps against the same PIN_COVERAGE_JOBS. No bundle is
+          # staged and no release write is possible before this gate passes.
           # DEP-01: the Android AAR is shipped from a frozen producer, not rebuilt here, because a
           # rebuild at this commit cannot match the client lock (the commit is inside the bytes via
           # `-X constant.Version`). The binding names that producer; the android job consumes it.
@@ -112,6 +104,7 @@ jobs:
             # job, so a skip can never be mistaken for the default success of an empty run.
             ./scripts/ci/release-artifacts.sh evidence-state \
               --repo "$GITHUB_REPOSITORY" --sha "$CANDIDATE" \
+              --recovery-run "$GITHUB_RUN_ID" --recovery-attempt "$GITHUB_RUN_ATTEMPT" \
               --workflow verify.yml \
               --workflow release-contract-verify.yml \
               --workflow native-macos.yml \
@@ -165,8 +158,6 @@ jobs:
           path: |
             release-resolve.tsv
             release-pin-report.json
-            release-pin-evidence.json
-            release-pin-runs.json
             release-evidence-state.json
             release-reuse-decision.json
           overwrite: true
@@ -286,6 +277,59 @@ jobs:
       - uses: actions/checkout@v4
         with:
           persist-credentials: false
+      - name: Enforce E04 strict pin coverage on the final evidence source
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          # A standalone Verify run may have been reused (verify job skipped), or a missing/failed/
+          # pending one may have just been recovered by the called Verify job in this same kernel
+          # run. evidence-state chooses the newer observed fact and validates the real job/step
+          # identity for either source. This runs for dry-run too: dry-run may skip approval, never
+          # E04's strict pin coverage.
+          ./scripts/ci/release-artifacts.sh evidence-state \
+            --repo "$GITHUB_REPOSITORY" --sha "$GITHUB_SHA" \
+            --recovery-run "$GITHUB_RUN_ID" --recovery-attempt "$GITHUB_RUN_ATTEMPT" \
+            --workflow verify.yml \
+            --workflow release-contract-verify.yml \
+            --out release-source-evidence.json
+          jq -c '.workflows[] | select(.workflow == "verify.yml")' \
+            release-source-evidence.json > release-verify-evidence.json
+          source="$(jq -r '.evidence_source' release-verify-evidence.json)"
+          case "$source" in
+            standalone)
+              # Keep the original E04 strict gate for a reused standalone Verify: collect the real
+              # Verify run/attempt/jobs/key steps and re-read the candidate lock projection through
+              # the unchanged check-pin-runs.py. --fetch-missing has the same role as before.
+              ./scripts/ci/release-artifacts.sh pin-evidence \
+                --repo "$GITHUB_REPOSITORY" --sha "$GITHUB_SHA" --out release-pin-evidence.json
+              python3 scripts/ci/check-pin-runs.py --fetch-missing --at "$GITHUB_SHA" \
+                --repository "$GITHUB_REPOSITORY" --evidence release-pin-evidence.json \
+                --json release-pin-runs.json
+              ;;
+            in-run-recovery)
+              # evidence-state already required this exact kernel run/attempt and its
+              # referenced_workflows entry for verify.yml@<candidate>, then proved the prefixed
+              # Verify child jobs include every PIN_COVERAGE_JOBS job and key step from the same
+              # check-pin-runs.py, all completed/success with every step success. The run's
+              # head_sha is the candidate whose lock freeze just verified/approved.
+              ;;
+            *)
+              echo "::error::final Verify evidence has no recognised provenance (source='$source'); refusing to stage or publish."
+              exit 1
+              ;;
+          esac
+          jq -c --arg source "$source" \
+            '{schema: 1, source: $source, workflow, run_id, run_number, run_attempt,
+              head_sha, evidence_workflow_path, evidence_workflow_id, decision,
+              pin_projection_checked: true}' \
+            release-verify-evidence.json > release-pin-coverage-decision.json
+          {
+            echo "### E04 strict pin coverage"
+            echo "- effective source: \`$source\`"
+            echo "- workflow run: \`$(jq -r .run_id release-verify-evidence.json)\`, attempt \`$(jq -r .run_attempt release-verify-evidence.json)\`"
+            echo "- coverage authority: \`check-pin-runs.py PIN_COVERAGE_JOBS\` + candidate source lock"
+          } >> "$GITHUB_STEP_SUMMARY"
       - name: Recheck approval and live exact-SHA evidence before staging
         if: ${{ !inputs.dry_run }}
         run: |
@@ -298,6 +342,7 @@ jobs:
             --candidate "$GITHUB_SHA" --version "$VERSION" --workflow kernel-release.yml
           ./scripts/ci/release-artifacts.sh evidence-state \
             --repo "$GITHUB_REPOSITORY" --sha "$GITHUB_SHA" \
+            --recovery-run "$GITHUB_RUN_ID" --recovery-attempt "$GITHUB_RUN_ATTEMPT" \
             --workflow verify.yml \
             --workflow release-contract-verify.yml \
             --workflow native-macos.yml \
@@ -332,6 +377,19 @@ jobs:
           path: upload/
           overwrite: true
           if-no-files-found: error
+      - name: Preserve final source evidence and E04 coverage records
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: release-source-evidence
+          path: |
+            release-source-evidence.json
+            release-verify-evidence.json
+            release-pin-coverage-decision.json
+            release-pin-evidence.json
+            release-pin-runs.json
+          if-no-files-found: warn
+          overwrite: true
 
   publish:
     if: ${{ !inputs.dry_run }}
@@ -382,6 +440,7 @@ jobs:
           # and lock. Refuse before the only public write, then leave the approved bundle intact.
           ./scripts/ci/release-artifacts.sh evidence-state \
             --repo "$GITHUB_REPOSITORY" --sha "$GITHUB_SHA" \
+            --recovery-run "$GITHUB_RUN_ID" --recovery-attempt "$GITHUB_RUN_ATTEMPT" \
             --workflow verify.yml \
             --workflow release-contract-verify.yml \
             --workflow native-macos.yml \

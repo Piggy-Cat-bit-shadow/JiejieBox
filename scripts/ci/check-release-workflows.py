@@ -1993,12 +1993,20 @@ def check_q42_completion_gate():
            "pin=%d write=%d" % (approval_pin, approval_write))
 
     _text, kernel_document, _on = load(os.path.join(WF, "kernel-release.yml"))
-    freeze_steps = (kernel_document.get("jobs") or {}).get("freeze", {}).get("steps") or []
-    freeze_pin = next((index for index, step in enumerate(freeze_steps)
+    kernel_jobs = kernel_document.get("jobs") or {}
+    freeze_steps = kernel_jobs.get("freeze", {}).get("steps") or []
+    stage_steps = kernel_jobs.get("stage", {}).get("steps") or []
+    freeze_pin = next((step for step in freeze_steps
                        if "check-pin-runs.py" in (step.get("run") or "")
-                       and "--evidence" in (step.get("run") or "")), -1)
-    report("Q42 kernel release: the freeze job itself requires completed prior Verify evidence",
-           freeze_pin >= 0, "freeze step %d" % freeze_pin)
+                       and "--evidence" in (step.get("run") or "")), None)
+    stage_pin = next((index for index, step in enumerate(stage_steps)
+                      if "check-pin-runs.py" in (step.get("run") or "")
+                      and "--evidence" in (step.get("run") or "")), -1)
+    stage_package = next((index for index, step in enumerate(stage_steps)
+                          if step.get("name") == "Verify and package the complete candidate"), -1)
+    report("Q42 kernel release: strict pin coverage still gates final acceptance, after recovery",
+           0 <= stage_pin < stage_package and freeze_pin is None,
+           "freeze_gate=%r stage_pin=%d stage_package=%d" % (freeze_pin, stage_pin, stage_package))
 
     _text, release_document, _on = load(RELEASE)
     release_jobs = release_document.get("jobs") or {}
@@ -2071,6 +2079,7 @@ def check_e09_live_evidence_and_reuse():
            and "--allow-not-ready" in authority_run
            and "reuse_verify=true" in authority_run and "reuse_contract=true" in authority_run
            and "reuse_verify=false" in authority_run and "reuse_contract=false" in authority_run
+           and '--recovery-run "$GITHUB_RUN_ID" --recovery-attempt "$GITHUB_RUN_ATTEMPT"' in authority_run
            and 'native_decision" != passed' in authority_run,
            "authority step id=%r" % authority.get("id"))
     report("E09 kernel: dry runs neither require approval nor claim reusable evidence",
@@ -2095,10 +2104,26 @@ def check_e09_live_evidence_and_reuse():
     stage_check = next((step for step in stage_steps
                         if step.get("name") == "Recheck approval and live exact-SHA evidence before staging"), {})
     stage_check_run = stage_check.get("run") or ""
+    stage_e04 = next((step for step in stage_steps
+                      if step.get("name") == "Enforce E04 strict pin coverage on the final evidence source"), {})
+    stage_e04_run = stage_e04.get("run") or ""
+    report("E09 kernel: E04 final gate accepts the real in-run recovery jobs, not a phantom run",
+           '--recovery-run "$GITHUB_RUN_ID" --recovery-attempt "$GITHUB_RUN_ATTEMPT"' in stage_e04_run
+           and "in-run-recovery" in stage_e04_run and "PIN_COVERAGE_JOBS" in stage_e04_run
+           and "pin-evidence" in stage_e04_run and "check-pin-runs.py" in stage_e04_run
+           and stage_names.index(stage_e04.get("name")) < stage_names.index(stage_check.get("name"))
+           < stage_names.index("Verify and package the complete candidate"),
+           "E04 final gate before approval recheck and packaging")
+    report("E09 kernel: freeze no longer rejects a recoverable missing standalone Verify early",
+           not any("check-pin-runs.py" in (step.get("run") or "")
+                   and "--evidence" in (step.get("run") or "")
+                   for step in freeze.get("steps") or []),
+           "strict acceptance moved to the final source gate")
     report("E09 kernel: stage rechecks approval + strict live evidence before packaging",
            stage_check.get("if") == "${{ !inputs.dry_run }}"
            and "release-approval.sh check" in stage_check_run
            and "evidence-state" in stage_check_run and "--allow-not-ready" not in stage_check_run
+           and '--recovery-run "$GITHUB_RUN_ID" --recovery-attempt "$GITHUB_RUN_ATTEMPT"' in stage_check_run
            and 0 <= stage_names.index(stage_check.get("name")) < stage_names.index("Verify and package the complete candidate"),
            "step order=%r" % stage_names[:3])
     publish_steps = jobs["publish"].get("steps") or []
@@ -2109,6 +2134,7 @@ def check_e09_live_evidence_and_reuse():
     report("E09 kernel: publish rechecks live exact-SHA evidence after approval, before promoting",
            "release-approval.sh check" in approve_run and "evidence-state" in approve_run
            and "--allow-not-ready" not in approve_run
+           and '--recovery-run "$GITHUB_RUN_ID" --recovery-attempt "$GITHUB_RUN_ATTEMPT"' in approve_run
            and approve_run.index("release-approval.sh check") < approve_run.index("evidence-state")
            and publish_names.index("Require an approved candidate before any release write")
            < publish_names.index("Promote the verified bundle to a stable Release"),
@@ -2120,6 +2146,13 @@ def check_e09_live_evidence_and_reuse():
            "release-evidence-state.json" in artifact_paths
            and "release-reuse-decision.json" in artifact_paths,
            "state and decision paths")
+    stage_artifacts = "\n".join(str((step.get("with") or {}).get("path") or "")
+                                for step in stage_steps
+                                if str(step.get("uses", "")).startswith("actions/upload-artifact"))
+    report("E09 audit: final E04 recovery coverage records are retained as an artifact",
+           "release-source-evidence.json" in stage_artifacts
+           and "release-pin-coverage-decision.json" in stage_artifacts,
+           "final source/recovery records")
 
 
 def main(argv=None):
