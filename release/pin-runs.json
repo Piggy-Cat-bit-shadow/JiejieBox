@@ -3115,6 +3115,24 @@
       "event": "push",
       "conclusion": "success",
       "url": "https://github.com/Piggy-Cat-bit-shadow/JiejieBox/actions/runs/51249491786"
+    },
+    {
+      "repo": "Piggy-Cat-bit-shadow/JiejieBox",
+      "workflow": "Android Core ARM64",
+      "run_id": 51260987105,
+      "head_sha": "312f3984749c2ccbf2c859987565c15e2a4473b4",
+      "event": "push",
+      "conclusion": "success",
+      "url": "https://github.com/Piggy-Cat-bit-shadow/JiejieBox/actions/runs/51260987105"
+    },
+    {
+      "repo": "Piggy-Cat-bit-shadow/JiejieBox",
+      "workflow": "Upstream merge guard",
+      "run_id": 51260987051,
+      "head_sha": "312f3984749c2ccbf2c859987565c15e2a4473b4",
+      "event": "push",
+      "conclusion": "success",
+      "url": "https://github.com/Piggy-Cat-bit-shadow/JiejieBox/actions/runs/51260987051"
     }
   ],
   "child_runs": [],
@@ -3252,12 +3270,12 @@
     {
       "repo": "Piggy-Cat-bit-shadow/sing-box-for-android",
       "branch": "main",
-      "tip": "b0151248e807b5ec47503c2850b0971e87c15b09",
-      "pin": "b0151248e807b5ec47503c2850b0971e87c15b09",
+      "tip": "e33584680c75d34c84270399d921cb46808a5ec9",
+      "pin": "e33584680c75d34c84270399d921cb46808a5ec9",
       "relation": "identical",
       "policy": "update",
-      "observed_at": "2026-12-22",
-      "note": "2026-12-22 JJB-CHAIN-UDP-PROVIDER consumer rebind: Android main b0151248e807b locks reviewed kernel ARM64 run 50981782071 (producer 459551de8f) and x86_64 run 50991826814 (producer 5a39034e09); client libbox.lock.properties updated, binding and source-lock aligned."
+      "observed_at": "2026-12-23",
+      "note": "2026-12-23 JJB-IOS-MEM-02 Android rebind: main e33584680c75 records MEM-02 kernel producers ARM64 run51258088048 / x86_64 run51258092905 at commit692bbf3129, lock-only on b015; full binding/payload verification PASS."
     },
     {
       "repo": "Piggy-Cat-bit-shadow/sing-box-for-desktop",
