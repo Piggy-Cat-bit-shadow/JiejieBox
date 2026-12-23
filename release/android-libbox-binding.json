@@ -21,24 +21,24 @@
     "Verification: scripts/ci/android-libbox-binding.py verify"
   ],
   "producer": {
-    "commit": "252b2ec5680a71eaa1fcfa0933be2935bf67b66d",
+    "commit": "520bab4ae4bfc7aabe77e7a4527f16fcb9dc3a37",
     "repository": "Piggy-Cat-bit-shadow/JiejieBox",
     "workflow": ".github/workflows/android-core-arm64.yml",
-    "run_id": 51287196240,
+    "run_id": 51368244392,
     "run_attempt": "1",
-    "run_url": "https://github.com/Piggy-Cat-bit-shadow/JiejieBox/actions/runs/51287196240",
+    "run_url": "https://github.com/Piggy-Cat-bit-shadow/JiejieBox/actions/runs/51368244392",
     "version": "0.1.68",
     "manifest": {
-      "artifact": "android-core-arm64-records-252b2ec5680a71eaa1fcfa0933be2935bf67b66d",
+      "artifact": "android-core-arm64-records-520bab4ae4bfc7aabe77e7a4527f16fcb9dc3a37",
       "file": "android-libbox-manifest.json",
       "bytes": 2652,
-      "sha256": "47cbe46754bffc0be22e1a95c03e8914d190ebe233b48802645601a409ecfb10"
+      "sha256": "5d14532847032dd8a5bf5b97ab3155a53fa5616390797e34d06367678d7d7332"
     },
     "provenance": {
-      "artifact": "android-core-arm64-records-252b2ec5680a71eaa1fcfa0933be2935bf67b66d",
+      "artifact": "android-core-arm64-records-520bab4ae4bfc7aabe77e7a4527f16fcb9dc3a37",
       "file": "libbox.provenance",
       "bytes": 1545,
-      "sha256": "9bce3968554d0e8f7cafe0e713310ececc5e282188e5dbc119ea000b9cac024f"
+      "sha256": "1f028cc7ce924e524db417f23a2ca4ea418c03759fe46b73e1168fcc461e126a"
     },
     "toolchain": {
       "go_version": "go version go1.27.4 linux/amd64",
@@ -50,21 +50,21 @@
     "artifacts": [
       {
         "abi": "android/arm64",
-        "artifact": "android-core-arm64-252b2ec5680a71eaa1fcfa0933be2935bf67b66d",
+        "artifact": "android-core-arm64-520bab4ae4bfc7aabe77e7a4527f16fcb9dc3a37",
         "build_profile": "android-main",
         "file": "libbox.aar",
         "variant": "android-main",
-        "bytes": 32475456,
-        "sha256": "466d7553330293a6e465d7f76665dcba8964531258a7265f0d2a41b7f35c1777"
+        "bytes": 32461057,
+        "sha256": "9bb26584dfcbb5751135b807a1867b75ba44370ebc2e8db9290ea20be5003a93"
       },
       {
         "abi": "android/arm64",
-        "artifact": "android-core-arm64-legacy-252b2ec5680a71eaa1fcfa0933be2935bf67b66d",
+        "artifact": "android-core-arm64-legacy-520bab4ae4bfc7aabe77e7a4527f16fcb9dc3a37",
         "build_profile": "android-legacy",
         "file": "libbox-legacy.aar",
         "variant": "android-legacy",
-        "bytes": 27805248,
-        "sha256": "9be50032816b550e8a603651a3ea7902f88be4dc6899d64473ee185cb1ce4d56"
+        "bytes": 27823435,
+        "sha256": "801aae6cf8db662a1073bbbcaa96249c66d5eac49443ae13df1bc32a4f9db13a"
       }
     ]
   },
@@ -72,38 +72,38 @@
     "path": "clients/android",
     "repository": "Piggy-Cat-bit-shadow/sing-box-for-android",
     "branch": "main",
-    "commit": "f8ef742497646f905589c4d2cde4168e04f6057a",
+    "commit": "537aa2461f8213c327c8159e1fd745de2dd8ea04",
     "lock": "libbox.lock.properties",
-    "lock_sha256": "ab9488f7668ea98c12def2b3f094089d1ce398f468f8a8ddb3acf1f0a250c6dc"
+    "lock_sha256": "640899ca3bd38bccfcc4c412bae8f5d27730fb3258801dd58a80847d93192226"
   },
   "build_inputs": {
-    "count": 2957,
-    "digest": "224cdf5550b30882d08608cbb4082ef5bfc87c1d747386a03cc1ed511811ee6b",
+    "count": 2958,
+    "digest": "ef09d77d574e8f6c00c8e3ab690f764b17d31afd850c872864ebde23b315a5ac",
     "selection": "The pinned release/JIEJIE_VERSION is included: the embedded version is a build input, not a display hint. Everything else follows the fail-closed selection.",
-    "source_count": 2956,
-    "source_digest": "e86349ab99814f110f12d9e0abde56235c97ad77d1c788a67bf497770c3bb117"
+    "source_count": 2957,
+    "source_digest": "ecfd12b5b289cd220e014a3aef568f95fa5bc550ee182721124797f4541c0b05"
   },
   "additional_producers": [
     {
       "abi": "android/x86_64",
       "platform": "android/amd64",
-      "commit": "252b2ec5680a71eaa1fcfa0933be2935bf67b66d",
+      "commit": "520bab4ae4bfc7aabe77e7a4527f16fcb9dc3a37",
       "repository": "Piggy-Cat-bit-shadow/JiejieBox",
       "workflow": ".github/workflows/android-core-x86_64.yml",
-      "run_id": 51287267051,
+      "run_id": 51368303236,
       "run_attempt": 1,
-      "run_url": "https://github.com/Piggy-Cat-bit-shadow/JiejieBox/actions/runs/51287267051",
+      "run_url": "https://github.com/Piggy-Cat-bit-shadow/JiejieBox/actions/runs/51368303236",
       "record": {
-        "artifact": "android-core-x86_64-records-252b2ec5680a71eaa1fcfa0933be2935bf67b66d",
+        "artifact": "android-core-x86_64-records-520bab4ae4bfc7aabe77e7a4527f16fcb9dc3a37",
         "file": "BUILD-RECORD.txt",
         "bytes": 374,
-        "sha256": "cae3b98bc10b9d73eb20905bdeb1660fe7d55308619fe5975f512ff12381267f"
+        "sha256": "cc99a93d2054686dd4111fe1ce2925f429d141923cc3d093e78e775363dca86b"
       },
       "provenance": {
-        "artifact": "android-core-x86_64-records-252b2ec5680a71eaa1fcfa0933be2935bf67b66d",
+        "artifact": "android-core-x86_64-records-520bab4ae4bfc7aabe77e7a4527f16fcb9dc3a37",
         "file": "libbox.provenance",
         "bytes": 1545,
-        "sha256": "9bce3968554d0e8f7cafe0e713310ececc5e282188e5dbc119ea000b9cac024f"
+        "sha256": "1f028cc7ce924e524db417f23a2ca4ea418c03759fe46b73e1168fcc461e126a"
       },
       "toolchain": {
         "go_version": "go version go1.27.4 linux/amd64",
@@ -115,29 +115,29 @@
       "artifacts": [
         {
           "abi": "android/amd64",
-          "artifact": "android-core-x86_64-252b2ec5680a71eaa1fcfa0933be2935bf67b66d",
+          "artifact": "android-core-x86_64-520bab4ae4bfc7aabe77e7a4527f16fcb9dc3a37",
           "build_profile": "android-main",
           "file": "libbox.aar",
           "variant": "android-main",
-          "bytes": 34680497,
-          "sha256": "b5da45f0337864c627a701094b43196a0d191c45c719e9fa322fbb5742b30787"
+          "bytes": 34670563,
+          "sha256": "de417e595f6f5618c34160799c41a3ef04e4528e1d06067d63d3e5ccc875c008"
         },
         {
           "abi": "android/amd64",
-          "artifact": "android-core-x86_64-252b2ec5680a71eaa1fcfa0933be2935bf67b66d",
+          "artifact": "android-core-x86_64-520bab4ae4bfc7aabe77e7a4527f16fcb9dc3a37",
           "build_profile": "android-legacy",
           "file": "libbox-legacy.aar",
           "variant": "android-legacy",
-          "bytes": 29943339,
-          "sha256": "2b68f5a48c865f770c0afc86afa4f812f80f2321b41b44175334115cd643083a"
+          "bytes": 29976042,
+          "sha256": "9e51f926fdc97bc4aebd156575c0c14a683fedc5a2e8e055b741c4f513157a09"
         }
       ],
       "build_inputs": {
-        "count": 2957,
-        "digest": "224cdf5550b30882d08608cbb4082ef5bfc87c1d747386a03cc1ed511811ee6b",
+        "count": 2958,
+        "digest": "ef09d77d574e8f6c00c8e3ab690f764b17d31afd850c872864ebde23b315a5ac",
         "selection": "The pinned release/JIEJIE_VERSION is included: the embedded version is a build input, not a display hint. Everything else follows the fail-closed selection.",
-        "source_count": 2956,
-        "source_digest": "e86349ab99814f110f12d9e0abde56235c97ad77d1c788a67bf497770c3bb117"
+        "source_count": 2957,
+        "source_digest": "ecfd12b5b289cd220e014a3aef568f95fa5bc550ee182721124797f4541c0b05"
       },
       "lock_keys": {
         "coreCommit": "coreCommitX8664",

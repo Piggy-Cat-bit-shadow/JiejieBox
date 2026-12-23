@@ -3351,12 +3351,12 @@
     {
       "repo": "Piggy-Cat-bit-shadow/sing-box-for-android",
       "branch": "main",
-      "tip": "f8ef742497646f905589c4d2cde4168e04f6057a",
-      "pin": "f8ef742497646f905589c4d2cde4168e04f6057a",
+      "tip": "537aa2461f8213c327c8159e1fd745de2dd8ea04",
+      "pin": "537aa2461f8213c327c8159e1fd745de2dd8ea04",
       "relation": "identical",
       "policy": "update",
       "observed_at": "2026-12-23",
-      "note": "2026-12-23 JJB-IOS-MEM-02 Android rebind: main e33584680c75 records MEM-02 kernel producers ARM64 run51258088048 / x86_64 run51258092905 at commit692bbf3129, lock-only on b015; full binding/payload verification PASS."
+      "note": "2026-12-23 JJB-TF-MEM-03 X03: main 537aa2461f binds signed v0.1.68 kernel 520bab4ae4 dual-ABI Android producers, ARM64 run51368244392 / x86_64 run51368303236; consumer lock-only update."
     },
     {
       "repo": "Piggy-Cat-bit-shadow/sing-box-for-desktop",

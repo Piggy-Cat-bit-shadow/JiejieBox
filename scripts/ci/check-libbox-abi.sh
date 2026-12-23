@@ -57,9 +57,9 @@ CONTRACT_CHECK="$script_dir/libbox-ffi-contract.py"
 # The client revisions this gate was verified against. The superproject gitlinks must resolve to
 # these. A checkout of either client at another revision has not been shown to carry the sing-ffi
 # bindings (Frameworks/Libbox on Apple, the new Kotlin API on Android).
-# f8ef742 is a direct child of verified e335846 that changes only libbox.lock.properties;
-# it keeps the verified sing-ffi Kotlin bindings and records the v0.1.68 rebuilt kernel AARs.
-VERIFIED_ANDROID_SHA="f8ef742497646f905589c4d2cde4168e04f6057a"
+# 537aa2461f is a direct child of verified f8ef742 that changes only libbox.lock.properties;
+# it keeps the verified sing-ffi Kotlin bindings and records the v0.1.68 signed-kernel AAR producers.
+VERIFIED_ANDROID_SHA="537aa2461f8213c327c8159e1fd745de2dd8ea04"
 # 3cd7d437 is the MEM-02 Apple pin: memory-control files/tests plus the internal access fix
 # for ExtensionMemoryControl's extension; no Frameworks/Libbox or sing-ffi binding file moved.
 VERIFIED_APPLE_SHA="3cd7d43744cac3affe1aee56b28d920786535daa"
