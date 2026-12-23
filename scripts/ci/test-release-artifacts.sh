@@ -1064,6 +1064,89 @@ expect_fail "plan pinned live artifact -> an expired artifact is refused" "has n
 
 write_scenario base_after_identity "pass"
 
+# ---------------------------------------------------------------------------
+# E10: producer reuse plan (only input-safe standalone producers)
+# ---------------------------------------------------------------------------
+reuse_expect() { # <name> <plan file> <python expression over doc, sha>
+  local name="$1" file="$2" expr="$3"
+  if python3 - "$file" "$SHA" "$expr" <<'PY'
+import json, sys
+doc = json.load(open(sys.argv[1])); sha = sys.argv[2]
+if not eval(sys.argv[3]):
+    print(json.dumps(doc, indent=1), file=sys.stderr)
+    sys.exit(1)
+PY
+  then report "$name" 0 0; else report "$name" 0 1 "unexpected producer reuse plan"; fi
+}
+
+write_scenario reuse_base "pass"
+reuse_plan="$work/producer-reuse-plan.json"
+expect_ok "producer reuse plan: a successful exact-SHA linux producer is reusable" \
+  producer-reuse-plan --repo o/r --sha "$SHA" --out "$reuse_plan" \
+  --workflow .github/workflows/server-linux-amd64.yml
+reuse_expect "reuse plan: linux decision pins run 9002 attempt 1 and a live artifact" "$reuse_plan" \
+  "doc['kind'] == 'producer-reuse-plan' and doc['candidate_sha'] == sha and len(doc['targets']) == 1 and doc['targets'][0]['decision'] == 'reuse' and doc['targets'][0]['run_id'] == 9002 and doc['targets'][0]['run_attempt'] == 1 and doc['targets'][0]['artifact_name'] == 'linux-amd64-' + sha and isinstance(doc['targets'][0]['artifact_id'], int) and len(doc['targets'][0]['artifact_digest']) == 71"
+
+write_scenario reuse_sfa '
+scenario["workflows"]["sfa-apk-release.yml"] = wf(707, ".github/workflows/sfa-apk-release.yml", runs=[run(9701, 60, workflow_id=707)])
+scenario["artifacts"]["9701"] = {"name": "jiejiebox-sfa-apks-" + sha}
+'
+expect_ok "producer reuse plan: sfa (no inputs) is reusable too" \
+  producer-reuse-plan --repo o/r --sha "$SHA" --out "$reuse_plan" \
+  --workflow .github/workflows/server-linux-amd64.yml \
+  --workflow .github/workflows/sfa-apk-release.yml
+reuse_expect "reuse plan: both input-safe producers carry pinned identity" "$reuse_plan" \
+  "len(doc['targets']) == 2 and all(t['decision'] == 'reuse' and isinstance(t['artifact_id'], int) for t in doc['targets']) and doc['targets'][1]['run_id'] == 9701 and doc['targets'][1]['artifact_name'] == 'jiejiebox-sfa-apks-' + sha"
+expect_fail "producer reuse plan: a producer whose inputs can change bytes is never offered for reuse" \
+  "not an input-safe reuse target" -- \
+  producer-reuse-plan --repo o/r --sha "$SHA" --out "$work/reuse-windows.json" \
+  --workflow .github/workflows/windows-core-amd64.yml
+
+write_scenario reuse_failed '
+scenario["workflows"][linux_wf]["runs"].append(run(9007, 15, conclusion="failure", workflow_id=linux_id))
+'
+expect_ok "producer reuse plan: a newer failed attempt still produces a plan" \
+  producer-reuse-plan --repo o/r --sha "$SHA" --out "$reuse_plan" --workflow .github/workflows/server-linux-amd64.yml
+reuse_expect "reuse plan: newer failed attempt means run (no older green)" "$reuse_plan" \
+  "doc['targets'][0]['decision'] == 'run' and doc['targets'][0]['reason'] == 'latest-attempt-conclusion-failure' and doc['targets'][0]['run_id'] == 9007 and 'artifact_id' not in doc['targets'][0]"
+
+write_scenario reuse_inflight '
+scenario["workflows"][linux_wf]["runs"].append(run(9008, 16, status="in_progress", conclusion=None, workflow_id=linux_id))
+'
+expect_ok "producer reuse plan: an in-flight latest attempt still produces a plan" \
+  producer-reuse-plan --repo o/r --sha "$SHA" --out "$reuse_plan" --workflow .github/workflows/server-linux-amd64.yml
+reuse_expect "reuse plan: in-flight latest attempt means run" "$reuse_plan" \
+  "doc['targets'][0]['decision'] == 'run' and doc['targets'][0]['reason'] == 'latest-attempt-in-flight'"
+
+write_scenario reuse_cancelled '
+scenario["workflows"][linux_wf]["runs"].append(run(9009, 17, conclusion="cancelled", workflow_id=linux_id))
+'
+expect_ok "producer reuse plan: a cancelled latest attempt still produces a plan" \
+  producer-reuse-plan --repo o/r --sha "$SHA" --out "$reuse_plan" --workflow .github/workflows/server-linux-amd64.yml
+reuse_expect "reuse plan: cancelled latest attempt means run" "$reuse_plan" \
+  "doc['targets'][0]['decision'] == 'run' and doc['targets'][0]['reason'] == 'latest-attempt-conclusion-cancelled'"
+
+write_scenario reuse_no_artifact 'scenario["artifacts"].pop("9002", None)'
+expect_ok "producer reuse plan: missing artifact still produces a plan" \
+  producer-reuse-plan --repo o/r --sha "$SHA" --out "$reuse_plan" --workflow .github/workflows/server-linux-amd64.yml
+reuse_expect "reuse plan: missing payload artifact means run" "$reuse_plan" \
+  "doc['targets'][0]['decision'] == 'run' and doc['targets'][0]['reason'] == 'no-unique-live-payload-artifact'"
+
+write_scenario reuse_expired 'scenario["artifacts"]["9002"]["expired"] = True'
+expect_ok "producer reuse plan: expired artifact still produces a plan" \
+  producer-reuse-plan --repo o/r --sha "$SHA" --out "$reuse_plan" --workflow .github/workflows/server-linux-amd64.yml
+reuse_expect "reuse plan: expired payload artifact means run" "$reuse_plan" \
+  "doc['targets'][0]['decision'] == 'run' and doc['targets'][0]['reason'] == 'no-unique-live-payload-artifact'"
+
+write_scenario reuse_none "pass"
+expect_ok "producer reuse plan: no run at the candidate still produces a plan" \
+  producer-reuse-plan --repo o/r --sha 2222222222222222222222222222222222222222 --out "$reuse_plan" \
+  --workflow .github/workflows/server-linux-amd64.yml
+reuse_expect "reuse plan: no exact-SHA run means run, with no borrowed identity" "$reuse_plan" \
+  "doc['targets'][0]['decision'] == 'run' and doc['targets'][0]['reason'] == 'no-exact-sha-run' and doc['targets'][0]['run_id'] is None"
+
+write_scenario base_after_reuse "pass"
+
 # The desktop installer is staged from its own workflow artifact and verified from its
 # build record, so it is a required input to both verify and flatten.
 make_desktop "$work/desktop" "0.1" "$SHA"

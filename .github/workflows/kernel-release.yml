@@ -24,6 +24,8 @@ jobs:
       android_producer_run_id: ${{ steps.freeze.outputs.android_producer_run_id }}
       reuse_verify: ${{ steps.authority.outputs.reuse_verify }}
       reuse_contract: ${{ steps.authority.outputs.reuse_contract }}
+      reuse_linux: ${{ steps.producer_reuse.outputs.reuse_linux }}
+      reuse_sfa: ${{ steps.producer_reuse.outputs.reuse_sfa }}
     steps:
       - uses: actions/checkout@v4
         with:
@@ -166,6 +168,105 @@ jobs:
               echo "Dry run: no approval read and no job was skipped."
             fi
           } >> "$GITHUB_STEP_SUMMARY"
+      # E10: reuse a completed standalone producer artifact when it is provably the same
+      # candidate and the same work. Only server-linux-amd64.yml (its only input deep_checks
+      # adds validation and cannot change the artifact) and sfa-apk-release.yml (no dispatch
+      # inputs at all) are input-safe; the plan command rejects any other workflow. Every other
+      # producer always runs in this dispatch. dry-run never reuses, matching the E09 source
+      # evidence decision: a rehearsal builds and checks the real thing. The plan pins the
+      # producer run/attempt and the immutable artifact ID + digest; the next steps re-download
+      # that artifact by ID, verify its digest, and re-upload it into THIS run so the existing
+      # stage-candidate collection/verify path is unchanged.
+      - name: Plan reuse of existing standalone producer artifacts
+        id: producer_reuse
+        if: ${{ !inputs.dry_run }}
+        env:
+          GH_TOKEN: ${{ github.token }}
+          RELEASE_EXTRA_PLATFORMS: 'true'
+          RELEASE_SELF_SIGN_IPA: 'true'
+          RELEASE_SFA_APK: 'true'
+        run: |
+          set -euo pipefail
+          ./scripts/ci/release-artifacts.sh producer-reuse-plan \
+            --repo "$GITHUB_REPOSITORY" --sha "$GITHUB_SHA" \
+            --workflow .github/workflows/server-linux-amd64.yml \
+            --workflow .github/workflows/sfa-apk-release.yml \
+            --out release-producer-reuse-plan.json
+          reuse_linux="$(jq -r '.targets[] | select(.workflow == ".github/workflows/server-linux-amd64.yml") | .decision' release-producer-reuse-plan.json)"
+          reuse_sfa="$(jq -r '.targets[] | select(.workflow == ".github/workflows/sfa-apk-release.yml") | .decision' release-producer-reuse-plan.json)"
+          for value in "$reuse_linux" "$reuse_sfa"; do
+            case "$value" in reuse|run) ;; *) echo "::error::unexpected producer reuse decision '$value'"; exit 1 ;; esac
+          done
+          [ "$reuse_linux" = reuse ] && reuse_linux=true || reuse_linux=false
+          [ "$reuse_sfa" = reuse ] && reuse_sfa=true || reuse_sfa=false
+          echo "reuse_linux=$reuse_linux" >> "$GITHUB_OUTPUT"
+          echo "reuse_sfa=$reuse_sfa" >> "$GITHUB_OUTPUT"
+          for field in "linux_artifact_id:server-linux-amd64.yml" "linux_artifact_digest:server-linux-amd64.yml" \
+                       "sfa_artifact_id:sfa-apk-release.yml" "sfa_artifact_digest:sfa-apk-release.yml"; do
+            name="${field%%:*}"
+            workflow="${field##*:}"
+            if [ "$name" = "linux_artifact_id" ] || [ "$name" = "sfa_artifact_id" ]; then
+              value="$(jq -r --arg wf ".github/workflows/$workflow" '.targets[] | select(.workflow == $wf) | .artifact_id // empty' release-producer-reuse-plan.json)"
+            else
+              value="$(jq -r --arg wf ".github/workflows/$workflow" '.targets[] | select(.workflow == $wf) | .artifact_digest // empty' release-producer-reuse-plan.json)"
+            fi
+            echo "$name=$value" >> "$GITHUB_OUTPUT"
+          done
+          {
+            echo "### Producer artifact reuse plan"
+            echo ""
+            echo "| workflow | decision | reason | run | attempt | artifact | digest |"
+            echo "|---|---|---|---|---|---|---|"
+            jq -r '.targets[] | "| \(.workflow) | \(.decision) | \(.reason // "-") | \(.run_id // "-") | \(.run_attempt // "-") | \(.artifact_id // "-") | \(.artifact_digest // "-") |"' release-producer-reuse-plan.json
+            echo ""
+            echo "Only input-safe producers are candidates; any missing/failed/in-flight/expired source runs the real producer."
+          } >> "$GITHUB_STEP_SUMMARY"
+      - name: Fetch the reusable linux producer artifact by ID and verify its digest
+        if: ${{ steps.producer_reuse.outputs.reuse_linux == 'true' }}
+        env:
+          GH_TOKEN: ${{ github.token }}
+          ARTIFACT_ID: ${{ steps.producer_reuse.outputs.linux_artifact_id }}
+          ARTIFACT_DIGEST: ${{ steps.producer_reuse.outputs.linux_artifact_digest }}
+        run: |
+          set -euo pipefail
+          gh api "repos/$GITHUB_REPOSITORY/actions/artifacts/$ARTIFACT_ID/zip" > reuse-linux.zip
+          printf '%s  reuse-linux.zip\n' "${ARTIFACT_DIGEST#sha256:}" | sha256sum -c -
+          rm -rf reuse-linux
+          mkdir -p reuse-linux
+          unzip -q reuse-linux.zip -d reuse-linux
+          echo "verified reused linux artifact id $ARTIFACT_ID digest $ARTIFACT_DIGEST"
+      - name: Re-publish the verified reused linux artifact into this run
+        if: ${{ steps.producer_reuse.outputs.reuse_linux == 'true' }}
+        uses: actions/upload-artifact@v4
+        with:
+          name: linux-amd64-${{ github.sha }}
+          path: reuse-linux
+          if-no-files-found: error
+          overwrite: true
+          retention-days: 14
+      - name: Fetch the reusable SFA producer artifact by ID and verify its digest
+        if: ${{ steps.producer_reuse.outputs.reuse_sfa == 'true' }}
+        env:
+          GH_TOKEN: ${{ github.token }}
+          ARTIFACT_ID: ${{ steps.producer_reuse.outputs.sfa_artifact_id }}
+          ARTIFACT_DIGEST: ${{ steps.producer_reuse.outputs.sfa_artifact_digest }}
+        run: |
+          set -euo pipefail
+          gh api "repos/$GITHUB_REPOSITORY/actions/artifacts/$ARTIFACT_ID/zip" > reuse-sfa.zip
+          printf '%s  reuse-sfa.zip\n' "${ARTIFACT_DIGEST#sha256:}" | sha256sum -c -
+          rm -rf reuse-sfa
+          mkdir -p reuse-sfa
+          unzip -q reuse-sfa.zip -d reuse-sfa
+          echo "verified reused SFA artifact id $ARTIFACT_ID digest $ARTIFACT_DIGEST"
+      - name: Re-publish the verified reused SFA artifact into this run
+        if: ${{ steps.producer_reuse.outputs.reuse_sfa == 'true' }}
+        uses: actions/upload-artifact@v4
+        with:
+          name: jiejiebox-sfa-apks-${{ github.sha }}
+          path: reuse-sfa
+          if-no-files-found: error
+          overwrite: true
+          retention-days: 14
       - name: Save dependency observations
         if: always()
         uses: actions/upload-artifact@v4
@@ -177,6 +278,7 @@ jobs:
             release-evidence-state.json
             release-reuse-decision.json
             release-notes.md
+            release-producer-reuse-plan.json
           overwrite: true
 
   verify:
@@ -189,6 +291,9 @@ jobs:
     uses: ./.github/workflows/release-contract-verify.yml
   linux:
     needs: freeze
+    # Skipped only when freeze's input-safe producer plan pinned an existing successful exact-SHA
+    # artifact (and re-published its digest-verified bytes into this run as linux-amd64-<sha>).
+    if: ${{ needs.freeze.outputs.reuse_linux != 'true' }}
     uses: ./.github/workflows/server-linux-amd64.yml
   macos:
     needs: freeze
@@ -235,6 +340,7 @@ jobs:
     # a rebuild of the kernel, so it starts from the same frozen candidate and its artifact lands
     # in THIS run under `jiejiebox-sfa-apks-<sha>` - which is what `stage` downloads by ID.
     needs: freeze
+    if: ${{ needs.freeze.outputs.reuse_sfa != 'true' }}
     uses: ./.github/workflows/sfa-apk-release.yml
     # Explicit names, never `inherit`: the caller's secret set is the whole repository's, and this
     # workflow only needs the owner signing material. The certificate may be a repository variable
@@ -262,21 +368,23 @@ jobs:
   stage:
     needs: [freeze, verify, contract, linux, macos, windows, desktop, android, apple, sfa]
     # A skipped verify/contract is allowed ONLY because freeze set its reuse flag from a passed live
-    # evidence decision. All producers must actually succeed; the step below then rechecks the
-    # approval record and the latest live attempt of every source gate before staging a bundle.
+    # evidence decision. linux/sfa may be skipped ONLY when the frozen producer reuse plan pinned a
+    # successful exact-SHA artifact and freeze re-published its digest-verified bytes into this
+    # run; every other producer must actually succeed. The step below then rechecks the approval
+    # record and the latest live attempt of every source gate before staging a bundle.
     if: >-
       ${{
         !cancelled()
         && needs.freeze.result == 'success'
         && (needs.verify.result == 'success' || needs.verify.result == 'skipped')
         && (needs.contract.result == 'success' || needs.contract.result == 'skipped')
-        && needs.linux.result == 'success'
+        && (needs.linux.result == 'success' || (needs.linux.result == 'skipped' && needs.freeze.outputs.reuse_linux == 'true'))
         && needs.macos.result == 'success'
         && needs.windows.result == 'success'
         && needs.desktop.result == 'success'
         && needs.android.result == 'success'
         && needs.apple.result == 'success'
-        && needs.sfa.result == 'success'
+        && (needs.sfa.result == 'success' || (needs.sfa.result == 'skipped' && needs.freeze.outputs.reuse_sfa == 'true'))
       }}
     runs-on: ubuntu-latest
     env:

@@ -584,6 +584,128 @@ artifact_identity() {
   printf '%s\t%s\n' "$id" "$digest"
 }
 
+# producer-reuse-plan --repo R --sha SHA --out FILE --workflow WF [--workflow WF]...
+#
+# E10: is there already a completed successful STANDALONE producer run for this exact candidate
+# whose exact payload artifact can be reused instead of calling that producer again? `run` is the
+# default and always safe; `reuse` carries run_id, run_attempt, artifact name, immutable artifact
+# ID and archive digest. The caller (kernel freeze) re-downloads that artifact BY ID, verifies the
+# digest, and re-uploads it into the current run so the existing stage-candidate path is unchanged.
+#
+# Only workflows whose dispatch inputs cannot change the artifact bytes are eligible:
+#   server-linux-amd64.yml: its only input, deep_checks, adds validation work and never changes
+#                           what is built; kernel-release calls it with no inputs and a standalone
+#                           dispatch runs the same core build/verify jobs (deep_checks=true is a
+#                           strict superset of validation).
+#   sfa-apk-release.yml:    declares no workflow_dispatch inputs at all.
+# The workflow file is taken from the candidate commit itself (runs are filtered by exact head_sha),
+# so tool version, platform tags/profile and build inputs are the candidate's own. Every other
+# producer (windows source_ref/tags_profile, desktop core inputs, apple client inputs, android's
+# frozen producer, macOS probe inputs) can change the bytes or cannot be proven from run metadata,
+# so those producers always run in the kernel dispatch.
+#
+# Selection uses latest_run_row: the newest attempt at that SHA decides. In-flight, failed or
+# cancelled -> run; no run -> run; no unique live payload artifact (missing/expired/ambiguous) ->
+# run. Never borrow an older green or a previous attempt.
+cmd_producer_reuse_plan() {
+  local repo="" sha="" out=""
+  local -a workflows=()
+  while [ "$#" -gt 0 ]; do
+    case "$1" in
+      --repo) repo="${2:-}"; shift 2 ;;
+      --sha) sha="${2:-}"; shift 2 ;;
+      --out) out="${2:-}"; shift 2 ;;
+      --workflow) workflows+=("${2:-}"); shift 2 ;;
+      *) die "producer-reuse-plan: unknown argument '$1'" ;;
+    esac
+  done
+  [ -n "$repo" ] || die "producer-reuse-plan: --repo is required"
+  [[ "$sha" =~ ^[0-9a-f]{40}$ ]] || die "producer-reuse-plan: --sha must be a full lowercase commit id"
+  [ -n "$out" ] || die "producer-reuse-plan: --out is required"
+  [ "${#workflows[@]}" -gt 0 ] || die "producer-reuse-plan: at least one --workflow is required"
+  local wf
+  for wf in "${workflows[@]}"; do
+    case "$wf" in
+      .github/workflows/server-linux-amd64.yml | .github/workflows/sfa-apk-release.yml) ;;
+      *) die "producer-reuse-plan: '$wf' is not an input-safe reuse target; only server-linux-amd64.yml and sfa-apk-release.yml may be reused" ;;
+    esac
+  done
+
+  mkdir -p "$(dirname "$out")"
+  local tmp
+  tmp="$(mktemp -d)"
+  local index=0
+  for wf in "${workflows[@]}"; do
+    index=$((index + 1))
+    local wfid row rid="" rnum="" attempt="" status="" conclusion="" created="" started="" updated="" url="" rsha="" rwfid=""
+    local decision="run" reason="" artifact="" aid="" adigest=""
+    wfid="$(resolve_workflow_id "$repo" "$wf")"
+    row="$(latest_run_row "$repo" "$wfid" "$sha")"
+    if [ -z "$row" ]; then
+      reason="no-exact-sha-run"
+    else
+      IFS=$'\t' read -r rid rnum attempt status conclusion created started updated url rsha rwfid <<<"$row"
+      [[ "$rwfid" =~ ^[0-9]+$ ]] || die "producer-reuse-plan: could not read workflow id of the newest $wf run"
+      [[ "$rsha" =~ ^[0-9a-f]{40}$ ]] || die "producer-reuse-plan: could not read commit of the newest $wf run"
+      [ "$rwfid" = "$wfid" ] || die "producer-reuse-plan: newest $wf run reports workflow_id $rwfid, not $wfid"
+      [ "$rsha" = "$sha" ] || die "producer-reuse-plan: newest $wf run reports head_sha $rsha, not $sha"
+      [[ "$attempt" =~ ^[1-9][0-9]*$ ]] || die "producer-reuse-plan: newest $wf run has invalid attempt '$attempt'"
+      if is_in_flight "$status"; then
+        reason="latest-attempt-in-flight"
+      elif [ "$status" != "completed" ]; then
+        reason="latest-attempt-status-$status"
+      elif [ "$conclusion" != "success" ]; then
+        reason="latest-attempt-conclusion-$conclusion"
+      else
+        artifact="$(payload_artifact "$wf" "$sha")"
+        local meta
+        if meta="$(artifact_identity "$repo" "$rid" "$artifact" "$wf" 2>/dev/null)"; then
+          IFS=$'\t' read -r aid adigest <<<"$meta"
+          decision="reuse"
+        else
+          reason="no-unique-live-payload-artifact"
+        fi
+      fi
+    fi
+    local basis=""
+    case "$wf" in
+      .github/workflows/server-linux-amd64.yml)
+        basis="same exact-SHA workflow; its only input deep_checks adds validation only and cannot change the artifact" ;;
+      .github/workflows/sfa-apk-release.yml)
+        basis="same exact-SHA workflow; it declares no workflow_dispatch inputs" ;;
+    esac
+    local j_rid=0 j_rnum=0 j_attempt=0 j_aid=0
+    [ -z "$rid" ] || j_rid="$rid"
+    [ -z "$rnum" ] || j_rnum="$rnum"
+    [ -z "$attempt" ] || j_attempt="$attempt"
+    [ -z "$aid" ] || j_aid="$aid"
+    jq -n \
+      --arg wf "$wf" --arg decision "$decision" --arg reason "$reason" --arg basis "$basis" \
+      --argjson run_id "$j_rid" --argjson run_number "$j_rnum" --argjson run_attempt "$j_attempt" \
+      --arg status "$status" --arg conclusion "$conclusion" --arg url "$url" \
+      --arg artifact "$artifact" --argjson artifact_id "$j_aid" --arg digest "$adigest" \
+      '{workflow: $wf, decision: $decision,
+        reason: (if $reason == "" then null else $reason end),
+        identity_basis: $basis,
+        run_id: (if $run_id > 0 then $run_id else null end),
+        run_number: (if $run_number > 0 then $run_number else null end),
+        run_attempt: (if $run_attempt > 0 then $run_attempt else null end),
+        run_status: (if $status == "" then null else $status end),
+        run_conclusion: (if $conclusion == "" or $conclusion == "-" then null else $conclusion end),
+        run_url: (if $url == "" then null else $url end)}
+       + (if $decision == "reuse" then {
+            artifact_name: $artifact,
+            artifact_id: $artifact_id,
+            artifact_digest: $digest
+          } else {} end)' > "$tmp/$index.json"
+  done
+  jq -s --arg sha "$sha" \
+    '{schema: 1, kind: "producer-reuse-plan", candidate_sha: $sha, targets: .}' \
+    "$tmp"/*.json > "$out"
+  rm -rf "$tmp"
+  jq -r '.targets[] | "  reuse-plan \(.workflow): \(.decision)\(if .reason then " (" + .reason + ")" else "" end)\(if .decision == "reuse" then " run \(.run_id) attempt \(.run_attempt) artifact \(.artifact_id) \(.artifact_digest)" else "" end)"' "$out" >&2
+}
+
 cmd_plan() {
   local repo="" sha="" out="" interval=30 timeout=5400 binding=""
   local apple_run_id="" apple_run_attempt=1
@@ -3662,7 +3784,7 @@ cmd_stage_candidate() {
 }
 
 main() {
-  [ "$#" -gt 0 ] || die "usage: release-artifacts.sh <check-tag|release-version|plan|evidence|evidence-state|pin-evidence|download|desktop|macos-dmg|verify|flatten|check-upload|publish-flag|release-notes|expected-assets|self-sign-asset-name|publish-args|verify-public-release> [args]"
+  [ "$#" -gt 0 ] || die "usage: release-artifacts.sh <check-tag|release-version|plan|producer-reuse-plan|evidence|evidence-state|pin-evidence|download|desktop|macos-dmg|verify|flatten|check-upload|publish-flag|release-notes|expected-assets|self-sign-asset-name|publish-args|verify-public-release> [args]"
   local sub="$1"
   shift
   case "$sub" in
@@ -3670,6 +3792,7 @@ main() {
     check-tag) cmd_check_tag "$@" ;;
     release-version) cmd_release_version "$@" ;;
     plan) cmd_plan "$@" ;;
+    producer-reuse-plan) cmd_producer_reuse_plan "$@" ;;
     evidence) cmd_evidence "$@" ;;
     evidence-state) cmd_evidence_state "$@" ;;
     pin-evidence) cmd_pin_evidence "$@" ;;

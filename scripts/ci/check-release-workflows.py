@@ -2570,6 +2570,66 @@ def check_e10_shared_publisher_and_recovery():
            and "A re-run is a different artifact set" in artifacts
            and "is no longer the artifact the plan selected" in artifacts)
 
+    # E10 cross-dispatch producer reuse: only input-safe producers, only from a frozen plan that
+    # pins run/attempt + artifact ID/digest, re-downloaded by ID and verified before it is
+    # re-published into this run. dry-run never reuses.
+    freeze_job = (kernel_doc.get("jobs") or {}).get("freeze", {}) or {}
+    freeze_steps = freeze_job.get("steps") or []
+    reuse_step = next((step for step in freeze_steps if step.get("id") == "producer_reuse"), {})
+    reuse_run = reuse_step.get("run") or ""
+    freeze_outputs = freeze_job.get("outputs") or {}
+    report("E10 reuse: freeze exposes per-producer reuse flags from the plan step",
+           freeze_outputs.get("reuse_linux") == "${{ steps.producer_reuse.outputs.reuse_linux }}"
+           and freeze_outputs.get("reuse_sfa") == "${{ steps.producer_reuse.outputs.reuse_sfa }}",
+           str(freeze_outputs))
+    report("E10 reuse: freeze plans only input-safe producers and never in dry-run",
+           reuse_step.get("if") == "${{ !inputs.dry_run }}"
+           and "producer-reuse-plan" in reuse_run
+           and "--workflow .github/workflows/server-linux-amd64.yml" in reuse_run
+           and "--workflow .github/workflows/sfa-apk-release.yml" in reuse_run
+           and reuse_run.count("--workflow ") == 2
+           and "echo \"reuse_linux=$reuse_linux\" >> \"$GITHUB_OUTPUT\"" in reuse_run
+           and "echo \"reuse_sfa=$reuse_sfa\" >> \"$GITHUB_OUTPUT\"" in reuse_run
+           and "artifact_digest" in reuse_run,
+           "step id=%r" % reuse_step.get("id"))
+    report("E10 reuse: the plan command whitelists only input-safe producers",
+           "cmd_producer_reuse_plan()" in artifacts
+           and ".github/workflows/server-linux-amd64.yml | .github/workflows/sfa-apk-release.yml" in artifacts
+           and "not an input-safe reuse target" in artifacts
+           and "latest_run_row" in artifacts
+           and "artifact_identity" in artifacts)
+    linux_job = (kernel_doc.get("jobs") or {}).get("linux", {}) or {}
+    sfa_job = (kernel_doc.get("jobs") or {}).get("sfa", {}) or {}
+    report("E10 reuse: linux and sfa jobs are skipped only on their reuse flag",
+           linux_job.get("if") == "${{ needs.freeze.outputs.reuse_linux != 'true' }}"
+           and sfa_job.get("if") == "${{ needs.freeze.outputs.reuse_sfa != 'true' }}",
+           "linux=%r sfa=%r" % (linux_job.get("if"), sfa_job.get("if")))
+    stage_if = str(((kernel_doc.get("jobs") or {}).get("stage", {}) or {}).get("if") or "")
+    report("E10 reuse: stage accepts a skipped input-safe producer only with its reuse flag",
+           "(needs.linux.result == 'success' || (needs.linux.result == 'skipped' && needs.freeze.outputs.reuse_linux == 'true'))" in stage_if
+           and "(needs.sfa.result == 'success' || (needs.sfa.result == 'skipped' && needs.freeze.outputs.reuse_sfa == 'true'))" in stage_if
+           and all("needs.%s.result == 'success'" % name in stage_if
+                   for name in ("macos", "windows", "desktop", "android", "apple")),
+           "stage if mentions both conditional skips")
+    fetch_linux = next((step for step in freeze_steps
+                        if step.get("name") == "Fetch the reusable linux producer artifact by ID and verify its digest"), {})
+    fetch_sfa = next((step for step in freeze_steps
+                      if step.get("name") == "Fetch the reusable SFA producer artifact by ID and verify its digest"), {})
+    upload_linux = next((step for step in freeze_steps
+                          if step.get("name") == "Re-publish the verified reused linux artifact into this run"), {})
+    upload_sfa = next((step for step in freeze_steps
+                        if step.get("name") == "Re-publish the verified reused SFA artifact into this run"), {})
+    report("E10 reuse: freeze re-downloads the pinned artifact ID and verifies its digest before re-upload",
+           "actions/artifacts/$ARTIFACT_ID/zip" in (fetch_linux.get("run") or "")
+           and "sha256sum -c -" in (fetch_linux.get("run") or "")
+           and "ARTIFACT_DIGEST" in str(fetch_linux.get("env"))
+           and "actions/artifacts/$ARTIFACT_ID/zip" in (fetch_sfa.get("run") or "")
+           and "sha256sum -c -" in (fetch_sfa.get("run") or "")
+           and (upload_linux.get("with") or {}).get("name") == "linux-amd64-${{ github.sha }}"
+           and (upload_sfa.get("with") or {}).get("name") == "jiejiebox-sfa-apks-${{ github.sha }}"
+           and "steps.producer_reuse.outputs.reuse_linux == 'true'" in str(upload_linux.get("if"))
+           and "steps.producer_reuse.outputs.reuse_sfa == 'true'" in str(upload_sfa.get("if")))
+
     # E09 x E10: the kernel run's own recovered reusable-workflow evidence must reach the shared
     # publisher's evidence-state rechecks with the same run id/attempt that stage and the
     # pre-publish check used. A tagged recovery run must not forward them.
