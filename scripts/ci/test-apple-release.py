@@ -336,6 +336,10 @@ class ReleaseTests(unittest.TestCase):
                 ar.follow(args)
             self.assertTrue(any(call[:3] == ("git", "worktree", "add") for call in calls))
             self.assertFalse(any("workflow" in call or "push" in call for call in calls))
+            gate_calls = [call for call in calls
+                          if any("apple-tf-gate.py" in str(argument) for argument in call)]
+            self.assertEqual(len(gate_calls), 2, "follow must call the write gate before and after")
+            self.assertTrue(all("authorize" in call for call in gate_calls))
             self.assertTrue(list((controller / "build/apple-follow").glob("*/published.json")))
             self.assertFalse(list((controller / "build/apple-follow").glob("*.lock")))
 
@@ -595,6 +599,115 @@ class CandidateVerifyTests(unittest.TestCase):
                 with patch.object(ar, "api", side_effect=AssertionError("API called before input check")), \
                      self.assertRaises(ValueError):
                     ar.verify_candidate(argparse.Namespace(**values))
+
+
+class CandidateEvidenceTests(unittest.TestCase):
+    """The latest-attempt rule for the candidate producer, in addition to pinned tuple checks."""
+
+    KERNEL = "a" * 40
+    APPLE = "b" * 40
+
+    def run_doc(self, run_id=123, attempt=2, updated="2026-01-02T00:00:00Z", **changes):
+        r = dict(id=run_id, run_attempt=attempt, run_number=run_id, path=ar.WORKFLOW,
+                 event="workflow_dispatch", head_sha=self.KERNEL,
+                 head_repository=dict(full_name="owner/core"), head_branch="testing",
+                 status="completed", conclusion="success", created_at="2026-01-01T00:00:00Z",
+                 run_started_at="2026-01-01T00:00:01Z", updated_at=updated)
+        r.update(changes)
+        return r
+
+    def evidence(self, tmp, runs, jobs=None):
+        jobs_doc = jobs if jobs is not None else [
+            job("libbox"), job("ios"), job("macos", conclusion="skipped")]
+
+        def api(_repo, suffix):
+            if suffix == "git/ref/heads/testing":
+                return dict(ref="refs/heads/testing", object=dict(type="commit", sha=self.KERNEL))
+            if suffix == "actions/workflows/client-apple.yml/runs?head_sha=" + self.KERNEL + "&per_page=100":
+                return dict(total_count=len(runs), workflow_runs=runs)
+            if suffix == "actions/runs/123":
+                return next(r for r in runs if r["id"] == 123)
+            if suffix == "actions/runs/123/attempts/2/jobs?per_page=100":
+                return dict(total_count=len(jobs_doc), jobs=jobs_doc)
+            raise AssertionError(f"unexpected API read: {suffix}")
+
+        args = argparse.Namespace(repo="owner/core", kernel_sha=self.KERNEL, run_id=123, attempt=2,
+                                  apple_client_sha=self.APPLE, ref="testing",
+                                  out=str(Path(tmp) / "candidate-evidence.json"))
+        with patch.object(ar, "api", side_effect=api):
+            return ar.candidate_evidence(args)
+
+    def test_positive_pinned_run_is_the_latest_success_and_output_is_auditable(self):
+        runs = [
+            self.run_doc(100, 1, updated="2026-01-01T00:05:00Z"),
+            self.run_doc(123, 2, updated="2026-01-02T00:00:00Z"),
+        ]
+        with tempfile.TemporaryDirectory() as tmp:
+            result = self.evidence(tmp, runs)
+            self.assertTrue(result["latest_at_kernel"])
+            self.assertEqual(result["run_id"], 123)
+            self.assertEqual(result["run_attempt"], 2)
+            self.assertEqual(result["apple_client_sha"], self.APPLE)
+            written = ar.read_json(Path(tmp) / "candidate-evidence.json")
+            self.assertEqual(written["kind"], "testflight-candidate-evidence")
+            self.assertEqual(written["head_branch"], "testing")
+
+    def test_newer_failed_or_cancelled_same_sha_run_revokes_the_pinned_green(self):
+        for conclusion in ("failure", "cancelled", "timed_out"):
+            runs = [
+                self.run_doc(123, 2, updated="2026-01-02T00:00:00Z"),
+                self.run_doc(200, 1, updated="2026-01-03T00:00:00Z", conclusion=conclusion),
+            ]
+            with self.subTest(conclusion=conclusion), tempfile.TemporaryDirectory() as tmp, \
+                 self.assertRaisesRegex(ValueError, "latest client-apple run"):
+                self.evidence(tmp, runs)
+
+    def test_newer_in_flight_same_sha_run_revokes_the_pinned_green(self):
+        runs = [
+            self.run_doc(123, 2, updated="2026-01-02T00:00:00Z"),
+            self.run_doc(200, 1, updated="2026-01-03T00:00:00Z", status="in_progress",
+                         conclusion=None),
+        ]
+        with tempfile.TemporaryDirectory() as tmp, \
+             self.assertRaisesRegex(ValueError, "later failure/cancelled/in-flight"):
+            self.evidence(tmp, runs)
+
+    def test_newer_success_or_new_attempt_makes_the_pinned_tuple_stale(self):
+        cases = [
+            [self.run_doc(123, 2, updated="2026-01-02T00:00:00Z"),
+             self.run_doc(200, 1, updated="2026-01-03T00:00:00Z")],
+            [self.run_doc(123, 3, updated="2026-01-03T00:00:00Z")],
+        ]
+        for runs in cases:
+            with self.subTest(runs=[(r["id"], r["run_attempt"]) for r in runs]), \
+                 tempfile.TemporaryDirectory() as tmp, \
+                 self.assertRaisesRegex(ValueError, "pinned client-apple run .* is stale"):
+                self.evidence(tmp, runs)
+
+    def test_latest_attempt_ordering_is_by_update_time_not_the_first_row(self):
+        # The older run is first in the list and has the larger numeric id; the updated time is the
+        # fact that makes it older. A newer failure must win and revoke.
+        runs = [
+            self.run_doc(900, 1, updated="2026-01-01T00:00:00Z"),
+            self.run_doc(123, 2, updated="2026-01-02T00:00:00Z"),
+        ]
+        runs[0]["conclusion"] = "failure"
+        with tempfile.TemporaryDirectory() as tmp:
+            self.assertEqual(self.evidence(tmp, runs)["run_id"], 123)
+        runs.append(self.run_doc(901, 1, updated="2026-01-03T00:00:00Z", conclusion="failure"))
+        with tempfile.TemporaryDirectory() as tmp, self.assertRaises(ValueError):
+            self.evidence(tmp, runs)
+
+    def test_pinned_latest_must_still_have_ios_and_libbox_success(self):
+        runs = [self.run_doc(123, 2)]
+        for bad_jobs, pattern in (
+            ([job("libbox"), job("ios", conclusion="skipped"),
+              job("macos", conclusion="skipped")], "iOS target job gate"),
+            ([job("ios"), job("macos", conclusion="skipped")], "iOS target job gate"),
+        ):
+            with self.subTest(jobs=bad_jobs), tempfile.TemporaryDirectory() as tmp, \
+                 self.assertRaisesRegex(ValueError, "iOS target job gate|job gate"):
+                self.evidence(tmp, runs, jobs=bad_jobs)
 
 
 if __name__ == "__main__":

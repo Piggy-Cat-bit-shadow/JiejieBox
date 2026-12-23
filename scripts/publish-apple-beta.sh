@@ -27,7 +27,17 @@
 #                  Libbox bytes, then exit without touching signing, profiles or upload
 #
 # Environment:
-#   APPLE_BUILD_NUMBER   respected if set; otherwise derived once for the whole run
+#   APPLE_BUILD_NUMBER   respected if set; otherwise derived once for the whole run. CI uploads
+#                        pass an explicit number so a retry targets the same TestFlight build.
+#   APPLE_TF_RECEIPT     optional receipt path. When set, a platform already uploaded for this exact
+#                        source identity and build number is skipped (no re-sign/re-upload), and an
+#                        uncertain upload blocks instead of being retried blindly.
+#   APPLE_TF_AUTH_DIR    directory for the pre/post authorization + live-evidence proof
+#                        (default build/apple-tf-authorization).
+#
+# Every non-verify-only path requires a protected release-approval record covering this exact
+# candidate/version/client_plan and apple-testflight.yml, plus strict latest-attempt source
+# evidence. --verify-only stays read-only and needs neither approval nor signing credentials.
 set -euo pipefail
 
 root="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
@@ -426,6 +436,17 @@ if [ "$libbox_source" = candidate ]; then
     exit 0
   fi
 
+  # The write gate. --verify-only above is deliberately before this: read-only verification must
+  # keep working without an approval or any signing secret. From here on this path can sign.
+  step "protected approval and live source evidence"
+  python3 scripts/ci/apple-tf-gate.py authorize \
+    --repo "$repo" --source candidate --version "$candidate_jj" \
+    --candidate-sha "$candidate_kernel_sha" --platform ios \
+    --apple-run-id "$apple_run_id" --apple-run-attempt "$apple_run_attempt" \
+    --apple-client-sha "$apple_client_sha" --producer-ref "$producer_ref" \
+    --out "${APPLE_TF_AUTH_DIR:-build/apple-tf-authorization}/pre" \
+    || fail "the candidate upload is not authorized by a protected approval and current live evidence."
+
   step "Apple sources (frozen by the candidate identity)"
   apple_state="${APPLE_CLIENT_STATE:-build/apple-client-source.env}"
   rm -f "$apple_state"
@@ -451,7 +472,24 @@ if [ "$libbox_source" = candidate ]; then
   if [ -z "${APPLE_BUILD_NUMBER:-}" ]; then
     export APPLE_BUILD_NUMBER="$(date -u +%Y%m%d%H%M)"
   fi
+  if [ -n "${APPLE_TF_RECEIPT:-}" ]; then
+    python3 scripts/ci/apple-tf-receipt.py ensure \
+      --repository "$repo" --source candidate --version "$candidate_jj" \
+      --build-number "$APPLE_BUILD_NUMBER" --kernel-sha "$candidate_kernel_sha" \
+      --apple-run-id "$apple_run_id" --apple-run-attempt "$apple_run_attempt" \
+      --apple-client-sha "$apple_client_sha" --producer-ref "$producer_ref" \
+      --receipt "$APPLE_TF_RECEIPT" --platforms ios \
+      || fail "the candidate receipt identity could not be verified; refusing to sign."
+  fi
   APPLE_USE_PREBUILT_LIBBOX=1 ./scripts/release-apple.sh "$testflight_mode"
+  # The write is only complete if the authority that allowed it is still valid after the fact.
+  python3 scripts/ci/apple-tf-gate.py authorize \
+    --repo "$repo" --source candidate --version "$candidate_jj" \
+    --candidate-sha "$candidate_kernel_sha" --platform ios \
+    --apple-run-id "$apple_run_id" --apple-run-attempt "$apple_run_attempt" \
+    --apple-client-sha "$apple_client_sha" --producer-ref "$producer_ref" \
+    --out "${APPLE_TF_AUTH_DIR:-build/apple-tf-authorization}/post" \
+    || fail "the candidate authorization/evidence is no longer valid after the upload."
 
   step "APPLE BETA RELEASE (candidate source)"
   cat <<EOF
@@ -466,8 +504,9 @@ Candidate Libbox source:
 
 RESULT:
   Shared signing exit:  ./scripts/release-apple.sh $testflight_mode (prebuilt Libbox, no rebuild)
-  An upload result means the transmission finished; App Store Connect processing and tester
-  visibility are separate states that are not proven by this command.
+  An upload result means Apple's transport accepted the build (the upload step exited 0).
+  App Store Connect processing and tester visibility are separate states that this command does
+  NOT prove; see the per-platform receipt for the explicit not-checked state.
 EOF
   exit 0
 fi
@@ -683,6 +722,17 @@ if [ "$use_canonical" = "1" ]; then
   libbox_from="release:$release_tag"
 fi
 
+if [ "$use_canonical" = "1" ]; then
+  # The same source validator the hosted TestFlight job and the manual fallback use. It reads the
+  # public stable Release, requires a non-empty body, the exact tag/version and the COMPLETE public
+  # asset contract (derived by release-artifacts.sh), not just the presence of one Libbox asset.
+  step "verify the public Release source contract"
+  python3 scripts/ci/apple-tf-gate.py verify-release \
+    --repo "$repo" --tag "$release_tag" --version "$jj_version" \
+    --candidate-sha "$local_sha" \
+    || fail "the public Release source does not satisfy the TestFlight contract."
+fi
+
 # --- Actions path ------------------------------------------------------------
 #
 # Everything below is the pre-existing exact-SHA path, unchanged and NOT relaxed by the new source:
@@ -877,6 +927,14 @@ fi
 artifact_sha="$(python3 -c 'import json,sys; print(json.load(open(sys.argv[1]))["artifact_sha256"])' \
   "$validated/manifest.json")"
 
+# The write gate, after every source fact has been proved and before any signing material is used.
+step "protected approval and live source evidence"
+python3 scripts/ci/apple-tf-gate.py authorize \
+  --repo "$repo" --source release --version "$jj_version" \
+  --candidate-sha "$local_sha" --platform "$platform" \
+  --out "${APPLE_TF_AUTH_DIR:-build/apple-tf-authorization}/pre" \
+  || fail "this TestFlight write is not authorized by a protected approval and current live evidence."
+
 # Materialise both Apple sources at their own pinned revisions, then install the ONE verified
 # framework into each. A failure here is fatal: publishing with only one client's source present
 # would either build the wrong UI for a platform or ship a half-configured release.
@@ -913,10 +971,25 @@ echo
 if [ -z "${APPLE_BUILD_NUMBER:-}" ]; then
   export APPLE_BUILD_NUMBER="$(date -u +%Y%m%d%H%M)"
 fi
+if [ -n "${APPLE_TF_RECEIPT:-}" ]; then
+  python3 scripts/ci/apple-tf-receipt.py ensure \
+    --repository "$repo" --source release --version "$jj_version" \
+    --build-number "$APPLE_BUILD_NUMBER" --kernel-sha "$local_sha" \
+    --kernel-tag "$release_tag" --receipt "$APPLE_TF_RECEIPT" --platforms "$platform" \
+    || fail "the release receipt identity could not be verified; refusing to sign."
+fi
 
 # APPLE_USE_PREBUILT_LIBBOX is what keeps the local run from compiling a fourth copy. release-apple.sh
 # owns signing, the overlays, archiving, export and upload; nothing about that path is duplicated here.
 APPLE_USE_PREBUILT_LIBBOX=1 ./scripts/release-apple.sh "$testflight_mode"
+
+# Recheck after the upload. A same-SHA failure or newer failing attempt that appeared during the
+# upload revokes the authority and fails this run, even though the transport may have accepted it.
+python3 scripts/ci/apple-tf-gate.py authorize \
+  --repo "$repo" --source release --version "$jj_version" \
+  --candidate-sha "$local_sha" --platform "$platform" \
+  --out "${APPLE_TF_AUTH_DIR:-build/apple-tf-authorization}/post" \
+  || fail "the release authorization/evidence is no longer valid after the upload."
 
 step "APPLE BETA RELEASE"
 # The summary states the ACTUAL source. It is computed from `use_canonical` - the same variable

@@ -55,6 +55,20 @@ marketing_version="$(tr -d '[:space:]' < release/JIEJIE_VERSION)"
 build_number="${APPLE_BUILD_NUMBER:-$(date -u +%Y%m%d%H%M)}"
 git_sha="$(git rev-parse HEAD)"
 
+# Same fail-closed receipt boundary as the iOS builder. `uploaded` is only written after
+# xcodebuild's upload exit and the archive checks; an interruption leaves `uploading`.
+tf_receipt_mark() {
+  [ -n "${APPLE_TF_RECEIPT:-}" ] || return 0
+  local state="$1"
+  shift
+  python3 "$root/scripts/ci/apple-tf-receipt.py" mark --receipt "$APPLE_TF_RECEIPT" \
+    --platform macos --state "$state" --workflow-run "${GITHUB_RUN_ID:-}" \
+    --attempt "${GITHUB_RUN_ATTEMPT:-}" "$@"
+}
+if [ "$archive_only" != "true" ]; then
+  tf_receipt_mark not-uploaded
+fi
+
 echo "macOS TestFlight build"
 echo "  marketing version: $marketing_version"
 echo "  build number:      $build_number"
@@ -293,6 +307,7 @@ cat > "$export_plist" <<PLIST
 PLIST
 
 echo "exporting and uploading to App Store Connect"
+tf_receipt_mark uploading
 set +e
 xcodebuild -exportArchive \
   -archivePath "$archive_path" \
@@ -344,6 +359,8 @@ fi
 
 echo
 if [ "$export_status" -eq 0 ]; then
+  tf_receipt_mark uploaded --bundle-id "$built_bundle" --exit-code 0 \
+    --uploaded-at "$(date -u +%Y-%m-%dT%H:%M:%SZ)"
   echo "TESTFLIGHT UPLOAD: PASS (macOS)"
   echo "  bundle id:     $built_bundle"
   echo "  version:       $built_version"
@@ -352,6 +369,7 @@ if [ "$export_status" -eq 0 ]; then
   echo "  git sha:       $git_sha"
   echo "  uploaded at:   $(date -u +%Y-%m-%dT%H:%M:%SZ)"
 else
+  tf_receipt_mark upload-uncertain --bundle-id "$built_bundle" --exit-code "$export_status"
   echo "TESTFLIGHT UPLOAD: FAIL (macOS, export/upload exited $export_status)" >&2
   echo "  The archive is valid and verified; only the upload failed." >&2
   echo "  If the error was 'App record ... not found on App Store Connect', the app" >&2

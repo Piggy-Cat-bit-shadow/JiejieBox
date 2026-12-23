@@ -41,6 +41,19 @@ name: Apple TestFlight
 # `mode: verify` is candidate-only and runs on a hosted Ubuntu runner with only the read-scoped
 # GitHub token and no secrets at all; it is a pure verification exit (--verify-only, no signing).
 #
+# # Write authority and per-platform upload receipts
+#
+# preflight (which unlocks the dedicated keychain and signs a throwaway probe) and upload both go
+# through the hosted `authorize` job first: the exact source is verified, the protected
+# release-approval record must cover this candidate/version/client_plan and apple-testflight.yml,
+# and the strict latest-attempt evidence-state must still be green. The signing Mac rechecks the
+# same authority immediately before its keychain. verify-only never runs this gate and needs no
+# approval. An upload requires an explicit `build_number`; a retry reuses that number and consults
+# the exact per-platform receipt artifact. Already-uploaded platforms are skipped (no re-sign or
+# re-upload), uncertain uploads block, and the receipt distinguishes transport-accepted `uploaded`
+# from ASC `processing`/`processed`/`internal-testing` (which this workflow does not query; its
+# receipt records asc.state=not-checked unless an explicit App Store Connect readback is imported).
+#
 # The dedicated keychain is a ONE-TIME setup on the signing Mac (create it, put it first in the
 # keychain search list, move the Apple Distribution identity into it). The unlock step below fails
 # with the exact commands instead of silently falling back to login.keychain-db.
@@ -92,6 +105,11 @@ on:
         type: choice
         options: [both, ios, macos]
         default: both
+      build_number:
+        description: 'UPLOAD/RETRY: exact numeric TestFlight build number (required for upload; reuse it to retry the same build)'
+        type: string
+        required: false
+        default: ''
       mode:
         description: 'preflight reads the signing environment; verify checks a candidate only; upload signs and uploads'
         type: choice
@@ -107,6 +125,9 @@ concurrency:
 
 permissions:
   contents: read
+  # Strict latest-attempt evidence-state and receipt lookup read workflow runs/artifacts. These are
+  # read-only scopes; the workflow still has no write permission to Actions, releases or contents.
+  actions: read
 
 env:
   # Early workflow-side allowlist for candidate producer branches. The authoritative policy is
@@ -116,9 +137,222 @@ env:
   CANDIDATE_TRUSTED_PRODUCER_REFS: testing
 
 jobs:
+  # Cheap, hosted, secret-free gate. The signing Mac is only allocated after the selected source
+  # verifies, the protected approval covers this exact commit/version/platform, the latest source
+  # evidence is still green, and the exact (source identity, build number) receipt says at least
+  # one requested platform still needs an upload. verify-only does not run this job at all.
+  authorize:
+    name: Authorize and verify the TestFlight source (no signing)
+    if: ${{ inputs.mode != 'verify' }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    permissions:
+      contents: read
+      actions: read
+    outputs:
+      needs_signing: ${{ steps.receipt.outputs.needs_signing }}
+      source_sha: ${{ steps.identity.outputs.source_sha }}
+      version: ${{ steps.identity.outputs.version }}
+    env:
+      SOURCE: ${{ inputs.source }}
+      KERNEL_TAG: ${{ inputs.kernel_tag }}
+      KERNEL_SHA: ${{ inputs.kernel_sha }}
+      APPLE_RUN_ID: ${{ inputs.apple_run_id }}
+      APPLE_RUN_ATTEMPT: ${{ inputs.apple_run_attempt }}
+      CANDIDATE_APPLE_SHA: ${{ inputs.apple_client_sha }}
+      PRODUCER_REF: ${{ inputs.producer_ref }}
+      PLATFORM: ${{ inputs.platform }}
+      MODE: ${{ inputs.mode }}
+      BUILD_NUMBER: ${{ inputs.build_number }}
+    steps:
+      - name: validate the requested source, confirmation and build number
+        run: |
+          set -euo pipefail
+          case "$SOURCE" in
+            release)
+              if [ "${{ inputs.confirm_tag }}" != "$KERNEL_TAG" ]; then
+                echo "FAIL: confirm_tag '${{ inputs.confirm_tag }}' does not match kernel_tag '$KERNEL_TAG'." >&2
+                echo "     The confirmation exists so a mistyped tag cannot publish a different version." >&2
+                exit 1
+              fi
+              case "$KERNEL_TAG" in
+                v[0-9]*.[0-9]*.[0-9]*) ;;
+                *) echo "FAIL: kernel_tag must look like vX.Y.Z (got '$KERNEL_TAG')." >&2; exit 1 ;;
+              esac
+              ;;
+            candidate)
+              if [ "$PLATFORM" != "ios" ]; then
+                echo "FAIL: candidate source is iOS-only; pass platform=ios (got '$PLATFORM')." >&2
+                exit 1
+              fi
+              if ! printf '%s' "$KERNEL_SHA" | grep -Eq '^[0-9a-f]{40}$'; then
+                echo "FAIL: candidate kernel_sha must be a full lowercase 40-hex commit (got '$KERNEL_SHA')." >&2
+                exit 1
+              fi
+              if ! printf '%s' "$CANDIDATE_APPLE_SHA" | grep -Eq '^[0-9a-f]{40}$'; then
+                echo "FAIL: candidate apple_client_sha must be a full lowercase 40-hex commit (got '$CANDIDATE_APPLE_SHA')." >&2
+                exit 1
+              fi
+              if ! printf '%s' "$APPLE_RUN_ID" | grep -Eq '^[1-9][0-9]*$'; then
+                echo "FAIL: candidate apple_run_id must be a positive integer (got '$APPLE_RUN_ID')." >&2
+                exit 1
+              fi
+              if ! printf '%s' "$APPLE_RUN_ATTEMPT" | grep -Eq '^[1-9][0-9]*$'; then
+                echo "FAIL: candidate apple_run_attempt must be a positive integer (got '$APPLE_RUN_ATTEMPT')." >&2
+                exit 1
+              fi
+              if ! printf '%s' "$PRODUCER_REF" | grep -Eq '^[A-Za-z0-9_.-][A-Za-z0-9_./-]*$'; then
+                echo "FAIL: candidate producer_ref is required and must be a branch name (got '$PRODUCER_REF')." >&2
+                exit 1
+              fi
+              case " ${CANDIDATE_TRUSTED_PRODUCER_REFS:-} " in
+                *" $PRODUCER_REF "*) ;;
+                *) echo "FAIL: producer_ref '$PRODUCER_REF' is not a trusted candidate producer ref (allowed: ${CANDIDATE_TRUSTED_PRODUCER_REFS:-})." >&2; exit 1 ;;
+              esac
+              if [ "${GITHUB_REF:-}" != "refs/heads/$PRODUCER_REF" ]; then
+                echo "FAIL: a candidate TestFlight workflow must be dispatched from the trusted producer branch refs/heads/$PRODUCER_REF (got '${GITHUB_REF:-}')." >&2
+                exit 1
+              fi
+              ;;
+            *)
+              echo "FAIL: unknown source '$SOURCE' (expected release or candidate)." >&2
+              exit 1
+              ;;
+          esac
+          if [ "$MODE" = "upload" ]; then
+            if ! printf '%s' "$BUILD_NUMBER" | grep -Eq '^[1-9][0-9]{0,17}$'; then
+              echo "FAIL: mode=upload requires an explicit numeric build_number (got '$BUILD_NUMBER')." >&2
+              echo "      A retry must reuse the same number; choose a new number for a new upload." >&2
+              exit 1
+            fi
+          elif [ -n "$BUILD_NUMBER" ] && ! printf '%s' "$BUILD_NUMBER" | grep -Eq '^[1-9][0-9]{0,17}$'; then
+            echo "FAIL: build_number must be a positive integer with at most 18 digits (got '$BUILD_NUMBER')." >&2
+            exit 1
+          fi
+
+      - name: check out the trusted dispatch revision
+        uses: actions/checkout@v5
+        with:
+          ref: ${{ github.sha }}
+          fetch-depth: 0
+
+      - name: resolve the exact source identity
+        id: identity
+        run: |
+          set -euo pipefail
+          if [ "$SOURCE" = "release" ]; then
+            # The dispatch branch checkout is not the release tree; fetch the tag explicitly and
+            # peel it. The same peeled SHA is what approval, evidence and the signing job pin.
+            git fetch --force origin "refs/tags/$KERNEL_TAG:refs/tags/$KERNEL_TAG"
+            source_sha="$(git rev-parse "refs/tags/$KERNEL_TAG^{commit}")"
+            version="$(git show "$source_sha:release/JIEJIE_VERSION" | tr -d '[:space:]')"
+            test "v$version" = "$KERNEL_TAG" || {
+              echo "FAIL: release/JIEJIE_VERSION at $source_sha is '$version' but the tag is '$KERNEL_TAG'" >&2
+              exit 1
+            }
+            test "$source_sha" = "$(git rev-parse "refs/tags/$KERNEL_TAG^{commit}")" || {
+              echo "FAIL: the tag peeled inconsistently" >&2; exit 1;
+            }
+          else
+            git merge-base --is-ancestor "$KERNEL_SHA" "$GITHUB_SHA" || {
+              echo "FAIL: candidate kernel $KERNEL_SHA is not an ancestor of the dispatched trusted commit $GITHUB_SHA." >&2
+              exit 1
+            }
+            source_sha="$KERNEL_SHA"
+            version="$(git show "$KERNEL_SHA:release/JIEJIE_VERSION" | tr -d '[:space:]')"
+            test -n "$version" || { echo "FAIL: candidate kernel records no release/JIEJIE_VERSION." >&2; exit 1; }
+          fi
+          echo "source_sha=$source_sha" >> "$GITHUB_OUTPUT"
+          echo "version=$version" >> "$GITHUB_OUTPUT"
+          echo "source SHA: $source_sha"
+          echo "version: $version"
+
+      - name: verify the selected source with no signing credentials
+        env:
+          GH_TOKEN: ${{ github.token }}
+          SOURCE_SHA: ${{ steps.identity.outputs.source_sha }}
+          VERSION: ${{ steps.identity.outputs.version }}
+        run: |
+          set -euo pipefail
+          if [ "$SOURCE" = "release" ]; then
+            python3 scripts/ci/apple-tf-gate.py verify-release \
+              --repo "$GITHUB_REPOSITORY" --tag "$KERNEL_TAG" --version "$VERSION" \
+              --candidate-sha "$SOURCE_SHA"
+          else
+            ./scripts/publish-apple-beta.sh --libbox-source candidate --platform ios \
+              --kernel-sha "$KERNEL_SHA" \
+              --apple-run-id "$APPLE_RUN_ID" \
+              --apple-run-attempt "$APPLE_RUN_ATTEMPT" \
+              --apple-client-sha "$CANDIDATE_APPLE_SHA" \
+              --producer-ref "$PRODUCER_REF" \
+              --verify-only
+          fi
+
+      - name: require the protected approval and live source evidence
+        env:
+          GH_TOKEN: ${{ github.token }}
+          SOURCE_SHA: ${{ steps.identity.outputs.source_sha }}
+          VERSION: ${{ steps.identity.outputs.version }}
+        run: |
+          set -euo pipefail
+          args=(--repo "$GITHUB_REPOSITORY" --source "$SOURCE" --version "$VERSION" \
+                --candidate-sha "$SOURCE_SHA" --platform "$PLATFORM" \
+                --out "$RUNNER_TEMP/tf-authorize")
+          if [ "$SOURCE" = "candidate" ]; then
+            args+=(--apple-run-id "$APPLE_RUN_ID" --apple-run-attempt "$APPLE_RUN_ATTEMPT" \
+                   --apple-client-sha "$CANDIDATE_APPLE_SHA" --producer-ref "$PRODUCER_REF")
+          fi
+          python3 scripts/ci/apple-tf-gate.py authorize "${args[@]}"
+
+      - name: load the exact TestFlight receipt for this build
+        id: receipt
+        env:
+          GH_TOKEN: ${{ github.token }}
+          SOURCE_SHA: ${{ steps.identity.outputs.source_sha }}
+          VERSION: ${{ steps.identity.outputs.version }}
+        run: |
+          set -euo pipefail
+          mkdir -p "$RUNNER_TEMP/tf-receipt"
+          if [ "$MODE" = "preflight" ]; then
+            # preflight unlocks the dedicated keychain and proves it can sign a throwaway binary.
+            # It therefore follows the same authorization gate and still needs the Mac, but it
+            # never uploads and never changes a receipt.
+            echo "needs_signing=true" >> "$GITHUB_OUTPUT"
+            echo "### TestFlight preflight" >> "$GITHUB_STEP_SUMMARY"
+            echo "- preflight probes the signing environment and uploads nothing; the Mac is needed." >> "$GITHUB_STEP_SUMMARY"
+            exit 0
+          fi
+          args=(--repo "$GITHUB_REPOSITORY" --source "$SOURCE" --version "$VERSION" \
+                --build-number "$BUILD_NUMBER" --kernel-sha "$SOURCE_SHA" --platform "$PLATFORM" \
+                --out "$RUNNER_TEMP/tf-receipt/receipt.json" \
+                --state-out "$RUNNER_TEMP/tf-receipt/state.json" --mode upload \
+                --github-output "$GITHUB_OUTPUT")
+          if [ "$SOURCE" = "release" ]; then
+            args+=(--kernel-tag "$KERNEL_TAG")
+          else
+            args+=(--apple-run-id "$APPLE_RUN_ID" --apple-run-attempt "$APPLE_RUN_ATTEMPT" \
+                   --apple-client-sha "$CANDIDATE_APPLE_SHA" --producer-ref "$PRODUCER_REF")
+          fi
+          python3 scripts/ci/apple-tf-receipt.py fetch "${args[@]}"
+          python3 scripts/ci/apple-tf-receipt.py summary \
+            --receipt "$RUNNER_TEMP/tf-receipt/receipt.json" \
+            --state "$RUNNER_TEMP/tf-receipt/state.json" >> "$GITHUB_STEP_SUMMARY"
+
+      - name: retain the authorization, evidence and receipt decision proof
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: testflight-authorization-${{ github.run_id }}-${{ github.run_attempt }}
+          path: |
+            ${{ runner.temp }}/tf-authorize
+            ${{ runner.temp }}/tf-receipt
+          if-no-files-found: ignore
+          retention-days: 30
+
   testflight:
     name: TestFlight ${{ inputs.mode }} (${{ inputs.platform }})
-    if: ${{ inputs.mode != 'verify' }}
+    needs: authorize
+    if: ${{ inputs.mode != 'verify' && needs.authorize.outputs.needs_signing == 'true' }}
     runs-on: [self-hosted, macOS, jiejie-apple]
     timeout-minutes: 180
     env:
@@ -134,6 +368,8 @@ jobs:
       PRODUCER_REF: ${{ inputs.producer_ref }}
       PLATFORM: ${{ inputs.platform }}
       MODE: ${{ inputs.mode }}
+      BUILD_NUMBER: ${{ inputs.build_number }}
+      APPLE_BUILD_NUMBER: ${{ inputs.build_number }}
     steps:
       - name: validate the requested source and its confirmation
         run: |
@@ -197,6 +433,16 @@ jobs:
               exit 1
               ;;
           esac
+          if [ "$MODE" = "upload" ]; then
+            if ! printf '%s' "$BUILD_NUMBER" | grep -Eq '^[1-9][0-9]{0,17}$'; then
+              echo "FAIL: mode=upload requires an explicit numeric build_number (got '$BUILD_NUMBER')." >&2
+              echo "      A retry must reuse the same number; choose a new number for a new upload." >&2
+              exit 1
+            fi
+          elif [ -n "$BUILD_NUMBER" ] && ! printf '%s' "$BUILD_NUMBER" | grep -Eq '^[1-9][0-9]{0,17}$'; then
+            echo "FAIL: build_number must be a positive integer with at most 18 digits (got '$BUILD_NUMBER')." >&2
+            exit 1
+          fi
 
       - name: the release must already be public
         if: inputs.source == 'release'
@@ -293,25 +539,32 @@ jobs:
               echo "note: CHANGELOG.md at $KERNEL_TAG has no v$version section; the public Release body carries the notes."
             fi
             echo "version ok : $version"
+            test "$peeled" = "${{ needs.authorize.outputs.source_sha }}" || {
+              echo "FAIL: the checked-out tag commit $peeled differs from the authorized source SHA" >&2
+              exit 1
+            }
           fi
 
-      # The candidate negative controls that matter most (a green run with a skipped ios/libbox
-      # job, a wrong kernel/Apple SHA, an old attempt or a tampered/missing artifact) must fail
-      # BEFORE this self-hosted Mac unlocks a signing keychain or reads any signing secret.
-      # --verify-only reads GitHub metadata and the produced artifacts only; it never signs.
-      - name: verify the frozen candidate before touching the signing environment
-        if: inputs.source == 'candidate'
+      # The hosted authorize job already verified the full source (including the candidate's
+      # identity/bytes with --verify-only) before this Mac was allocated. This is the last live
+      # recheck before any keychain is unlocked: if a later same-SHA failure appeared while this
+      # job was queued, the static approval record is no longer sufficient.
+      - name: recheck the protected approval and live evidence before touching the signing environment
         env:
-          GH_TOKEN: ${{ secrets.APPLE_RUNNER_TOKEN }}
+          GH_TOKEN: ${{ github.token }}
+          SOURCE_SHA: ${{ needs.authorize.outputs.source_sha }}
+          VERSION: ${{ needs.authorize.outputs.version }}
         run: |
           set -euo pipefail
-          ./scripts/publish-apple-beta.sh --libbox-source candidate --platform ios \
-            --kernel-sha "$KERNEL_SHA" \
-            --apple-run-id "$APPLE_RUN_ID" \
-            --apple-run-attempt "$APPLE_RUN_ATTEMPT" \
-            --apple-client-sha "$CANDIDATE_APPLE_SHA" \
-            --producer-ref "$PRODUCER_REF" \
-            --verify-only
+          mkdir -p "$RUNNER_TEMP/apple-tf-authorization/pre"
+          args=(--repo "$GITHUB_REPOSITORY" --source "$SOURCE" --version "$VERSION" \
+                --candidate-sha "$SOURCE_SHA" --platform "$PLATFORM" \
+                --out "$RUNNER_TEMP/apple-tf-authorization/pre")
+          if [ "$SOURCE" = "candidate" ]; then
+            args+=(--apple-run-id "$APPLE_RUN_ID" --apple-run-attempt "$APPLE_RUN_ATTEMPT" \
+                   --apple-client-sha "$CANDIDATE_APPLE_SHA" --producer-ref "$PRODUCER_REF")
+          fi
+          python3 scripts/ci/apple-tf-gate.py authorize "${args[@]}"
 
       # The distribution identity is used for `-exportArchive` and for the preflight probe. It must
       # live in its own keychain: `security set-key-partition-list -S apple-tool:,apple:,codesign: -s`
@@ -726,7 +979,55 @@ jobs:
           echo "APPLE_TRUSTED_TOOLING_SHA=$GITHUB_SHA" >> "$GITHUB_ENV"
           echo "candidate build context: $candidate_root (kernel $KERNEL_SHA, scripts from $GITHUB_SHA)"
 
+      - name: load the exact TestFlight upload receipt
+        if: inputs.mode == 'upload'
+        id: receipt_load
+        env:
+          GH_TOKEN: ${{ github.token }}
+          SOURCE_SHA: ${{ needs.authorize.outputs.source_sha }}
+          VERSION: ${{ needs.authorize.outputs.version }}
+        run: |
+          set -euo pipefail
+          args=(--repo "$GITHUB_REPOSITORY" --source "$SOURCE" --version "$VERSION" \
+                --build-number "$BUILD_NUMBER" --kernel-sha "$SOURCE_SHA" --platform "$PLATFORM" \
+                --out "$RUNNER_TEMP/apple-testflight-receipt.json" \
+                --state-out "$RUNNER_TEMP/apple-tf-receipt-state.json" --mode upload)
+          if [ "$SOURCE" = "release" ]; then
+            args+=(--kernel-tag "$KERNEL_TAG")
+          else
+            args+=(--apple-run-id "$APPLE_RUN_ID" --apple-run-attempt "$APPLE_RUN_ATTEMPT" \
+                   --apple-client-sha "$CANDIDATE_APPLE_SHA" --producer-ref "$PRODUCER_REF")
+          fi
+          python3 scripts/ci/apple-tf-receipt.py fetch "${args[@]}"
+
+      - name: record the pre-upload intent in the receipt
+        if: inputs.mode == 'upload'
+        id: receipt_intent
+        run: |
+          set -euo pipefail
+          receipt="$RUNNER_TEMP/apple-testflight-receipt.json"
+          python3 scripts/ci/apple-tf-receipt.py intent --receipt "$receipt" \
+            --platforms "$PLATFORM" --workflow-run "$GITHUB_RUN_ID" --attempt "$GITHUB_RUN_ATTEMPT"
+          name="$(python3 scripts/ci/apple-tf-receipt.py name --receipt "$receipt" \
+            --run-id "$GITHUB_RUN_ID" --attempt "$GITHUB_RUN_ATTEMPT" --suffix pre)"
+          mkdir -p "$RUNNER_TEMP/tf-receipt-pre"
+          cp "$receipt" "$RUNNER_TEMP/tf-receipt-pre/receipt.json"
+          echo "artifact_name=$name" >> "$GITHUB_OUTPUT"
+
+      # If the runner disappears while the upload is in flight this artifact is the newest receipt:
+      # its `uploading` state blocks a blind retry. A successful run replaces it with a newer post
+      # artifact carrying the per-platform uploaded/not-uploaded result.
+      - name: retain the pre-upload receipt intent
+        if: inputs.mode == 'upload'
+        uses: actions/upload-artifact@v4
+        with:
+          name: ${{ steps.receipt_intent.outputs.artifact_name }}
+          path: ${{ runner.temp }}/tf-receipt-pre/receipt.json
+          retention-days: 30
+          if-no-files-found: error
+
       - name: sign, export and upload
+        id: sign_upload
         if: inputs.mode == 'upload'
         env:
           # `publish-apple-beta.sh` materialises the Apple client sources by cloning a SECOND private
@@ -744,6 +1045,11 @@ jobs:
           # owner-neutral and any fork can point at its own.
           APPLE_BASE_BUNDLE_ID: ${{ vars.APPLE_BASE_BUNDLE_ID }}
           APPLE_APP_GROUP_ID: ${{ vars.APPLE_APP_GROUP_ID }}
+          # Per-platform receipt (same identity + build number across retries) and the pre/post
+          # authorization/evidence proof directory. publish-apple-beta.sh verifies the receipt
+          # identity before signing and rechecks approval + live evidence after the upload.
+          APPLE_TF_RECEIPT: ${{ runner.temp }}/apple-testflight-receipt.json
+          APPLE_TF_AUTH_DIR: ${{ runner.temp }}/apple-tf-authorization
           # Do NOT pin CODE_SIGN_IDENTITY to Apple Distribution for the archive. Xcode's automatic
           # signing archives with the development identity (Apple Development plus a Team development
           # profile); pinning Apple Distribution makes every target fail with
@@ -841,6 +1147,40 @@ jobs:
             ./scripts/publish-apple-beta.sh --libbox-source release --platform "$PLATFORM"
           fi
 
+      - name: finalize the per-platform TestFlight receipt and proof
+        id: receipt_finalize
+        if: always() && inputs.mode == 'upload'
+        run: |
+          set -euo pipefail
+          receipt="$RUNNER_TEMP/apple-testflight-receipt.json"
+          if [ ! -f "$receipt" ]; then
+            echo "no TestFlight receipt was created before this job stopped; nothing to finalize"
+            exit 0
+          fi
+          out="$RUNNER_TEMP/tf-receipt-final"
+          mkdir -p "$out"
+          rc=0
+          python3 scripts/ci/apple-tf-receipt.py finalize --receipt "$receipt" \
+            --version "${{ needs.authorize.outputs.version }}" --build-number "$BUILD_NUMBER" \
+            --platforms "$PLATFORM" --workflow-run "$GITHUB_RUN_ID" \
+            --attempt "$GITHUB_RUN_ATTEMPT" --sign-outcome "${{ steps.sign_upload.outcome }}" \
+            --auth-dir "$RUNNER_TEMP/apple-tf-authorization" --out "$out" || rc=$?
+          name="$(python3 scripts/ci/apple-tf-receipt.py name --receipt "$receipt" \
+            --run-id "$GITHUB_RUN_ID" --attempt "$GITHUB_RUN_ATTEMPT" --suffix post)"
+          echo "artifact_name=$name" >> "$GITHUB_OUTPUT"
+          python3 scripts/ci/apple-tf-receipt.py summary --receipt "$receipt" \
+            --state "$RUNNER_TEMP/apple-tf-receipt-state.json" >> "$GITHUB_STEP_SUMMARY" || true
+          exit "$rc"
+
+      - name: retain the final TestFlight receipt and authorization proof
+        if: always() && inputs.mode == 'upload' && steps.receipt_finalize.outputs.artifact_name != ''
+        uses: actions/upload-artifact@v4
+        with:
+          name: ${{ steps.receipt_finalize.outputs.artifact_name }}
+          path: ${{ runner.temp }}/tf-receipt-final
+          retention-days: 30
+          if-no-files-found: error
+
       - name: remove the profiles installed for this run, and the signed build products
         if: always()
         run: |
@@ -918,9 +1258,9 @@ jobs:
           echo "- peeled SHA: \`$(git rev-parse HEAD 2>/dev/null || echo unknown)\`" >> "$GITHUB_STEP_SUMMARY"
           echo "- mode: \`$MODE\`" >> "$GITHUB_STEP_SUMMARY"
           if [ "$MODE" = "preflight" ]; then
-            echo "- result: environment read only; nothing was signed or uploaded." >> "$GITHUB_STEP_SUMMARY"
+            echo "- result: the keychain and signing capability were probed with a throwaway binary; nothing was archived, exported or uploaded." >> "$GITHUB_STEP_SUMMARY"
           else
-            echo "- result: see the upload step; a successful upload still needs App Store Connect processing before testers see it." >> "$GITHUB_STEP_SUMMARY"
+            echo "- result: see the per-platform receipt; 'uploaded' means Apple transport accepted the build, not that App Store Connect processed it or that testers can see it." >> "$GITHUB_STEP_SUMMARY"
           fi
 
   # A pure verification entry for a candidate: no signing secrets, no self-hosted Mac, no

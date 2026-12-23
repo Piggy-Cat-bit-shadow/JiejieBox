@@ -344,6 +344,91 @@ def check_trusted_candidate_ref(repo, ref):
     return ref
 
 
+def _run_timestamp(value):
+    if not value:
+        return dt.datetime.min.replace(tzinfo=dt.timezone.utc)
+    return dt.datetime.fromisoformat(value.replace("Z", "+00:00"))
+
+
+def candidate_runs(repo, kernel_sha):
+    """All workflow_dispatch client-apple runs at this kernel commit (fail closed if too many)."""
+    page = api(repo, f"actions/workflows/client-apple.yml/runs?head_sha={kernel_sha}&per_page=100")
+    require(isinstance(page, dict), "GitHub returned no client-apple run list")
+    require(page.get("total_count", 0) <= 100,
+            "unexpectedly large client-apple run list; refusing to guess the latest attempt")
+    runs = page.get("workflow_runs") or []
+    require(len(runs) <= 100, "unexpectedly large client-apple run list")
+    return [r for r in runs
+            if r.get("head_sha") == kernel_sha and r.get("path") == WORKFLOW
+            and r.get("event") == "workflow_dispatch"]
+
+
+def latest_candidate_run(runs):
+    """Order like E09's latest_run_row: updated time, start time, number, attempt, id."""
+    return max(runs, key=lambda r: (
+        _run_timestamp(r.get("updated_at")),
+        max(_run_timestamp(r.get("run_started_at")), _run_timestamp(r.get("created_at"))),
+        int(r.get("run_number") or 0), int(r.get("run_attempt") or 0), int(r.get("id") or 0)))
+
+
+def candidate_evidence(args):
+    """Prove the pinned producer run/attempt is still the latest client-apple evidence at the SHA.
+
+    A hand-picked older successful run is not enough: if a later run or attempt at the same kernel
+    commit failed, was cancelled, is in flight, or succeeded with a different attempt identity, the
+    pinned tuple is stale and this command fails closed. This never validates artifact bytes; the
+    full artifact verification remains in verify-candidate.
+    """
+    repo = args.repo or ""
+    require(re.fullmatch(r"[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+", repo) is not None,
+            "invalid repository")
+    kernel = args.kernel_sha or ""
+    require(re.fullmatch(r"[0-9a-f]{40}", kernel) is not None,
+            "kernel SHA must be a full lowercase 40-hex commit")
+    require(type(args.run_id) is int and args.run_id > 0, "run id must be a positive integer")
+    require(type(args.attempt) is int and args.attempt > 0,
+            "run attempt must be a positive integer")
+    ref = args.ref or ""
+    require(re.fullmatch(r"[A-Za-z0-9_.-][A-Za-z0-9_./-]*", ref) is not None,
+            "producer ref is empty or malformed")
+    apple = args.apple_client_sha or ""
+    require(re.fullmatch(r"[0-9a-f]{40}", apple) is not None,
+            "Apple client SHA must be a full lowercase 40-hex commit")
+    check_trusted_candidate_ref(repo, ref)
+
+    runs = candidate_runs(repo, kernel)
+    require(runs, f"no client-apple workflow_dispatch run exists at kernel commit {kernel}")
+    latest = latest_candidate_run(runs)
+    latest_id, latest_attempt = int(latest["id"]), int(latest.get("run_attempt") or 0)
+    require(latest.get("status") == "completed" and latest.get("conclusion") == "success",
+            f"latest client-apple run at {kernel} is run {latest_id} attempt {latest_attempt} "
+            f"with status={latest.get('status')} conclusion={latest.get('conclusion')}; "
+            "a later failure/cancelled/in-flight run revokes the pinned success")
+    require(latest_id == args.run_id and latest_attempt == args.attempt,
+            f"the pinned client-apple run {args.run_id} attempt {args.attempt} is stale: the latest "
+            f"run at {kernel} is run {latest_id} attempt {latest_attempt}")
+
+    run = check_run(repo, args.run_id, args.attempt, kernel)
+    require(run.get("head_branch") == ref,
+            f"run {args.run_id} was dispatched from ref {run.get('head_branch')!r}, not {ref!r}")
+    jobs = jobs_for(repo, args.run_id, args.attempt)
+    candidate_job_gate(jobs)
+    check_jobs(jobs, CANDIDATE_REQUIRED_JOBS, terminal=True)
+    evidence = {
+        "schema_version": 1, "kind": "testflight-candidate-evidence",
+        "checked_at": dt.datetime.now(dt.timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ"),
+        "repository": repo, "kernel_sha": kernel, "run_id": args.run_id,
+        "run_attempt": args.attempt, "head_branch": ref, "status": "completed",
+        "conclusion": "success", "latest_at_kernel": True, "apple_client_sha": apple,
+        "jobs": [{"id": j.get("id"), "name": j.get("name"), "status": j.get("status"),
+                  "conclusion": j.get("conclusion")} for j in jobs],
+    }
+    write_json(args.out, evidence)
+    print(f"PASS: client-apple run {args.run_id} attempt {args.attempt} is the latest successful "
+          f"run at kernel {kernel} (libbox + ios jobs completed/success)")
+    return evidence
+
+
 def candidate_job_gate(jobs):
     """Run the shared target job gate for the candidate's iOS-only target set.
 
@@ -559,6 +644,16 @@ def follow(args):
         state = root / "build/apple-client-source.env"
         state.write_text(f"APPLE_CLIENT_SHA={c['apple_client_sha']}\nAPPLE_CLIENT_REPOSITORY={c['apple_client_repository']}\n"
                          f"APPLE_CLIENT_BRANCH={c['apple_client_branch']}\n", encoding="utf-8")
+        # The historical follow entry signs and uploads. It is not a door around the protected
+        # approval/live-evidence gate: run the same write gate at the exact frozen kernel commit
+        # and selected platforms before building, and again after the upload.
+        gate = Path(__file__).resolve().with_name("apple-tf-gate.py")
+        auth_dir = root / "build/apple-follow-authorization"
+        subprocess.run([sys.executable, str(gate), "authorize",
+                        "--repo", repo, "--source", "release",
+                        "--version", c["jj_version"], "--candidate-sha", c["parent_sha"],
+                        "--platform", args.platform, "--out", str(auth_dir / "pre")],
+                       cwd=root, env=env, check=True)
         if "ios" in platforms:
             subprocess.run(["git", "submodule", "update", "--init", "clients/apple"],
                            cwd=root, env=env, check=True)
@@ -597,6 +692,11 @@ def follow(args):
               f"Formal Release must use: apple_run_id={c['run_id']} apple_run_attempt={attempt}", flush=True)
         target = "testflight" if args.platform == "both" else "testflight-" + args.platform
         subprocess.run(["bash", "scripts/release-apple.sh", target], cwd=root, env=env, check=True)
+        subprocess.run([sys.executable, str(gate), "authorize",
+                        "--repo", repo, "--source", "release",
+                        "--version", c["jj_version"], "--candidate-sha", c["parent_sha"],
+                        "--platform", args.platform, "--out", str(auth_dir / "post")],
+                       cwd=root, env=env, check=True)
         write_json(session / "published.json", read_json(context_path))
     finally:
         lock.rmdir()
@@ -656,6 +756,15 @@ def main():
     vc.add_argument("--apple-repository", default="")
     vc.add_argument("--download-dir", required=True)
     vc.set_defaults(func=verify_candidate)
+    ce = sub.add_parser("candidate-evidence")
+    ce.add_argument("--repo", required=True)
+    ce.add_argument("--kernel-sha", required=True)
+    ce.add_argument("--run-id", type=int, required=True)
+    ce.add_argument("--attempt", type=int, required=True)
+    ce.add_argument("--apple-client-sha", required=True)
+    ce.add_argument("--ref", required=True)
+    ce.add_argument("--out", required=True)
+    ce.set_defaults(func=candidate_evidence)
     args = p.parse_args()
     if args.command == "follow":
         if min(args.run_id, args.interval, args.timeout) <= 0:

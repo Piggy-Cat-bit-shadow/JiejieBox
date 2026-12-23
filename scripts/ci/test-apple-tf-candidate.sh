@@ -328,10 +328,30 @@ assert set(inputs["mode"]["options"]) == {"preflight", "verify", "upload"}
 jobs = doc["jobs"]
 steps = jobs["testflight"]["steps"]
 names = [s.get("name", "") for s in steps]
-assert "verify the frozen candidate before touching the signing environment" in names
-check_index = names.index("verify the frozen candidate before touching the signing environment")
+assert jobs["testflight"].get("needs") == "authorize"
+assert "inputs.mode != 'verify'" in jobs["testflight"].get("if", "")
+assert "needs.authorize.outputs.needs_signing == 'true'" in jobs["testflight"].get("if", "")
+
+# E11: source verification and the protected approval/live-evidence gate run on a hosted,
+# secret-free runner BEFORE the signing Mac can be allocated. The Mac rechecks authorization
+# immediately before unlocking a keychain; verify-only stays in the no-secret verify job.
+authorize = jobs["authorize"]
+assert authorize["runs-on"] == "ubuntu-latest"
+assert authorize["if"] == "${{ inputs.mode != 'verify' }}"
+assert authorize["permissions"].get("actions") == "read"
+asteps = authorize["steps"]
+anames = [s.get("name", "") for s in asteps]
+assert "verify the selected source with no signing credentials" in anames
+ahosted = next(s for s in asteps if s.get("name") == "verify the selected source with no signing credentials")
+assert "--verify-only" in ahosted["run"]
+assert "require the protected approval and live source evidence" in anames
+aauth = next(s for s in asteps if s.get("name") == "require the protected approval and live source evidence")
+assert "apple-tf-gate.py authorize" in aauth["run"]
+assert "secrets." not in "\\n".join(str(s.get("run", "")) for s in asteps)
+check_index = names.index("recheck the protected approval and live evidence before touching the signing environment")
 unlock_index = names.index("unlock the dedicated signing keychain")
 assert check_index < unlock_index, (check_index, unlock_index)
+assert "verify the frozen candidate before touching the signing environment" not in names
 for name in ("install the App Store profiles for this run", "sign, export and upload"):
     step = next(s for s in steps if s.get("name") == name)
     assert step.get("if") == "inputs.mode == 'upload'", (name, step.get("if"))
@@ -363,7 +383,6 @@ cleanup_text = next(s for s in steps if s.get("name") == "remove the profiles in
 assert 'git worktree remove --force "$candidate_root"' in cleanup_text
 assert "git worktree prune" in cleanup_text
 
-assert jobs["testflight"].get("if") == "${{ inputs.mode != 'verify' }}"
 verify = jobs["verify-candidate"]
 assert verify["runs-on"] == "ubuntu-latest"
 assert verify["permissions"].get("actions") == "read"

@@ -2155,6 +2155,153 @@ def check_e09_live_evidence_and_reuse():
            "final source/recovery records")
 
 
+def check_e11_testflight_authority_and_receipts():
+    """Guard the E11 TestFlight write authority, live evidence and per-platform receipt contract."""
+    print("== E11 TestFlight authorization, live evidence and per-platform receipts ==")
+    text, doc, _ = load(os.path.join(WF, "apple-testflight.yml"))
+    jobs = doc.get("jobs") or {}
+    inputs = (doc.get(True) or doc.get("on"))["workflow_dispatch"]["inputs"]
+    report("E11 TF: upload takes an explicit stable build number",
+           "build_number" in inputs
+           and "mode=upload requires an explicit numeric build_number" in text,
+           "build_number input")
+    report("E11 TF: actions evidence and receipt reads have read-only scope",
+           (doc.get("permissions") or {}).get("actions") == "read"
+           and (doc.get("permissions") or {}).get("contents") == "read",
+           str(doc.get("permissions")))
+
+    authorize = jobs.get("authorize") or {}
+    asteps = authorize.get("steps") or []
+    arun = "\n".join(str(step.get("run") or "") for step in asteps)
+    report("E11 TF: hosted secret-free job verifies the source and authorizes before the Mac",
+           authorize.get("runs-on") == "ubuntu-latest"
+           and authorize.get("if") == "${{ inputs.mode != 'verify' }}"
+           and "--verify-only" in arun
+           and "apple-tf-gate.py verify-release" in arun
+           and "apple-tf-gate.py authorize" in arun
+           and "secrets." not in arun
+           and (authorize.get("permissions") or {}).get("actions") == "read",
+           "authorize job runs on ubuntu-latest with no secrets")
+    report("E11 TF: signing Mac needs the hosted authorization and no longer duplicates verify-only",
+           jobs["testflight"].get("needs") == "authorize"
+           and "needs.authorize.outputs.needs_signing == 'true'"
+           in str(jobs["testflight"].get("if") or "")
+           and "verify the frozen candidate before touching the signing environment"
+           not in [step.get("name") for step in jobs["testflight"].get("steps") or []],
+           str(jobs["testflight"].get("if")))
+    tsteps = jobs["testflight"].get("steps") or []
+    tnames = [step.get("name") for step in tsteps]
+    recheck = "recheck the protected approval and live evidence before touching the signing environment"
+    report("E11 TF: approval + live evidence are rechecked immediately before the keychain",
+           recheck in tnames and "unlock the dedicated signing keychain" in tnames
+           and tnames.index(recheck) < tnames.index("unlock the dedicated signing keychain")
+           and "apple-tf-gate.py authorize" in
+           str(next(step for step in tsteps if step.get("name") == recheck).get("run")),
+           "recheck order")
+    report("E11 TF: the receipt is loaded/intended before signing and finalized afterwards",
+           "load the exact TestFlight upload receipt" in tnames
+           and "record the pre-upload intent in the receipt" in tnames
+           and "retain the pre-upload receipt intent" in tnames
+           and "sign, export and upload" in tnames
+           and "finalize the per-platform TestFlight receipt and proof" in tnames
+           and "retain the final TestFlight receipt and authorization proof" in tnames
+           and tnames.index("record the pre-upload intent in the receipt")
+           < tnames.index("sign, export and upload")
+           < tnames.index("finalize the per-platform TestFlight receipt and proof"),
+           "receipt steps around sign/upload")
+    sign = next(step for step in tsteps if step.get("name") == "sign, export and upload")
+    senv = sign.get("env") or {}
+    report("E11 TF: signing step receives the exact receipt and authorization proof paths",
+           senv.get("APPLE_TF_RECEIPT") == "${{ runner.temp }}/apple-testflight-receipt.json"
+           and senv.get("APPLE_TF_AUTH_DIR") == "${{ runner.temp }}/apple-tf-authorization",
+           str(sorted(k for k in senv if k.startswith("APPLE_TF_"))))
+    report("E11 TF: no strict evidence read has an allow-not-ready escape",
+           "--allow-not-ready" not in text,
+           "strict evidence-state only")
+
+    gate = open(os.path.join(HERE, "apple-tf-gate.py"), encoding="utf-8").read()
+    authorize_source = gate[gate.index("def authorize("):gate.index("def main(")]
+    report("E11 gate: protected approval covers apple-testflight.yml and the client plan per platform",
+           "release-approval.sh" in gate and '"--workflow", WORKFLOW' in gate
+           and 'WORKFLOW = "apple-testflight.yml"' in gate
+           and "client_plan" in gate and "validate_approval_plan" in gate
+           and "ios_testflight" in gate and "macos_testflight" in gate,
+           "approval record + client_plan surface check")
+    report("E11 gate: approval precedes strict latest-attempt evidence-state at the same commit",
+           "evidence-state" in gate and "SOURCE_GATES" in gate
+           and "validate_evidence_state" in gate
+           and all(name in gate for name in ("verify.yml", "release-contract-verify.yml",
+                                              "native-macos.yml"))
+           and '"--allow-not-ready"' not in gate
+           and authorize_source.index("_check_approval(")
+           < authorize_source.index("_check_evidence("),
+           "approval then evidence-state")
+    report("E11 gate: candidate authorization requires the pinned producer to be the latest tuple",
+           "candidate-evidence" in gate and "latest_at_kernel" in gate
+           and "testflight-candidate-evidence" in gate,
+           "latest producer run/attempt check")
+    report("E11 gate: formal release source validation shares body + exact full asset contract",
+           "verify-release" in gate and "body" in gate
+           and "expected-asset-names" not in gate
+           and "expected-assets" in gate
+           and "validate_release_asset_contract" in gate
+           and "isDraft" in gate and "isPrerelease" in gate,
+           "shared public Release verifier")
+    receipt = open(os.path.join(HERE, "apple-tf-receipt.py"), encoding="utf-8").read()
+    report("E11 receipts: uploaded is distinct from ASC processing/processed/internal-testing",
+           "upload-uncertain" in receipt and "internal-testing" in receipt
+           and "processing" in receipt and "processed" in receipt
+           and "not-checked" in receipt and "app-store-connect-build-readback" in receipt
+           and "xcodebuild" in receipt,
+           "explicit state machine with not-checked gap")
+    report("E11 receipts: retries skip uploaded platforms and block unknown/uncertain states",
+           "block-upload-uncertain" in receipt and "block-uploading" in receipt
+           and "skip-uploaded" in receipt and "load_prior_receipt" in receipt
+           and "validate_artifact_workflow" in receipt
+           and "refusing to mix source paths or builds" in receipt,
+           "fail-closed receipt identity")
+    report("E11 receipts: pre and post artifacts share one identity prefix",
+           'suffix in ("pre", "post")' in receipt
+           and 'run{run_id}-attempt{attempt}-{suffix}' in receipt,
+           "artifact naming")
+    publish = open(os.path.join(REPO, "scripts", "publish-apple-beta.sh"),
+                   encoding="utf-8").read()
+    candidate_start = publish.index("2a. explicit candidate source")
+    verify_exit = publish.index('step "CANDIDATE VERIFIED - NO SIGNING, NO UPLOAD"', candidate_start)
+    candidate_gate = publish.index("python3 scripts/ci/apple-tf-gate.py authorize", candidate_start)
+    report("E11 publish: read-only candidate verify-only exits before any approval/signing gate",
+           verify_exit < candidate_gate
+           and "APPLE_USE_PREBUILT_LIBBOX=1 ./scripts/release-apple.sh" in publish,
+           "verify-only remains read-only")
+    report("E11 publish: every upload path checks approval/live evidence before and after signing",
+           publish.count("apple-tf-gate.py authorize") >= 4
+           and '--out "${APPLE_TF_AUTH_DIR:-build/apple-tf-authorization}/pre"' in publish
+           and '--out "${APPLE_TF_AUTH_DIR:-build/apple-tf-authorization}/post"' in publish
+           and "apple-tf-gate.py verify-release" in publish
+           and "apple-tf-receipt.py ensure" in publish,
+           "pre/post gate on both sources")
+    follow_helper = open(os.path.join(HERE, "apple-release.py"), encoding="utf-8").read()
+    report("E11 follow: the historical manual follow upload also runs the write gate",
+           'str(gate), "authorize"' in follow_helper
+           and "apple-follow-authorization" in follow_helper
+           and follow_helper.count('str(gate), "authorize"') >= 2,
+           "follow pre/post authorization")
+    release_apple = open(os.path.join(REPO, "scripts", "release-apple.sh"),
+                         encoding="utf-8").read()
+    report("E11 Apple helpers: release-apple skips per-platform receipt states; builders record "
+           "exact upload boundaries",
+           "apple-tf-receipt.py" in release_apple
+           and "tf_ios_action" in release_apple
+           and "tf_receipt_restore_unstarted" in release_apple
+           and release_apple.count("tf_ios_started=1") >= 2
+           and release_apple.count("tf_macos_started=1") >= 2
+           and "tf_receipt_mark uploading" in open(
+               os.path.join(HERE, "build-ios-testflight.sh"), encoding="utf-8").read()
+           and "tf_receipt_mark uploading" in open(
+               os.path.join(HERE, "build-macos-testflight.sh"), encoding="utf-8").read(),
+           "per-platform recovery")
+
+
 def main(argv=None):
     parser = argparse.ArgumentParser(
         prog="check-release-workflows.py",
@@ -2214,6 +2361,8 @@ def main(argv=None):
     check_q42_completion_gate()
     print()
     check_e09_live_evidence_and_reuse()
+    print()
+    check_e11_testflight_authority_and_receipts()
     print()
     check_release_prepare()
     print()

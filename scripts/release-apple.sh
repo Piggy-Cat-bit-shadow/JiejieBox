@@ -144,6 +144,81 @@ step() {
   echo "== $* =="
 }
 
+# Per-platform TestFlight receipt decisions. With no APPLE_TF_RECEIPT the historical behaviour is
+# unchanged (both requested platforms build/upload). With a receipt, a platform already accepted
+# for this exact source identity and build number is skipped; an unknown/uncertain upload blocks
+# before any signing-environment work instead of being retried blindly.
+tf_ios_action="upload"
+tf_macos_action="upload"
+if [ "$APPLE_SIGNING_MODE" = "testflight" ] && [ -n "${APPLE_TF_RECEIPT:-}" ]; then
+  [ -f "$APPLE_TF_RECEIPT" ] || {
+    echo "FAIL: APPLE_TF_RECEIPT=$APPLE_TF_RECEIPT does not exist; refusing to decide by guess." >&2
+    exit 2
+  }
+  release_version="$(tr -d '[:space:]' < release/JIEJIE_VERSION)"
+  if [ "$build_ios" = "1" ]; then
+    tf_ios_action="$(python3 "$root/scripts/ci/apple-tf-receipt.py" action \
+      --receipt "$APPLE_TF_RECEIPT" --platform ios --version "$release_version" \
+      --build-number "${APPLE_BUILD_NUMBER:-}")" || exit 1
+    case "$tf_ios_action" in
+      upload|skip-uploaded|skip-processing|skip-processed|skip-internal-testing) ;;
+      *)
+        echo "FAIL: the iOS TestFlight receipt state blocks a blind upload: $tf_ios_action" >&2
+        echo "      Read App Store Connect (or import its evidence) before retrying this build number." >&2
+        exit 1
+        ;;
+    esac
+  fi
+  if [ "$build_macos" = "1" ]; then
+    tf_macos_action="$(python3 "$root/scripts/ci/apple-tf-receipt.py" action \
+      --receipt "$APPLE_TF_RECEIPT" --platform macos --version "$release_version" \
+      --build-number "${APPLE_BUILD_NUMBER:-}")" || exit 1
+    case "$tf_macos_action" in
+      upload|skip-uploaded|skip-processing|skip-processed|skip-internal-testing) ;;
+      *)
+        echo "FAIL: the macOS TestFlight receipt state blocks a blind upload: $tf_macos_action" >&2
+        echo "      Read App Store Connect (or import its evidence) before retrying this build number." >&2
+        exit 1
+        ;;
+    esac
+  fi
+  echo "TestFlight receipt: iOS=$tf_ios_action macOS=$tf_macos_action"
+  tf_all_done=true
+  if [ "$build_ios" = "1" ] && [ "$tf_ios_action" = "upload" ]; then tf_all_done=false; fi
+  if [ "$build_macos" = "1" ] && [ "$tf_macos_action" = "upload" ]; then tf_all_done=false; fi
+  if [ "$tf_all_done" = "true" ]; then
+    python3 "$root/scripts/ci/apple-tf-receipt.py" summary --receipt "$APPLE_TF_RECEIPT"
+    echo "Nothing to upload: every requested platform is already accepted/done in this receipt."
+    exit 0
+  fi
+fi
+
+# If this process exits nonzero after the pre-upload receipt intent, a platform whose builder was
+# never started cannot have uploaded anything. Reset those platforms from `uploading` back to
+# `not-uploaded` so a partial retry rebuilds only what actually failed. Platforms whose builder
+# did start are left alone: the builder's own receipt boundary decides uploaded/uncertain.
+tf_ios_started=0
+tf_macos_started=0
+tf_receipt_restore_unstarted() {
+  local rc=$?
+  trap - EXIT
+  if [ "$rc" -ne 0 ] && [ "$APPLE_SIGNING_MODE" = "testflight" ] && [ -n "${APPLE_TF_RECEIPT:-}" ]; then
+    local platform started action
+    for platform in ios macos; do
+      if [ "$platform" = "ios" ]; then started="$tf_ios_started"; else started="$tf_macos_started"; fi
+      if [ "$started" = "1" ]; then continue; fi
+      action="$(python3 "$root/scripts/ci/apple-tf-receipt.py" action \
+        --receipt "$APPLE_TF_RECEIPT" --platform "$platform" 2>/dev/null || true)"
+      if [ "$action" = "block-uploading" ]; then
+        python3 "$root/scripts/ci/apple-tf-receipt.py" mark --receipt "$APPLE_TF_RECEIPT" \
+          --platform "$platform" --state not-uploaded >/dev/null 2>&1 || true
+      fi
+    done
+  fi
+  exit "$rc"
+}
+trap tf_receipt_restore_unstarted EXIT
+
 # Which cronet archive this build will link, before anything is built.
 #
 # It runs for every target and before the first build, because the question it answers - does the
@@ -331,14 +406,24 @@ case "$target" in
 
   testflight-ios)
     step "App Store Connect topology"; print_topology
-    step "build and upload iOS TestFlight"
-    APPLE_CLIENT_DIR="$ios_client_dir" ./scripts/ci/build-ios-testflight.sh
+    if [ "$tf_ios_action" = "upload" ]; then
+      step "build and upload iOS TestFlight"
+      tf_ios_started=1
+      APPLE_CLIENT_DIR="$ios_client_dir" ./scripts/ci/build-ios-testflight.sh
+    else
+      echo "iOS TestFlight: skipped ($tf_ios_action); this exact build receipt is already accepted/done"
+    fi
     ;;
 
   testflight-macos)
     step "App Store Connect topology"; print_topology
-    step "build and upload macOS TestFlight"
-    APPLE_CLIENT_DIR="$macos_client_dir" ./scripts/ci/build-macos-testflight.sh
+    if [ "$tf_macos_action" = "upload" ]; then
+      step "build and upload macOS TestFlight"
+      tf_macos_started=1
+      APPLE_CLIENT_DIR="$macos_client_dir" ./scripts/ci/build-macos-testflight.sh
+    else
+      echo "macOS TestFlight: skipped ($tf_macos_action); this exact build receipt is already accepted/done"
+    fi
     ;;
 
   testflight)
@@ -347,10 +432,20 @@ case "$target" in
     # the custom-UI source, macOS at the original-UI one. Both read the same Libbox and the
     # same APPLE_BUILD_NUMBER, which is what keeps them in one App Store Connect record.
     step "App Store Connect topology"; print_topology
-    step "build and upload iOS TestFlight"
-    APPLE_CLIENT_DIR="$ios_client_dir" ./scripts/ci/build-ios-testflight.sh
-    step "build and upload macOS TestFlight"
-    APPLE_CLIENT_DIR="$macos_client_dir" ./scripts/ci/build-macos-testflight.sh
+    if [ "$tf_ios_action" = "upload" ]; then
+      step "build and upload iOS TestFlight"
+      tf_ios_started=1
+      APPLE_CLIENT_DIR="$ios_client_dir" ./scripts/ci/build-ios-testflight.sh
+    else
+      echo "iOS TestFlight: skipped ($tf_ios_action); this exact build receipt is already accepted/done"
+    fi
+    if [ "$tf_macos_action" = "upload" ]; then
+      step "build and upload macOS TestFlight"
+      tf_macos_started=1
+      APPLE_CLIENT_DIR="$macos_client_dir" ./scripts/ci/build-macos-testflight.sh
+    else
+      echo "macOS TestFlight: skipped ($tf_macos_action); this exact build receipt is already accepted/done"
+    fi
     ;;
 esac
 
@@ -359,6 +454,9 @@ esac
 # ---------------------------------------------------------------------------
 step "result"
 ls -la dist/apple/*.ipa dist/apple/*.dmg 2>/dev/null | sed 's/^/  /' || true
+if [ "$APPLE_SIGNING_MODE" = "testflight" ] && [ -n "${APPLE_TF_RECEIPT:-}" ]; then
+  python3 "$root/scripts/ci/apple-tf-receipt.py" summary --receipt "$APPLE_TF_RECEIPT" || true
+fi
 
 if [ "$APPLE_SIGNING_MODE" = "unsigned" ]; then
   cat <<'EOF'

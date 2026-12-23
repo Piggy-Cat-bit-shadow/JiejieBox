@@ -57,6 +57,21 @@ marketing_version="$(tr -d '[:space:]' < release/JIEJIE_VERSION)"
 build_number="${APPLE_BUILD_NUMBER:-$(date -u +%Y%m%d%H%M)}"
 git_sha="$(git rev-parse HEAD)"
 
+# The per-platform receipt uses the same moments as the upload: not-uploaded before archiving,
+# uploading immediately before xcodebuild starts the transport, and uploaded/upload-uncertain
+# after it returns. An interruption therefore leaves `uploading` (unknown), never `uploaded`.
+tf_receipt_mark() {
+  [ -n "${APPLE_TF_RECEIPT:-}" ] || return 0
+  local state="$1"
+  shift
+  python3 "$root/scripts/ci/apple-tf-receipt.py" mark --receipt "$APPLE_TF_RECEIPT" \
+    --platform ios --state "$state" --workflow-run "${GITHUB_RUN_ID:-}" \
+    --attempt "${GITHUB_RUN_ATTEMPT:-}" "$@"
+}
+if [ "$archive_only" != "true" ]; then
+  tf_receipt_mark not-uploaded
+fi
+
 echo "TestFlight build"
 echo "  marketing version: $marketing_version"
 echo "  build number:      $build_number"
@@ -367,6 +382,10 @@ PLIST
 echo "exporting and uploading to App Store Connect"
 echo "  (this may take several minutes; Apple's transport is slow)"
 
+# Everything up to here was local. The next call can put bytes on Apple's transport, so the
+# receipt becomes unknown/uploading BEFORE it starts.
+tf_receipt_mark uploading
+
 set +e
 xcodebuild -exportArchive \
   -archivePath "$archive_path" \
@@ -416,6 +435,8 @@ fi
 
 echo
 if [ "$export_status" -eq 0 ]; then
+  tf_receipt_mark uploaded --bundle-id "$built_bundle" --exit-code 0 \
+    --uploaded-at "$(date -u +%Y-%m-%dT%H:%M:%SZ)"
   echo "TESTFLIGHT UPLOAD: PASS"
   echo "  bundle id:     $built_bundle"
   echo "  version:       $built_version"
@@ -427,6 +448,7 @@ if [ "$export_status" -eq 0 ]; then
   echo "Apple now processes the build server-side. That is not part of this"
   echo "command's success: check TestFlight in App Store Connect for the result."
 else
+  tf_receipt_mark upload-uncertain --bundle-id "$built_bundle" --exit-code "$export_status"
   echo "TESTFLIGHT UPLOAD: FAIL (export/upload exited $export_status)" >&2
   echo "  The archive itself is valid and was verified; only the upload failed." >&2
   # "App record ... not found" is the expected first-run state and is a one-off
