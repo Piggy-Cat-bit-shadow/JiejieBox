@@ -67,6 +67,9 @@ on:
       - ".github/workflows/android-core-arm64.yml"
       - "scripts/ci/release-freeze.py"
       - "scripts/ci/test-release-freeze.py"
+      - "scripts/ci/release-prepare-plan.py"
+      - "scripts/ci/test-release-prepare-plan.py"
+      - "scripts/ci/release-prepare-coverage.sh"
       - "scripts/ci/check-pin-runs.py"
       - "scripts/ci/test-check-pin-runs.py"
       - "scripts/ci/release-artifacts.sh"
@@ -373,6 +376,9 @@ jobs:
           set -e
           echo "$rc" > verify-logs/release-freeze.exit
           exit "$rc"
+
+      - name: the preparation plan's behavioural suite
+        run: python3 scripts/ci/test-release-prepare-plan.py
 
       - name: the pin/run binding gate's behavioural suite
         # `verify.yml` refuses to let a pin stand without a run that carries it. This is the

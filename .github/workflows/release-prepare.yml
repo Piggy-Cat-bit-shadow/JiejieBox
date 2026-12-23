@@ -71,6 +71,11 @@ on:
         type: string
         required: false
         default: ''
+      candidate_sha:
+        description: 'Read-only audit of an existing prepared candidate SHA; never resolves/applies/builds/writes'
+        type: string
+        required: false
+        default: ''
 
 permissions:
   contents: write
@@ -90,6 +95,7 @@ jobs:
       - name: check out the product branch with its submodules
         uses: actions/checkout@v4
         with:
+          ref: ${{ inputs.candidate_sha != '' && inputs.candidate_sha || github.sha }}
           fetch-depth: 0
           # The nested dashboard pin lives inside clients/desktop, so the freeze reads it from a
           # real checkout rather than an API call.
@@ -107,11 +113,13 @@ jobs:
       # `${{ }}` is substituted before the shell sees it, so an input carrying shell syntax would
       # become shell syntax. This is the same rule release.yml follows.
       - name: preflight
+        id: mode
         env:
           INPUT_DRY_RUN: ${{ inputs.dry_run }}
           INPUT_CREATE_TAG: ${{ inputs.create_tag }}
           INPUT_VERSION: ${{ inputs.version }}
           INPUT_TAG: ${{ inputs.tag }}
+          INPUT_CANDIDATE_SHA: ${{ inputs.candidate_sha }}
           GH_TOKEN: ${{ github.token }}
         run: |
           set -euo pipefail
@@ -123,10 +131,48 @@ jobs:
             esac
           done
 
-          branch="$(git rev-parse --abbrev-ref HEAD)"
-          if [ "$branch" != "testing" ]; then
-            echo "FAIL: release preparation runs from testing, not '$branch'." >&2
-            exit 1
+          pinned=false
+          candidate=""
+          if [ -n "$INPUT_CANDIDATE_SHA" ]; then
+            if [[ ! "$INPUT_CANDIDATE_SHA" =~ ^[0-9a-f]{40}$ ]]; then
+              echo "FAIL: candidate_sha must be a full lowercase 40-character commit id." >&2
+              exit 1
+            fi
+            if [ "$INPUT_DRY_RUN" != "true" ]; then
+              echo "FAIL: candidate_sha is a read-only audit; run it with dry_run=true." >&2
+              exit 1
+            fi
+            if [ "$(git rev-parse HEAD)" != "$INPUT_CANDIDATE_SHA" ]; then
+              echo "FAIL: checked out $(git rev-parse HEAD), not requested candidate $INPUT_CANDIDATE_SHA." >&2
+              exit 1
+            fi
+            git fetch --no-tags origin refs/heads/testing:refs/remotes/origin/testing >/dev/null 2>&1 || {
+              echo "FAIL: could not read origin/testing to prove candidate $INPUT_CANDIDATE_SHA belongs to the maintained branch." >&2
+              exit 1
+            }
+            if ! git merge-base --is-ancestor "$INPUT_CANDIDATE_SHA" refs/remotes/origin/testing; then
+              echo "FAIL: candidate_sha $INPUT_CANDIDATE_SHA is not on origin/testing; refusing to audit an unrelated commit." >&2
+              exit 1
+            fi
+            pinned=true
+            candidate="$INPUT_CANDIDATE_SHA"
+            echo "read-only pinned candidate mode: $candidate"
+          else
+            branch="$(git rev-parse --abbrev-ref HEAD)"
+            if [ "$branch" != "testing" ]; then
+              echo "FAIL: release preparation runs from testing, not '$branch'." >&2
+              exit 1
+            fi
+            # A prepared candidate is marked in its own commit. Repeated dispatches on the branch
+            # head must inspect that frozen SHA, never resolve newer dependency tips and manufacture
+            # another commit. The marker only switches to the read-only path; it grants nothing.
+            actual_lock="$(git rev-parse "HEAD:release/source-lock.json" 2>/dev/null || true)"
+            if git log -1 --format=%B | python3 scripts/ci/release-prepare-plan.py check-marker \
+                 --version "$(tr -d '[:space:]' < release/JIEJIE_VERSION)" --lock-blob "$actual_lock"; then
+              pinned=true
+              candidate="$(git rev-parse HEAD)"
+              echo "detected prepared candidate $candidate; entering read-only pinned mode"
+            fi
           fi
           if [ -n "$(git status --porcelain)" ]; then
             echo "FAIL: the working tree is not clean; a freeze must start from committed source." >&2
@@ -155,13 +201,71 @@ jobs:
             echo "PREP_TAG=$tag"
             echo "PREP_DRY_RUN=$INPUT_DRY_RUN"
             echo "PREP_CREATE_TAG=$INPUT_CREATE_TAG"
+            echo "PREP_PINNED=$pinned"
+            echo "PREP_CANDIDATE_SHA=$candidate"
           } >> "$GITHUB_ENV"
-          echo "preparing $tag for version $version (dry_run=$INPUT_DRY_RUN, create_tag=$INPUT_CREATE_TAG)"
+          echo "pinned=$pinned" >> "$GITHUB_OUTPUT"
+          echo "candidate_sha=$candidate" >> "$GITHUB_OUTPUT"
+          echo "preparing $tag for version $version (dry_run=$INPUT_DRY_RUN, create_tag=$INPUT_CREATE_TAG, pinned=$pinned)"
+
+      - name: remember the pre-freeze source lock for the change report
+        if: ${{ steps.mode.outputs.pinned != 'true' }}
+        run: |
+          set -euo pipefail
+          mkdir -p build
+          if git cat-file -e "HEAD:release/source-lock.json" 2>/dev/null; then
+            git show "HEAD:release/source-lock.json" > build/source-lock-before.json
+          else
+            printf '{}\n' > build/source-lock-before.json
+          fi
+
+      - name: inspect the pinned candidate read-only
+        if: ${{ steps.mode.outputs.pinned == 'true' }}
+        env:
+          GH_TOKEN: ${{ github.token }}
+          CANDIDATE: ${{ steps.mode.outputs.candidate_sha }}
+        run: |
+          set -euo pipefail
+          # This is the explicit recovery/audit path: no resolve, no apply, no local build/vet,
+          # no commit and no push. The checked-out candidate is validated against its own lock.
+          python3 scripts/ci/release-freeze.py verify --lock release/source-lock.json --strict
+          mkdir -p build
+          printf '%s\n' "$CANDIDATE" > build/candidate-sha
+          printf '%s\n' "$CANDIDATE" > build/plan-candidate-sha
+          printf 'true\n' > build/plan-pinned
+          if git rev-parse --verify --quiet "$CANDIDATE^" >/dev/null; then
+            if git cat-file -e "$CANDIDATE^:release/source-lock.json" 2>/dev/null; then
+              git show "$CANDIDATE^:release/source-lock.json" > build/source-lock-before.json
+            else
+              printf '{}\n' > build/source-lock-before.json
+            fi
+            git diff-tree --no-commit-id --name-only -r "$CANDIDATE" | sort -u > build/changed-files.txt
+          else
+            printf '{}\n' > build/source-lock-before.json
+            : > build/changed-files.txt
+          fi
+          # Pending/failed/missing are real plan states, not fatal API errors. Malformed data or
+          # an unreadable GitHub answer still exits nonzero.
+          ./scripts/ci/release-artifacts.sh evidence-state \
+            --repo "$GITHUB_REPOSITORY" --sha "$CANDIDATE" \
+            --workflow verify.yml --workflow release-contract-verify.yml \
+            --out build/evidence-state.json --allow-not-ready
+          # Observation only: report later upstream tips as a note. Nothing from this resolve is
+          # fed to apply/snapshot, so the pinned candidate and its pins cannot move. A divergence
+          # reported by check is kept in the report and does not rewrite or invalidate this freeze.
+          if python3 scripts/ci/release-freeze.py resolve --out build/pinned-upstream-resolve.tsv; then
+            python3 scripts/ci/release-freeze.py check \
+              --resolve build/pinned-upstream-resolve.tsv \
+              --json build/pinned-upstream-report.json || true
+          else
+            echo "note: upstream tip observation was unavailable; the pinned candidate stays unchanged" >&2
+          fi
 
       # Every declared dependency's tracked branch tip. This is the ONLY step that asks a remote
       # what its branch points at; everything downstream compares against the recorded answer,
       # so a branch moving mid-run cannot produce a half-updated tree.
       - name: resolve every declared dependency branch
+        if: ${{ steps.mode.outputs.pinned != 'true' }}
         run: |
           set -euo pipefail
           mkdir -p build
@@ -170,6 +274,7 @@ jobs:
       # Divergence fails here, before anything is written. The report names the repository, the
       # pinned SHA, the branch tip and what has to happen instead of an automatic move.
       - name: compare the branch tips with the pins this tree builds
+        if: ${{ steps.mode.outputs.pinned != 'true' }}
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
@@ -178,6 +283,7 @@ jobs:
             --resolve build/resolve.tsv --json build/freeze.json
 
       - name: move the pins that are behind
+        if: ${{ steps.mode.outputs.pinned != 'true' }}
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
@@ -193,22 +299,11 @@ jobs:
             ( cd test && go mod tidy )
           fi
 
-      - name: the frozen pins still satisfy the repository's source gates
-        run: |
-          set -euo pipefail
-          ./scripts/ci/check-go-module-integrity.sh --require-checked test
-          go build ./...
-          tags="$(cat release/DEFAULT_BUILD_TAGS_OTHERS)"
-          go build -tags "$tags" ./...
-          ( cd test && go vet -tags "$tags" ./... )
-          echo "PASS: the moved pins build and keep the module graph intact"
-          echo "note: the ABI pin gate runs after the commit, because it reads HEAD and apply"
-          echo "      writes the index - see the step that follows the commit."
-
       # Snapshot AFTER the pins moved, so the lock describes what will be built rather than what
       # was intended. Then verify that claim against the tree: the two must agree, or the file is
       # a wish list and the release path would trust it.
       - name: freeze the source lock
+        if: ${{ steps.mode.outputs.pinned != 'true' }}
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
@@ -226,6 +321,7 @@ jobs:
       # parent_runs (executed coverage) is never touched, untouched observations keep their
       # observed_at/note, and re-running with no pin move changes nothing.
       - name: carry moved-pin observations into the pin-run record
+        if: ${{ steps.mode.outputs.pinned != 'true' }}
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
@@ -236,18 +332,59 @@ jobs:
 
       - name: record whether a pin actually moved
         id: change
+        if: ${{ steps.mode.outputs.pinned != 'true' }}
         run: |
           set -euo pipefail
           if [ -n "$(git status --porcelain)" ]; then
             echo "changed=true" >> "$GITHUB_OUTPUT"
+            { git diff --name-only; git diff --cached --name-only; } | sort -u > build/changed-files.txt
             git status --short
           else
             echo "changed=false" >> "$GITHUB_OUTPUT"
+            : > build/changed-files.txt
             echo "every pin is current; there is nothing to commit"
           fi
 
+      - name: check whether an unchanged candidate already has valid exact-SHA evidence
+        id: preevidence
+        if: ${{ steps.mode.outputs.pinned != 'true' && steps.change.outputs.changed != 'true' }}
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          sha="$(git rev-parse HEAD)"
+          remote="$(git ls-remote origin refs/heads/testing | cut -f1)"
+          reuse=false
+          if [ -n "$remote" ] && [ "$remote" = "$sha" ]; then
+            ./scripts/ci/release-artifacts.sh evidence-state \
+              --repo "$GITHUB_REPOSITORY" --sha "$sha" \
+              --workflow verify.yml --workflow release-contract-verify.yml \
+              --out build/pre-existing-evidence-state.json --allow-not-ready
+            if [ "$(jq -r '.state' build/pre-existing-evidence-state.json)" = "passed" ]; then
+              reuse=true
+            fi
+          fi
+          echo "reuse_local_build=$reuse" >> "$GITHUB_OUTPUT"
+          echo "reuse local build/vet for unchanged $sha: $reuse"
+
+      # A pin that does not compile does not get frozen. An unchanged candidate that already has
+      # completed exact-SHA Verify/contract evidence on the remote branch does not need to compile
+      # the identical worktree again. Every other case keeps the original local gate.
+      - name: the frozen pins still satisfy the repository's source gates
+        if: ${{ steps.mode.outputs.pinned != 'true' && (steps.change.outputs.changed == 'true' || steps.preevidence.outputs.reuse_local_build != 'true') }}
+        run: |
+          set -euo pipefail
+          ./scripts/ci/check-go-module-integrity.sh --require-checked test
+          go build ./...
+          tags="$(cat release/DEFAULT_BUILD_TAGS_OTHERS)"
+          go build -tags "$tags" ./...
+          ( cd test && go vet -tags "$tags" ./... )
+          echo "PASS: the moved pins build and keep the module graph intact"
+          echo "note: the ABI pin gate runs after the commit, because it reads HEAD and apply"
+          echo "      writes the index - see the step that follows the commit."
+
       - name: upload the freeze report
-        if: always()
+        if: ${{ always() && steps.mode.outputs.pinned != 'true' }}
         uses: actions/upload-artifact@v4
         with:
           name: release-freeze-report
@@ -256,6 +393,9 @@ jobs:
             build/freeze-after.json
             build/source-lock.md
             build/resolve.tsv
+            build/source-lock-before.json
+            build/changed-files.txt
+            build/pre-existing-evidence-state.json
             release/source-lock.json
           if-no-files-found: warn
           retention-days: 30
@@ -264,6 +404,7 @@ jobs:
       # produce an empty commit or re-trigger a 40-minute Verify for a tree that did not change.
       - name: commit the frozen candidate locally
         id: push
+        if: ${{ steps.mode.outputs.pinned != 'true' }}
         env:
           CHANGED: ${{ steps.change.outputs.changed }}
         run: |
@@ -284,13 +425,18 @@ jobs:
           # apply already staged client gitlinks. Staging their worktrees here
           # would replace the new pins with the previous checkouts.
           git add -- go.mod go.sum test/go.mod test/go.sum release/source-lock.json release/pin-runs.json
-          git commit -m "release: freeze the dependency sources for $PREP_TAG"
+          lock_blob="$(git hash-object release/source-lock.json)"
+          message="release: freeze the dependency sources for $PREP_TAG"
+          message="$message$(printf '\n\n')Release-Prepared-Candidate: v$PREP_VERSION"
+          message="$message$(printf '\n')Release-Prepared-Lock: $lock_blob"
+          git commit -m "$message"
           git rev-parse HEAD > build/candidate-sha
           echo "committed $(cat build/candidate-sha) locally"
 
       # Runs on the COMMITTED candidate, where `git ls-tree HEAD` is the freeze. Before the commit
       # this gate compares the previous gitlink and passes over exactly the move being made.
       - name: the frozen commit satisfies the client ABI contract
+        if: ${{ steps.mode.outputs.pinned != 'true' }}
         run: |
           set -euo pipefail
           if [ "$PREP_DRY_RUN" = "true" ]; then
@@ -301,6 +447,7 @@ jobs:
           ./scripts/ci/check-libbox-abi.sh --pin-only
 
       - name: push the frozen candidate
+        if: ${{ steps.mode.outputs.pinned != 'true' }}
         env:
           CHANGED: ${{ steps.change.outputs.changed }}
         run: |
@@ -332,6 +479,7 @@ jobs:
       # one second after pushing it. This step waits for the two runs to EXIST; `evidence` still
       # owns waiting for them to finish, and still refuses a skipped or failed job.
       - name: wait for the candidate's gate runs to be created
+        if: ${{ steps.mode.outputs.pinned != 'true' }}
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
@@ -367,6 +515,7 @@ jobs:
           exit 1
 
       - name: require exact-SHA evidence for the candidate
+        if: ${{ steps.mode.outputs.pinned != 'true' }}
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
@@ -400,6 +549,7 @@ jobs:
       # skipped run/job/step stops the tag; only a completed successful Verify counts, never a
       # ledger success and never a pin-runs backfill commit.
       - name: require strict pin-run coverage at the candidate
+        if: ${{ steps.mode.outputs.pinned != 'true' }}
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
@@ -409,14 +559,24 @@ jobs:
             exit 0
           fi
           sha="$(cat build/candidate-sha)"
+          rc=0
           ./scripts/ci/release-artifacts.sh pin-evidence \
             --repo "$GITHUB_REPOSITORY" \
             --sha "$sha" \
-            --out build/pin-evidence.json
-          python3 scripts/ci/check-pin-runs.py --repo . --at "$sha" \
-            --repository "$GITHUB_REPOSITORY" --fetch-missing \
-            --evidence build/pin-evidence.json \
-            --json build/pin-runs.json
+            --out build/pin-evidence.json || rc=$?
+          if [ "$rc" -eq 0 ]; then
+            python3 scripts/ci/check-pin-runs.py --repo . --at "$sha" \
+              --repository "$GITHUB_REPOSITORY" --fetch-missing \
+              --evidence build/pin-evidence.json \
+              --json build/pin-runs.json || rc=$?
+          fi
+          if [ "$rc" -eq 0 ]; then
+            jq -n '{decision: "passed", problem: ""}' > build/pin-coverage.json
+          else
+            jq -n '{decision: "failed", problem: "strict pin evidence or pin-projection coverage failed"}' \
+              > build/pin-coverage.json
+          fi
+          exit "$rc"
 
       - name: refuse legacy direct tag creation
         if: ${{ inputs.create_tag && !inputs.dry_run }}
@@ -466,8 +626,93 @@ jobs:
             echo '```'
           } >> "$GITHUB_STEP_SUMMARY"
 
+      - name: read the real candidate and its existing evidence for the plan
+        if: ${{ always() && steps.mode.outcome == 'success' && !(inputs.create_tag && !inputs.dry_run) }}
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          mkdir -p build
+          candidate=""
+          if [ "$PREP_PINNED" = "true" ]; then
+            candidate="$PREP_CANDIDATE_SHA"
+            printf '%s\n' "$candidate" > build/plan-candidate-sha
+          else
+            sha="$(cat build/candidate-sha 2>/dev/null || true)"
+            remote="$(git ls-remote origin refs/heads/testing 2>/dev/null | cut -f1 || true)"
+            # A dry run that changed pins has no candidate: HEAD is only the pre-freeze base.
+            # An unchanged branch head that is already the remote testing head is a real existing
+            # candidate and can be read back. Never name an unpushed/local SHA as a candidate.
+            if [ -n "$sha" ] && [ "$remote" = "$sha" ] \
+               && ! { [ "$PREP_DRY_RUN" = "true" ] && [ "$(git status --porcelain)" != "" ]; }; then
+              candidate="$sha"
+              printf '%s\n' "$candidate" > build/plan-candidate-sha
+            else
+              : > build/plan-candidate-sha
+            fi
+          fi
+          if [ -n "$candidate" ] && [ ! -f build/evidence-state.json ]; then
+            ./scripts/ci/release-artifacts.sh evidence-state \
+              --repo "$GITHUB_REPOSITORY" --sha "$candidate" \
+              --workflow verify.yml --workflow release-contract-verify.yml \
+              --out build/evidence-state.json --allow-not-ready
+          fi
+          if [ -n "$candidate" ] && [ -f build/evidence-state.json ] && [ ! -f build/pin-coverage.json ]; then
+            verify_decision="$(jq -r '.workflows[] | select(.workflow == "verify.yml") | .decision' build/evidence-state.json)"
+            if [ "$verify_decision" = "passed" ]; then
+              bash scripts/ci/release-prepare-coverage.sh \
+                "$GITHUB_REPOSITORY" "$candidate" build/pin-coverage.json
+            else
+              jq -n --arg problem "Verify evidence is $verify_decision; strict pin coverage is not evaluated yet" \
+                '{decision: "not-evaluated", problem: $problem}' > build/pin-coverage.json
+            fi
+          fi
+
+      - name: write the machine-readable preparation plan and summary
+        if: ${{ always() && steps.mode.outcome == 'success' && !(inputs.create_tag && !inputs.dry_run) }}
+        env:
+          PREP_PINNED: ${{ steps.mode.outputs.pinned }}
+        run: |
+          set -euo pipefail
+          candidate="$(cat build/plan-candidate-sha 2>/dev/null || true)"
+          args=(
+            --version "$PREP_VERSION" --tag "$PREP_TAG" --dry-run "$PREP_DRY_RUN"
+            --candidate-sha "$candidate"
+            --lock-after release/source-lock.json
+            --out build/release-prepare-plan.json
+          )
+          [ "$PREP_PINNED" = "true" ] && args+=(--pinned)
+          [ ! -f build/changed-files.txt ] || args+=(--changed-files build/changed-files.txt)
+          [ ! -f build/source-lock-before.json ] || args+=(--lock-before build/source-lock-before.json)
+          [ ! -f build/evidence-state.json ] || args+=(--evidence-state build/evidence-state.json)
+          [ ! -f build/pin-coverage.json ] || args+=(--pin-coverage build/pin-coverage.json)
+          [ ! -f build/pinned-upstream-report.json ] || args+=(--upstream-report build/pinned-upstream-report.json)
+          rc=0
+          python3 scripts/ci/release-prepare-plan.py "${args[@]}" || rc=$?
+          if [ -f build/release-prepare-plan.json ]; then
+            {
+              echo "### Release preparation plan"
+              echo ""
+              echo "- overall: \`$(jq -r .overall_state build/release-prepare-plan.json)\`"
+              echo "- candidate: \`$(jq -r '.candidate_sha // "not-yet-produced"' build/release-prepare-plan.json)\`"
+              echo "- pinned read-only: \`$PREP_PINNED\`"
+              echo "- changed pins: \`$(jq -r '.changed.pins | length' build/release-prepare-plan.json)\`"
+              echo "- changed files: \`$(jq -r '.changed.files | length' build/release-prepare-plan.json)\`"
+              echo "- next: $(jq -r .next build/release-prepare-plan.json)"
+              echo ""
+              echo "| workflow | decision | run | attempt | next |"
+              echo "|---|---|---|---|---|"
+              jq -r '.needed_evidence[] | "| \(.workflow) | \(.decision) | \(.run_id // "-") | \(.run_attempt // "-") | \(.next) |"' \
+                build/release-prepare-plan.json
+              echo ""
+              echo "- strict pin coverage: \`$(jq -r .strict_pin_coverage.decision build/release-prepare-plan.json)\`"
+              echo "- upstream-behind observations: \`$(jq -r '.upstream_observation.behind_updates | length' build/release-prepare-plan.json)\`"
+            } >> "$GITHUB_STEP_SUMMARY"
+          fi
+          exit "$rc"
+
       - name: print what a dry run would have done
-        if: ${{ inputs.dry_run }}
+        if: ${{ inputs.dry_run && steps.mode.outputs.pinned != 'true' && steps.change.outputs.changed != 'true' }}
         env:
           CHANGED: ${{ steps.change.outputs.changed }}
         run: |
@@ -494,5 +739,10 @@ jobs:
             build/evidence.tsv
             build/pin-evidence.json
             build/pin-runs.json
+            build/evidence-state.json
+            build/pin-coverage.json
+            build/source-lock-before.json
+            build/changed-files.txt
+            build/release-prepare-plan.json
           if-no-files-found: ignore
           retention-days: 30
