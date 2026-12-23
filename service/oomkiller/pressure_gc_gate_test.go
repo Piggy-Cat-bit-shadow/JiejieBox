@@ -183,9 +183,10 @@ func TestPressureGCGateUnmeasuredSampleGetsOneBoundedRetry(t *testing.T) {
 }
 
 // TestPressureGCGateUsesReclaimablePagesAndRealSuccess: the gate is only for a no-yield episode.
-// If the runtime reports reclaimable pages again, the next pressure callback is allowed even
-// without a level change. A measured meaningful gain clears the gate, so the following pressure
-// callback at the same level is allowed again before a later no-yield pass re-arms the bound.
+// A NEW reclaimable reading above the consumed baseline (and the idle floor) reopens it; after
+// that attempt is consumed, the same absolute reading is no longer new evidence. A measured
+// meaningful gain clears the gate/strike ledger, so the following pressure callback is allowed
+// again before a later no-yield pass re-arms the bound.
 func TestPressureGCGateUsesReclaimablePagesAndRealSuccess(t *testing.T) {
 	host, timer, forced := newPressureGCGateProbe(t)
 	baseline := forced.Load()
@@ -194,32 +195,136 @@ func TestPressureGCGateUsesReclaimablePagesAndRealSuccess(t *testing.T) {
 	}
 	require.EqualValues(t, 1, forced.Load()-baseline)
 
-	// New evidence: the runtime now has reclaimable pages. The same level/watermark is no longer
-	// a settled no-yield conclusion.
+	// New evidence: the runtime now has reclaimable pages (reading 0 -> floor). Let this very
+	// attempt also produce a measured footprint gain, so the success path clears the gate.
 	timer.runtimeReclaimable = func() uint64 { return defaultIdleBenefitFloor }
+	timer.freeOSMemory = func() {
+		forced.Add(1)
+		host.setUsage(44)
+	}
 	beforePages := forced.Load()
 	timer.notifyPressure()
 	pressureGCWaitIdle(t, timer)
 	require.Equal(t, beforePages+1, forced.Load(), "reclaimable Go pages must reopen the pressure-GC gate")
 	strikes, _, _ := pressureGCNumbers(timer)
-	require.EqualValues(t, 1, strikes, "that attempt still had no footprint gain, so it becomes the new bounded no-yield strike")
+	require.Zero(t, strikes, "a measured gain on that attempt clears the pressure no-yield gate")
 
-	// A measured gain is real success, not a no-yield strike: the same pressure level may run the
-	// next pressure callback again without any polling transition.
-	timer.freeOSMemory = func() {
-		forced.Add(1)
-		host.setUsage(44)
-	}
-	beforeSuccess := forced.Load()
-	timer.notifyPressure()
-	pressureGCWaitIdle(t, timer)
-	require.Equal(t, beforeSuccess+1, forced.Load())
-	strikes, _, _ = pressureGCNumbers(timer)
-	require.Zero(t, strikes, "a measured gain clears the pressure no-yield gate")
+	// Because the success cleared the gate, the same pressure level may run the next callback
+	// again without a polling transition. It now makes no further footprint gain, re-arming one
+	// no-yield strike and consuming the current floor reading.
 	beforeAfterSuccess := forced.Load()
 	timer.notifyPressure()
 	pressureGCWaitIdle(t, timer)
 	require.Equal(t, beforeAfterSuccess+1, forced.Load(), "a successful same-episode pressure GC keeps the next response available")
+	strikes, _, _ = pressureGCNumbers(timer)
+	require.EqualValues(t, 1, strikes)
+
+	// The absolute reading is the same floor that was just consumed and proved no-yield: not new
+	// evidence, so the next callback is suppressed.
+	beforeSameReading := forced.Load()
+	timer.notifyPressure()
+	pressureGCWaitIdle(t, timer)
+	require.Equal(t, beforeSameReading, forced.Load(), "the same already-consumed reclaimable reading must not reopen the gate")
+
+	// A real increase in the runtime reclaimable reading above the consumed baseline is new
+	// evidence and reopens the gate for one bounded attempt.
+	timer.runtimeReclaimable = func() uint64 { return 2 * defaultIdleBenefitFloor }
+	beforeHigherReading := forced.Load()
+	timer.notifyPressure()
+	pressureGCWaitIdle(t, timer)
+	require.Equal(t, beforeHigherReading+1, forced.Load(), "a genuinely higher reclaimable reading reopens the gate")
+}
+
+// TestPressureGCGateUnchangedRuntimeReclaimableReadingIsConsumedOnce is the round-3 M16
+// counterexample: the footprint is fixed at 46 MiB, runtimeReclaimable stays at exactly
+// 2*floor on every poll, and every forced GC is credited with zero gain. Four notifyPressure
+// callbacks (each after the previous executor is idle) may force only the first emergency GC;
+// the same absolute reading is already consumed. Only a strictly higher runtime reading is new
+// evidence and may reopen the gate.
+func TestPressureGCGateUnchangedRuntimeReclaimableReadingIsConsumedOnce(t *testing.T) {
+	host, timer, forced := newPressureGCGateProbe(t)
+	timer.runtimeReclaimable = func() uint64 { return 2 * defaultIdleBenefitFloor }
+	baseline := forced.Load()
+	for index := 0; index < 4; index++ {
+		host.poll()
+		pressureGCWaitIdle(t, timer)
+		pressureGCNotifyAndWait(t, host, timer)
+	}
+	require.EqualValues(t, 1, forced.Load()-baseline,
+		"the same unchanged high runtime-reclaimable reading must not force a GC on every notification")
+	consumed := pressureGCRuntimeConsumed(timer)
+	require.EqualValues(t, 2*defaultIdleBenefitFloor, consumed)
+
+	timer.runtimeReclaimable = func() uint64 { return 3 * defaultIdleBenefitFloor }
+	beforeHigher := forced.Load()
+	timer.notifyPressure()
+	pressureGCWaitIdle(t, timer)
+	require.Equal(t, beforeHigher+1, forced.Load(), "a genuinely higher runtime-reclaimable reading is new evidence and reopens the gate")
+	beforeSameAgain := forced.Load()
+	timer.notifyPressure()
+	pressureGCWaitIdle(t, timer)
+	require.Equal(t, beforeSameAgain, forced.Load(), "the higher reading becomes the new consumed baseline and cannot reopen again unchanged")
+}
+
+// TestPressureGCGateNewEpisodeReopensWithSameRuntimeReclaimableReading: the consumed reading is
+// per pressure no-yield episode, not a permanent global ban. A measured downgrade clears the
+// gate (including the consumed runtime baseline), so a later new trigger episode can respond to
+// the same absolute runtime reading again.
+func TestPressureGCGateNewEpisodeReopensWithSameRuntimeReclaimableReading(t *testing.T) {
+	host, timer, forced := newPressureGCGateProbe(t)
+	timer.runtimeReclaimable = func() uint64 { return 2 * defaultIdleBenefitFloor }
+	baseline := forced.Load()
+	for index := 0; index < 4; index++ {
+		host.poll()
+		pressureGCWaitIdle(t, timer)
+		pressureGCNotifyAndWait(t, host, timer)
+	}
+	require.EqualValues(t, 1, forced.Load()-baseline)
+	require.EqualValues(t, 2*defaultIdleBenefitFloor, pressureGCRuntimeConsumed(timer))
+
+	host.setUsage(32) // Triggered -> Armed clears the pressure no-yield gate
+	host.poll()
+	pressureGCWaitIdle(t, timer)
+	require.Equal(t, pressureStateArmed, readTimerPressureState(timer))
+	require.Zero(t, pressureGCNumbersOnly(t, timer))
+	require.Zero(t, pressureGCRuntimeConsumed(timer), "a cleared gate starts a new episode with no consumed runtime reading")
+
+	// Same absolute runtime reading, new pressure episode: the first emergency response is
+	// allowed again rather than inheriting the old consumed baseline.
+	beforeNewEpisode := forced.Load()
+	timer.notifyPressure()
+	pressureGCWaitIdle(t, timer)
+	require.Equal(t, beforeNewEpisode+1, forced.Load(), "a new pressure episode must not be permanently blocked by the old consumed reading")
+}
+
+// TestPressureGCGateNewTimerGenerationReopensWithSameRuntimeReading: the consumed runtime reading
+// is transient per timer generation, just like the no-yield ledger. A replacement generation
+// starts with a fresh response to its first pressure callback even at the same high reading.
+func TestPressureGCGateNewTimerGenerationReopensWithSameRuntimeReading(t *testing.T) {
+	host, timer, forced := newPressureGCGateProbe(t)
+	timer.runtimeReclaimable = func() uint64 { return 2 * defaultIdleBenefitFloor }
+	baseline := forced.Load()
+	for index := 0; index < 4; index++ {
+		host.poll()
+		pressureGCWaitIdle(t, timer)
+		pressureGCNotifyAndWait(t, host, timer)
+	}
+	require.EqualValues(t, 1, forced.Load()-baseline)
+	require.EqualValues(t, 2*defaultIdleBenefitFloor, pressureGCRuntimeConsumed(timer))
+
+	carried := timer.stop()
+	replacement := newAdaptiveTimer(timer.logger, timer.network, timer.connections, timer.cacheFile, timer.recorder, timer.pressure, timer.timerConfig)
+	replacement.readUsage = timer.readUsage
+	replacement.sampleFunc = timer.sampleFunc
+	replacement.runtimeReclaimable = timer.runtimeReclaimable
+	replacement.freeOSMemory = timer.freeOSMemory
+	replacement.start(&carried)
+	t.Cleanup(func() { replacement.stop() })
+	require.Zero(t, pressureGCRuntimeConsumed(replacement), "a new generation does not inherit the consumed runtime baseline")
+	beforeNotify := forced.Load()
+	replacement.notifyPressure()
+	pressureGCWaitIdle(t, replacement)
+	require.Equal(t, beforeNotify+1, forced.Load(), "the new generation must respond to its first pressure callback")
 }
 
 // TestPressureGCGateExplicitPostCloseReevaluates: an explicit post-close obligation never goes
@@ -290,6 +395,12 @@ func pressureGCMissingRetryNumbers(timer *adaptiveTimer) (used uint8, pending bo
 	timer.access.Lock()
 	defer timer.access.Unlock()
 	return timer.pressureGCMissingRetryUsed, timer.pressureGCMissingRetryPending
+}
+
+func pressureGCRuntimeConsumed(timer *adaptiveTimer) uint64 {
+	timer.access.Lock()
+	defer timer.access.Unlock()
+	return timer.pressureGCRuntimeConsumed
 }
 
 // TestPressureGCGateByteDriftDoesNotReopenNoYield is the round-2 M16 noise counterexample: each

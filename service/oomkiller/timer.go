@@ -773,6 +773,12 @@ type adaptiveTimer struct {
 	pressureGCMissingRetryUsed    uint8
 	pressureGCMissingRetryPending bool
 	pressureGCLastValidUsage      uint64
+	// pressureGCRuntimeConsumed is the runtimeReclaimable reading already consumed by a
+	// pressure-forced GC in this no-yield episode. The absolute reading being above the idle
+	// floor is not fresh evidence by itself: only a reading strictly above this consumed baseline
+	// can reopen the suppressed gate. It resets with the rest of the gate (real gain, state
+	// change, explicit obligation, new generation) so a new episode can respond again.
+	pressureGCRuntimeConsumed uint64
 	// crisisOwed is the crisis-disposition ledger, separate from the effective pressure state.
 	// A system-pressure reclaim may legitimately raise the effective band to Triggered without a
 	// threshold measurement; that tightens admission immediately but does NOT submit a crisis.
@@ -838,6 +844,7 @@ func (t *adaptiveTimer) start(carriedState *timerState) {
 	t.pressureGCWatermark = 0
 	t.pressureGCMissingRetryUsed = 0
 	t.pressureGCMissingRetryPending = false
+	t.pressureGCRuntimeConsumed = 0
 	t.pressureGCLastValidUsage = 0
 	if carriedState != nil {
 		t.timerState = *carriedState
@@ -2912,6 +2919,7 @@ func (t *adaptiveTimer) clearPressureGCGateLocked() {
 	t.pressureGCWatermark = 0
 	t.pressureGCMissingRetryUsed = 0
 	t.pressureGCMissingRetryPending = false
+	t.pressureGCRuntimeConsumed = 0
 }
 
 // pressureGCGate is the no-yield ledger snapshot a pressure pass carries across its own forced
@@ -2923,6 +2931,7 @@ type pressureGCGate struct {
 	watermark        uint64
 	missingRetryUsed uint8
 	missingPending   bool
+	runtimeConsumed  uint64
 }
 
 func (t *adaptiveTimer) pressureGCGateSnapshot() pressureGCGate {
@@ -2934,6 +2943,7 @@ func (t *adaptiveTimer) pressureGCGateSnapshot() pressureGCGate {
 		watermark:        t.pressureGCWatermark,
 		missingRetryUsed: t.pressureGCMissingRetryUsed,
 		missingPending:   t.pressureGCMissingRetryPending,
+		runtimeConsumed:  t.pressureGCRuntimeConsumed,
 	}
 }
 
@@ -2943,6 +2953,7 @@ func (t *adaptiveTimer) restorePressureGCGateLocked(gate pressureGCGate) {
 	t.pressureGCWatermark = gate.watermark
 	t.pressureGCMissingRetryUsed = gate.missingRetryUsed
 	t.pressureGCMissingRetryPending = gate.missingPending
+	t.pressureGCRuntimeConsumed = gate.runtimeConsumed
 }
 
 // runtimeReclaimableNow is the optional seam for the runtime's free Go heap spans. The idle L3
@@ -2958,22 +2969,27 @@ func (t *adaptiveTimer) runtimeReclaimableNow() uint64 {
 // pressure forced GC in an episode is always allowed. Once pressureGCMaxNoYield consecutive
 // collections at the same pressure level produced less than the benefit floor, the next callback
 // still flushes the cache and publishes Critical, but does not force another Go collection unless
-// a fresh view says the runtime now has reclaimable pages. Everything else that can reopen the
-// gate is recorded in notePressureGCObservationLocked / the explicit GC paths.
-func (t *adaptiveTimer) shouldForcePressureGC() bool {
+// the runtime reports genuinely NEW reclaimable pages: above the idle floor AND strictly above
+// the reading already consumed by this no-yield episode. The same absolute reading staying high
+// after a zero-gain GC is not new evidence. The return value also carries the runtime reading so
+// the pressure path can charge it to pressureGCRuntimeConsumed after the outcome. Everything else
+// that can reopen the gate is recorded in notePressureGCObservationLocked / the explicit GC paths.
+func (t *adaptiveTimer) shouldForcePressureGC() (collect bool, runtimeReclaimable uint64) {
+	runtimeReclaimable = t.runtimeReclaimableNow()
 	t.access.Lock()
 	limited := t.pressureGCNoYield >= pressureGCMaxNoYield && t.state == t.pressureGCLevel
+	consumed := t.pressureGCRuntimeConsumed
 	if limited && t.pressureGCMissingRetryPending {
 		t.pressureGCMissingRetryPending = false
 		t.pressureGCMissingRetryUsed++
 		t.access.Unlock()
-		return true
+		return true, runtimeReclaimable
 	}
 	t.access.Unlock()
 	if !limited {
-		return true
+		return true, runtimeReclaimable
 	}
-	return t.runtimeReclaimableNow() >= defaultIdleBenefitFloor
+	return runtimeReclaimable >= defaultIdleBenefitFloor && runtimeReclaimable > consumed, runtimeReclaimable
 }
 
 // notePressureGCObservationLocked re-opens a suppressed pressure-GC gate on new evidence from a
@@ -3013,7 +3029,7 @@ func (t *adaptiveTimer) notePressureGCObservationLocked(sample memorySample) {
 // budget, while a later bounded retry restores its already-counted budget. A skipped GC
 // (ranGC=false) changes nothing unless the cache flush itself paid. The fields are protected by
 // t.access.
-func (t *adaptiveTimer) notePressureReclaimOutcome(prior pressureGCGate, before, after footprintReading, ranGC bool) {
+func (t *adaptiveTimer) notePressureReclaimOutcome(prior pressureGCGate, runtimeReclaimable uint64, before, after footprintReading, ranGC bool) {
 	gain := droppedBytes(before, after)
 	measured := before.measured && after.measured
 	t.access.Lock()
@@ -3048,6 +3064,7 @@ func (t *adaptiveTimer) notePressureReclaimOutcome(prior pressureGCGate, before,
 			t.pressureGCMissingRetryUsed = pressureGCMaxMissingRetry
 		}
 		t.pressureGCMissingRetryPending = false
+		t.pressureGCRuntimeConsumed = runtimeReclaimable
 		return
 	}
 	if t.pressureGCNoYield < pressureGCMaxNoYield {
@@ -3058,6 +3075,7 @@ func (t *adaptiveTimer) notePressureReclaimOutcome(prior pressureGCGate, before,
 		t.pressureGCWatermark = max(before.bytes, after.bytes)
 	}
 	t.pressureGCMissingRetryPending = false
+	t.pressureGCRuntimeConsumed = runtimeReclaimable
 }
 
 // runPressureReclaim is the Darwin critical pass. It is deliberately not a network reset: the
@@ -3065,12 +3083,12 @@ func (t *adaptiveTimer) notePressureReclaimOutcome(prior pressureGCGate, before,
 func (t *adaptiveTimer) runPressureReclaim() (coverArmed bool) {
 	t.releaseAccess.Lock()
 	defer t.releaseAccess.Unlock()
-	collect := t.shouldForcePressureGC()
+	collect, runtimeReclaimable := t.shouldForcePressureGC()
 	priorGate := t.pressureGCGateSnapshot()
 	before := t.readFootprint()
 	coverArmed = t.releaseMemoryCollecting(collect)
 	after := t.readFootprint()
-	t.notePressureReclaimOutcome(priorGate, before, after, collect)
+	t.notePressureReclaimOutcome(priorGate, runtimeReclaimable, before, after, collect)
 	stage := "cache+gc"
 	gcTrigger := "pressure"
 	gcMode := "forced"
