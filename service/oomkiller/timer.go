@@ -3019,13 +3019,15 @@ func (t *adaptiveTimer) shouldForcePressureGC() (collect bool, runtimeReclaimabl
 }
 
 // notePressureGCObservationLocked re-opens a suppressed pressure-GC gate on new evidence from a
-// poll: a genuinely different GC-measurement band from pressureGCLevel (down or up), or a
-// MEANINGFUL valid footprint rise above the no-yield watermark (hasMeaningfulRise: at least 10% /
-// the 16-byte floor). The admission band itself toggling Critical (notifyPressure) and Warning
-// (next unchanged poll) restores the recorded confirmed baseline and does not clear it. One byte
-// of drift is noise and does not reopen it. A missing footprint grants at most one bounded retry;
-// it never clears the strike ledger, so repeated missing samples cannot reset the gate. It runs
-// under t.access.
+// poll. A transition of the GC measurement band INTO Triggered (Critical) is real evidence and
+// reopens. A transition between the non-critical Normal and Armed (Warning) bands needs also a
+// MEANINGFUL footprint change (hasMeaningfulRise OR hasMeaningfulDrop against the no-yield
+// watermark: at least 10% / the 16-byte floor); a few-KiB wobble crossing the 30 MiB Warning line
+// is threshold noise, not new usage evidence, and must not clear the strike ledger. The admission
+// band itself toggling Critical (notifyPressure) and Warning (next unchanged poll) restores the
+// recorded confirmed baseline and does not clear it either. One byte of drift is noise and does
+// not reopen it. A missing footprint grants at most one bounded retry; it never clears the strike
+// ledger, so repeated missing samples cannot reset the gate. It runs under t.access.
 func (t *adaptiveTimer) notePressureGCObservationLocked(sample memorySample) {
 	if !sample.footprintUnavailable {
 		// Remember the last valid measurement so a missing-outcome gate still has a meaningful
@@ -3052,12 +3054,13 @@ func (t *adaptiveTimer) notePressureGCObservationLocked(sample memorySample) {
 		}
 		return
 	}
-	if t.pressureGCConfirmedLevel != t.pressureGCLevel {
+	if t.pressureGCConfirmedLevel == pressureStateTriggered && t.pressureGCLevel != pressureStateTriggered {
 		t.clearPressureGCGateLocked()
 		return
 	}
 	if (t.policyMode == policyModeMemoryLimit || t.policyMode == policyModeNetworkExtension) &&
-		hasMeaningfulRise(int(t.pressureGCWatermark), int(sample.usage)) {
+		(hasMeaningfulRise(int(t.pressureGCWatermark), int(sample.usage)) ||
+			hasMeaningfulDrop(int(t.pressureGCWatermark), int(sample.usage))) {
 		t.clearPressureGCGateLocked()
 	}
 }

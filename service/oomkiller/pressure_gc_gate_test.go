@@ -836,6 +836,45 @@ func TestPressureGCGateAuthorityExitNoiseDoesNotResetGCBand(t *testing.T) {
 	}
 }
 
+// TestPressureGCGateAuthorityWarningLineNoiseDoesNotResetGCBand is the round-8 probe: the real
+// Service+BudgetAuthority at 30 MiB +/-4 KiB alternates Normal/Warning on every valid poll with
+// no reclaimable pages and no footprint gain. A non-critical band flip with only threshold noise
+// is not substantive usage evidence and must not clear the no-yield ledger; six notifications
+// therefore produce only the first emergency GC.
+func TestPressureGCGateAuthorityWarningLineNoiseDoesNotResetGCBand(t *testing.T) {
+	service, timer := newAuthorityPollService(t)
+	t.Cleanup(service.stopTimer)
+	const armed = 30 * 1024 * 1024
+	const noise = 4 * 1024
+	var usage atomic.Uint64
+	usage.Store(armed - noise)
+	timer.sampleFunc = func() memorySample { return memorySample{usage: usage.Load()} }
+	timer.readUsage = usage.Load
+	timer.runtimeReclaimable = func() uint64 { return 0 }
+	var forced atomic.Int32
+	timer.freeOSMemory = func() { forced.Add(1) }
+
+	for index := 0; index < 6; index++ {
+		expectedBand := pressureStateNormal
+		if index%2 == 1 {
+			usage.Store(armed + noise)
+			expectedBand = pressureStateArmed
+		} else {
+			usage.Store(armed - noise)
+		}
+		timer.poll()
+		pressureGCWaitIdle(t, timer)
+		timer.notifyPressure()
+		pressureGCWaitIdle(t, timer)
+		strikes, baseline, _ := pressureGCNumbers(timer)
+		t.Logf("step=%d footprint=%d forced=%d strike=%d gc baseline=%v", index+1, usage.Load(), forced.Load(), strikes, baseline)
+		require.Equal(t, expectedBand, pressureGCConfirmedBand(timer),
+			"the GC measurement band follows its own threshold at 30 MiB")
+		require.EqualValues(t, 1, strikes, "a sub-meaningful 8 KiB Warning-line wobble must not clear the ledger")
+		require.Equal(t, int32(1), forced.Load(), "six alternating boundary notifications make one emergency GC")
+	}
+}
+
 func pressureGCConfirmedBand(timer *adaptiveTimer) pressureState {
 	timer.access.Lock()
 	defer timer.access.Unlock()
