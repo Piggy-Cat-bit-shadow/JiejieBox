@@ -759,6 +759,89 @@ func TestPressureGCGateAuthorityMissingRetryKeepsConfirmedBaseline(t *testing.T)
 	require.False(t, pending)
 }
 
+// TestPressureGCGateAuthorityBelowTriggerSampleDoesNotConfirmGCBand is the round-7 probe for a
+// fixed 36 MiB footprint: notifyPressure raises admission to Critical, and the 35 MiB admission
+// exit line keeps the next valid 36 MiB poll at Critical admission even though the GC measurement
+// band (its own previous Armed band advanced through the 40 MiB trigger rule) stays Armed. That
+// temporary admission state must not clear the no-yield ledger or rearm another GC.
+func TestPressureGCGateAuthorityBelowTriggerSampleDoesNotConfirmGCBand(t *testing.T) {
+	service, timer := newAuthorityPollService(t)
+	t.Cleanup(service.stopTimer)
+	const usage = 36 * 1024 * 1024
+	timer.sampleFunc = func() memorySample { return memorySample{usage: usage} }
+	timer.readUsage = func() uint64 { return usage }
+	timer.runtimeReclaimable = func() uint64 { return 0 }
+	var forced atomic.Int32
+	timer.freeOSMemory = func() { forced.Add(1) }
+	timer.poll()
+	pressureGCWaitIdle(t, timer)
+	require.Equal(t, pressureStateArmed, readTimerPressureState(timer))
+	require.Equal(t, pressureStateArmed, pressureGCConfirmedBand(timer))
+
+	for index := 0; index < 4; index++ {
+		timer.notifyPressure()
+		pressureGCWaitIdle(t, timer)
+		timer.poll()
+		pressureGCWaitIdle(t, timer)
+		require.Equal(t, pressureStateTriggered, readTimerPressureState(timer),
+			"the admission 35 MiB exit hysteresis must remain unchanged for the fixed 36 MiB sample")
+		require.Equal(t, pressureStateArmed, pressureGCConfirmedBand(timer),
+			"the GC measurement band must advance from its own previous Armed band, not admission Critical")
+		strikes, baseline, _ := pressureGCNumbers(timer)
+		require.EqualValues(t, 1, strikes)
+		require.Equal(t, pressureStateArmed, baseline)
+		require.Equal(t, int32(1), forced.Load(), "fixed 36 MiB may force only the first emergency GC")
+	}
+}
+
+// TestPressureGCGateAuthorityExitNoiseDoesNotResetGCBand is the round-7 35 MiB +/- 4 KiB probe:
+// admission legitimately oscillates Critical/Warning across the 35 MiB exit line, but the GC
+// measurement band stays Armed (never reaches the 40 MiB trigger) and must remain the anchor.
+// Six notifications produce one emergency GC, not six.
+func TestPressureGCGateAuthorityExitNoiseDoesNotResetGCBand(t *testing.T) {
+	service, timer := newAuthorityPollService(t)
+	t.Cleanup(service.stopTimer)
+	const exit = 35 * 1024 * 1024
+	const noise = 4 * 1024
+	var usage atomic.Uint64
+	usage.Store(exit - noise)
+	timer.sampleFunc = func() memorySample { return memorySample{usage: usage.Load()} }
+	timer.readUsage = usage.Load
+	timer.runtimeReclaimable = func() uint64 { return 0 }
+	var forced atomic.Int32
+	timer.freeOSMemory = func() { forced.Add(1) }
+	timer.poll()
+	pressureGCWaitIdle(t, timer)
+
+	for index := 0; index < 3; index++ {
+		usage.Store(exit - noise)
+		timer.poll()
+		pressureGCWaitIdle(t, timer)
+		require.Equal(t, pressureStateArmed, readTimerPressureState(timer))
+		require.Equal(t, pressureStateArmed, pressureGCConfirmedBand(timer))
+		timer.notifyPressure()
+		pressureGCWaitIdle(t, timer)
+		usage.Store(exit + noise)
+		timer.poll()
+		pressureGCWaitIdle(t, timer)
+		require.Equal(t, pressureStateTriggered, readTimerPressureState(timer),
+			"admission keeps Critical above the 35 MiB exit line")
+		require.Equal(t, pressureStateArmed, pressureGCConfirmedBand(timer),
+			"the GC measurement band remains Armed below its own 40 MiB trigger")
+		require.EqualValues(t, 1, pressureGCNumbersOnly(t, timer))
+		timer.notifyPressure()
+		pressureGCWaitIdle(t, timer)
+		require.Equal(t, int32(1), forced.Load(),
+			"all footprints are within +/-4 KiB of the exit line and below 40 MiB; only the first emergency GC is allowed")
+	}
+}
+
+func pressureGCConfirmedBand(timer *adaptiveTimer) pressureState {
+	timer.access.Lock()
+	defer timer.access.Unlock()
+	return timer.pressureGCConfirmedLevel
+}
+
 func pressureGCNumbersOnly(t *testing.T, timer *adaptiveTimer) uint8 {
 	t.Helper()
 	strikes, _, _ := pressureGCNumbers(timer)

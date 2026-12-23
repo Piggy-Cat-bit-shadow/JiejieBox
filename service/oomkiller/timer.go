@@ -777,9 +777,11 @@ type adaptiveTimer struct {
 	// gate keeps its previous confirmed baseline through a missing retry. A real valid state
 	// change still differs from this recorded baseline and reopens the gate.
 	pressureGCLevel pressureState
-	// pressureGCConfirmedLevel is updated only by a valid (measured) footprint poll, using the
-	// measured state computed for that poll. Pressure publications and last-safe unmeasured bands
-	// never update it. This is the stable reference a new no-yield gate is anchored to.
+	// pressureGCConfirmedLevel is the dedicated GC measurement band. It is updated only by a
+	// valid (measured) footprint poll and advances from its OWN previous band through the same
+	// threshold/hysteresis rule (nextStateFrom), never from the admission t.state that
+	// notifyPressure writes Critical. Pressure publications and last-safe unmeasured bands never
+	// update it. This is the stable reference a new no-yield gate is anchored to.
 	pressureGCConfirmedLevel      pressureState
 	pressureGCWatermark           uint64
 	pressureGCMissingRetryUsed    uint8
@@ -3017,7 +3019,7 @@ func (t *adaptiveTimer) shouldForcePressureGC() (collect bool, runtimeReclaimabl
 }
 
 // notePressureGCObservationLocked re-opens a suppressed pressure-GC gate on new evidence from a
-// poll: a genuinely different confirmed observed band from pressureGCLevel (down or up), or a
+// poll: a genuinely different GC-measurement band from pressureGCLevel (down or up), or a
 // MEANINGFUL valid footprint rise above the no-yield watermark (hasMeaningfulRise: at least 10% /
 // the 16-byte floor). The admission band itself toggling Critical (notifyPressure) and Warning
 // (next unchanged poll) restores the recorded confirmed baseline and does not clear it. One byte
@@ -3029,9 +3031,12 @@ func (t *adaptiveTimer) notePressureGCObservationLocked(sample memorySample) {
 		// Remember the last valid measurement so a missing-outcome gate still has a meaningful
 		// usage watermark when validity returns (a missing sample itself must not lower it).
 		t.pressureGCLastValidUsage = sample.usage
-		// Only a valid measured poll may move the stable band baseline. The pressure publication
-		// Critical and the last-safe Triggered from a missing sample are admission-only states.
-		t.pressureGCConfirmedLevel = t.state
+		// Only a valid measured poll may move the stable GC measurement band. Advance it from its
+		// OWN previous band, never from admission t.state: notifyPressure raises t.state to
+		// Critical and the 35 MiB admission exit line keeps a later 36 MiB sample Critical even
+		// though the GC measurement ladder (still Armed below its 40 MiB trigger) has not risen.
+		// The last-safe Triggered band from a missing sample is likewise admission-only.
+		t.pressureGCConfirmedLevel = t.nextStateFrom(t.pressureGCConfirmedLevel, sample)
 	}
 	if t.pressureGCNoYield == 0 {
 		return
@@ -3047,7 +3052,7 @@ func (t *adaptiveTimer) notePressureGCObservationLocked(sample memorySample) {
 		}
 		return
 	}
-	if t.state != t.pressureGCLevel {
+	if t.pressureGCConfirmedLevel != t.pressureGCLevel {
 		t.clearPressureGCGateLocked()
 		return
 	}
@@ -3917,15 +3922,24 @@ func (s pressureState) memoryPressure() tun.MemoryPressure {
 }
 
 func (t *adaptiveTimer) nextState(sample memorySample) pressureState {
+	return t.nextStateFrom(t.state, sample)
+}
+
+// nextStateFrom advances the same threshold/hysteresis band rule from an explicit previous
+// current band. nextState is the admission ladder (t.state); the pressure-GC measurement ladder
+// keeps its own previous confirmed band so a Critical admission written by notifyPressure cannot
+// turn the next valid sub-trigger sample (36 MiB under the 35 MiB exit line) into a "measured"
+// GC state change. Admission behavior is unchanged: nextState still starts from t.state.
+func (t *adaptiveTimer) nextStateFrom(current pressureState, sample memorySample) pressureState {
 	switch t.policyMode {
 	case policyModeMemoryLimit, policyModeNetworkExtension:
 		// An unmeasurable footprint must not be read as "below every threshold". This is the branch
 		// that used to publish Normal - and therefore reopen admission to its widest shape - exactly
 		// when the process had lost sight of its own memory. See unmeasuredPressureState.
 		if sample.footprintUnavailable {
-			return unmeasuredPressureState(t.state)
+			return unmeasuredPressureState(current)
 		}
-		if t.policyMode == policyModeNetworkExtension && t.state == pressureStateTriggered {
+		if t.policyMode == policyModeNetworkExtension && current == pressureStateTriggered {
 			// The iOS NE ladder has an explicit crisis exit / reset-revocation line (35 MiB)
 			// separate from the 30 MiB Warning line: at 31-34 MiB the state falls to Armed
 			// (Warning) rather than staying at the most restrictive Critical admission shape.
@@ -3937,7 +3951,7 @@ func (t *adaptiveTimer) nextState(sample memorySample) pressureState {
 			}
 			return pressureStateNormal
 		}
-		return nextPressureState(t.state,
+		return nextPressureState(current,
 			sample.usage >= t.limitThresholds.trigger,
 			sample.usage >= t.limitThresholds.armed,
 		)
@@ -3946,7 +3960,7 @@ func (t *adaptiveTimer) nextState(sample memorySample) pressureState {
 			return pressureStateNormal
 		}
 		thresholds := t.availableThresholds(sample)
-		return nextPressureState(t.state,
+		return nextPressureState(current,
 			sample.available <= thresholds.trigger,
 			sample.available <= thresholds.armed,
 		)
