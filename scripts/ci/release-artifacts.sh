@@ -1258,12 +1258,15 @@ print(json.dumps({"jobs": clean}, separators=(",", ":"), sort_keys=True))
 cmd_evidence_state() {
   local repo="" sha="" out="" allow_not_ready=false recovery_run="" recovery_attempt=""
   local -a workflows=()
+  # Bash 3.2 (macOS /bin/bash) treats expanding an empty array's "${arr[@]}" as unbound under
+  # set -u. Counters guard both arrays until their first append; no empty-array element expansion.
+  local workflow_count=0
   while [ "$#" -gt 0 ]; do
     case "$1" in
       --repo) repo="${2:-}"; shift 2 ;;
       --sha) sha="${2:-}"; shift 2 ;;
       --out) out="${2:-}"; shift 2 ;;
-      --workflow) workflows+=("${2:-}"); shift 2 ;;
+      --workflow) workflows+=("${2:-}"); workflow_count=$((workflow_count + 1)); shift 2 ;;
       --allow-not-ready) allow_not_ready=true; shift ;;
       --recovery-run) recovery_run="${2:-}"; shift 2 ;;
       --recovery-attempt) recovery_attempt="${2:-}"; shift 2 ;;
@@ -1280,14 +1283,14 @@ cmd_evidence_state() {
       die "evidence-state: --recovery-run and --recovery-attempt must both be positive integers"
   fi
 
-  if [ "${#workflows[@]}" -eq 0 ]; then
+  if [ "$workflow_count" -eq 0 ]; then
     workflows=(
       ".github/workflows/verify.yml"
       ".github/workflows/release-contract-verify.yml"
       ".github/workflows/native-macos.yml"
     )
   fi
-  local raw existing normalized=() wf base wfid row
+  local raw existing normalized=() normalized_count=0 wf base wfid row
   local rid rnum attempt status conclusion created started updated url rsha rwfid
   local detail_json detail did dattempt dwid dsha dstatus dconclusion dnum durl dpath drepo
   local work items recovery_detail="" recovery_jobs=""
@@ -1304,10 +1307,13 @@ cmd_evidence_state() {
     esac
     base="${wf##*/}"
     [[ "$base" =~ ^[A-Za-z0-9_.-]+[.]ya?ml$ ]] || die "evidence-state: invalid workflow '$raw'"
-    for existing in "${normalized[@]}"; do
-      [ "$existing" != "$wf" ] || die "evidence-state: workflow '$wf' was requested more than once"
-    done
+    if [ "$normalized_count" -gt 0 ]; then
+      for existing in "${normalized[@]}"; do
+        [ "$existing" != "$wf" ] || die "evidence-state: workflow '$wf' was requested more than once"
+      done
+    fi
     normalized+=("$wf")
+    normalized_count=$((normalized_count + 1))
     wfid="$(resolve_workflow_id "$repo" "$wf")"
     row="$(latest_run_row "$repo" "$wfid" "$sha")"
     if [ -z "$row" ]; then

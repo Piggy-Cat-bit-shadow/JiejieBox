@@ -1543,6 +1543,37 @@ else
   report "evidence-state records the selected run id/attempt and every job" 0 1 "wrong state shape"
 fi
 
+# The duplicate guard used to expand "${normalized[@]}" before its first append. Bash 3.2 +
+# set -u (the macOS self-hosted /bin/bash) aborts there before writing any evidence-state file.
+# Keep explicit duplicate rejection; both spelling of the same workflow are one identity.
+es_duplicate="$work/evidence-state-duplicate.json"
+expect_fail "evidence-state: the same workflow twice is refused" "requested more than once" -- \
+  evidence-state --repo o/r --sha "$SHA" --workflow verify.yml \
+  --workflow .github/workflows/verify.yml --out "$es_duplicate"
+
+# A Linux Bash 5 suite cannot reproduce Bash 3.2's `set -u` failure on an empty "${arr[@]}".
+# Guard the source shape that keeps the macOS self-hosted /bin/bash gate working: both empty array
+# element expansions in cmd_evidence_state must be behind their first-append counters.
+if python3 - "$gate" <<'PY'
+from pathlib import Path
+import sys
+
+body = Path(sys.argv[1]).read_text(encoding="utf-8")
+start = body.index("cmd_evidence_state() {")
+body = body[start:body.index("\n}\n", start)]
+assert '  if [ "$workflow_count" -eq 0 ]; then' in body
+assert '"${#workflows[@]}"' not in body
+assert ('    if [ "$normalized_count" -gt 0 ]; then\n'
+        '      for existing in "${normalized[@]}"; do') in body
+assert 'normalized_count=$((normalized_count + 1))' in body
+PY
+then
+  report "evidence-state: Bash 3.2-safe counters guard both empty-array expansions" 0 0
+else
+  report "evidence-state: Bash 3.2-safe counters guard both empty-array expansions" 0 1 \
+    "unguarded empty-array expansion returned to cmd_evidence_state"
+fi
+
 write_scenario evidence_state_new_failure \
   'scenario["workflows"]["verify.yml"]["runs"] = [run(9401, 30, workflow_id=404), run(9402, 31, conclusion="failure", workflow_id=404)]'
 es_new_failure="$work/evidence-state-new-failure.json"
