@@ -13,9 +13,10 @@ opts in and this module proves that:
   * the report artifact belongs to that exact run id and attempt, is live and unexpired, and its
     zip bytes match the API digest and size;
   * the report source, workflow, job, both required step outcomes, tags, package list, target,
-    GOPRIVATE, the complete effective `go env -json` measured with the exact environment handed
-    to `go test` (including GOARM64 and other architecture/CGO knobs), the raw build-process
-    environment values that spawned it, and the runner/toolchain environment equal the client's.
+    GOPRIVATE, the complete closed environment handed to both `go test` and every probe (including
+    CPATH, deployment target, SDK/tool path and flags), the complete effective `go env -json`
+    measured under that exact environment (including GOARM64 and other architecture/CGO knobs),
+    and the runner/toolchain environment equal the client's.
 
 Anything missing, stale, ambiguous, unreadable or different returns skip=false, never an error
 that turns a missing report into a green gate or a hard failure. The caller keeps every other
@@ -85,42 +86,33 @@ REQUIRED_GOPRIVATE = "github.com/Piggy-Cat-bit-shadow/*"
 
 # The complete effective `go env -json` is recorded and compared. This deliberately includes
 # GOARM64, GOAMD64, GO386, GOARM, GOPPC64, GORISCV64, GOWASM, CGO_*, GOEXPERIMENT and every other
-# value the toolchain reports for the exact environment handed to `go test`; a hand-picked list
-# already missed GOARM64 once. These additional raw process settings are captured too, so an
-# explicit runner knob is covered even if a future toolchain omits it from go env output.
-PROCESS_ENV_KEYS = (
-    "GO111MODULE",
-    "GO386",
-    "GOAMD64",
-    "GOARCH",
-    "GOARM",
-    "GOARM64",
-    "GODEBUG",
-    "GOENV",
-    "GOEXPERIMENT",
-    "GOFLAGS",
-    "GOMAXPROCS",
-    "GOOS",
-    "GOPPC64",
-    "GORISCV64",
-    "GOTOOLCHAIN",
-    "GOWASM",
-    "GOWORK",
-    "CGO_CFLAGS",
-    "CGO_CFLAGS_ALLOW",
-    "CGO_CFLAGS_DISALLOW",
-    "CGO_CPPFLAGS",
-    "CGO_CXXFLAGS",
-    "CGO_ENABLED",
-    "CGO_FFLAGS",
-    "CGO_LDFLAGS",
-    "CC",
-    "CXX",
-    "AR",
-    "GCCGO",
+# value the toolchain reports for the exact environment handed to `go test`.
+#
+# We also stop inheriting the rest of the runner/job environment into the test process. Compiler
+# drivers consult many more variables than a hand-picked Go list can cover: CPATH and friends,
+# MACOSX_DEPLOYMENT_TARGET, SDKROOT, DEVELOPER_DIR, LIBRARY_PATH, COMPILER_PATH, CFLAGS/LDFLAGS,
+# dynamic-loader paths and so on. The closed pass-through below is the ONLY inherited part;
+# everything else is removed from the child. CPATH and MACOSX_DEPLOYMENT_TARGET are included so a
+# changed inherited value is compared (and makes reuse ineligible) rather than ignored.
+CONTROLLED_ENV_EXACT = frozenset({
+    "PATH", "HOME", "USER", "LOGNAME", "SHELL", "LANG", "TZ",
+    # C/C++/Objective-C compiler and linker driver inputs.
+    "CC", "CXX", "CPP", "AR", "AS", "LD", "NM", "RANLIB", "STRIP",
+    "CFLAGS", "CXXFLAGS", "CPPFLAGS", "OBJCFLAGS", "OBJCXXFLAGS", "LDFLAGS",
+    "ASFLAGS", "ARFLAGS",
+    "CPATH", "C_INCLUDE_PATH", "CPLUS_INCLUDE_PATH", "OBJC_INCLUDE_PATH",
+    "OBJCPLUS_INCLUDE_PATH", "LIBRARY_PATH", "COMPILER_PATH", "GCC_EXEC_PREFIX",
+    "SDKROOT", "MACOSX_DEPLOYMENT_TARGET", "MACOSX_RPATH", "DEVELOPER_DIR",
+    "DEVELOPER_SDK_DIR", "TOOLCHAINS", "XCODE_XCCONFIG_FILE",
     "PKG_CONFIG",
-    "PKG_CONFIG_PATH",
+})
+CONTROLLED_ENV_PREFIXES = (
+    "GO", "CGO_", "LC_", "CCC_", "MACOSX_", "XCODE_", "DYLD_", "LD_", "PKG_CONFIG_",
+    "ASAN_", "TSAN_", "MSAN_", "UBSAN_",
 )
+# TMPDIR normally contains a per-VM random directory on macOS. Both test processes get the same
+# usable directory instead, and that fixed value is part of the recorded controlled environment.
+CONTROLLED_TMPDIR = "/tmp"
 
 
 class ReuseRejected(Exception):
@@ -190,9 +182,19 @@ def expected_contract(root=ROOT):
 
 
 def test_process_environment(contract=None):
-    """The exact environment `go test` gets: runner env plus the contract's target overrides."""
+    """The exact closed environment handed to `go test` and all toolchain probes.
+
+    Only controlled pass-through names survive; runner/job metadata and unknown variables are
+    removed, so they cannot change the test compilation or runtime without being in the recorded
+    environment. Paths that vary per VM (TMPDIR/TMP/TEMP) are fixed to /tmp.
+    """
     contract = expected_contract() if contract is None else contract
-    env = os.environ.copy()
+    env = {}
+    for key, value in os.environ.items():
+        if key in CONTROLLED_ENV_EXACT or key.startswith(CONTROLLED_ENV_PREFIXES):
+            env[key] = value
+    env.update({"TMPDIR": CONTROLLED_TMPDIR, "TMP": CONTROLLED_TMPDIR,
+                "TEMP": CONTROLLED_TMPDIR})
     env.update({
         "GOOS": str(contract["goos"]),
         "GOARCH": str(contract["goarch"]),
@@ -284,15 +286,27 @@ def collect_environment(contract=None):
 
     sdk_version = value(
         "macOS SDK version", lambda: _capture(["xcrun", "--show-sdk-version"], env=test_env))
-    process_env = {key: test_env[key] for key in PROCESS_ENV_KEYS if key in test_env}
+    sdk_path = value(
+        "macOS SDK path", lambda: _capture(["xcrun", "--show-sdk-path"], env=test_env))
+    clang_path = value(
+        "Clang path", lambda: _capture(["xcrun", "--find", "clang"], env=test_env))
+    xcode_select_path = value(
+        "xcode-select path", lambda: _capture(["xcode-select", "-p"], env=test_env))
 
     environment = {
         "runner": runner,
         "host": host,
         "go": go_env,
         "go_version": go_version,
-        "compiler": {"cc": cc, "cc_version": cc_version, "sdk_version": sdk_version},
-        "test_process_env": process_env,
+        "compiler": {
+            "cc": cc, "cc_version": cc_version, "sdk_version": sdk_version,
+            "sdk_path": sdk_path, "clang_path": clang_path,
+            "xcode_select_path": xcode_select_path,
+        },
+        # The complete controlled child environment, including every allowed pass-through knob.
+        # No secret/job metadata is passed through (GITHUB_*, RUNNER_*, ACTIONS_*, INPUT_* are
+        # not in the closed set above), so this is safe to retain as evidence and compare.
+        "test_process_env": dict(sorted(test_env.items())),
     }
     # These are the inputs the contract is meant to attest, not optional telemetry.
     if go_version == "":

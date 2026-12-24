@@ -412,6 +412,9 @@ def _fixture():
         "go_version": "go version go1.27.4 darwin/arm64",
         "compiler": {
             "cc": "clang", "cc_version": "Apple clang version 17.0.0", "sdk_version": "15.5",
+            "sdk_path": "/Applications/Xcode.app/Developer/SDKs/MacOSX.sdk",
+            "clang_path": "/Applications/Xcode.app/Contents/Developer/Toolchains/XcodeDefault.xctoolchain/usr/bin/clang",
+            "xcode_select_path": "/Applications/Xcode.app/Contents/Developer",
         },
         "test_process_env": {
             "GOOS": "darwin", "GOARCH": "arm64", "CGO_ENABLED": "1",
@@ -464,7 +467,10 @@ def behavioral_controls():
 
     with mock.patch.dict(os.environ, {
             "GOPRIVATE": helper.REQUIRED_GOPRIVATE, "GOARM64": "v8.4",
-            "GOAMD64": "v3", "CGO_CFLAGS": "-O0"}), \
+            "GOAMD64": "v3", "CGO_CFLAGS": "-O0",
+            "CPATH": "/opt/native/include", "MACOSX_DEPLOYMENT_TARGET": "15.0",
+            "TMPDIR": "/var/folders/reviewer-random/T",
+            "REVIEW_UNCONTROLLED_CLANG_INPUT": "must-not-reach-go-test"}), \
             mock.patch.object(helper.subprocess, "run", side_effect=fake_go_run):
         first_rc = helper.run_unit()
         second_rc = helper.run_unit()
@@ -480,7 +486,11 @@ def behavioral_controls():
             and calls[0][1].get("env", {}).get("CGO_ENABLED") == "1"
             and calls[0][1].get("env", {}).get("GOARM64") == "v8.4"
             and calls[0][1].get("env", {}).get("GOAMD64") == "v3"
-            and calls[0][1].get("env", {}).get("CGO_CFLAGS") == "-O0"):
+            and calls[0][1].get("env", {}).get("CGO_CFLAGS") == "-O0"
+            and calls[0][1].get("env", {}).get("CPATH") == "/opt/native/include"
+            and calls[0][1].get("env", {}).get("MACOSX_DEPLOYMENT_TARGET") == "15.0"
+            and calls[0][1].get("env", {}).get("TMPDIR") == "/tmp"
+            and "REVIEW_UNCONTROLLED_CLANG_INPUT" not in calls[0][1].get("env", {})):
         print("ok   shared run-unit invokes the exact Darwin package/tag/target contract")
     else:
         failures += 1
@@ -844,6 +854,27 @@ def behavioral_controls():
             "RUNNER_OS": "macOS", "RUNNER_ARCH": "ARM64", "ImageOS": "macOS",
             "ImageVersion": "15-arm64", "GOPRIVATE": helper.REQUIRED_GOPRIVATE,
             "GOARM64": "v8.0", "GOAMD64": "v1", "CGO_CFLAGS": "",
+            # These are inherited by the real test process only because the controlled pass-through
+            # explicitly includes them. A changed value must change the fingerprint and skip=false.
+            "TMPDIR": "/var/folders/reviewer-random/T",
+            "CPATH": "/opt/native/include:/usr/local/include",
+            "MACOSX_DEPLOYMENT_TARGET": "14.0",
+            "C_INCLUDE_PATH": "/opt/native/c-include",
+            "CPLUS_INCLUDE_PATH": "/opt/native/cxx-include",
+            "OBJC_INCLUDE_PATH": "/opt/native/objc-include",
+            "LIBRARY_PATH": "/opt/native/lib",
+            "COMPILER_PATH": "/opt/native/compiler-bin",
+            "GCC_EXEC_PREFIX": "/opt/native/gcc/",
+            "SDKROOT": "/Applications/Xcode.app/Developer/SDKs/MacOSX.sdk",
+            "DEVELOPER_DIR": "/Applications/Xcode.app/Contents/Developer",
+            "TOOLCHAINS": "com.apple.dt.toolchain.XcodeDefault",
+            "CFLAGS": "-O2", "CXXFLAGS": "-O2", "CPPFLAGS": "-DNDEBUG",
+            "LDFLAGS": "-Wl,-dead_strip",
+            "PKG_CONFIG_PATH": "/opt/native/lib/pkgconfig",
+            "DYLD_FALLBACK_LIBRARY_PATH": "/opt/native/lib",
+            "ASAN_OPTIONS": "detect_leaks=0",
+            # A deliberately uncontrolled name. The closed child environment must drop it.
+            "REVIEW_UNCONTROLLED_CLANG_INPUT": "must-not-reach-go-test",
         }
         collector_go_base = {
             "GOVERSION": "go1.27.4", "GOOS": "darwin", "GOARCH": "arm64", "CGO_ENABLED": "1",
@@ -871,6 +902,12 @@ def behavioral_controls():
                 return "24G3244"
             if args == ["xcrun", "--show-sdk-version"]:
                 return "15.5"
+            if args == ["xcrun", "--show-sdk-path"]:
+                return "/Applications/Xcode.app/Developer/SDKs/MacOSX.sdk"
+            if args == ["xcrun", "--find", "clang"]:
+                return "/Applications/Xcode.app/Contents/Developer/Toolchains/XcodeDefault.xctoolchain/usr/bin/clang"
+            if args == ["xcode-select", "-p"]:
+                return "/Applications/Xcode.app/Contents/Developer"
             if args == ["clang", "--version"]:
                 return "Apple clang version 17.0.0 (clang-1700)\nTarget: arm64-apple-darwin"
             raise AssertionError("unexpected collector command %r" % (args,))
@@ -886,10 +923,18 @@ def behavioral_controls():
             cases += 1
             if (not collector_problems and collected_base["go"]["GOARM64"] == "v8.0"
                     and collected_base["test_process_env"]["GOARM64"] == "v8.0"
+                    and collected_base["test_process_env"]["CPATH"]
+                    == collector_os["CPATH"]
+                    and collected_base["test_process_env"]["MACOSX_DEPLOYMENT_TARGET"] == "14.0"
+                    and collected_base["test_process_env"]["TMPDIR"] == "/tmp"
+                    and "REVIEW_UNCONTROLLED_CLANG_INPUT"
+                    not in collected_base["test_process_env"]
+                    and "RUNNER_NAME" not in collected_base["test_process_env"]
+                    and "GITHUB_ACTIONS" not in collected_base["test_process_env"]
                     and env_capture and env_capture[-1].get("GOOS") == "darwin"
                     and env_capture[-1].get("GOARCH") == "arm64"
                     and env_capture[-1].get("CGO_ENABLED") == "1"):
-                print("ok   collector measures full effective go env using the exact test-process env")
+                print("ok   collector uses a closed test-process env, fixed TMPDIR and full effective go env")
             else:
                 failures += 1
                 print(f"FAIL: collector did not capture the effective test environment: "
@@ -952,6 +997,56 @@ def behavioral_controls():
                 else:
                     failures += 1
                     print(f"FAIL: collector {field} drift was not rejected end-to-end: "
+                          f"{decision}", file=sys.stderr)
+
+            # Every one of these is an actual compile/link/driver input read by Clang, the Go
+            # toolchain, pkg-config or the dynamic loader. Only the controlled child environment
+            # reaches go test; changing one inherited value must change the fingerprint and make
+            # decide() write skip=false. This includes reviewer's CPATH / deployment-target pair.
+            inherited_variants = (
+                ("CPATH", "/opt/reviewer/include"),
+                ("MACOSX_DEPLOYMENT_TARGET", "15.0"),
+                ("C_INCLUDE_PATH", "/opt/reviewer/c-include"),
+                ("CPLUS_INCLUDE_PATH", "/opt/reviewer/cxx-include"),
+                ("OBJC_INCLUDE_PATH", "/opt/reviewer/objc-include"),
+                ("LIBRARY_PATH", "/opt/reviewer/lib"),
+                ("COMPILER_PATH", "/opt/reviewer/compiler-bin"),
+                ("GCC_EXEC_PREFIX", "/opt/reviewer/gcc/"),
+                ("SDKROOT", "/Applications/Xcode-review.app/Developer/SDKs/MacOSX.sdk"),
+                ("DEVELOPER_DIR", "/Applications/Xcode-review.app/Contents/Developer"),
+                ("XCODE_XCCONFIG_FILE", "/opt/reviewer/reviewer.xcconfig"),
+                ("TOOLCHAINS", "com.apple.dt.toolchain.Review"),
+                ("CFLAGS", "-O0"), ("CXXFLAGS", "-O0"), ("CPPFLAGS", "-DREVIEW"),
+                ("LDFLAGS", "-Wl,-no_dead_strip"),
+                ("CCC_OVERRIDE_OPTIONS", "--target=arm64-apple-macos14.0"),
+                ("PKG_CONFIG_PATH", "/opt/reviewer/lib/pkgconfig"),
+                ("DYLD_LIBRARY_PATH", "/opt/reviewer/lib"),
+                ("DYLD_FALLBACK_LIBRARY_PATH", "/opt/reviewer/lib"),
+                ("DYLD_INSERT_LIBRARIES", "/opt/reviewer/injected.dylib"),
+                ("LD_LIBRARY_PATH", "/opt/reviewer/lib"),
+                ("LD_PRELOAD", "/opt/reviewer/preload.dylib"),
+                ("ASAN_OPTIONS", "detect_leaks=1"),
+            )
+            collector_state["go_env"] = copy.deepcopy(collector_go_base)
+
+            for field, changed_value in inherited_variants:
+                with mock.patch.dict(os.environ, {field: changed_value}):
+                    inherited_other, inherited_problems = helper.collect_environment(contract)
+                    decision, output = collector_decision("inherited-" + field.lower())
+                cases += 1
+                inherited_changed = (
+                    not inherited_problems
+                    and inherited_other["test_process_env"].get(field) == changed_value
+                    and helper.environment_fingerprint(collected_base)
+                    != helper.environment_fingerprint(inherited_other)
+                )
+                cases += 1
+                if inherited_changed and decision.get("skip") is False \
+                        and "skip=false\n" in output:
+                    print(f"ok   collector inherited {field} drift => different fingerprint, skip=false")
+                else:
+                    failures += 1
+                    print(f"FAIL: collector inherited {field} drift was not rejected end-to-end: "
                           f"{decision}", file=sys.stderr)
 
             collector_state["go_env"] = copy.deepcopy(collector_go_base)
