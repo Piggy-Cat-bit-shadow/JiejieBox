@@ -235,6 +235,32 @@ def api(args):
     parts = path.split("/")
     # repos/<owner>/<repo>/actions/workflows/<key>[/runs?...]
     # repos/<owner>/<repo>/actions/runs/<id>/artifacts[?...]
+    # E10 producer-reuse-recheck reads one artifact by ID and needs its run ownership.
+    if len(parts) == 6 and parts[3] == "actions" and parts[4] == "artifacts":
+        aid = int(parts[5])
+        import hashlib
+        for rid, entry in scenario.get("artifacts", {}).items():
+            entries = entry if isinstance(entry, list) else [entry]
+            if any(e.get("no_artifacts") for e in entries):
+                continue
+            for index, e in enumerate(entries):
+                if e.get("id", int(rid) * 100 + index + 1) != aid:
+                    continue
+                name = e["name"]
+                run_sha = ""
+                for wf in workflows().values():
+                    for candidate in wf.get("runs", []):
+                        if str(candidate["id"]) == str(rid):
+                            run_sha = candidate.get("head_sha", "")
+                document = {
+                    "id": aid, "name": name, "expired": bool(e.get("expired", False)),
+                    "digest": e.get("digest", "sha256:" + hashlib.sha256(
+                        ("%s:%s" % (rid, name)).encode()).hexdigest()),
+                    "workflow_run": {"id": int(rid), "head_sha": run_sha},
+                }
+                sys.stdout.write(jq_filter(document, filt) if filt else json.dumps(document))
+                return 0
+        fail("api: no artifact %s" % aid)
     if len(parts) >= 6 and parts[3] == "actions" and parts[4] == "runs":
         if len(parts) == 6:
             for name, wf in workflows().items():
@@ -1091,12 +1117,10 @@ write_scenario reuse_sfa '
 scenario["workflows"]["sfa-apk-release.yml"] = wf(707, ".github/workflows/sfa-apk-release.yml", runs=[run(9701, 60, workflow_id=707)])
 scenario["artifacts"]["9701"] = {"name": "jiejiebox-sfa-apks-" + sha}
 '
-expect_ok "producer reuse plan: sfa (no inputs) is reusable too" \
-  producer-reuse-plan --repo o/r --sha "$SHA" --out "$reuse_plan" \
-  --workflow .github/workflows/server-linux-amd64.yml \
+expect_fail "producer reuse plan: SFA is never reused (its signing identity can rotate under the same SHA)" \
+  "not an input-safe reuse target" -- \
+  producer-reuse-plan --repo o/r --sha "$SHA" --out "$work/reuse-sfa.json" \
   --workflow .github/workflows/sfa-apk-release.yml
-reuse_expect "reuse plan: both input-safe producers carry pinned identity" "$reuse_plan" \
-  "len(doc['targets']) == 2 and all(t['decision'] == 'reuse' and isinstance(t['artifact_id'], int) for t in doc['targets']) and doc['targets'][1]['run_id'] == 9701 and doc['targets'][1]['artifact_name'] == 'jiejiebox-sfa-apks-' + sha"
 expect_fail "producer reuse plan: a producer whose inputs can change bytes is never offered for reuse" \
   "not an input-safe reuse target" -- \
   producer-reuse-plan --repo o/r --sha "$SHA" --out "$work/reuse-windows.json" \
@@ -1137,6 +1161,67 @@ expect_ok "producer reuse plan: expired artifact still produces a plan" \
   producer-reuse-plan --repo o/r --sha "$SHA" --out "$reuse_plan" --workflow .github/workflows/server-linux-amd64.yml
 reuse_expect "reuse plan: expired payload artifact means run" "$reuse_plan" \
   "doc['targets'][0]['decision'] == 'run' and doc['targets'][0]['reason'] == 'no-unique-live-payload-artifact'"
+
+# Same run ID, later successful attempt: the run-level artifact list can still return the artifact
+# uploaded by attempt 1, so attempt 2 success cannot prove attribution. Conservative -> run.
+write_scenario reuse_later_attempt '
+for candidate in scenario["workflows"][linux_wf]["runs"]:
+    if candidate["id"] == 9002:
+        candidate["run_attempt"] = 2
+'
+expect_ok "producer reuse plan: a later successful attempt still produces a plan" \
+  producer-reuse-plan --repo o/r --sha "$SHA" --out "$reuse_plan" --workflow .github/workflows/server-linux-amd64.yml
+reuse_expect "reuse plan: later successful attempt cannot prove artifact attribution -> run" "$reuse_plan" \
+  "doc['targets'][0]['decision'] == 'run' and doc['targets'][0]['reason'] == 'latest-attempt-not-first' and doc['targets'][0]['run_attempt'] == 2 and 'artifact_id' not in doc['targets'][0]"
+
+write_scenario reuse_recheck "pass"
+reuse_plan="$work/producer-reuse-plan.json"
+expect_ok "producer reuse plan: plan for the re-check cases" \
+  producer-reuse-plan --repo o/r --sha "$SHA" --out "$reuse_plan" --workflow .github/workflows/server-linux-amd64.yml
+reuse_expect "reuse plan: first attempt is reusable before any re-run" "$reuse_plan" \
+  "doc['targets'][0]['decision'] == 'reuse' and doc['targets'][0]['run_attempt'] == 1"
+expect_ok "producer reuse re-check: an unchanged pinned plan passes" \
+  producer-reuse-recheck --repo o/r --sha "$SHA" --plan "$reuse_plan"
+
+# Selected, then the same run is re-run: re-check must refuse to keep calling the old bytes
+# "attempt 1"'s artifact.
+python3 - "$work/state/scenario.json" <<'PY'
+import json, sys
+p = sys.argv[1]; doc = json.load(open(p))
+for candidate in doc["workflows"]["server-linux-amd64.yml"]["runs"]:
+    if candidate["id"] == 9002:
+        candidate["run_attempt"] = 2
+json.dump(doc, open(p, "w"))
+PY
+expect_fail "producer reuse re-check: a re-run after plan selection is refused" \
+  "is no longer attempt 1 completed/success" -- \
+  producer-reuse-recheck --repo o/r --sha "$SHA" --plan "$reuse_plan"
+
+write_scenario reuse_recheck_artifact "pass"
+expect_ok "producer reuse plan: plan for the artifact re-check cases" \
+  producer-reuse-plan --repo o/r --sha "$SHA" --out "$reuse_plan" --workflow .github/workflows/server-linux-amd64.yml
+python3 - "$work/state/scenario.json" <<'PY'
+import json, sys
+p = sys.argv[1]; doc = json.load(open(p))
+doc["artifacts"]["9002"]["expired"] = True
+json.dump(doc, open(p, "w"))
+PY
+expect_fail "producer reuse re-check: an artifact that expired after selection is refused" \
+  "no longer the live" -- \
+  producer-reuse-recheck --repo o/r --sha "$SHA" --plan "$reuse_plan"
+
+write_scenario reuse_recheck_digest "pass"
+expect_ok "producer reuse plan: plan for the digest re-check case" \
+  producer-reuse-plan --repo o/r --sha "$SHA" --out "$reuse_plan" --workflow .github/workflows/server-linux-amd64.yml
+python3 - "$work/state/scenario.json" <<'PY'
+import json, sys
+p = sys.argv[1]; doc = json.load(open(p))
+doc["artifacts"]["9002"]["digest"] = "sha256:" + "9" * 64
+json.dump(doc, open(p, "w"))
+PY
+expect_fail "producer reuse re-check: a changed artifact digest after selection is refused" \
+  "no longer the live" -- \
+  producer-reuse-recheck --repo o/r --sha "$SHA" --plan "$reuse_plan"
 
 write_scenario reuse_none "pass"
 expect_ok "producer reuse plan: no run at the candidate still produces a plan" \

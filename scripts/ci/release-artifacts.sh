@@ -592,21 +592,32 @@ artifact_identity() {
 # ID and archive digest. The caller (kernel freeze) re-downloads that artifact BY ID, verifies the
 # digest, and re-uploads it into the current run so the existing stage-candidate path is unchanged.
 #
-# Only workflows whose dispatch inputs cannot change the artifact bytes are eligible:
-#   server-linux-amd64.yml: its only input, deep_checks, adds validation work and never changes
-#                           what is built; kernel-release calls it with no inputs and a standalone
-#                           dispatch runs the same core build/verify jobs (deep_checks=true is a
-#                           strict superset of validation).
-#   sfa-apk-release.yml:    declares no workflow_dispatch inputs at all.
-# The workflow file is taken from the candidate commit itself (runs are filtered by exact head_sha),
-# so tool version, platform tags/profile and build inputs are the candidate's own. Every other
-# producer (windows source_ref/tags_profile, desktop core inputs, apple client inputs, android's
-# frozen producer, macOS probe inputs) can change the bytes or cannot be proven from run metadata,
-# so those producers always run in the kernel dispatch.
+# Only ONE workflow is eligible: server-linux-amd64.yml, whose only dispatch input deep_checks
+# adds validation work and never changes what is built; kernel-release calls it with no inputs and
+# a standalone dispatch runs the same core build/verify jobs (deep_checks=true is a strict superset
+# of validation). The workflow file is taken from the candidate commit itself (runs are filtered by
+# exact head_sha), so tool version, platform tags/profile and build inputs are the candidate's own.
+#
+# sfa-apk-release.yml is deliberately NOT eligible. Its signing certificate fingerprint and signing
+# secrets come from repository variables/secrets that can be rotated under the SAME commit, so a
+# standalone run's record of its certificate is not the CURRENT signing identity; skipping the
+# producer would let an old-certificate APK pass stage's record-based certificate check. SFA always
+# runs its original producer job, which re-reads the current configuration. Every other producer
+# (windows source_ref/tags_profile, desktop core inputs, apple client inputs, android's frozen
+# producer, macOS probe inputs) can also change the bytes or cannot be proven from run metadata, so
+# those always run in the kernel dispatch.
 #
 # Selection uses latest_run_row: the newest attempt at that SHA decides. In-flight, failed or
 # cancelled -> run; no run -> run; no unique live payload artifact (missing/expired/ambiguous) ->
 # run. Never borrow an older green or a previous attempt.
+#
+# ATTEMPT ATTRIBUTION: GitHub's run-level artifact list returns every live artifact of the run,
+# including ones uploaded by an older attempt; artifact.workflow_run / created_at do not prove
+# which attempt uploaded it. We therefore reuse ONLY when the selected attempt is attempt 1 and it
+# is completed+success (then there is no older attempt that could own the artifact). Any later
+# successful attempt -> run ("latest-attempt-not-first"), because the artifact may be a leftover.
+# The freeze step also calls producer-reuse-recheck before and after the download to refuse a plan
+# whose run was re-run after selection.
 cmd_producer_reuse_plan() {
   local repo="" sha="" out=""
   local -a workflows=()
@@ -626,8 +637,8 @@ cmd_producer_reuse_plan() {
   local wf
   for wf in "${workflows[@]}"; do
     case "$wf" in
-      .github/workflows/server-linux-amd64.yml | .github/workflows/sfa-apk-release.yml) ;;
-      *) die "producer-reuse-plan: '$wf' is not an input-safe reuse target; only server-linux-amd64.yml and sfa-apk-release.yml may be reused" ;;
+      .github/workflows/server-linux-amd64.yml) ;;
+      *) die "producer-reuse-plan: '$wf' is not an input-safe reuse target; only server-linux-amd64.yml may be reused" ;;
     esac
   done
 
@@ -656,6 +667,11 @@ cmd_producer_reuse_plan() {
         reason="latest-attempt-status-$status"
       elif [ "$conclusion" != "success" ]; then
         reason="latest-attempt-conclusion-$conclusion"
+      elif [ "$attempt" != "1" ]; then
+        # An artifact listed for this run may have been uploaded by an earlier attempt. Without an
+        # attempt-scoped artifact API, a later successful attempt cannot prove the artifact belongs
+        # to it; run the producer instead of guessing.
+        reason="latest-attempt-not-first"
       else
         artifact="$(payload_artifact "$wf" "$sha")"
         local meta
@@ -671,8 +687,6 @@ cmd_producer_reuse_plan() {
     case "$wf" in
       .github/workflows/server-linux-amd64.yml)
         basis="same exact-SHA workflow; its only input deep_checks adds validation only and cannot change the artifact" ;;
-      .github/workflows/sfa-apk-release.yml)
-        basis="same exact-SHA workflow; it declares no workflow_dispatch inputs" ;;
     esac
     local j_rid=0 j_rnum=0 j_attempt=0 j_aid=0
     [ -z "$rid" ] || j_rid="$rid"
@@ -704,6 +718,71 @@ cmd_producer_reuse_plan() {
     "$tmp"/*.json > "$out"
   rm -rf "$tmp"
   jq -r '.targets[] | "  reuse-plan \(.workflow): \(.decision)\(if .reason then " (" + .reason + ")" else "" end)\(if .decision == "reuse" then " run \(.run_id) attempt \(.run_attempt) artifact \(.artifact_id) \(.artifact_digest)" else "" end)"' "$out" >&2
+}
+
+# producer-reuse-recheck --repo R --sha SHA --plan FILE
+#
+# Re-reads the run and artifact metadata for every `reuse` target of a frozen producer-reuse plan
+# and fails closed on any drift: a different attempt/status/conclusion/commit/workflow, an attempt
+# that is not 1, or an artifact that is no longer live with the same name/ID/digest or no longer
+# belongs to that run. kernel freeze calls it immediately before and after downloading the pinned
+# zip, so a rerun after selection cannot make the old bytes stand in for a later attempt.
+cmd_producer_reuse_recheck() {
+  local repo="" sha="" plan=""
+  while [ "$#" -gt 0 ]; do
+    case "$1" in
+      --repo) repo="${2:-}"; shift 2 ;;
+      --sha) sha="${2:-}"; shift 2 ;;
+      --plan) plan="${2:-}"; shift 2 ;;
+      *) die "producer-reuse-recheck: unknown argument '$1'" ;;
+    esac
+  done
+  [ -n "$repo" ] || die "producer-reuse-recheck: --repo is required"
+  [[ "$sha" =~ ^[0-9a-f]{40}$ ]] || die "producer-reuse-recheck: --sha must be a full lowercase commit id"
+  [ -f "$plan" ] || die "producer-reuse-recheck: plan '$plan' does not exist"
+  jq -e --arg sha "$sha" '
+      .schema == 1 and .kind == "producer-reuse-plan" and .candidate_sha == $sha
+      and (.targets | type == "array")
+      and ([.targets[].workflow] | length == (unique | length))
+      and (.targets | all(
+        .decision == "run" or (
+          .decision == "reuse"
+          and .workflow == ".github/workflows/server-linux-amd64.yml"
+          and (.run_id | type == "number") and .run_id > 0
+          and (.run_attempt | type == "number") and .run_attempt == 1
+          and (.artifact_name | type == "string")
+          and (.artifact_id | type == "number") and .artifact_id > 0
+          and (.artifact_digest | test("^sha256:[0-9a-f]{64}$"))
+        )))' "$plan" >/dev/null || die \
+    "producer-reuse-recheck: '$plan' is not a well-formed reuse plan for $sha (or names a non-first attempt / non-eligible workflow)"
+
+  local wf run_id run_attempt artifact artifact_id artifact_digest count=0
+  while IFS=$'\t' read -r wf run_id run_attempt artifact artifact_id artifact_digest; do
+    [ -n "$wf" ] || continue
+    # Windows builds of jq end the last TSV field with CR; strip it before comparing digests.
+    artifact_digest="${artifact_digest%$'\r'}"
+    count=$((count + 1))
+    local wfid run_json artifact_json
+    wfid="$(resolve_workflow_id "$repo" "$wf")"
+    run_json="$(gh api "repos/$repo/actions/runs/$run_id")" || die \
+      "producer-reuse-recheck: cannot read the pinned producer run $run_id"
+    printf '%s' "$run_json" | jq -e --arg sha "$sha" --argjson run_id "$run_id" \
+      --argjson attempt "$run_attempt" --arg wfid "$wfid" '
+        .id == $run_id and .head_sha == $sha and .run_attempt == $attempt and .status == "completed"
+        and .conclusion == "success" and ((.workflow_id | tostring) == $wfid)
+      ' >/dev/null || die \
+      "producer-reuse-recheck: pinned run $run_id is no longer attempt $run_attempt completed/success for $sha and workflow $wf (it was re-run, changed state, or the identity moved); refusing to treat old bytes as that attempt's artifact"
+    artifact_json="$(gh api "repos/$repo/actions/artifacts/$artifact_id")" || die \
+      "producer-reuse-recheck: cannot read pinned artifact $artifact_id"
+    printf '%s' "$artifact_json" | jq -e --arg name "$artifact" --arg digest "$artifact_digest" \
+      --argjson run_id "$run_id" --arg sha "$sha" '
+        .name == $name and .digest == $digest and .expired == false
+        and .workflow_run.id == $run_id and .workflow_run.head_sha == $sha
+      ' >/dev/null || die \
+      "producer-reuse-recheck: pinned artifact $artifact_id is no longer the live '$artifact' with digest $artifact_digest belonging to run $run_id at $sha; refusing to reuse changed or expired bytes"
+  done < <(jq -r '.targets[] | select(.decision == "reuse") | [.workflow, (.run_id|tostring), (.run_attempt|tostring), .artifact_name, (.artifact_id|tostring), .artifact_digest] | @tsv' "$plan")
+  [ "$count" -gt 0 ] || die "producer-reuse-recheck: the plan has no reuse target to re-check"
+  note "PASS: producer reuse plan re-checked ($count target(s)): run attempt/state, workflow identity, live artifact name/ID/digest and run ownership all match"
 }
 
 cmd_plan() {
@@ -3784,7 +3863,7 @@ cmd_stage_candidate() {
 }
 
 main() {
-  [ "$#" -gt 0 ] || die "usage: release-artifacts.sh <check-tag|release-version|plan|producer-reuse-plan|evidence|evidence-state|pin-evidence|download|desktop|macos-dmg|verify|flatten|check-upload|publish-flag|release-notes|expected-assets|self-sign-asset-name|publish-args|verify-public-release> [args]"
+  [ "$#" -gt 0 ] || die "usage: release-artifacts.sh <check-tag|release-version|plan|producer-reuse-plan|producer-reuse-recheck|evidence|evidence-state|pin-evidence|download|desktop|macos-dmg|verify|flatten|check-upload|publish-flag|release-notes|expected-assets|self-sign-asset-name|publish-args|verify-public-release> [args]"
   local sub="$1"
   shift
   case "$sub" in
@@ -3793,6 +3872,7 @@ main() {
     release-version) cmd_release_version "$@" ;;
     plan) cmd_plan "$@" ;;
     producer-reuse-plan) cmd_producer_reuse_plan "$@" ;;
+    producer-reuse-recheck) cmd_producer_reuse_recheck "$@" ;;
     evidence) cmd_evidence "$@" ;;
     evidence-state) cmd_evidence_state "$@" ;;
     pin-evidence) cmd_pin_evidence "$@" ;;

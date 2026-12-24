@@ -2570,9 +2570,9 @@ def check_e10_shared_publisher_and_recovery():
            and "A re-run is a different artifact set" in artifacts
            and "is no longer the artifact the plan selected" in artifacts)
 
-    # E10 cross-dispatch producer reuse: only input-safe producers, only from a frozen plan that
-    # pins run/attempt + artifact ID/digest, re-downloaded by ID and verified before it is
-    # re-published into this run. dry-run never reuses.
+    # E10 cross-dispatch producer reuse: only the input-safe linux producer, only from a frozen
+    # plan that pins a FIRST attempt + artifact ID/digest, re-checked and re-downloaded by ID
+    # before re-publication. SFA is never reused: its signing identity can rotate under the same SHA.
     freeze_job = (kernel_doc.get("jobs") or {}).get("freeze", {}) or {}
     freeze_steps = freeze_job.get("steps") or []
     reuse_step = next((step for step in freeze_steps if step.get("id") == "producer_reuse"), {})
@@ -2580,55 +2580,71 @@ def check_e10_shared_publisher_and_recovery():
     freeze_outputs = freeze_job.get("outputs") or {}
     report("E10 reuse: freeze exposes per-producer reuse flags from the plan step",
            freeze_outputs.get("reuse_linux") == "${{ steps.producer_reuse.outputs.reuse_linux }}"
-           and freeze_outputs.get("reuse_sfa") == "${{ steps.producer_reuse.outputs.reuse_sfa }}",
+           and "reuse_sfa" not in freeze_outputs,
            str(freeze_outputs))
     report("E10 reuse: freeze plans only input-safe producers and never in dry-run",
            reuse_step.get("if") == "${{ !inputs.dry_run }}"
            and "producer-reuse-plan" in reuse_run
            and "--workflow .github/workflows/server-linux-amd64.yml" in reuse_run
-           and "--workflow .github/workflows/sfa-apk-release.yml" in reuse_run
-           and reuse_run.count("--workflow ") == 2
+           and "--workflow .github/workflows/sfa-apk-release.yml" not in reuse_run
+           and reuse_run.count("--workflow ") == 1
            and "echo \"reuse_linux=$reuse_linux\" >> \"$GITHUB_OUTPUT\"" in reuse_run
-           and "echo \"reuse_sfa=$reuse_sfa\" >> \"$GITHUB_OUTPUT\"" in reuse_run
+           and "reuse_sfa" not in kernel_text
            and "artifact_digest" in reuse_run,
            "step id=%r" % reuse_step.get("id"))
-    report("E10 reuse: the plan command whitelists only input-safe producers",
+    report("E10 reuse: the plan command whitelists only the input-safe linux producer",
            "cmd_producer_reuse_plan()" in artifacts
-           and ".github/workflows/server-linux-amd64.yml | .github/workflows/sfa-apk-release.yml" in artifacts
+           and ".github/workflows/server-linux-amd64.yml)" in artifacts
+           and "only server-linux-amd64.yml may be reused" in artifacts
            and "not an input-safe reuse target" in artifacts
            and "latest_run_row" in artifacts
            and "artifact_identity" in artifacts)
+    report("E10 reuse: only a first, completed successful attempt may be reused; no attempt guessing",
+           'reason="latest-attempt-not-first"' in artifacts
+           and 'elif [ "$attempt" != "1" ]' in artifacts
+           and "cmd_producer_reuse_recheck()" in artifacts
+           and ".run_attempt == 1" in artifacts
+           and 'and .run_attempt == $attempt' in artifacts
+           and ".workflow_run.id == $run_id" in artifacts
+           and ".workflow_run.head_sha == $sha" in artifacts
+           and "producer-reuse-recheck" in artifacts)
     linux_job = (kernel_doc.get("jobs") or {}).get("linux", {}) or {}
     sfa_job = (kernel_doc.get("jobs") or {}).get("sfa", {}) or {}
-    report("E10 reuse: linux and sfa jobs are skipped only on their reuse flag",
+    report("E10 reuse: linux is skipped only on its reuse flag; SFA always runs",
            linux_job.get("if") == "${{ needs.freeze.outputs.reuse_linux != 'true' }}"
-           and sfa_job.get("if") == "${{ needs.freeze.outputs.reuse_sfa != 'true' }}",
+           and "if" not in sfa_job,
            "linux=%r sfa=%r" % (linux_job.get("if"), sfa_job.get("if")))
     stage_if = str(((kernel_doc.get("jobs") or {}).get("stage", {}) or {}).get("if") or "")
     report("E10 reuse: stage accepts a skipped input-safe producer only with its reuse flag",
            "(needs.linux.result == 'success' || (needs.linux.result == 'skipped' && needs.freeze.outputs.reuse_linux == 'true'))" in stage_if
-           and "(needs.sfa.result == 'success' || (needs.sfa.result == 'skipped' && needs.freeze.outputs.reuse_sfa == 'true'))" in stage_if
+           and "&& needs.sfa.result == 'success'" in stage_if
+           and "reuse_sfa" not in stage_if
            and all("needs.%s.result == 'success'" % name in stage_if
                    for name in ("macos", "windows", "desktop", "android", "apple")),
-           "stage if mentions both conditional skips")
+           "stage if accepts only the linux conditional skip")
     fetch_linux = next((step for step in freeze_steps
                         if step.get("name") == "Fetch the reusable linux producer artifact by ID and verify its digest"), {})
-    fetch_sfa = next((step for step in freeze_steps
-                      if step.get("name") == "Fetch the reusable SFA producer artifact by ID and verify its digest"), {})
     upload_linux = next((step for step in freeze_steps
                           if step.get("name") == "Re-publish the verified reused linux artifact into this run"), {})
-    upload_sfa = next((step for step in freeze_steps
-                        if step.get("name") == "Re-publish the verified reused SFA artifact into this run"), {})
-    report("E10 reuse: freeze re-downloads the pinned artifact ID and verifies its digest before re-upload",
-           "actions/artifacts/$ARTIFACT_ID/zip" in (fetch_linux.get("run") or "")
-           and "sha256sum -c -" in (fetch_linux.get("run") or "")
+    fetch_run = fetch_linux.get("run") or ""
+    report("E10 reuse: freeze re-checks the plan, re-downloads the pinned artifact ID, verifies its digest and re-checks",
+           fetch_run.count("producer-reuse-recheck") == 2
+           and fetch_run.index("producer-reuse-recheck") < fetch_run.index("actions/artifacts/$ARTIFACT_ID/zip")
+           and fetch_run.index("actions/artifacts/$ARTIFACT_ID/zip") < fetch_run.index("sha256sum -c -")
+           and fetch_run.rindex("producer-reuse-recheck") > fetch_run.index("unzip -q")
+           and "actions/artifacts/$ARTIFACT_ID/zip" in fetch_run
            and "ARTIFACT_DIGEST" in str(fetch_linux.get("env"))
-           and "actions/artifacts/$ARTIFACT_ID/zip" in (fetch_sfa.get("run") or "")
-           and "sha256sum -c -" in (fetch_sfa.get("run") or "")
            and (upload_linux.get("with") or {}).get("name") == "linux-amd64-${{ github.sha }}"
-           and (upload_sfa.get("with") or {}).get("name") == "jiejiebox-sfa-apks-${{ github.sha }}"
            and "steps.producer_reuse.outputs.reuse_linux == 'true'" in str(upload_linux.get("if"))
-           and "steps.producer_reuse.outputs.reuse_sfa == 'true'" in str(upload_sfa.get("if")))
+           and "jiejiebox-sfa-apks-${{ github.sha }}" not in kernel_text.replace("release-pin-report", "")
+           and "SFA producer artifact" not in kernel_text)
+    sfa_text = open(os.path.join(WF, "sfa-apk-release.yml"), encoding="utf-8").read()
+    report("E10 SFA: the producer always runs and its current signing identity is authoritative",
+           "vars.SFA_RELEASE_CERT_SHA256 and secrets.SFA_RELEASE_CERT_SHA256 are both set but disagree" in sfa_text
+           and "SFA_RELEASE_CERT_SHA256 is not set as a repository variable or secret" in sfa_text
+           and "SFA_RELEASE_CERT_SHA256 is not a SHA-256" in sfa_text
+           and '--cert-sha256 "$SFA_CERT_SHA256"' in sfa_text
+           and "sfa-apk-release.yml" in kernel_text)
 
     # E09 x E10: the kernel run's own recovered reusable-workflow evidence must reach the shared
     # publisher's evidence-state rechecks with the same run id/attempt that stage and the
