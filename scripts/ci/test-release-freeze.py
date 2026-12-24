@@ -690,6 +690,31 @@ def case_controlled_divergence_is_reported_not_fatal():
     finally:
         fixture.cleanup()
 
+    # 3b. declared but archived_ref explicitly null (the current H2 record): there is no archive
+    # of the pinned commit, so the exemption must not apply and a diverged tip is fatal.
+    fixture = manifest_with()
+    try:
+        manifest_path = os.path.join(fixture.repo, "release", "dependencies.json")
+        with open(manifest_path, "r", encoding="utf-8") as handle:
+            manifest = json.load(handle)
+        for row in manifest["go_modules"]:
+            if row["module"] in ("github.com/sagernet/cronet-go",
+                                 "github.com/sagernet/cronet-go/all"):
+                row["archived_ref"] = None
+        with open(manifest_path, "w", encoding="utf-8", newline="\n") as handle:
+            json.dump(manifest, handle, indent=2)
+            handle.write("\n")
+        resolve = diverged_resolution(fixture)
+        report = os.path.join(fixture.dir, "null-archive.json")
+        fixture.run("check", "--resolve", resolve, "--json", report, expect=1)
+        with open(report, "r", encoding="utf-8") as handle:
+            blocked = json.load(handle)
+        reasons = " ".join(row.get("reason", "") for row in blocked.get("release_blockers", []))
+        check("rewritten-line: an explicit null archive does not exempt a diverged pin",
+              "archived_ref" in reasons and "has to stay reachable" in reasons, reasons)
+    finally:
+        fixture.cleanup()
+
     # 4. declared, archive row present but pointing at ANOTHER commit: still fatal.
     fixture = manifest_with()
     try:
