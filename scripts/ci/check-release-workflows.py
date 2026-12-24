@@ -2642,10 +2642,11 @@ def check_e10_shared_publisher_and_recovery():
            and fetch_linux.get("continue-on-error") is True
            and fetch_linux.get("if") == "${{ steps.producer_reuse.outputs.planned_linux == 'true' }}"
            and reuse_gate.get("if") == "${{ !inputs.dry_run }}"
+           and (reuse_gate.get("env") or {}).get("GH_TOKEN") == "${{ github.token }}"
            and "steps.fetch_linux.outcome" in str(reuse_gate.get("env"))
            and "steps.producer_reuse.outputs.planned_linux" in str(reuse_gate.get("env"))
-           and "producer-reuse-recheck" in gate_run
-           and "reuse=false" in gate_run
+           and "producer-reuse-gate" in gate_run
+           and "producer-reuse-recheck" not in gate_run
            and "echo \"reuse_linux=$reuse\" >> \"$GITHUB_OUTPUT\"" in gate_run
            and 'echo "reuse_linux=' not in reuse_run,
            "gate id=%r" % reuse_gate.get("id"))
@@ -2660,6 +2661,30 @@ def check_e10_shared_publisher_and_recovery():
            and "steps.reuse_gate.outputs.reuse_linux == 'true'" in str(upload_linux.get("if"))
            and "jiejiebox-sfa-apks-${{ github.sha }}" not in kernel_text.replace("release-pin-report", "")
            and "SFA producer artifact" not in kernel_text)
+    stage_job = (kernel_doc.get("jobs") or {}).get("stage", {}) or {}
+    publish_job = (kernel_doc.get("jobs") or {}).get("publish", {}) or {}
+    for label, job, marker in (
+            ("stage", stage_job, "stage-candidate"),
+            ("publish", publish_job, "publish-kernel-candidate.sh")):
+        steps = job.get("steps") or []
+        names = [step.get("name") for step in steps]
+        download = next((step for step in steps
+                         if step.get("name") == "Download the frozen producer reuse plan"), {})
+        recheck = next((step for step in steps
+                        if str(step.get("name", "")).startswith(
+                            "Re-check the frozen producer reuse plan against the latest exact-SHA fact")), {})
+        marker_index = next((i for i, step in enumerate(steps)
+                             if marker in (step.get("run") or "")), -1)
+        report("E10 reuse: %s carries the frozen plan and re-checks the latest exact-SHA fact before consuming/writing" % label,
+               download.get("uses") == "actions/download-artifact@v4"
+               and (download.get("with") or {}).get("name") == "release-pin-report"
+               and "needs.freeze.outputs.reuse_linux == 'true'" in str(download.get("if"))
+               and "producer-reuse-recheck" in (recheck.get("run") or "")
+               and "frozen-freeze-report/release-producer-reuse-plan.json" in (recheck.get("run") or "")
+               and '--sha "$GITHUB_SHA"' in (recheck.get("run") or "")
+               and "needs.freeze.outputs.reuse_linux == 'true'" in str(recheck.get("if"))
+               and 0 <= names.index(download.get("name")) < names.index(recheck.get("name")) < marker_index,
+               "marker=%s at %d" % (marker, marker_index))
     sfa_text = open(os.path.join(WF, "sfa-apk-release.yml"), encoding="utf-8").read()
     report("E10 SFA: the producer always runs and its current signing identity is authoritative",
            "vars.SFA_RELEASE_CERT_SHA256 and secrets.SFA_RELEASE_CERT_SHA256 are both set but disagree" in sfa_text

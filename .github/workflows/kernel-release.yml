@@ -237,19 +237,18 @@ jobs:
         id: reuse_gate
         if: ${{ !inputs.dry_run }}
         env:
+          # Read-only API access is required here too: the gate re-runs the latest-attempt check
+          # itself. Without it gh api fails and every valid reuse would fall back to a rebuild.
+          GH_TOKEN: ${{ github.token }}
           PLANNED: ${{ steps.producer_reuse.outputs.planned_linux }}
           FETCH_OUTCOME: ${{ steps.fetch_linux.outcome }}
         run: |
-          set -uo pipefail
-          reuse=false
-          if [ "$PLANNED" = "true" ] && [ "$FETCH_OUTCOME" = "success" ]; then
-            if ./scripts/ci/release-artifacts.sh producer-reuse-recheck \
-                 --repo "$GITHUB_REPOSITORY" --sha "$GITHUB_SHA" --plan release-producer-reuse-plan.json; then
-              reuse=true
-            else
-              echo "::warning::the reusable linux artifact is no longer the current latest exact-SHA fact or failed re-check; falling back to the real linux producer"
-            fi
-          fi
+          set -euo pipefail
+          reuse="$(./scripts/ci/release-artifacts.sh producer-reuse-gate \
+            --repo "$GITHUB_REPOSITORY" --sha "$GITHUB_SHA" \
+            --plan release-producer-reuse-plan.json \
+            --planned "$PLANNED" --fetch-outcome "$FETCH_OUTCOME")"
+          case "$reuse" in true|false) ;; *) echo "::error::unexpected producer reuse gate decision '$reuse'"; exit 1 ;; esac
           echo "reuse_linux=$reuse" >> "$GITHUB_OUTPUT"
           echo "Reuse linux after re-check: \`$reuse\`" >> "$GITHUB_STEP_SUMMARY"
       - name: Re-publish the verified reused linux artifact into this run
@@ -478,6 +477,25 @@ jobs:
             echo "|---|---|---|---|"
             jq -r '.workflows[] | "| \(.workflow) | \(.decision) | \(.run_id // "-") | \(.run_attempt // "-") |"' release-evidence-state.json
           } >> "$GITHUB_STEP_SUMMARY"
+      # E10: when stage accepts a skipped linux job it consumes the artifact freeze re-uploaded.
+      # Re-check the frozen reuse plan against the CURRENT latest exact-SHA fact here too: a new
+      # same-SHA failed/in-flight/cancelled run (or a newer success) that appeared after freeze's
+      # gate must block this release. The real linux producer can no longer be started from here,
+      # so blocking is the only safe outcome (no old bytes may pass).
+      - name: Download the frozen producer reuse plan
+        if: ${{ needs.freeze.outputs.reuse_linux == 'true' }}
+        uses: actions/download-artifact@v4
+        with:
+          name: release-pin-report
+          path: frozen-freeze-report
+      - name: Re-check the frozen producer reuse plan against the latest exact-SHA fact before staging
+        if: ${{ needs.freeze.outputs.reuse_linux == 'true' }}
+        run: |
+          set -euo pipefail
+          test -s frozen-freeze-report/release-producer-reuse-plan.json
+          ./scripts/ci/release-artifacts.sh producer-reuse-recheck \
+            --repo "$GITHUB_REPOSITORY" --sha "$GITHUB_SHA" \
+            --plan frozen-freeze-report/release-producer-reuse-plan.json
       - name: Verify and package the complete candidate
         run: |
           scripts/ci/release-artifacts.sh stage-candidate "$GITHUB_REPOSITORY" "$GITHUB_RUN_ID" "$GITHUB_SHA" "$VERSION"
@@ -569,6 +587,24 @@ jobs:
             --workflow release-contract-verify.yml \
             --workflow native-macos.yml \
             --out release-evidence-state.json
+      # E10: the release write boundary. If the staged bundle came from a reused linux artifact,
+      # re-check the frozen plan against the CURRENT latest exact-SHA fact once more before the
+      # publisher can write anything. A newer same-SHA failure/cancellation/in-flight run (or a
+      # newer success changing selection) blocks the publication; the producer can no longer run.
+      - name: Download the frozen producer reuse plan
+        if: ${{ needs.freeze.outputs.reuse_linux == 'true' }}
+        uses: actions/download-artifact@v4
+        with:
+          name: release-pin-report
+          path: frozen-freeze-report
+      - name: Re-check the frozen producer reuse plan against the latest exact-SHA fact before any release write
+        if: ${{ needs.freeze.outputs.reuse_linux == 'true' }}
+        run: |
+          set -euo pipefail
+          test -s frozen-freeze-report/release-producer-reuse-plan.json
+          ./scripts/ci/release-artifacts.sh producer-reuse-recheck \
+            --repo "$GITHUB_REPOSITORY" --sha "$GITHUB_SHA" \
+            --plan frozen-freeze-report/release-producer-reuse-plan.json
       - name: Promote the verified bundle to a stable Release
         env:
           # E09 x E10: pass the kernel run's own identity so the publisher's evidence-state rechecks

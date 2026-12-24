@@ -808,6 +808,43 @@ cmd_producer_reuse_recheck() {
   note "PASS: producer reuse plan re-checked ($count target(s)): run attempt/state, workflow identity, live artifact name/ID/digest and run ownership all match"
 }
 
+# producer-reuse-gate --repo R --sha SHA --plan FILE --planned true|false --fetch-outcome OUTCOME
+#
+# The single true/false decision for kernel freeze's reuse_gate step (printed on stdout, exit 0).
+# "true" only when the plan was reusable, the fetch finished successfully, and
+# producer-reuse-recheck still passes against the CURRENT latest exact-SHA fact. Any failure of the
+# re-check (including GitHub API/auth errors) prints "false" and a diagnostic on stderr so the
+# caller starts the real linux producer instead of publishing old bytes.
+cmd_producer_reuse_gate() {
+  local repo="" sha="" plan="" planned="" fetch_outcome=""
+  while [ "$#" -gt 0 ]; do
+    case "$1" in
+      --repo) repo="${2:-}"; shift 2 ;;
+      --sha) sha="${2:-}"; shift 2 ;;
+      --plan) plan="${2:-}"; shift 2 ;;
+      --planned) planned="${2:-}"; shift 2 ;;
+      --fetch-outcome) fetch_outcome="${2:-}"; shift 2 ;;
+      *) die "producer-reuse-gate: unknown argument '$1'" ;;
+    esac
+  done
+  case "$planned" in true|false) ;; *) die "producer-reuse-gate: --planned must be true or false" ;; esac
+  case "$fetch_outcome" in success|failure|skipped|cancelled) ;; *) die "producer-reuse-gate: unexpected --fetch-outcome '$fetch_outcome'" ;; esac
+  if [ "$planned" != "true" ] || [ "$fetch_outcome" != "success" ]; then
+    echo false
+    return 0
+  fi
+  local out rc=0
+  out="$(cmd_producer_reuse_recheck --repo "$repo" --sha "$sha" --plan "$plan" 2>&1)" || rc=$?
+  if [ "$rc" -eq 0 ]; then
+    printf '%s\n' "$out" >&2
+    echo true
+  else
+    echo "producer reuse gate: re-check did not pass; falling back to the real linux producer" >&2
+    printf '%s\n' "$out" >&2
+    echo false
+  fi
+}
+
 cmd_plan() {
   local repo="" sha="" out="" interval=30 timeout=5400 binding=""
   local apple_run_id="" apple_run_attempt=1
@@ -3886,7 +3923,7 @@ cmd_stage_candidate() {
 }
 
 main() {
-  [ "$#" -gt 0 ] || die "usage: release-artifacts.sh <check-tag|release-version|plan|producer-reuse-plan|producer-reuse-recheck|evidence|evidence-state|pin-evidence|download|desktop|macos-dmg|verify|flatten|check-upload|publish-flag|release-notes|expected-assets|self-sign-asset-name|publish-args|verify-public-release> [args]"
+  [ "$#" -gt 0 ] || die "usage: release-artifacts.sh <check-tag|release-version|plan|producer-reuse-plan|producer-reuse-recheck|producer-reuse-gate|evidence|evidence-state|pin-evidence|download|desktop|macos-dmg|verify|flatten|check-upload|publish-flag|release-notes|expected-assets|self-sign-asset-name|publish-args|verify-public-release> [args]"
   local sub="$1"
   shift
   case "$sub" in
@@ -3896,6 +3933,7 @@ main() {
     plan) cmd_plan "$@" ;;
     producer-reuse-plan) cmd_producer_reuse_plan "$@" ;;
     producer-reuse-recheck) cmd_producer_reuse_recheck "$@" ;;
+    producer-reuse-gate) cmd_producer_reuse_gate "$@" ;;
     evidence) cmd_evidence "$@" ;;
     evidence-state) cmd_evidence_state "$@" ;;
     pin-evidence) cmd_pin_evidence "$@" ;;

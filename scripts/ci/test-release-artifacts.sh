@@ -1183,6 +1183,41 @@ reuse_expect "reuse plan: first attempt is reusable before any re-run" "$reuse_p
 expect_ok "producer reuse re-check: an unchanged pinned plan passes" \
   producer-reuse-recheck --repo o/r --sha "$SHA" --plan "$reuse_plan"
 
+reuse_gate_is() { # <name> <expected true|false> <gate args...>
+  local name="$1" want="$2"
+  shift 2
+  local out rc=0
+  out="$(run_gate producer-reuse-gate "$@" 2>/dev/null)" || rc=$?
+  if [ "$rc" -eq 0 ] && [ "$out" = "$want" ]; then
+    report "$name" 0 0 "$want"
+  else
+    report "$name" 0 1 "rc=$rc out='$out' want=$want"
+  fi
+}
+reuse_gate_is "reuse gate: a valid plan and successful fetch output true" true \
+  --repo o/r --sha "$SHA" --plan "$reuse_plan" --planned true --fetch-outcome success
+reuse_gate_is "reuse gate: planned=false outputs false" false \
+  --repo o/r --sha "$SHA" --plan "$reuse_plan" --planned false --fetch-outcome success
+reuse_gate_is "reuse gate: a failed fetch outputs false" false \
+  --repo o/r --sha "$SHA" --plan "$reuse_plan" --planned true --fetch-outcome failure
+
+write_scenario reuse_gate_api_fail "pass"
+expect_ok "producer reuse plan: plan for the gate API-failure case" \
+  producer-reuse-plan --repo o/r --sha "$SHA" --out "$reuse_plan" --workflow .github/workflows/server-linux-amd64.yml
+python3 - "$work/state/scenario.json" <<'PY'
+import json, sys
+p = sys.argv[1]; doc = json.load(open(p))
+doc["fail_api"] = "actions/workflows/server-linux-amd64.yml"
+json.dump(doc, open(p, "w"))
+PY
+reuse_gate_is "reuse gate: an API/auth failure during re-check outputs false (fallback), not a job failure" false \
+  --repo o/r --sha "$SHA" --plan "$reuse_plan" --planned true --fetch-outcome success
+
+# Restore a clean, valid plan+scenario for the rerun-after-selection case below.
+write_scenario reuse_recheck "pass"
+expect_ok "producer reuse plan: plan for the rerun-selection case" \
+  producer-reuse-plan --repo o/r --sha "$SHA" --out "$reuse_plan" --workflow .github/workflows/server-linux-amd64.yml
+
 # Selected, then the same run is re-run: re-check must refuse to keep calling the old bytes
 # "attempt 1"'s artifact.
 python3 - "$work/state/scenario.json" <<'PY'
@@ -1255,6 +1290,29 @@ PY
     "latest exact-SHA run of" -- \
     producer-reuse-recheck --repo o/r --sha "$SHA" --plan "$reuse_plan"
 done
+
+# After a successful fetch+gate, the stage and publish re-checks read the same frozen plan. A new
+# same-SHA failed run must flip the gate to false and make those consumption/write checkpoints fail.
+write_scenario reuse_gate_new_failed "pass"
+expect_ok "producer reuse plan: plan for the gate new-failed case" \
+  producer-reuse-plan --repo o/r --sha "$SHA" --out "$reuse_plan" --workflow .github/workflows/server-linux-amd64.yml
+reuse_gate_is "reuse gate: valid plan and fetch output true before the new run" true \
+  --repo o/r --sha "$SHA" --plan "$reuse_plan" --planned true --fetch-outcome success
+python3 - "$work/state/scenario.json" <<'PY'
+import json, sys
+p = sys.argv[1]; doc = json.load(open(p))
+linux_wf = "server-linux-amd64.yml"
+new = dict(doc["workflows"][linux_wf]["runs"][-1], id=9007, run_number=15,
+           created_at="2026-10-08T10:15:00Z", run_started_at="2026-10-08T10:15:00Z",
+           updated_at="2026-10-08T10:15:00Z", conclusion="failure")
+doc["workflows"][linux_wf]["runs"].append(new)
+json.dump(doc, open(p, "w"))
+PY
+reuse_gate_is "reuse gate: a new same-SHA failed run after gate success outputs false" false \
+  --repo o/r --sha "$SHA" --plan "$reuse_plan" --planned true --fetch-outcome success
+expect_fail "stage/publish re-check after gate success refuses a new same-SHA failed run" \
+  "latest exact-SHA run of" -- \
+  producer-reuse-recheck --repo o/r --sha "$SHA" --plan "$reuse_plan"
 
 write_scenario reuse_none "pass"
 expect_ok "producer reuse plan: no run at the candidate still produces a plan" \
