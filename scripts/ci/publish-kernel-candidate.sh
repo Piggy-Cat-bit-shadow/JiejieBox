@@ -124,6 +124,18 @@ check_authority() {
         --bundle-sha256 "$bundle_hashes"
       ;;
   esac
+  # E10: a candidate that reused a standalone linux producer artifact must re-check its frozen
+  # reuse plan here too. check_authority runs before the first release write and again immediately
+  # before the draft-to-public promotion; a newer same-SHA failure/in-flight/cancellation run,
+  # a re-run, expiry or changed digest must block promotion (the draft is kept; nothing is deleted
+  # or made public). Tagged recovery never sets this and must not accept it.
+  if [ "$mode" = candidate ] && [ -n "${RELEASE_REUSE_PLAN:-}" ]; then
+    [ -f "$RELEASE_REUSE_PLAN" ] || fail \
+      "RELEASE_REUSE_PLAN is set but '$RELEASE_REUSE_PLAN' does not exist; refusing to publish a bundle whose reused linux artifact cannot be re-checked"
+    "$evidence_gate" producer-reuse-recheck --repo "$repo" --sha "$sha" --plan "$RELEASE_REUSE_PLAN"
+  elif [ "$mode" = recovery ] && [ -n "${RELEASE_REUSE_PLAN:-}" ]; then
+    fail "RELEASE_REUSE_PLAN is only valid for the kernel candidate mode, not a tagged recovery"
+  fi
   "$evidence_gate" evidence-state \
     --repo "$repo" --sha "$sha" \
     ${recovery_args[@]+"${recovery_args[@]}"} \

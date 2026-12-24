@@ -260,6 +260,23 @@ if [ "${1:-}" = "evidence-state" ]; then
   [ -z "$out" ] || printf '%s\n' '{"schema":1,"kind":"live-evidence-state","workflows":[]}' > "$out"
   exit 0
 fi
+if [ "${1:-}" = "producer-reuse-recheck" ]; then
+  printf 'producer-reuse-recheck %s\n' "$*" >> "${E10_EVIDENCE_LOG:?}"
+  n=0
+  [ -f "${E10_STATE:?}/reuse-plan-count" ] && n="$(cat "$E10_STATE/reuse-plan-count")"
+  n=$((n + 1))
+  printf '%s\n' "$n" > "$E10_STATE/reuse-plan-count"
+  if [ -n "${E10_REUSE_PLAN_FAIL_ON:-}" ] && [ "$n" = "$E10_REUSE_PLAN_FAIL_ON" ]; then
+    echo "FAIL: producer-reuse-recheck: simulated latest exact-SHA failure" >&2
+    exit 1
+  fi
+  if [ -n "${E10_REUSE_PLAN_EXPECT:-}" ] && ! printf '%s' "$*" | grep -Fq -- "$E10_REUSE_PLAN_EXPECT"; then
+    echo "FAIL: producer-reuse-recheck: expected the frozen plan path in args: $*" >&2
+    exit 1
+  fi
+  echo "PASS: producer-reuse-recheck stub"
+  exit 0
+fi
 exec bash "$(dirname "$0")/release-artifacts-real.sh" "$@"
 WRAP
   chmod +x "$FIXTURE/scripts/ci/release-artifacts.sh" "$FIXTURE/scripts/ci/release-artifacts-real.sh" \
@@ -546,6 +563,36 @@ run_publisher candidate
 expect_exit "candidate: rerun on a public release is idempotent" 0 "already exists and is public"
 if grep -qE "release (create|upload|edit)" "$GHCALLS"; then bad_case "candidate: idempotent rerun writes nothing" "calls: $(tr '\n' '|' < "$GHCALLS")"; else ok_case "candidate: idempotent rerun writes nothing"; fi
 
+# 2b. E10 review-028: the frozen producer reuse plan is part of the candidate-mode publisher
+# authority check — before the first write and again immediately before gh release edit --draft=false.
+new_case candidate-reuse-plan
+add_approval candidate
+printf '{"schema":1}\n' > "$FIXTURE/reuse-plan.json"
+run_publisher candidate RELEASE_REUSE_PLAN="$FIXTURE/reuse-plan.json" E10_REUSE_PLAN_EXPECT="$FIXTURE/reuse-plan.json"
+expect_exit "reuse-plan: a candidate with a valid frozen reuse plan still publishes" 0 "PASS: the published release v0.1.59"
+if [ "$(grep -c '^producer-reuse-recheck' "$EVIDENCE_LOG")" -eq 2 ]; then
+  ok_case "reuse-plan: publisher re-checked the frozen plan before its first write and before promotion"
+else
+  bad_case "reuse-plan: publisher re-checked the frozen plan before its first write and before promotion" "$(cat "$EVIDENCE_LOG")"
+fi
+
+new_case candidate-reuse-plan-first-fails
+add_approval candidate
+printf '{"schema":1}\n' > "$FIXTURE/reuse-plan.json"
+run_publisher candidate RELEASE_REUSE_PLAN="$FIXTURE/reuse-plan.json" E10_REUSE_PLAN_FAIL_ON=1
+expect_exit "reuse-plan: a revoked plan at the first authority check blocks before any tag or draft write" 1 "simulated latest exact-SHA failure"
+if [ -s "$GHCALLS" ]; then bad_case "reuse-plan: first-check revocation made no GitHub write" "calls: $(cat "$GHCALLS")"; else ok_case "reuse-plan: first-check revocation made no GitHub write"; fi
+
+new_case candidate-reuse-plan-revoked
+add_approval candidate
+printf '{"schema":1}\n' > "$FIXTURE/reuse-plan.json"
+run_publisher candidate RELEASE_REUSE_PLAN="$FIXTURE/reuse-plan.json" E10_REUSE_PLAN_FAIL_ON=2
+expect_exit "reuse-plan: a new same-SHA failure after the draft was written blocks promotion" 1 "simulated latest exact-SHA failure"
+assert_state "reuse-plan: a revoked plan keeps the draft unpublished (draft preserved, not deleted)" "rel and rel['draft'] is True and rel['prerelease'] is False and len(rel['assets']) == 4"
+expect_gh_has "reuse-plan: the draft had already been written before revocation" "release upload v0.1.59"
+if grep -qF "release edit" "$GHCALLS"; then bad_case "reuse-plan: a revoked plan never promotes the draft" "release edit was called"; else ok_case "reuse-plan: a revoked plan never promotes the draft"; fi
+if grep -q "gh release delete" "$OUT"; then bad_case "reuse-plan: a revoked plan never deletes the draft" "delete present"; else ok_case "reuse-plan: a revoked plan never deletes the draft"; fi
+
 # 3. Live evidence re-check before promotion: a later same-SHA failure revokes green.
 new_case evidence-revoked
 add_approval candidate
@@ -729,6 +776,14 @@ assert_state "recovery: the shared publisher produced the same public contract" 
 if [ "$(git -C "$FIXTURE" ls-remote origin refs/tags/v0.1.59 | awk '{print $1}')" = "$(git -C "$FIXTURE" rev-parse refs/tags/v0.1.59)" ]; then ok_case "recovery: existing tag was not moved"; else bad_case "recovery: tag unchanged" "tag object changed"; fi
 expect_gh_has "recovery: uses the shared draft-first publisher" "release create v0.1.59"
 expect_gh_has "recovery: promotes after readback" "release edit v0.1.59 --draft=false --prerelease=false"
+
+new_case recovery-rejects-reuse-plan
+add_release_tag
+add_approval recovery
+printf '{"schema":1}\n' > "$FIXTURE/reuse-plan.json"
+run_publisher recovery RELEASE_REUSE_PLAN="$FIXTURE/reuse-plan.json"
+expect_exit "reuse-plan: tagged recovery refuses the candidate-only frozen reuse plan env" 1 "RELEASE_REUSE_PLAN is only valid for the kernel candidate mode, not a tagged recovery"
+if [ -s "$GHCALLS" ]; then bad_case "reuse-plan: tagged recovery rejects the plan before any GitHub write" "calls: $(cat "$GHCALLS")"; else ok_case "reuse-plan: tagged recovery rejects the plan before any GitHub write"; fi
 
 new_case recovery-tag-missing
 add_approval recovery

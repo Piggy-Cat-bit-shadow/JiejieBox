@@ -614,6 +614,10 @@ jobs:
           # with no in-run producer evidence.
           RELEASE_RECOVERY_RUN: ${{ github.run_id }}
           RELEASE_RECOVERY_ATTEMPT: ${{ github.run_attempt }}
+          # E10 reuse: when the kernel candidate reused the frozen linux artifact, the publisher
+          # itself re-checks that plan at its authority checks (before any write and again before
+          # gh release edit --draft=false). Empty for tagged recovery / non-reuse candidates.
+          RELEASE_REUSE_PLAN: ${{ needs.freeze.outputs.reuse_linux == 'true' && 'frozen-freeze-report/release-producer-reuse-plan.json' || '' }}
         run: bash scripts/ci/publish-kernel-candidate.sh
       - name: Record the Satelite release handoff
         run: |

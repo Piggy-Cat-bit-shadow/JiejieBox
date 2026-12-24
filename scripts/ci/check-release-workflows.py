@@ -2709,6 +2709,17 @@ def check_e10_shared_publisher_and_recovery():
            and "only valid for the kernel's own candidate run, not a tagged recovery" in publisher
            and "RELEASE_RECOVERY_RUN" not in release_text
            and "RELEASE_RECOVERY_ATTEMPT" not in release_text)
+    report("E10 reuse: the candidate publisher receives the frozen plan only on the reuse path",
+           "frozen-freeze-report/release-producer-reuse-plan.json" in str(promote_env.get("RELEASE_REUSE_PLAN"))
+           and "needs.freeze.outputs.reuse_linux == 'true'" in str(promote_env.get("RELEASE_REUSE_PLAN"))
+           and "RELEASE_REUSE_PLAN" not in release_text)
+    report("E10 reuse: candidate-mode publisher re-checks the frozen plan in every authority check before promotion",
+           "RELEASE_REUSE_PLAN" in publisher
+           and '"$evidence_gate" producer-reuse-recheck --repo "$repo" --sha "$sha" --plan "$RELEASE_REUSE_PLAN"' in publisher
+           and "RELEASE_REUSE_PLAN is only valid for the kernel candidate mode, not a tagged recovery" in publisher
+           and publisher.index("RELEASE_REUSE_PLAN") < publisher.index('"$evidence_gate" evidence-state')
+           and "check_authority\n  gh release edit" in publisher
+           and "check_authority\n\n# Tag only" in publisher)
 
     # Historical tag body compatibility: only an approved tagged recovery may use the controlled
     # manifest-bound note for a tag whose own CHANGELOG predates its version section.
