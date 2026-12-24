@@ -2678,11 +2678,25 @@ def check_e10_shared_publisher_and_recovery():
     recheck_start = artifacts.index("cmd_producer_reuse_recheck()")
     recheck_body = artifacts[recheck_start:artifacts.index("\ncmd_plan() {", recheck_start)]
     report("E10 reuse: the re-check repeats the plan's latest-attempt selection, not only the pinned bytes",
-           'latest="$(latest_run_row "$repo" "$wfid" "$sha")"' in recheck_body
-           and 'if [ "$l_rid" != "$run_id" ] || [ "$l_attempt" != "$run_attempt" ]' in recheck_body
+           'plan_scope="$(jq -r \'.source_scope\' "$plan")"' in recheck_body
+           and 'latest_source="$(latest_linux_source_row "$repo" "$sha" "$linux_wfid" "$kernel_wfid" "$plan_caller")"' in recheck_body
+           and 'if [ "$l_kind" != "$source_kind" ] || [ "$l_source_wf" != "$source_wf" ] || [ "$l_rid" != "$run_id" ] || [ "$l_attempt" != "$run_attempt" ]' in recheck_body
            and "latest exact-SHA run of $wf is now run" in recheck_body
            and 'if ! latest_meta="$(artifact_identity "$repo" "$l_rid" "$artifact" "$wf"' in recheck_body
            and "not the planned id=$artifact_id digest=$artifact_digest" in recheck_body)
+    report("E10 provenance: plan freezes source scope and caller; every recheck uses that exact scope",
+           'source_scope: $source_scope' in artifacts
+           and 'caller_run_id: (if $caller > 0 then $caller else null end)' in artifacts
+           and 'source_scope="standalone-and-prior-kernel"' in artifacts
+           and 'caller run id $caller_run_id does not match the frozen plan caller $plan_caller' in recheck_body
+           and 'plan is frozen as standalone-linux-only but caller run id' in recheck_body
+           and 'latest_linux_source_row "$repo" "$sha" "$linux_wfid" "$kernel_wfid" "$plan_caller"' in recheck_body)
+    report("E10 artifact identity: recheck independently derives linux-amd64-<sha> and rejects another artifact",
+           'expected_artifact="$(payload_artifact "$wf" "$sha")"' in recheck_body
+           and '[ "$expected_artifact" = "linux-amd64-$sha" ]' in recheck_body
+           and '[ "$artifact" = "$expected_artifact" ]' in recheck_body
+           and 'and .artifact_name == ("linux-amd64-" + $sha)' in recheck_body
+           and "is not the Linux payload '$expected_artifact' independently derived" in recheck_body)
     report("E10 in-flight: freeze explicitly requests bounded Linux follow and excludes its kernel run",
            "--caller-run-id \"${GITHUB_RUN_ID:-}\"" in reuse_run
            and "--wait-in-flight 7200 --poll-interval 15" in reuse_run
@@ -2696,7 +2710,7 @@ def check_e10_shared_publisher_and_recovery():
            and "artifact_source_kind" in recheck_body
            and "artifact_source_workflow" in recheck_body
            and "latest_linux_source_row" in recheck_body
-           and "needs_kernel" in recheck_body
+           and "plan_scope" in recheck_body
            and "requires the current kernel run id" in recheck_body)
     kernel_inputs = inputs_of(kernel_doc.get("on", kernel_doc.get(True)) or {})
     rehearsal_guard = next((step for step in freeze_steps

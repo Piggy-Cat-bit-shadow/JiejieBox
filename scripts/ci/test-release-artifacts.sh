@@ -1117,7 +1117,7 @@ expect_ok "producer reuse plan: a successful exact-SHA linux producer is reusabl
   producer-reuse-plan --repo o/r --sha "$SHA" --out "$reuse_plan" \
   --workflow .github/workflows/server-linux-amd64.yml
 reuse_expect "reuse plan: linux decision pins run 9002 attempt 1 and a live artifact" "$reuse_plan" \
-  "doc['kind'] == 'producer-reuse-plan' and doc['candidate_sha'] == sha and len(doc['targets']) == 1 and doc['targets'][0]['decision'] == 'reuse' and doc['targets'][0]['run_id'] == 9002 and doc['targets'][0]['run_attempt'] == 1 and doc['targets'][0]['artifact_name'] == 'linux-amd64-' + sha and isinstance(doc['targets'][0]['artifact_id'], int) and len(doc['targets'][0]['artifact_digest']) == 71"
+  "doc['kind'] == 'producer-reuse-plan' and doc['candidate_sha'] == sha and doc['source_scope'] == 'standalone-linux-only' and doc['caller_run_id'] is None and len(doc['targets']) == 1 and doc['targets'][0]['decision'] == 'reuse' and doc['targets'][0]['run_id'] == 9002 and doc['targets'][0]['run_attempt'] == 1 and doc['targets'][0]['artifact_name'] == 'linux-amd64-' + sha and isinstance(doc['targets'][0]['artifact_id'], int) and len(doc['targets'][0]['artifact_digest']) == 71"
 
 write_scenario reuse_sfa '
 scenario["workflows"]["sfa-apk-release.yml"] = wf(707, ".github/workflows/sfa-apk-release.yml", runs=[run(9701, 60, workflow_id=707)])
@@ -1194,6 +1194,44 @@ expect_ok "producer reuse plan: a followed Linux producer that completes failed 
 reuse_expect "reuse plan: in-flight -> terminal failure is run, not reuse" "$reuse_plan" \
   "doc['targets'][0]['decision'] == 'run' and doc['targets'][0]['reason'] == 'latest-attempt-conclusion-failure' and doc['targets'][0]['run_id'] == 9014"
 
+# review-052 #3: a queued run has run_started_at=null. The row has an empty positional field;
+# tab-as-whitespace used to collapse it and shift provenance columns. Use a non-whitespace field
+# separator end-to-end and prove both queued->success and queued timeout fallback advance correctly.
+write_scenario reuse_queued_then_success '
+r = run(9020, 25, status="queued", conclusion=None, workflow_id=linux_id)
+r["run_started_at"] = None
+scenario["workflows"][linux_wf]["runs"].append(r)
+scenario["workflows"][linux_wf]["runs"][-1]["steps"] = [
+    {"status": "queued", "conclusion": None},
+    {"status": "completed", "conclusion": "success"},
+]
+scenario["artifacts"]["9020"] = {"name": "linux-amd64-" + sha}
+'
+expect_ok "producer reuse plan: a queued Linux run whose run_started_at is null can be followed to success" \
+  producer-reuse-plan --repo o/r --sha "$SHA" --out "$reuse_plan" \
+  --workflow .github/workflows/server-linux-amd64.yml --wait-in-flight 5 --poll-interval 1
+reuse_expect "reuse plan: queued null-start row preserves fields and pins completed run 9020" "$reuse_plan" \
+  "doc['targets'][0]['decision'] == 'reuse' and doc['targets'][0]['run_id'] == 9020 and doc['targets'][0]['run_attempt'] == 1 and doc['targets'][0]['artifact_source_kind'] == 'standalone-linux-producer' and doc['targets'][0]['artifact_source_workflow'] == '.github/workflows/server-linux-amd64.yml'"
+
+write_scenario reuse_queued_timeout '
+r = run(9021, 26, status="queued", conclusion=None, workflow_id=linux_id)
+r["run_started_at"] = None
+scenario["workflows"][linux_wf]["runs"].append(r)
+scenario["workflows"][linux_wf]["runs"][-1]["steps"] = [{"status": "queued", "conclusion": None}]
+'
+start="$(date +%s)"
+expect_ok "producer reuse plan: a queued Linux run with null run_started_at hits the deadline and falls back" \
+  producer-reuse-plan --repo o/r --sha "$SHA" --out "$reuse_plan" \
+  --workflow .github/workflows/server-linux-amd64.yml --wait-in-flight 1 --poll-interval 1
+elapsed=$(( $(date +%s) - start ))
+reuse_expect "reuse plan: queued null-start timeout is a clean latest-attempt-in-flight run decision" "$reuse_plan" \
+  "doc['targets'][0]['decision'] == 'run' and doc['targets'][0]['reason'] == 'latest-attempt-in-flight' and doc['targets'][0]['run_id'] == 9021 and doc['targets'][0]['artifact_source_kind'] == 'standalone-linux-producer'"
+if [ "$elapsed" -le 6 ]; then
+  report "reuse plan: queued null-start wait timeout stays bounded (1s deadline)" 0 0 "${elapsed}s"
+else
+  report "reuse plan: queued null-start wait timeout stays bounded (1s deadline)" 0 1 "${elapsed}s"
+fi
+
 write_scenario reuse_cancelled '
 scenario["workflows"][linux_wf]["runs"].append(run(9009, 17, conclusion="cancelled", workflow_id=linux_id))
 '
@@ -1234,6 +1272,11 @@ reuse_expect "reuse plan: first attempt is reusable before any re-run" "$reuse_p
   "doc['targets'][0]['decision'] == 'reuse' and doc['targets'][0]['run_attempt'] == 1"
 expect_ok "producer reuse re-check: an unchanged pinned plan passes" \
   producer-reuse-recheck --repo o/r --sha "$SHA" --plan "$reuse_plan"
+TEST_GITHUB_RUN_ID=77777
+expect_fail "producer reuse re-check: a caller injected into a standalone-only plan cannot change its frozen scope" \
+  "frozen as standalone-linux-only" -- \
+  producer-reuse-recheck --repo o/r --sha "$SHA" --plan "$reuse_plan"
+TEST_GITHUB_RUN_ID=
 
 reuse_gate_is() { # <name> <expected true|false> <gate args...>
   local name="$1" want="$2"
@@ -1551,6 +1594,10 @@ TEST_GITHUB_RUN_ID=
 expect_fail "producer reuse re-check: kernel-source plan without a caller cannot exclude itself" \
   "requires the current kernel run id" -- \
   producer-reuse-recheck --repo o/r --sha "$SHA" --plan "$kernel_reuse_plan"
+TEST_GITHUB_RUN_ID=88888
+expect_fail "producer reuse re-check: a caller different from the frozen plan caller is refused" \
+  "does not match the frozen plan caller" -- \
+  producer-reuse-recheck --repo o/r --sha "$SHA" --plan "$kernel_reuse_plan"
 python3 - "$kernel_reuse_plan" "$work/producer-reuse-kernel-bad-source.json" <<'PY'
 import json, sys
 doc = json.load(open(sys.argv[1]))
@@ -1638,6 +1685,30 @@ expect_fail "producer reuse re-check: a newer same-SHA standalone success is a d
   "latest exact-SHA Linux producer source" -- \
   producer-reuse-recheck --repo o/r --sha "$SHA" --plan "$kernel_reuse_plan"
 
+write_scenario reuse_kernel_recheck_new_standalone_inflight '
+scenario["workflows"]["kernel-release.yml"] = wf(808, ".github/workflows/kernel-release.yml", runs=[
+    run(9701, 72, workflow_id=808),
+    run(77777, 73, status="in_progress", conclusion=None, workflow_id=808),
+])
+scenario["artifacts"]["9701"] = {"name": "linux-amd64-" + sha}
+scenario["workflows"][linux_wf]["runs"].append(run(9017, 85, status="in_progress", conclusion=None, workflow_id=linux_id))
+'
+expect_fail "producer reuse re-check: a newer same-SHA standalone in-flight source revokes a kernel-source plan" \
+  "latest exact-SHA Linux producer source" -- \
+  producer-reuse-recheck --repo o/r --sha "$SHA" --plan "$kernel_reuse_plan"
+
+write_scenario reuse_kernel_recheck_new_standalone_cancelled '
+scenario["workflows"]["kernel-release.yml"] = wf(808, ".github/workflows/kernel-release.yml", runs=[
+    run(9701, 72, workflow_id=808),
+    run(77777, 73, status="in_progress", conclusion=None, workflow_id=808),
+])
+scenario["artifacts"]["9701"] = {"name": "linux-amd64-" + sha}
+scenario["workflows"][linux_wf]["runs"].append(run(9018, 86, conclusion="cancelled", workflow_id=linux_id))
+'
+expect_fail "producer reuse re-check: a newer same-SHA standalone cancelled source revokes a kernel-source plan" \
+  "latest exact-SHA Linux producer source" -- \
+  producer-reuse-recheck --repo o/r --sha "$SHA" --plan "$kernel_reuse_plan"
+
 write_scenario reuse_kernel_recheck_new_kernel_failed '
 scenario["workflows"]["kernel-release.yml"] = wf(808, ".github/workflows/kernel-release.yml", runs=[
     run(9701, 72, workflow_id=808),
@@ -1660,6 +1731,89 @@ scenario["artifacts"]["9701"] = {"name": "linux-amd64-" + sha, "digest": "sha256
 expect_fail "producer reuse re-check: a changed kernel-source artifact digest is refused live" \
   "not the planned id=" -- \
   producer-reuse-recheck --repo o/r --sha "$SHA" --plan "$kernel_reuse_plan"
+
+# review-052 #2: a kernel run can own several artifacts. The only allowed payload is derived
+# independently from the input-safe workflow and SHA; matching whatever name/id/digest the frozen
+# plan claims is not enough. Swapping in the real release-pin-report artifact must fail both when
+# the name is swapped and when only the API id/digest are redirected to that other live artifact.
+multi_kernel_plan="$work/producer-reuse-kernel-multi-plan.json"
+write_scenario reuse_kernel_multi_artifact '
+scenario["workflows"]["kernel-release.yml"] = wf(808, ".github/workflows/kernel-release.yml", runs=[
+    run(9701, 72, workflow_id=808),
+])
+scenario["artifacts"]["9701"] = [
+    {"name": "linux-amd64-" + sha},
+    {"name": "release-pin-report"},
+]
+'
+expect_ok "producer reuse plan: a kernel run with several artifacts selects only the Linux payload" \
+  producer-reuse-plan --repo o/r --sha "$SHA" --out "$multi_kernel_plan" \
+  --workflow .github/workflows/server-linux-amd64.yml --caller-run-id 77777
+reuse_expect "reuse plan: multi-artifact source still pins linux-amd64-<sha> by name/id/digest" "$multi_kernel_plan" \
+  "doc['targets'][0]['decision'] == 'reuse' and doc['targets'][0]['artifact_source_kind'] == 'kernel-release-linux-artifact' and doc['targets'][0]['artifact_name'] == 'linux-amd64-' + sha and doc['targets'][0]['artifact_id'] == 970101"
+python3 - "$multi_kernel_plan" "$work/producer-reuse-kernel-swapped-artifact.json" "$work/producer-reuse-kernel-swapped-identity.json" "$SHA" <<'PY'
+import hashlib, json, sys
+source, by_name, by_identity, sha = sys.argv[1:5]
+doc = json.load(open(source))
+other_digest = "sha256:" + hashlib.sha256(("9701:release-pin-report").encode()).hexdigest()
+swapped = json.loads(json.dumps(doc))
+swapped["targets"][0]["artifact_name"] = "release-pin-report"
+swapped["targets"][0]["artifact_id"] = 970102
+swapped["targets"][0]["artifact_digest"] = other_digest
+json.dump(swapped, open(by_name, "w"))
+identity = json.loads(json.dumps(doc))
+identity["targets"][0]["artifact_id"] = 970102
+identity["targets"][0]["artifact_digest"] = other_digest
+json.dump(identity, open(by_identity, "w"))
+PY
+expect_fail "producer reuse re-check: swapping to same-run release-pin-report name/id/digest is refused" \
+  "not a well-formed reuse plan" -- \
+  producer-reuse-recheck --repo o/r --sha "$SHA" --plan "$work/producer-reuse-kernel-swapped-artifact.json"
+expect_fail "producer reuse re-check: redirecting Linux name to another same-run artifact's API id/digest is refused" \
+  "not the planned id=" -- \
+  producer-reuse-recheck --repo o/r --sha "$SHA" --plan "$work/producer-reuse-kernel-swapped-identity.json"
+
+
+# review-052 #1: when the plan was frozen with BOTH sources and selected standalone 9002, a later
+# kernel failure/cancel/in-flight/new-success at the same SHA must revoke that old plan exactly as a
+# fresh plan sees it. Recheck must not silently narrow its source scope to the selected kind.
+for supersede_case in \
+  'failure|9710|latest-attempt-conclusion-failure|run(9710, 90, conclusion="failure", workflow_id=808)' \
+  'cancelled|9711|latest-attempt-conclusion-cancelled|run(9711, 91, conclusion="cancelled", workflow_id=808)' \
+  'inflight|9712|latest-attempt-in-flight|run(9712, 92, status="in_progress", conclusion=None, workflow_id=808)' \
+  'success|9713|reuse|run(9713, 93, workflow_id=808)'; do
+  IFS='|' read -r supersede_name supersede_id supersede_reason supersede_run <<<"$supersede_case"
+  write_scenario "reuse_standalone_before_kernel_${supersede_name}" '
+scenario["workflows"]["kernel-release.yml"] = wf(808, ".github/workflows/kernel-release.yml", runs=[])
+'
+  expect_ok "cross-source scope: freeze a standalone-source plan under both-source scope before kernel $supersede_name" \
+    producer-reuse-plan --repo o/r --sha "$SHA" --out "$work/reuse-standalone-both-plan.json" \
+    --workflow .github/workflows/server-linux-amd64.yml --caller-run-id 77777
+  reuse_expect "cross-source scope: initial both-source plan selects standalone 9002 and records scope+caller" \
+    "$work/reuse-standalone-both-plan.json" \
+    "doc['source_scope'] == 'standalone-and-prior-kernel' and doc['caller_run_id'] == 77777 and doc['targets'][0]['decision'] == 'reuse' and doc['targets'][0]['run_id'] == 9002 and doc['targets'][0]['artifact_source_kind'] == 'standalone-linux-producer'"
+  write_scenario "reuse_standalone_after_kernel_${supersede_name}" "
+scenario['workflows']['kernel-release.yml'] = wf(808, '.github/workflows/kernel-release.yml', runs=[$supersede_run])
+scenario['artifacts']['$supersede_id'] = {'name': 'linux-amd64-' + sha}
+"
+  expect_fail "producer reuse re-check: newer kernel $supersede_name supersedes frozen standalone-source plan" \
+    "latest exact-SHA Linux producer source" -- \
+    producer-reuse-recheck --repo o/r --sha "$SHA" --plan "$work/reuse-standalone-both-plan.json"
+  reuse_gate_is "reuse gate: newer kernel $supersede_name revokes frozen standalone-source plan" false \
+    --repo o/r --sha "$SHA" --plan "$work/reuse-standalone-both-plan.json" --planned true --fetch-outcome success
+  expect_ok "producer reuse plan: fresh both-source plan after kernel $supersede_name" \
+    producer-reuse-plan --repo o/r --sha "$SHA" --out "$work/reuse-after-kernel-$supersede_name.json" \
+    --workflow .github/workflows/server-linux-amd64.yml --caller-run-id 77777
+  if [ "$supersede_reason" = "reuse" ]; then
+    reuse_expect "cross-source scope: fresh plan after kernel success selects the newer kernel source" \
+      "$work/reuse-after-kernel-$supersede_name.json" \
+      "doc['source_scope'] == 'standalone-and-prior-kernel' and doc['caller_run_id'] == 77777 and doc['targets'][0]['decision'] == 'reuse' and doc['targets'][0]['run_id'] == $supersede_id and doc['targets'][0]['artifact_source_kind'] == 'kernel-release-linux-artifact'"
+  else
+    reuse_expect "cross-source scope: fresh plan after kernel $supersede_name is run, matching recheck" \
+      "$work/reuse-after-kernel-$supersede_name.json" \
+      "doc['source_scope'] == 'standalone-and-prior-kernel' and doc['caller_run_id'] == 77777 and doc['targets'][0]['decision'] == 'run' and doc['targets'][0]['run_id'] == $supersede_id and doc['targets'][0]['reason'] == '$supersede_reason'"
+  fi
+done
 TEST_GITHUB_RUN_ID=
 
 write_scenario reuse_none "pass"

@@ -406,19 +406,25 @@ print("\t".join(best[1]))
   printf '%s\n' "$selected"
 }
 
-# latest_linux_source_row <repo> <sha> <linux workflow id> <kernel workflow id> <caller run id>
+# latest_linux_source_row <repo> <sha> <linux workflow id> [kernel workflow id caller run id]
 #
 # Compare the latest exact-SHA server-linux run with the latest OTHER kernel-release run and
 # print the newer row, followed by two provenance fields: source kind and source workflow path.
+# The fields are separated by ASCII unit separator (0x1f), NOT tab: Bash treats tab as IFS
+# whitespace and collapses an empty run_started_at on a queued run, shifting every later field.
+# An empty kernel workflow id selects standalone-only and does not query any kernel run.
 # Both sources emit the same linux-amd64-<sha> payload from the same candidate tree. The caller's
 # own kernel run is excluded because it is the consumer, not a completed source. A newer failed,
 # cancelled, in-flight or different-success source is the latest fact and therefore revokes an
 # older green candidate exactly like the standalone-only selector did.
 latest_linux_source_row() {
   local repo="$1" sha="$2" linux_wfid="$3" kernel_wfid="$4" caller_run_id="$5"
-  local linux_row kernel_row
+  local linux_row kernel_row=""
   linux_row="$(latest_run_row "$repo" "$linux_wfid" "$sha")" || return
-  kernel_row="$(latest_run_row "$repo" "$kernel_wfid" "$sha" "$caller_run_id")" || return
+  if [ -n "$kernel_wfid" ]; then
+    [ -n "$caller_run_id" ] || die "latest_linux_source_row: kernel source scope requires a caller run id"
+    kernel_row="$(latest_run_row "$repo" "$kernel_wfid" "$sha" "$caller_run_id")" || return
+  fi
   {
     if [ -n "$linux_row" ]; then
       printf '%s\tstandalone-linux-producer\t.github/workflows/server-linux-amd64.yml\n' "$linux_row"
@@ -454,7 +460,7 @@ for line in sys.stdin.read().splitlines():
     if best is None or key > best[0]:
         best = (key, fields)
 if best is not None:
-    print("\t".join(best[1]))
+    print("\x1f".join(best[1]))
 ' || die "could not order the exact-SHA Linux producer facts from standalone and kernel sources; refusing to select from malformed facts."
 }
 
@@ -689,6 +695,7 @@ cmd_producer_reuse_plan() {
   local repo="" sha="" out=""
   local wait_in_flight=0 poll_interval=15 caller_run_id=""
   local kernel_wf=".github/workflows/kernel-release.yml" kernel_wfid=""
+  local source_scope="standalone-linux-only"
   local -a workflows=()
   while [ "$#" -gt 0 ]; do
     case "$1" in
@@ -713,6 +720,7 @@ cmd_producer_reuse_plan() {
     # Only an explicit caller enables the prior-kernel source. That keeps callers which have no
     # current run (and legacy invocations) on the standalone-only selector unchanged.
     kernel_wfid="$(resolve_workflow_id "$repo" "$kernel_wf")"
+    source_scope="standalone-and-prior-kernel"
   fi
   local wf
   for wf in "${workflows[@]}"; do
@@ -736,23 +744,13 @@ cmd_producer_reuse_plan() {
     while :; do
       rid=""; rnum=""; attempt=""; status=""; conclusion=""; created=""; started=""
       updated=""; url=""; rsha=""; rwfid=""; source_kind=""; source_wf=""
-      if [ -n "$kernel_wfid" ]; then
-        row="$(latest_linux_source_row "$repo" "$sha" "$wfid" "$kernel_wfid" "$caller_run_id")"
-      else
-        row="$(latest_run_row "$repo" "$wfid" "$sha")"
-      fi
+      row="$(latest_linux_source_row "$repo" "$sha" "$wfid" "$kernel_wfid" "$caller_run_id")"
       if [ -z "$row" ]; then
         source_kind=""
         source_wf=""
         break
       fi
-      if [ -n "$kernel_wfid" ]; then
-        IFS=$'\t' read -r rid rnum attempt status conclusion created started updated url rsha rwfid source_kind source_wf <<<"$row"
-      else
-        IFS=$'\t' read -r rid rnum attempt status conclusion created started updated url rsha rwfid <<<"$row"
-        source_kind="standalone-linux-producer"
-        source_wf="$wf"
-      fi
+      IFS=$'\x1f' read -r rid rnum attempt status conclusion created started updated url rsha rwfid source_kind source_wf <<<"$row"
       # A pending standalone Linux producer is the only waitable source: it is the already-running
       # exact-SHA request this kernel wants to follow. A pending kernel run is never treated as
       # reusable evidence (top-level kernel concurrency must finish it before this caller starts).
@@ -846,8 +844,13 @@ cmd_producer_reuse_plan() {
             artifact_digest: $digest
           } else {} end)' > "$tmp/$index.json"
   done
-  jq -s --arg sha "$sha" \
-    '{schema: 1, kind: "producer-reuse-plan", candidate_sha: $sha, targets: .}' \
+  local j_caller=0
+  [ -z "$caller_run_id" ] || j_caller="$caller_run_id"
+  jq -s --arg sha "$sha" --arg source_scope "$source_scope" --argjson caller "$j_caller" \
+    '{schema: 1, kind: "producer-reuse-plan", candidate_sha: $sha,
+      source_scope: $source_scope,
+      caller_run_id: (if $caller > 0 then $caller else null end),
+      targets: .}' \
     "$tmp"/*.json > "$out"
   rm -rf "$tmp"
   jq -r '.targets[] | "  reuse-plan \(.workflow): \(.decision)\(if .reason then " (" + .reason + ")" else "" end)\(if .decision == "reuse" then " run \(.run_id) attempt \(.run_attempt) artifact \(.artifact_id) \(.artifact_digest)" else "" end)"' "$out" >&2
@@ -876,80 +879,107 @@ cmd_producer_reuse_recheck() {
   [ -f "$plan" ] || die "producer-reuse-recheck: plan '$plan' does not exist"
   jq -e --arg sha "$sha" '
       .schema == 1 and .kind == "producer-reuse-plan" and .candidate_sha == $sha
+      and (.source_scope == "standalone-linux-only" or .source_scope == "standalone-and-prior-kernel")
+      and (
+        if .source_scope == "standalone-linux-only" then .caller_run_id == null
+        else (.caller_run_id | type == "number") and .caller_run_id > 0 end
+      )
       and (.targets | type == "array")
       and ([.targets[].workflow] | length == (unique | length))
-      and (.targets | all(
+  ' "$plan" >/dev/null || die \
+    "producer-reuse-recheck: '$plan' is not a well-formed reuse plan for $sha (missing/wrong source scope, caller or malformed root)"
+
+  local plan_scope plan_caller
+  plan_scope="$(jq -r '.source_scope' "$plan")"
+  plan_caller="$(jq -r '.caller_run_id // 0' "$plan")"
+  jq -e --arg sha "$sha" --arg scope "$plan_scope" '
+      .targets | all(
         .decision == "run" or (
           .decision == "reuse"
           and .workflow == ".github/workflows/server-linux-amd64.yml"
+          and .artifact_name == ("linux-amd64-" + $sha)
           and (
-            (.artifact_source_kind == "standalone-linux-producer"
-             and .artifact_source_workflow == .workflow)
-            or
-            (.artifact_source_kind == "kernel-release-linux-artifact"
-             and .artifact_source_workflow == ".github/workflows/kernel-release.yml")
+            if $scope == "standalone-linux-only" then
+              .artifact_source_kind == "standalone-linux-producer"
+              and .artifact_source_workflow == .workflow
+            else
+              ((.artifact_source_kind == "standalone-linux-producer"
+                and .artifact_source_workflow == .workflow)
+               or
+               (.artifact_source_kind == "kernel-release-linux-artifact"
+                and .artifact_source_workflow == ".github/workflows/kernel-release.yml"))
+            end
           )
           and (.run_id | type == "number") and .run_id > 0
           and (.run_attempt | type == "number") and .run_attempt == 1
           and (.artifact_name | type == "string")
           and (.artifact_id | type == "number") and .artifact_id > 0
           and (.artifact_digest | test("^sha256:[0-9a-f]{64}$"))
-        )))' "$plan" >/dev/null || die \
-    "producer-reuse-recheck: '$plan' is not a well-formed reuse plan for $sha (or names a non-first attempt / non-eligible workflow)"
+        ))' "$plan" >/dev/null || die \
+    "producer-reuse-recheck: '$plan' is not a well-formed reuse plan for $sha (missing/wrong provenance or artifact contract)"
 
   local linux_wf=".github/workflows/server-linux-amd64.yml"
   local kernel_wf=".github/workflows/kernel-release.yml"
-  local needs_kernel linux_wfid="" kernel_wfid=""
-  needs_kernel="$(jq -r '[.targets[] | select(.decision == "reuse" and .artifact_source_kind == "kernel-release-linux-artifact")] | length > 0' "$plan")"
-  if [ "$needs_kernel" = "true" ]; then
-    [[ "$caller_run_id" =~ ^[1-9][0-9]*$ ]] || die \
-      "producer-reuse-recheck: a kernel-release-linux-artifact plan requires the current kernel run id (--caller-run-id or GITHUB_RUN_ID) to exclude itself; refusing to guess"
-    linux_wfid="$(resolve_workflow_id "$repo" "$linux_wf")"
+  local linux_wfid="" kernel_wfid=""
+  case "$plan_scope" in
+    standalone-linux-only)
+      [ -z "$caller_run_id" ] || die \
+        "producer-reuse-recheck: plan is frozen as standalone-linux-only but caller run id '$caller_run_id' was supplied; refusing to change its source scope"
+      ;;
+    standalone-and-prior-kernel)
+      [[ "$caller_run_id" =~ ^[1-9][0-9]*$ ]] || die \
+        "producer-reuse-recheck: a standalone-and-prior-kernel plan requires the current kernel run id (--caller-run-id or GITHUB_RUN_ID) to exclude itself; refusing to guess"
+      [ "$caller_run_id" = "$plan_caller" ] || die \
+        "producer-reuse-recheck: caller run id $caller_run_id does not match the frozen plan caller $plan_caller; refusing to change its exclusion scope"
+      ;;
+  esac
+  linux_wfid="$(resolve_workflow_id "$repo" "$linux_wf")"
+  if [ "$plan_scope" = "standalone-and-prior-kernel" ]; then
     kernel_wfid="$(resolve_workflow_id "$repo" "$kernel_wf")"
   fi
 
   local wf run_id run_attempt artifact artifact_id artifact_digest source_kind source_wf count=0
-  while IFS=$'\t' read -r wf run_id run_attempt artifact artifact_id artifact_digest source_kind source_wf; do
+  while IFS=$'\x1f' read -r wf run_id run_attempt artifact artifact_id artifact_digest source_kind source_wf; do
     [ -n "$wf" ] || continue
-    # Windows builds of jq end the last TSV field with CR; strip it before comparing digests.
     artifact_digest="${artifact_digest%$'\r'}"
     source_wf="${source_wf%$'\r'}"
     count=$((count + 1))
-    local wfid run_json artifact_json
-    local latest l_rid l_rnum l_attempt l_status l_conclusion l_created l_started l_updated l_url l_sha l_wfid
-    if [ "$source_kind" = "standalone-linux-producer" ]; then
-      wfid="$(resolve_workflow_id "$repo" "$wf")"
-      # Re-run the SAME latest-attempt selection the plan used. A newer run at this exact SHA
-      # (failed, in-flight, cancelled, or even a newer success selecting another run) supersedes the
-      # planned fact and must revoke reuse: the old artifact is no longer "the current latest".
-      latest="$(latest_run_row "$repo" "$wfid" "$sha")"
-      if [ -z "$latest" ]; then
-        die "producer-reuse-recheck: no exact-SHA run of $wf exists now for $sha; the planned run $run_id attempt $run_attempt is no longer the latest fact"
-      fi
-      IFS=$'\t' read -r l_rid l_rnum l_attempt l_status l_conclusion l_created l_started l_updated l_url l_sha l_wfid <<<"$latest"
-      if [ "$l_rid" != "$run_id" ] || [ "$l_attempt" != "$run_attempt" ]; then
+    local expected_artifact
+    expected_artifact="$(payload_artifact "$wf" "$sha")"
+    [ "$expected_artifact" = "linux-amd64-$sha" ] || die \
+      "producer-reuse-recheck: payload_artifact for $wf returned '$expected_artifact', expected the exact-SHA Linux name"
+    [ "$artifact" = "$expected_artifact" ] || die \
+      "producer-reuse-recheck: planned artifact name '$artifact' is not the Linux payload '$expected_artifact' independently derived from workflow $wf and SHA $sha"
+
+    # Both the plan and every recheck choose from the scope frozen in the plan and exclude the
+    # frozen caller. A standalone-sourced plan is therefore invalidated by a newer failed,
+    # cancelled, pending or different-success kernel source as well as by a standalone one.
+    local latest_source l_rid l_rnum l_attempt l_status l_conclusion l_created l_started l_updated l_url l_sha l_wfid l_kind l_source_wf
+    latest_source="$(latest_linux_source_row "$repo" "$sha" "$linux_wfid" "$kernel_wfid" "$plan_caller")"
+    if [ -z "$latest_source" ]; then
+      die "producer-reuse-recheck: no exact-SHA Linux producer source exists now for $sha; the planned run $run_id attempt $run_attempt is no longer the latest fact"
+    fi
+    IFS=$'\x1f' read -r l_rid l_rnum l_attempt l_status l_conclusion l_created l_started l_updated l_url l_sha l_wfid l_kind l_source_wf <<<"$latest_source"
+    if [ "$l_kind" != "$source_kind" ] || [ "$l_source_wf" != "$source_wf" ] || [ "$l_rid" != "$run_id" ] || [ "$l_attempt" != "$run_attempt" ]; then
+      if [ "$plan_scope" = "standalone-linux-only" ]; then
         die "producer-reuse-recheck: the latest exact-SHA run of $wf is now run $l_rid attempt $l_attempt ($l_status/$l_conclusion), not the planned run $run_id attempt $run_attempt; refusing to reuse an artifact that is no longer the latest exact-SHA fact"
       fi
-    elif [ "$source_kind" = "kernel-release-linux-artifact" ]; then
-      wfid="$kernel_wfid"
-      local latest_source l_kind l_source_wf
-      latest_source="$(latest_linux_source_row "$repo" "$sha" "$linux_wfid" "$kernel_wfid" "$caller_run_id")"
-      if [ -z "$latest_source" ]; then
-        die "producer-reuse-recheck: no exact-SHA Linux producer source exists now for $sha; the planned kernel run $run_id attempt $run_attempt is no longer the latest fact"
-      fi
-      IFS=$'\t' read -r l_rid l_rnum l_attempt l_status l_conclusion l_created l_started l_updated l_url l_sha l_wfid l_kind l_source_wf <<<"$latest_source"
-      if [ "$l_kind" != "$source_kind" ] || [ "$l_source_wf" != "$source_wf" ] || [ "$l_rid" != "$run_id" ] || [ "$l_attempt" != "$run_attempt" ]; then
-        die "producer-reuse-recheck: the latest exact-SHA Linux producer source is now $l_source_wf run $l_rid attempt $l_attempt ($l_status/$l_conclusion), not the planned kernel-release-linux-artifact run $run_id attempt $run_attempt; refusing to reuse an artifact that is no longer the latest exact-SHA fact"
-      fi
-    else
-      die "producer-reuse-recheck: unknown artifact source kind '$source_kind'"
+      die "producer-reuse-recheck: the latest exact-SHA Linux producer source is now $l_source_wf run $l_rid attempt $l_attempt ($l_status/$l_conclusion), not the planned $source_kind run $run_id attempt $run_attempt; refusing to reuse an artifact that is no longer the latest exact-SHA fact"
     fi
     if [ "$l_status" != "completed" ] || [ "$l_conclusion" != "success" ] || [ "$l_attempt" != "1" ]; then
-      if [ "$source_kind" = "kernel-release-linux-artifact" ]; then
+      if [ "$plan_scope" = "standalone-and-prior-kernel" ]; then
         die "producer-reuse-recheck: the latest exact-SHA Linux producer source is $l_source_wf run $l_rid attempt $l_attempt $l_status/$l_conclusion, not the compatible first-attempt completed/success fact; refusing reuse"
       fi
       die "producer-reuse-recheck: the latest exact-SHA run of $wf is run $l_rid attempt $l_attempt $l_status/$l_conclusion, not the compatible first-attempt completed/success fact; refusing reuse"
     fi
+    local wfid run_json artifact_json
+    if [ "$source_kind" = "standalone-linux-producer" ]; then
+      wfid="$linux_wfid"
+    else
+      wfid="$kernel_wfid"
+    fi
+    [ "$l_wfid" = "$wfid" ] || die \
+      "producer-reuse-recheck: latest source $l_source_wf reports workflow_id $l_wfid, not the frozen source workflow id $wfid"
     local latest_meta re_id re_digest
     if ! latest_meta="$(artifact_identity "$repo" "$l_rid" "$artifact" "$wf" 2>/dev/null)"; then
       die "producer-reuse-recheck: run $l_rid no longer has one live payload artifact '$artifact' for $wf; refusing reuse"
@@ -965,16 +995,16 @@ cmd_producer_reuse_recheck() {
         .id == $run_id and .head_sha == $sha and .run_attempt == $attempt and .status == "completed"
         and .conclusion == "success" and ((.workflow_id | tostring) == $wfid)
       ' >/dev/null || die \
-      "producer-reuse-recheck: pinned run $run_id is no longer attempt $run_attempt completed/success for $sha and workflow $wf (it was re-run, changed state, or the identity moved); refusing to treat old bytes as that attempt's artifact"
+      "producer-reuse-recheck: pinned run $run_id is no longer attempt $run_attempt completed/success for $sha and workflow $source_wf (it was re-run, changed state, or the identity moved); refusing to treat old bytes as that attempt's artifact"
     artifact_json="$(gh api "repos/$repo/actions/artifacts/$artifact_id")" || die \
       "producer-reuse-recheck: cannot read pinned artifact $artifact_id"
     printf '%s' "$artifact_json" | jq -e --arg name "$artifact" --arg digest "$artifact_digest" \
-      --argjson run_id "$run_id" --arg sha "$sha" '
-        .name == $name and .digest == $digest and .expired == false
+      --argjson run_id "$run_id" --argjson artifact_id "$artifact_id" --arg sha "$sha" '
+        .id == $artifact_id and .name == $name and .digest == $digest and .expired == false
         and .workflow_run.id == $run_id and .workflow_run.head_sha == $sha
       ' >/dev/null || die \
       "producer-reuse-recheck: pinned artifact $artifact_id is no longer the live '$artifact' with digest $artifact_digest belonging to run $run_id at $sha; refusing to reuse changed or expired bytes"
-  done < <(jq -r '.targets[] | select(.decision == "reuse") | [.workflow, (.run_id|tostring), (.run_attempt|tostring), .artifact_name, (.artifact_id|tostring), .artifact_digest, .artifact_source_kind, .artifact_source_workflow] | @tsv' "$plan")
+  done < <(jq -r '.targets[] | select(.decision == "reuse") | [.workflow, (.run_id|tostring), (.run_attempt|tostring), .artifact_name, (.artifact_id|tostring), .artifact_digest, .artifact_source_kind, .artifact_source_workflow] | join("\u001f")' "$plan")
   [ "$count" -gt 0 ] || die "producer-reuse-recheck: the plan has no reuse target to re-check"
   note "PASS: producer reuse plan re-checked ($count target(s)): run attempt/state, workflow identity, live artifact name/ID/digest and run ownership all match"
 }
