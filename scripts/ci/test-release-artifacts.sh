@@ -1194,7 +1194,7 @@ for candidate in doc["workflows"]["server-linux-amd64.yml"]["runs"]:
 json.dump(doc, open(p, "w"))
 PY
 expect_fail "producer reuse re-check: a re-run after plan selection is refused" \
-  "is no longer attempt 1 completed/success" -- \
+  "not the planned run 9002 attempt 1" -- \
   producer-reuse-recheck --repo o/r --sha "$SHA" --plan "$reuse_plan"
 
 write_scenario reuse_recheck_artifact "pass"
@@ -1207,7 +1207,7 @@ doc["artifacts"]["9002"]["expired"] = True
 json.dump(doc, open(p, "w"))
 PY
 expect_fail "producer reuse re-check: an artifact that expired after selection is refused" \
-  "no longer the live" -- \
+  "no longer has one live payload artifact" -- \
   producer-reuse-recheck --repo o/r --sha "$SHA" --plan "$reuse_plan"
 
 write_scenario reuse_recheck_digest "pass"
@@ -1220,8 +1220,41 @@ doc["artifacts"]["9002"]["digest"] = "sha256:" + "9" * 64
 json.dump(doc, open(p, "w"))
 PY
 expect_fail "producer reuse re-check: a changed artifact digest after selection is refused" \
-  "no longer the live" -- \
+  "not the planned id=" -- \
   producer-reuse-recheck --repo o/r --sha "$SHA" --plan "$reuse_plan"
+
+# A NEW run at the same exact SHA after the plan was pinned: even though the planned run/artifact
+# are still attempt 1 / live / unchanged, the latest exact-SHA fact has moved. Must revoke reuse.
+for reuse_new_case in "new-failed:run(9007, 15, conclusion=\"failure\", workflow_id=linux_id)" \
+                      "new-inflight:run(9008, 16, status=\"in_progress\", conclusion=None, workflow_id=linux_id)" \
+                      "new-cancelled:run(9009, 17, conclusion=\"cancelled\", workflow_id=linux_id)" \
+                      "new-success:run(9010, 18, workflow_id=linux_id)"; do
+  reuse_case_name="${reuse_new_case%%:*}"
+  reuse_case_run="${reuse_new_case#*:}"
+  write_scenario "reuse_recheck_${reuse_case_name}" "pass"
+  expect_ok "producer reuse plan: plan before a new ${reuse_case_name#new-} run at the same SHA" \
+    producer-reuse-plan --repo o/r --sha "$SHA" --out "$reuse_plan" --workflow .github/workflows/server-linux-amd64.yml
+  reuse_expect "reuse plan: initial plan is reusable before the new ${reuse_case_name#new-} run" "$reuse_plan" \
+    "doc['targets'][0]['decision'] == 'reuse' and doc['targets'][0]['run_id'] == 9002"
+  python3 - "$work/state/scenario.json" "$reuse_case_run" <<'PY'
+import json, sys
+p = sys.argv[1]; doc = json.load(open(p))
+linux_wf = "server-linux-amd64.yml"
+linux_id = doc["workflows"][linux_wf]["id"]
+def run(rid, number, status="completed", conclusion="success", workflow_id=linux_id):
+    created = "2026-10-08T10:%02d:00Z" % (number % 60)
+    return {"id": rid, "run_number": number, "run_attempt": 1, "status": status,
+            "conclusion": conclusion, "created_at": created,
+            "run_started_at": created, "updated_at": created,
+            "html_url": "https://example.invalid/runs/%d" % rid,
+            "head_sha": doc["workflows"][linux_wf]["runs"][-1]["head_sha"], "workflow_id": workflow_id}
+doc["workflows"][linux_wf]["runs"].append(eval(sys.argv[2]))
+json.dump(doc, open(p, "w"))
+PY
+  expect_fail "producer reuse re-check: a new ${reuse_case_name#new-} run at the same SHA revokes reuse" \
+    "latest exact-SHA run of" -- \
+    producer-reuse-recheck --repo o/r --sha "$SHA" --plan "$reuse_plan"
+done
 
 write_scenario reuse_none "pass"
 expect_ok "producer reuse plan: no run at the candidate still produces a plan" \

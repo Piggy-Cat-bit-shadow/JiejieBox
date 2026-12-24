@@ -24,7 +24,7 @@ jobs:
       android_producer_run_id: ${{ steps.freeze.outputs.android_producer_run_id }}
       reuse_verify: ${{ steps.authority.outputs.reuse_verify }}
       reuse_contract: ${{ steps.authority.outputs.reuse_contract }}
-      reuse_linux: ${{ steps.producer_reuse.outputs.reuse_linux }}
+      reuse_linux: ${{ steps.reuse_gate.outputs.reuse_linux }}
     steps:
       - uses: actions/checkout@v4
         with:
@@ -195,7 +195,7 @@ jobs:
           reuse_linux="$(jq -r '.targets[] | select(.workflow == ".github/workflows/server-linux-amd64.yml") | .decision' release-producer-reuse-plan.json)"
           case "$reuse_linux" in reuse|run) ;; *) echo "::error::unexpected producer reuse decision '$reuse_linux'"; exit 1 ;; esac
           [ "$reuse_linux" = reuse ] && reuse_linux=true || reuse_linux=false
-          echo "reuse_linux=$reuse_linux" >> "$GITHUB_OUTPUT"
+          echo "planned_linux=$reuse_linux" >> "$GITHUB_OUTPUT"
           echo "linux_artifact_id=$(jq -r '.targets[] | select(.workflow == ".github/workflows/server-linux-amd64.yml") | .artifact_id // empty' release-producer-reuse-plan.json)" >> "$GITHUB_OUTPUT"
           echo "linux_artifact_digest=$(jq -r '.targets[] | select(.workflow == ".github/workflows/server-linux-amd64.yml") | .artifact_digest // empty' release-producer-reuse-plan.json)" >> "$GITHUB_OUTPUT"
           {
@@ -208,7 +208,11 @@ jobs:
             echo "Only the input-safe linux producer is a candidate; any missing/failed/in-flight/expired source or a non-first attempt runs the real producer. SFA is always rebuilt because its signing identity can rotate under the same SHA."
           } >> "$GITHUB_STEP_SUMMARY"
       - name: Fetch the reusable linux producer artifact by ID and verify its digest
-        if: ${{ steps.producer_reuse.outputs.reuse_linux == 'true' }}
+        id: fetch_linux
+        if: ${{ steps.producer_reuse.outputs.planned_linux == 'true' }}
+        # A failed re-check (new same-SHA run, re-run, expiry, changed digest) or download falls
+        # back to the real producer via the reuse_gate below, rather than publishing stale bytes.
+        continue-on-error: true
         env:
           GH_TOKEN: ${{ github.token }}
           ARTIFACT_ID: ${{ steps.producer_reuse.outputs.linux_artifact_id }}
@@ -229,8 +233,27 @@ jobs:
           ./scripts/ci/release-artifacts.sh producer-reuse-recheck \
             --repo "$GITHUB_REPOSITORY" --sha "$GITHUB_SHA" --plan release-producer-reuse-plan.json
           echo "verified reused linux artifact id $ARTIFACT_ID digest $ARTIFACT_DIGEST"
+      - name: Decide whether the fetched reuse is still the current latest exact-SHA fact
+        id: reuse_gate
+        if: ${{ !inputs.dry_run }}
+        env:
+          PLANNED: ${{ steps.producer_reuse.outputs.planned_linux }}
+          FETCH_OUTCOME: ${{ steps.fetch_linux.outcome }}
+        run: |
+          set -uo pipefail
+          reuse=false
+          if [ "$PLANNED" = "true" ] && [ "$FETCH_OUTCOME" = "success" ]; then
+            if ./scripts/ci/release-artifacts.sh producer-reuse-recheck \
+                 --repo "$GITHUB_REPOSITORY" --sha "$GITHUB_SHA" --plan release-producer-reuse-plan.json; then
+              reuse=true
+            else
+              echo "::warning::the reusable linux artifact is no longer the current latest exact-SHA fact or failed re-check; falling back to the real linux producer"
+            fi
+          fi
+          echo "reuse_linux=$reuse" >> "$GITHUB_OUTPUT"
+          echo "Reuse linux after re-check: \`$reuse\`" >> "$GITHUB_STEP_SUMMARY"
       - name: Re-publish the verified reused linux artifact into this run
-        if: ${{ steps.producer_reuse.outputs.reuse_linux == 'true' }}
+        if: ${{ steps.reuse_gate.outputs.reuse_linux == 'true' }}
         uses: actions/upload-artifact@v4
         with:
           name: linux-amd64-${{ github.sha }}

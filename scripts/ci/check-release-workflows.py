@@ -2579,7 +2579,7 @@ def check_e10_shared_publisher_and_recovery():
     reuse_run = reuse_step.get("run") or ""
     freeze_outputs = freeze_job.get("outputs") or {}
     report("E10 reuse: freeze exposes per-producer reuse flags from the plan step",
-           freeze_outputs.get("reuse_linux") == "${{ steps.producer_reuse.outputs.reuse_linux }}"
+           freeze_outputs.get("reuse_linux") == "${{ steps.reuse_gate.outputs.reuse_linux }}"
            and "reuse_sfa" not in freeze_outputs,
            str(freeze_outputs))
     report("E10 reuse: freeze plans only input-safe producers and never in dry-run",
@@ -2588,7 +2588,7 @@ def check_e10_shared_publisher_and_recovery():
            and "--workflow .github/workflows/server-linux-amd64.yml" in reuse_run
            and "--workflow .github/workflows/sfa-apk-release.yml" not in reuse_run
            and reuse_run.count("--workflow ") == 1
-           and "echo \"reuse_linux=$reuse_linux\" >> \"$GITHUB_OUTPUT\"" in reuse_run
+           and "echo \"planned_linux=$reuse_linux\" >> \"$GITHUB_OUTPUT\"" in reuse_run
            and "reuse_sfa" not in kernel_text
            and "artifact_digest" in reuse_run,
            "step id=%r" % reuse_step.get("id"))
@@ -2608,6 +2608,14 @@ def check_e10_shared_publisher_and_recovery():
            and ".workflow_run.id == $run_id" in artifacts
            and ".workflow_run.head_sha == $sha" in artifacts
            and "producer-reuse-recheck" in artifacts)
+    recheck_start = artifacts.index("cmd_producer_reuse_recheck()")
+    recheck_body = artifacts[recheck_start:artifacts.index("\ncmd_plan() {", recheck_start)]
+    report("E10 reuse: the re-check repeats the plan's latest-attempt selection, not only the pinned bytes",
+           'latest="$(latest_run_row "$repo" "$wfid" "$sha")"' in recheck_body
+           and 'if [ "$l_rid" != "$run_id" ] || [ "$l_attempt" != "$run_attempt" ]' in recheck_body
+           and "latest exact-SHA run of $wf is now run" in recheck_body
+           and 'if ! latest_meta="$(artifact_identity "$repo" "$l_rid" "$artifact" "$wf"' in recheck_body
+           and "not the planned id=$artifact_id digest=$artifact_digest" in recheck_body)
     linux_job = (kernel_doc.get("jobs") or {}).get("linux", {}) or {}
     sfa_job = (kernel_doc.get("jobs") or {}).get("sfa", {}) or {}
     report("E10 reuse: linux is skipped only on its reuse flag; SFA always runs",
@@ -2624,9 +2632,23 @@ def check_e10_shared_publisher_and_recovery():
            "stage if accepts only the linux conditional skip")
     fetch_linux = next((step for step in freeze_steps
                         if step.get("name") == "Fetch the reusable linux producer artifact by ID and verify its digest"), {})
+    reuse_gate = next((step for step in freeze_steps if step.get("id") == "reuse_gate"), {})
     upload_linux = next((step for step in freeze_steps
                           if step.get("name") == "Re-publish the verified reused linux artifact into this run"), {})
     fetch_run = fetch_linux.get("run") or ""
+    gate_run = reuse_gate.get("run") or ""
+    report("E10 reuse: a failed or stale re-check falls back to the real linux producer",
+           fetch_linux.get("id") == "fetch_linux"
+           and fetch_linux.get("continue-on-error") is True
+           and fetch_linux.get("if") == "${{ steps.producer_reuse.outputs.planned_linux == 'true' }}"
+           and reuse_gate.get("if") == "${{ !inputs.dry_run }}"
+           and "steps.fetch_linux.outcome" in str(reuse_gate.get("env"))
+           and "steps.producer_reuse.outputs.planned_linux" in str(reuse_gate.get("env"))
+           and "producer-reuse-recheck" in gate_run
+           and "reuse=false" in gate_run
+           and "echo \"reuse_linux=$reuse\" >> \"$GITHUB_OUTPUT\"" in gate_run
+           and 'echo "reuse_linux=' not in reuse_run,
+           "gate id=%r" % reuse_gate.get("id"))
     report("E10 reuse: freeze re-checks the plan, re-downloads the pinned artifact ID, verifies its digest and re-checks",
            fetch_run.count("producer-reuse-recheck") == 2
            and fetch_run.index("producer-reuse-recheck") < fetch_run.index("actions/artifacts/$ARTIFACT_ID/zip")
@@ -2635,7 +2657,7 @@ def check_e10_shared_publisher_and_recovery():
            and "actions/artifacts/$ARTIFACT_ID/zip" in fetch_run
            and "ARTIFACT_DIGEST" in str(fetch_linux.get("env"))
            and (upload_linux.get("with") or {}).get("name") == "linux-amd64-${{ github.sha }}"
-           and "steps.producer_reuse.outputs.reuse_linux == 'true'" in str(upload_linux.get("if"))
+           and "steps.reuse_gate.outputs.reuse_linux == 'true'" in str(upload_linux.get("if"))
            and "jiejiebox-sfa-apks-${{ github.sha }}" not in kernel_text.replace("release-pin-report", "")
            and "SFA producer artifact" not in kernel_text)
     sfa_text = open(os.path.join(WF, "sfa-apk-release.yml"), encoding="utf-8").read()

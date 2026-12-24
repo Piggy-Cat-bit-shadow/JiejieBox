@@ -764,6 +764,29 @@ cmd_producer_reuse_recheck() {
     count=$((count + 1))
     local wfid run_json artifact_json
     wfid="$(resolve_workflow_id "$repo" "$wf")"
+    # Re-run the SAME latest-attempt selection the plan used. A newer run at this exact SHA
+    # (failed, in-flight, cancelled, or even a newer success selecting another run) supersedes the
+    # planned fact and must revoke reuse: the old artifact is no longer "the current latest".
+    local latest l_rid l_rnum l_attempt l_status l_conclusion l_created l_started l_updated l_url l_sha l_wfid
+    latest="$(latest_run_row "$repo" "$wfid" "$sha")"
+    if [ -z "$latest" ]; then
+      die "producer-reuse-recheck: no exact-SHA run of $wf exists now for $sha; the planned run $run_id attempt $run_attempt is no longer the latest fact"
+    fi
+    IFS=$'\t' read -r l_rid l_rnum l_attempt l_status l_conclusion l_created l_started l_updated l_url l_sha l_wfid <<<"$latest"
+    if [ "$l_rid" != "$run_id" ] || [ "$l_attempt" != "$run_attempt" ]; then
+      die "producer-reuse-recheck: the latest exact-SHA run of $wf is now run $l_rid attempt $l_attempt ($l_status/$l_conclusion), not the planned run $run_id attempt $run_attempt; refusing to reuse an artifact that is no longer the latest exact-SHA fact"
+    fi
+    if [ "$l_status" != "completed" ] || [ "$l_conclusion" != "success" ] || [ "$l_attempt" != "1" ]; then
+      die "producer-reuse-recheck: the latest exact-SHA run of $wf is run $l_rid attempt $l_attempt $l_status/$l_conclusion, not the compatible first-attempt completed/success fact; refusing reuse"
+    fi
+    local latest_meta re_id re_digest
+    if ! latest_meta="$(artifact_identity "$repo" "$l_rid" "$artifact" "$wf" 2>/dev/null)"; then
+      die "producer-reuse-recheck: run $l_rid no longer has one live payload artifact '$artifact' for $wf; refusing reuse"
+    fi
+    IFS=$'\t' read -r re_id re_digest <<<"$latest_meta"
+    if [ "$re_id" != "$artifact_id" ] || [ "$re_digest" != "$artifact_digest" ]; then
+      die "producer-reuse-recheck: the latest live payload artifact for $wf run $l_rid is now id=$re_id digest=$re_digest, not the planned id=$artifact_id digest=$artifact_digest; refusing reuse"
+    fi
     run_json="$(gh api "repos/$repo/actions/runs/$run_id")" || die \
       "producer-reuse-recheck: cannot read the pinned producer run $run_id"
     printf '%s' "$run_json" | jq -e --arg sha "$sha" --argjson run_id "$run_id" \
