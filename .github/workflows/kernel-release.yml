@@ -105,7 +105,7 @@ jobs:
           reuse_verify=false
           reuse_contract=false
           if [ "$DRY_RUN" = "true" ]; then
-            echo "dry run: approval is not required and no source evidence is reused; both checks will run."
+            echo "dry run: approval is not required and Verify/contract source evidence is not reused; both checks will run."
             jq -n --arg candidate "$CANDIDATE" --arg version "$VERSION" \
               '{schema: 1, candidate_sha: $candidate, version: $version, decision: "run", reason: "dry-run", reuse: {verify: false, contract: false}, evidence: null}' \
               > release-reuse-decision.json
@@ -174,13 +174,16 @@ jobs:
       # secrets come from repository configuration that can rotate under the same SHA, and stage's
       # certificate check uses the artifact's own record — so skipping the SFA producer would let
       # an old-certificate APK through. SFA always runs its original producer job. All other
-      # producers also always run. dry-run never reuses, matching the E09 source evidence decision.
+      # producers also always run. dry-run runs this same input-safe linux-only plan/fetch/gate to
+      # exercise the non-publishing rehearsal (E09 Verify/contract source evidence is still never
+      # reused in dry-run, approval is not required, and the publish job stays skipped). A plan
+      # skips the real linux producer only when it pins a safe reusable artifact; a `run` decision
+      # or missing/unsafe evidence runs the real producer.
       # The plan pins run/attempt 1 and the immutable artifact ID + digest; the next steps
       # re-check that plan, re-download the artifact by ID, verify its digest, and re-upload it into
       # THIS run so the existing stage-candidate collection/verify path is unchanged.
       - name: Plan reuse of existing standalone producer artifacts
         id: producer_reuse
-        if: ${{ !inputs.dry_run }}
         env:
           GH_TOKEN: ${{ github.token }}
           RELEASE_EXTRA_PLATFORMS: 'true'
@@ -235,7 +238,6 @@ jobs:
           echo "verified reused linux artifact id $ARTIFACT_ID digest $ARTIFACT_DIGEST"
       - name: Decide whether the fetched reuse is still the current latest exact-SHA fact
         id: reuse_gate
-        if: ${{ !inputs.dry_run }}
         env:
           # Read-only API access is required here too: the gate re-runs the latest-attempt check
           # itself. Without it gh api fails and every valid reuse would fall back to a rebuild.

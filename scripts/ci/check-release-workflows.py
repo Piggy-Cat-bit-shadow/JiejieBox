@@ -2479,6 +2479,71 @@ def check_e11_testflight_authority_and_receipts():
            "per-platform recovery")
 
 
+def _kernel_condition(expression, *, dry_run, results=None, outputs=None, step_outputs=None):
+    """Evaluate one kernel-release `if:` expression (the subset that file actually uses)."""
+    text = " ".join(str(expression or "").split())
+    if not text:
+        return True
+    if text.startswith("${{") and text.endswith("}}"):
+        text = text[3:-2].strip()
+    if not text or text == "always()":
+        return True
+    text = text.replace("!cancelled()", "True").replace("cancelled()", "False")
+    text = text.replace("&&", " and ").replace("||", " or ")
+    text = text.replace("!=", " <> ").replace("==", " == ")
+    text = text.replace("!", " not ").replace(" <> ", " != ")
+    text = re.sub(r"needs\.([A-Za-z0-9_]+)\.result",
+                  lambda m: "results[%r]" % m.group(1), text)
+    text = re.sub(r"needs\.([A-Za-z0-9_]+)\.outputs\.([A-Za-z0-9_]+)",
+                  lambda m: "outputs[%r]" % (m.group(1) + "." + m.group(2)), text)
+    text = re.sub(r"steps\.([A-Za-z0-9_]+)\.outputs\.([A-Za-z0-9_]+)",
+                  lambda m: "step_outputs[%r]" % (m.group(1) + "." + m.group(2)), text)
+    text = text.replace("inputs.dry_run", "dry_run")
+    if any(token in text for token in ("${{", "inputs.", "needs.", "steps.", "github.")):
+        raise ValueError("unsupported expression: %s" % expression)
+    return bool(eval(text, {"__builtins__": {}},
+                     {"dry_run": dry_run, "results": results or {}, "outputs": outputs or {},
+                      "step_outputs": step_outputs or {}}))
+
+
+def _kernel_dry_run_plan(workflow, *, dry_run, reuse_linux):
+    """Model which kernel-release jobs run from the YAML's own conditions.
+
+    Active jobs are assumed to succeed; the real freeze/verify/contract reuse flags are false for
+    dry-run (the E09 branch), and all other producers succeed. This is how the workflow's own
+    dry-run/reuse statement is executed as a graph instead of being restated in prose. The
+    `reuse_linux` output is the hypothetical freeze result; callers separately assert that dry-run
+    reaches the plan/fetch/gate steps which can produce it.
+    """
+    jobs = workflow.get("jobs") or {}
+    order, pending = [], list(jobs)
+    while pending:
+        progressed = False
+        for name in list(pending):
+            needs = jobs[name].get("needs") or []
+            if isinstance(needs, str):
+                needs = [needs]
+            if all(dependency in order for dependency in needs):
+                order.append(name)
+                pending.remove(name)
+                progressed = True
+        if not progressed:
+            raise ValueError("kernel-release job graph has a cycle or unknown needs")
+    outputs = {"freeze.reuse_linux": "true" if reuse_linux else "false",
+               "freeze.reuse_verify": "false", "freeze.reuse_contract": "false"}
+    results = {}
+    for name in order:
+        active = _kernel_condition(jobs[name].get("if", ""), dry_run=dry_run,
+                                   results=results, outputs=outputs)
+        results[name] = "success" if active else "skipped"
+    return results
+
+
+def _kernel_step_names(steps, **context):
+    return [step.get("name") or step.get("uses") or "<unnamed>" for step in steps
+            if _kernel_condition(step.get("if", ""), **context)]
+
+
 def check_e10_shared_publisher_and_recovery():
     """Guard E10: reviewed notes before writes, one draft-first publisher, recovery authorization."""
     print("== E10 reviewed notes, shared publisher, recovery authorization and identity ==")
@@ -2582,8 +2647,9 @@ def check_e10_shared_publisher_and_recovery():
            freeze_outputs.get("reuse_linux") == "${{ steps.reuse_gate.outputs.reuse_linux }}"
            and "reuse_sfa" not in freeze_outputs,
            str(freeze_outputs))
-    report("E10 reuse: freeze plans only input-safe producers and never in dry-run",
-           reuse_step.get("if") == "${{ !inputs.dry_run }}"
+    report("E10 reuse: freeze plans only input-safe producers, in dry-run rehearsals too",
+           not reuse_step.get("if")
+           and "inputs.dry_run" not in reuse_run
            and "producer-reuse-plan" in reuse_run
            and "--workflow .github/workflows/server-linux-amd64.yml" in reuse_run
            and "--workflow .github/workflows/sfa-apk-release.yml" not in reuse_run
@@ -2637,11 +2703,12 @@ def check_e10_shared_publisher_and_recovery():
                           if step.get("name") == "Re-publish the verified reused linux artifact into this run"), {})
     fetch_run = fetch_linux.get("run") or ""
     gate_run = reuse_gate.get("run") or ""
-    report("E10 reuse: a failed or stale re-check falls back to the real linux producer",
+    report("E10 reuse: a failed or stale re-check falls back to the real linux producer (dry-run included)",
            fetch_linux.get("id") == "fetch_linux"
            and fetch_linux.get("continue-on-error") is True
            and fetch_linux.get("if") == "${{ steps.producer_reuse.outputs.planned_linux == 'true' }}"
-           and reuse_gate.get("if") == "${{ !inputs.dry_run }}"
+           and not reuse_gate.get("if")
+           and "inputs.dry_run" not in gate_run
            and (reuse_gate.get("env") or {}).get("GH_TOKEN") == "${{ github.token }}"
            and "steps.fetch_linux.outcome" in str(reuse_gate.get("env"))
            and "steps.producer_reuse.outputs.planned_linux" in str(reuse_gate.get("env"))
@@ -2685,6 +2752,73 @@ def check_e10_shared_publisher_and_recovery():
                and "needs.freeze.outputs.reuse_linux == 'true'" in str(recheck.get("if"))
                and 0 <= names.index(download.get("name")) < names.index(recheck.get("name")) < marker_index,
                "marker=%s at %d" % (marker, marker_index))
+
+    # E10 dry-run rehearsal: derive the job/step plan from the workflow's own `if:` expressions.
+    # A dry run now executes the same input-safe Linux reuse plan/fetch/gate/re-upload and stage's
+    # consumed frozen-plan recheck, but approval/live-evidence recheck and publish stay skipped.
+    dry_hit = _kernel_dry_run_plan(kernel_doc, dry_run=True, reuse_linux=True)
+    dry_fallback = _kernel_dry_run_plan(kernel_doc, dry_run=True, reuse_linux=False)
+    live_hit = _kernel_dry_run_plan(kernel_doc, dry_run=False, reuse_linux=True)
+    report("E10 dry-run: a reuse hit skips linux, still runs Verify/contract/stage, and never runs publish",
+           dry_hit.get("freeze") == "success" and dry_hit.get("linux") == "skipped"
+           and dry_hit.get("verify") == "success" and dry_hit.get("contract") == "success"
+           and dry_hit.get("stage") == "success" and dry_hit.get("publish") == "skipped",
+           str(dry_hit))
+    report("E10 dry-run: a plan run/gate miss keeps the real linux producer and still never publishes",
+           dry_fallback.get("linux") == "success" and dry_fallback.get("stage") == "success"
+           and dry_fallback.get("publish") == "skipped",
+           str(dry_fallback))
+    report("E10 dry-run: non-dry-run positive control still reaches publish",
+           live_hit.get("linux") == "skipped" and live_hit.get("publish") == "success",
+           str(live_hit))
+
+    stage_steps = stage_job.get("steps") or []
+    dry_freeze_names = _kernel_step_names(
+        freeze_steps, dry_run=True, outputs={},
+        step_outputs={"producer_reuse.planned_linux": "true", "reuse_gate.reuse_linux": "true"})
+    dry_stage_hit_names = _kernel_step_names(
+        stage_steps, dry_run=True, outputs={"freeze.reuse_linux": "true"})
+    dry_stage_miss_names = _kernel_step_names(
+        stage_steps, dry_run=True, outputs={"freeze.reuse_linux": "false"})
+    report("E10 dry-run: a reuse hit executes plan, fetch, gate, re-upload and stage's plan re-check",
+           {
+               "Plan reuse of existing standalone producer artifacts",
+               "Fetch the reusable linux producer artifact by ID and verify its digest",
+               "Decide whether the fetched reuse is still the current latest exact-SHA fact",
+               "Re-publish the verified reused linux artifact into this run",
+           } <= set(dry_freeze_names)
+           and {
+               "Download the frozen producer reuse plan",
+               "Re-check the frozen producer reuse plan against the latest exact-SHA fact before staging",
+               "Verify and package the complete candidate",
+           } <= set(dry_stage_hit_names),
+           "freeze=%r stage=%r" % (dry_freeze_names, dry_stage_hit_names))
+    report("E10 dry-run: approval recheck stays skipped and stage still runs E04 plus stage-candidate; a miss skips the plan recheck",
+           "Recheck approval and live exact-SHA evidence before staging" not in dry_stage_hit_names
+           and "Recheck approval and live exact-SHA evidence before staging" not in dry_stage_miss_names
+           and "Enforce E04 strict pin coverage on the final evidence source" in dry_stage_hit_names
+           and "Enforce E04 strict pin coverage on the final evidence source" in dry_stage_miss_names
+           and "Verify and package the complete candidate" in dry_stage_hit_names
+           and "Verify and package the complete candidate" in dry_stage_miss_names
+           and "Re-check the frozen producer reuse plan against the latest exact-SHA fact before staging"
+           not in dry_stage_miss_names,
+           "hit=%r miss=%r" % (dry_stage_hit_names, dry_stage_miss_names))
+    dry_active_runs = "\n".join(
+        str(step.get("run") or "") for step in freeze_steps
+        if _kernel_condition(step.get("if", ""), dry_run=True, outputs={},
+                             step_outputs={"producer_reuse.planned_linux": "true",
+                                           "reuse_gate.reuse_linux": "true"}))
+    dry_active_runs += "\n" + "\n".join(
+        str(step.get("run") or "") for step in stage_steps
+        if _kernel_condition(step.get("if", ""), dry_run=True,
+                             outputs={"freeze.reuse_linux": "true"}))
+    dry_write_markers = [marker for marker in
+                         ("gh release ", "git push ", "publish-kernel-candidate.sh")
+                         if marker in dry_active_runs]
+    report("E10 dry-run: no active step can write a tag/Release or reach the shared publisher",
+           not dry_write_markers and dry_hit.get("publish") == "skipped",
+           "write markers in dry-run active steps: %s" % dry_write_markers)
+
     sfa_text = open(os.path.join(WF, "sfa-apk-release.yml"), encoding="utf-8").read()
     report("E10 SFA: the producer always runs and its current signing identity is authoritative",
            "vars.SFA_RELEASE_CERT_SHA256 and secrets.SFA_RELEASE_CERT_SHA256 are both set but disagree" in sfa_text

@@ -1314,6 +1314,47 @@ expect_fail "stage/publish re-check after gate success refuses a new same-SHA fa
   "latest exact-SHA run of" -- \
   producer-reuse-recheck --repo o/r --sha "$SHA" --plan "$reuse_plan"
 
+# E10 dry-run rehearsal: dry_run now reaches the same linux plan/fetch/gate and the stage frozen
+# plan recheck. Exercise those exact commands: the valid hit is read-only against the mock GitHub
+# state and yields gate=true; a revoked same-SHA fact yields gate=false (the workflow's linux job
+# then runs the real producer) while the stage boundary recheck still refuses to consume.
+write_scenario dryrun_rehearsal "pass"
+dryrun_reuse_plan="$work/dryrun-producer-reuse-plan.json"
+rm -f "$work/state/calls.log" "$work/state/release_created"
+dryrun_state_before="$(sha256sum "$work/state/scenario.json" | cut -d' ' -f1)"
+expect_ok "dry-run rehearsal: plan a valid exact-SHA reuse hit" \
+  producer-reuse-plan --repo o/r --sha "$SHA" --out "$dryrun_reuse_plan" \
+  --workflow .github/workflows/server-linux-amd64.yml
+reuse_expect "dry-run rehearsal: the hit pins the first-attempt artifact" "$dryrun_reuse_plan" \
+  "doc['targets'][0]['decision'] == 'reuse' and doc['targets'][0]['run_attempt'] == 1"
+reuse_gate_is "dry-run rehearsal: valid plan makes gate true so the linux job skips" true \
+  --repo o/r --sha "$SHA" --plan "$dryrun_reuse_plan" --planned true --fetch-outcome success
+expect_ok "dry-run rehearsal: the stage boundary frozen-plan recheck passes for the hit" \
+  producer-reuse-recheck --repo o/r --sha "$SHA" --plan "$dryrun_reuse_plan"
+dryrun_state_after="$(sha256sum "$work/state/scenario.json" | cut -d' ' -f1)"
+if [ "$dryrun_state_before" = "$dryrun_state_after" ] && [ ! -e "$work/state/release_created" ] \
+   && ! grep -Eq '^(release |UNEXPECTED )' "$work/state/calls.log"; then
+  report "dry-run rehearsal: plan, gate and stage recheck made no GitHub release write or state mutation" 0 0
+else
+  report "dry-run rehearsal: plan, gate and stage recheck made no GitHub release write or state mutation" 0 1 \
+    "state changed or a release write was recorded: $(tr '\n' ' ' < "$work/state/calls.log")"
+fi
+python3 - "$work/state/scenario.json" <<'PY'
+import json, sys
+p = sys.argv[1]; doc = json.load(open(p))
+linux_wf = "server-linux-amd64.yml"
+new = dict(doc["workflows"][linux_wf]["runs"][-1], id=9007, run_number=15,
+           created_at="2026-10-08T10:15:00Z", run_started_at="2026-10-08T10:15:00Z",
+           updated_at="2026-10-08T10:15:00Z", conclusion="failure")
+doc["workflows"][linux_wf]["runs"].append(new)
+json.dump(doc, open(p, "w"))
+PY
+reuse_gate_is "dry-run rehearsal: a revoked same-SHA fact makes gate false so real linux runs" false \
+  --repo o/r --sha "$SHA" --plan "$dryrun_reuse_plan" --planned true --fetch-outcome success
+expect_fail "dry-run rehearsal: the stage boundary recheck still blocks a revoked plan" \
+  "latest exact-SHA run of" -- \
+  producer-reuse-recheck --repo o/r --sha "$SHA" --plan "$dryrun_reuse_plan"
+
 write_scenario reuse_none "pass"
 expect_ok "producer reuse plan: no run at the candidate still produces a plan" \
   producer-reuse-plan --repo o/r --sha 2222222222222222222222222222222222222222 --out "$reuse_plan" \
