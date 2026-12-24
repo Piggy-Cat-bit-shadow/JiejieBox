@@ -6,6 +6,10 @@ on:
         description: Build and verify only, without creating a tag or Release
         type: boolean
         default: true
+      rehearse_producer_plan_failure:
+        description: Dry-run rehearsal only - make the Linux producer reuse-plan GitHub query fail to prove fallback to a real rebuild
+        type: boolean
+        default: false
 
 permissions:
   contents: read
@@ -30,6 +34,16 @@ jobs:
         with:
           submodules: recursive
           persist-credentials: false
+      - name: Reject a producer reuse rehearsal outside dry-run
+        env:
+          DRY_RUN: ${{ inputs.dry_run }}
+          REHEARSE_PLAN_FAILURE: ${{ inputs.rehearse_producer_plan_failure }}
+        run: |
+          set -euo pipefail
+          if [ "$REHEARSE_PLAN_FAILURE" = "true" ] && [ "$DRY_RUN" != "true" ]; then
+            echo "::error::rehearse_producer_plan_failure requires dry_run=true" >&2
+            exit 1
+          fi
       - id: freeze
         name: Verify the committed release snapshot and compare dependency branch tips
         env:
@@ -187,17 +201,37 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
           DRY_RUN: ${{ inputs.dry_run }}
+          REHEARSE_PLAN_FAILURE: ${{ inputs.rehearse_producer_plan_failure }}
           RELEASE_EXTRA_PLATFORMS: 'true'
           RELEASE_SELF_SIGN_IPA: 'true'
           RELEASE_SFA_APK: 'true'
         run: |
           set -euo pipefail
+          REHEARSE_PLAN_FAILURE="${REHEARSE_PLAN_FAILURE:-false}"
+          case "$REHEARSE_PLAN_FAILURE" in true|false) ;; *)
+            echo "::error::rehearse_producer_plan_failure must be a boolean value" >&2
+            exit 1 ;;
+          esac
+          plan_repo="$GITHUB_REPOSITORY"
+          if [ "$REHEARSE_PLAN_FAILURE" = "true" ]; then
+            if [ "$DRY_RUN" != "true" ]; then
+              echo "::error::rehearse_producer_plan_failure requires dry_run=true; refusing to continue" >&2
+              exit 1
+            fi
+            # Rehearsal-only: a real gh query to a deliberately nonexistent repository. The
+            # override is a local argument for this one plan command; GITHUB_REPOSITORY and every
+            # later step (including the real Linux producer and stage) remain unchanged.
+            plan_repo="rehearsal-plan-query-failure.invalid/nonexistent"
+            echo "::notice::dry-run rehearsal: forcing the producer reuse-plan query to fail against a nonexistent repository"
+          fi
           # A dry-run rehearsal must still be able to try the real linux producer when the plan
           # query is unavailable: fall back to planned_linux=false (no fetch, no re-upload) instead
           # of failing freeze. The formal path keeps the original fail-closed exit status.
           plan_rc=0
           ./scripts/ci/release-artifacts.sh producer-reuse-plan \
-            --repo "$GITHUB_REPOSITORY" --sha "$GITHUB_SHA" \
+            --repo "$plan_repo" --sha "$GITHUB_SHA" \
+            --caller-run-id "${GITHUB_RUN_ID:-}" \
+            --wait-in-flight 7200 --poll-interval 15 \
             --workflow .github/workflows/server-linux-amd64.yml \
             --out release-producer-reuse-plan.json || plan_rc=$?
           if [ "$plan_rc" -ne 0 ]; then
@@ -209,6 +243,10 @@ jobs:
                 echo "### Producer artifact reuse plan"
                 echo ""
                 echo "Dry run: reuse plan query unavailable (exit \`$plan_rc\`). \`planned_linux=false\`; the real linux producer runs and no artifact is downloaded or re-uploaded."
+                if [ "$REHEARSE_PLAN_FAILURE" = "true" ]; then
+                  echo ""
+                  echo "The dry-run rehearsal flag deliberately directed this one query to a nonexistent repository; the fallback must now run the real Linux producer and reach stage."
+                fi
               } >> "$GITHUB_STEP_SUMMARY"
               exit 0
             fi
@@ -555,7 +593,7 @@ jobs:
           overwrite: true
 
   publish:
-    if: ${{ !inputs.dry_run }}
+    if: ${{ !inputs.dry_run && !inputs.rehearse_producer_plan_failure }}
     needs: [freeze, stage]
     runs-on: ubuntu-latest
     permissions:

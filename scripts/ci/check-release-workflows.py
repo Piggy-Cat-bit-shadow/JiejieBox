@@ -1880,7 +1880,7 @@ def check_kernel_release_graph():
            str(jobs["stage"]["needs"]))
     report("kernel release: only promotion can write after staging",
            set(jobs["publish"]["needs"]) == {"freeze", "stage"}
-           and jobs["publish"].get("if") == "${{ !inputs.dry_run }}"
+           and jobs["publish"].get("if") == "${{ !inputs.dry_run && !inputs.rehearse_producer_plan_failure }}"
            and workflow["permissions"]["contents"] == "read"
            and all(job.get("permissions", {}).get("contents") != "write"
                    for name, job in jobs.items() if name != "publish"),
@@ -2479,7 +2479,7 @@ def check_e11_testflight_authority_and_receipts():
            "per-platform recovery")
 
 
-def _kernel_condition(expression, *, dry_run, results=None, outputs=None, step_outputs=None):
+def _kernel_condition(expression, *, dry_run, rehearse=False, results=None, outputs=None, step_outputs=None):
     """Evaluate one kernel-release `if:` expression (the subset that file actually uses)."""
     text = " ".join(str(expression or "").split())
     if not text:
@@ -2499,14 +2499,15 @@ def _kernel_condition(expression, *, dry_run, results=None, outputs=None, step_o
     text = re.sub(r"steps\.([A-Za-z0-9_]+)\.outputs\.([A-Za-z0-9_]+)",
                   lambda m: "step_outputs[%r]" % (m.group(1) + "." + m.group(2)), text)
     text = text.replace("inputs.dry_run", "dry_run")
+    text = text.replace("inputs.rehearse_producer_plan_failure", "rehearse")
     if any(token in text for token in ("${{", "inputs.", "needs.", "steps.", "github.")):
         raise ValueError("unsupported expression: %s" % expression)
     return bool(eval(text, {"__builtins__": {}},
-                     {"dry_run": dry_run, "results": results or {}, "outputs": outputs or {},
+                     {"dry_run": dry_run, "rehearse": rehearse, "results": results or {}, "outputs": outputs or {},
                       "step_outputs": step_outputs or {}}))
 
 
-def _kernel_dry_run_plan(workflow, *, dry_run, reuse_linux):
+def _kernel_dry_run_plan(workflow, *, dry_run, reuse_linux, rehearse=False):
     """Model which kernel-release jobs run from the YAML's own conditions.
 
     Active jobs are assumed to succeed; the real freeze/verify/contract reuse flags are false for
@@ -2533,7 +2534,7 @@ def _kernel_dry_run_plan(workflow, *, dry_run, reuse_linux):
                "freeze.reuse_verify": "false", "freeze.reuse_contract": "false"}
     results = {}
     for name in order:
-        active = _kernel_condition(jobs[name].get("if", ""), dry_run=dry_run,
+        active = _kernel_condition(jobs[name].get("if", ""), dry_run=dry_run, rehearse=rehearse,
                                    results=results, outputs=outputs)
         results[name] = "success" if active else "skipped"
     return results
@@ -2682,6 +2683,48 @@ def check_e10_shared_publisher_and_recovery():
            and "latest exact-SHA run of $wf is now run" in recheck_body
            and 'if ! latest_meta="$(artifact_identity "$repo" "$l_rid" "$artifact" "$wf"' in recheck_body
            and "not the planned id=$artifact_id digest=$artifact_digest" in recheck_body)
+    report("E10 in-flight: freeze explicitly requests bounded Linux follow and excludes its kernel run",
+           "--caller-run-id \"${GITHUB_RUN_ID:-}\"" in reuse_run
+           and "--wait-in-flight 7200 --poll-interval 15" in reuse_run
+           and "latest_linux_source_row" in artifacts
+           and "following in-flight standalone" in artifacts
+           and 'reason="latest-attempt-in-flight"' in artifacts)
+    report("E10 provenance: a prior kernel Linux artifact is an explicit rechecked source, never inferred by name alone",
+           "kernel-release-linux-artifact" in artifacts
+           and "artifact_source_kind" in artifacts
+           and "artifact_source_workflow" in artifacts
+           and "artifact_source_kind" in recheck_body
+           and "artifact_source_workflow" in recheck_body
+           and "latest_linux_source_row" in recheck_body
+           and "needs_kernel" in recheck_body
+           and "requires the current kernel run id" in recheck_body)
+    kernel_inputs = inputs_of(kernel_doc.get("on", kernel_doc.get(True)) or {})
+    rehearsal_guard = next((step for step in freeze_steps
+                            if step.get("name") == "Reject a producer reuse rehearsal outside dry-run"), {})
+    report("E10 rehearsal: explicit dry-run-only input drives a real gh query failure only at the plan step",
+           kernel_inputs.get("rehearse_producer_plan_failure", {}).get("type") == "boolean"
+           and kernel_inputs.get("rehearse_producer_plan_failure", {}).get("default") is False
+           and (reuse_step.get("env") or {}).get("REHEARSE_PLAN_FAILURE")
+           == "${{ inputs.rehearse_producer_plan_failure }}"
+           and (rehearsal_guard.get("env") or {}).get("REHEARSE_PLAN_FAILURE")
+           == "${{ inputs.rehearse_producer_plan_failure }}"
+           and "requires dry_run=true" in (rehearsal_guard.get("run") or "")
+           and "plan_repo=\"rehearsal-plan-query-failure.invalid/nonexistent\"" in reuse_run
+           and 'if [ "$DRY_RUN" != "true" ]' in reuse_run
+           and "REHEARSE_PLAN_FAILURE" in reuse_run
+           and "--repo \"$plan_repo\"" in reuse_run
+           and "--repo \"$rehearsal-plan-query-failure" not in reuse_run
+           and "exit 1" in (rehearsal_guard.get("run") or ""))
+    rehearsal_live_graph = _kernel_dry_run_plan(
+        kernel_doc, dry_run=False, reuse_linux=True, rehearse=True)
+    rehearsal_fallback_graph = _kernel_dry_run_plan(
+        kernel_doc, dry_run=True, reuse_linux=False, rehearse=True)
+    report("E10 rehearsal: publish is unreachable when the rehearsal flag is set, even outside dry-run",
+           "!inputs.rehearse_producer_plan_failure" in str((kernel_doc.get("jobs") or {}).get("publish", {}).get("if") or "")
+           and rehearsal_live_graph.get("publish") == "skipped"
+           and rehearsal_fallback_graph.get("linux") == "success"
+           and rehearsal_fallback_graph.get("stage") == "success"
+           and rehearsal_fallback_graph.get("publish") == "skipped")
     linux_job = (kernel_doc.get("jobs") or {}).get("linux", {}) or {}
     sfa_job = (kernel_doc.get("jobs") or {}).get("sfa", {}) or {}
     report("E10 reuse: linux is skipped only on its reuse flag; SFA always runs",

@@ -229,6 +229,10 @@ def api(args):
     if path is None:
         fail("api: no path given")
     record("api %s" % path)
+    if not path.startswith("repos/o/r/"):
+        # The real API answers 404 for an unknown repository. The rehearsal path deliberately
+        # targets a nonexistent repository, so the mock must not silently accept it as o/r's data.
+        fail("simulated GitHub API 404 for unknown repository path %s" % path, 1)
     if scenario.get("fail_api") and scenario["fail_api"] in path:
         fail("simulated API failure for %s" % path)
 
@@ -942,10 +946,12 @@ run_gate_without_extra_platforms() {
   if env -u RELEASE_EXTRA_PLATFORMS true 2>/dev/null; then
     env -u RELEASE_EXTRA_PLATFORMS \
       PATH="$work/bin:$PATH" MOCK_STATE="$work/state" MOCK_FIXTURES="$work/fixtures" \
+      GITHUB_RUN_ID="${TEST_GITHUB_RUN_ID:-}" \
       "$gate" "$@"
   else
     RELEASE_EXTRA_PLATFORMS=false \
       PATH="$work/bin:$PATH" MOCK_STATE="$work/state" MOCK_FIXTURES="$work/fixtures" \
+      GITHUB_RUN_ID="${TEST_GITHUB_RUN_ID:-}" \
       "$gate" "$@"
   fi
 }
@@ -1141,6 +1147,52 @@ expect_ok "producer reuse plan: an in-flight latest attempt still produces a pla
   producer-reuse-plan --repo o/r --sha "$SHA" --out "$reuse_plan" --workflow .github/workflows/server-linux-amd64.yml
 reuse_expect "reuse plan: in-flight latest attempt means run" "$reuse_plan" \
   "doc['targets'][0]['decision'] == 'run' and doc['targets'][0]['reason'] == 'latest-attempt-in-flight'"
+
+# Phase A: a bounded follow waits only for the already-running standalone Linux producer, then
+# uses its real artifact only after a completed first-attempt success. Pending is never the result.
+write_scenario reuse_inflight_then_success '
+scenario["workflows"][linux_wf]["runs"].append(run(9012, 19, status="in_progress", conclusion=None, workflow_id=linux_id))
+scenario["workflows"][linux_wf]["runs"][-1]["steps"] = [
+    {"status": "in_progress", "conclusion": None},
+    {"status": "completed", "conclusion": "success"},
+]
+scenario["artifacts"]["9012"] = {"name": "linux-amd64-" + sha}
+'
+expect_ok "producer reuse plan: bounded follow waits for in-flight Linux then reuses its completed artifact" \
+  producer-reuse-plan --repo o/r --sha "$SHA" --out "$reuse_plan" \
+  --workflow .github/workflows/server-linux-amd64.yml --wait-in-flight 5 --poll-interval 1
+reuse_expect "reuse plan: followed standalone run 9012 is pinned only after completed/success" "$reuse_plan" \
+  "doc['targets'][0]['decision'] == 'reuse' and doc['targets'][0]['run_id'] == 9012 and doc['targets'][0]['run_attempt'] == 1 and doc['targets'][0]['artifact_source_kind'] == 'standalone-linux-producer' and doc['targets'][0]['artifact_source_workflow'] == '.github/workflows/server-linux-amd64.yml' and doc['targets'][0]['artifact_name'] == 'linux-amd64-' + sha"
+
+write_scenario reuse_inflight_timeout '
+scenario["workflows"][linux_wf]["runs"].append(run(9013, 20, status="in_progress", conclusion=None, workflow_id=linux_id))
+scenario["workflows"][linux_wf]["runs"][-1]["steps"] = [{"status": "in_progress", "conclusion": None}]
+'
+start="$(date +%s)"
+expect_ok "producer reuse plan: a still-pending Linux producer hits the bounded wait and is not reused" \
+  producer-reuse-plan --repo o/r --sha "$SHA" --out "$reuse_plan" \
+  --workflow .github/workflows/server-linux-amd64.yml --wait-in-flight 1 --poll-interval 1
+elapsed=$(( $(date +%s) - start ))
+reuse_expect "reuse plan: wait timeout remains in-flight -> run (never treat pending as evidence)" "$reuse_plan" \
+  "doc['targets'][0]['decision'] == 'run' and doc['targets'][0]['reason'] == 'latest-attempt-in-flight' and doc['targets'][0]['run_id'] == 9013"
+if [ "$elapsed" -le 6 ]; then
+  report "reuse plan: the in-flight wait is bounded (1s deadline, not an unbounded poll)" 0 0 "${elapsed}s"
+else
+  report "reuse plan: the in-flight wait is bounded (1s deadline, not an unbounded poll)" 0 1 "${elapsed}s"
+fi
+
+write_scenario reuse_inflight_then_failure '
+scenario["workflows"][linux_wf]["runs"].append(run(9014, 21, status="in_progress", conclusion=None, workflow_id=linux_id))
+scenario["workflows"][linux_wf]["runs"][-1]["steps"] = [
+    {"status": "in_progress", "conclusion": None},
+    {"status": "completed", "conclusion": "failure"},
+]
+'
+expect_ok "producer reuse plan: a followed Linux producer that completes failed falls back to real run" \
+  producer-reuse-plan --repo o/r --sha "$SHA" --out "$reuse_plan" \
+  --workflow .github/workflows/server-linux-amd64.yml --wait-in-flight 5 --poll-interval 1
+reuse_expect "reuse plan: in-flight -> terminal failure is run, not reuse" "$reuse_plan" \
+  "doc['targets'][0]['decision'] == 'run' and doc['targets'][0]['reason'] == 'latest-attempt-conclusion-failure' and doc['targets'][0]['run_id'] == 9014"
 
 write_scenario reuse_cancelled '
 scenario["workflows"][linux_wf]["runs"].append(run(9009, 17, conclusion="cancelled", workflow_id=linux_id))
@@ -1372,8 +1424,8 @@ step = next(s for s in doc["jobs"]["freeze"]["steps"] if s.get("id") == "produce
 pathlib.Path(sys.argv[2]).write_bytes(step["run"].encode("utf-8"))
 PY
 
-run_producer_reuse_step() { # <dir> <dry-run true|false>
-  local dir="$1" dry="$2"
+run_producer_reuse_step() { # <dir> <dry-run true|false> [rehearse-plan-failure false|true]
+  local dir="$1" dry="$2" rehearse="${3:-false}"
   rm -rf "$dir"
   mkdir -p "$dir/scripts/ci"
   cp "$repo_root/scripts/ci/release-artifacts.sh" "$repo_root/scripts/ci/lib.sh" "$dir/scripts/ci/"
@@ -1385,6 +1437,7 @@ run_producer_reuse_step() { # <dir> <dry-run true|false>
     env PATH="$work/bin:$PATH" MOCK_STATE="$work/state" MOCK_FIXTURES="$work/fixtures" \
       GITHUB_REPOSITORY=o/r GITHUB_SHA="$SHA" GH_TOKEN=fixture-token \
       DRY_RUN="$dry" GITHUB_OUTPUT="$dir/github_output" GITHUB_STEP_SUMMARY="$dir/summary" \
+      GITHUB_RUN_ID= REHEARSE_PLAN_FAILURE="$rehearse" \
       RELEASE_EXTRA_PLATFORMS=true RELEASE_SELF_SIGN_IPA=true RELEASE_SFA_APK=true \
       bash "$dryrun_step_script" >"$dir/stdout.log" 2>"$dir/stderr.log"
   ); then
@@ -1434,6 +1487,180 @@ else
   report "dry-run plan step: formal dry_run=false keeps the original fail-closed exit on query failure" 0 1 \
     "rc=$step_rc output=$(tr '\n' ' ' < "$work/dryrun-plan-step-formal-queried-failure/github_output")"
 fi
+
+# Explicit dry-run-only rehearsal: with healthy GitHub state, the flag sends only this plan
+# command's real API query to a nonexistent repository. The query fails, the existing fallback
+# writes planned_linux=false (so the real Linux job and stage continue), and no fetch occurs.
+write_scenario dryrun_plan_step_rehearsal "pass"
+run_producer_reuse_step "$work/dryrun-plan-step-rehearsal" true true
+if [ "$step_rc" -eq 0 ] \
+   && [ "$(cat "$work/dryrun-plan-step-rehearsal/github_output")" = "planned_linux=false" ] \
+   && [ ! -e "$work/dryrun-plan-step-rehearsal/release-producer-reuse-plan.json" ] \
+   && grep -q 'repos/rehearsal-plan-query-failure.invalid/nonexistent/actions/workflows/' "$work/state/calls.log" \
+   && ! grep -q 'repos/o/r/actions' "$work/state/calls.log" \
+   && ! grep -q 'actions/artifacts' "$work/state/calls.log" \
+   && grep -q 'dry-run: producer reuse plan query failed' "$work/dryrun-plan-step-rehearsal/stdout.log" \
+   && grep -q 'deliberately directed this one query to a nonexistent repository' "$work/dryrun-plan-step-rehearsal/summary"; then
+  report "dry-run rehearsal: explicit flag causes only the plan query failure and logs planned_linux=false fallback" 0 0
+else
+  report "dry-run rehearsal: explicit flag causes only the plan query failure and logs planned_linux=false fallback" 0 1 \
+    "rc=$step_rc output=$(tr '\n' ' ' < "$work/dryrun-plan-step-rehearsal/github_output") calls=$(tr '\n' ' ' < "$work/state/calls.log") err=$(tail -2 "$work/dryrun-plan-step-rehearsal/stderr.log" | tr '\n' ' ')"
+fi
+
+write_scenario dryrun_plan_step_rehearsal_formal "pass"
+run_producer_reuse_step "$work/dryrun-plan-step-rehearsal-formal" false true
+if [ "$step_rc" -ne 0 ] \
+   && [ ! -s "$work/dryrun-plan-step-rehearsal-formal/github_output" ] \
+   && [ ! -s "$work/state/calls.log" ] \
+   && grep -q 'requires dry_run=true' "$work/dryrun-plan-step-rehearsal-formal/stderr.log"; then
+  report "dry-run rehearsal: refusal outside dry_run=true happens before any GitHub query or planned output" 0 0
+else
+  report "dry-run rehearsal: refusal outside dry_run=true happens before any GitHub query or planned output" 0 1 \
+    "rc=$step_rc output=$(tr '\n' ' ' < "$work/dryrun-plan-step-rehearsal-formal/github_output") err=$(tail -2 "$work/dryrun-plan-step-rehearsal-formal/stderr.log" | tr '\n' ' ')"
+fi
+
+# Phase B: the same exact-SHA Linux artifact emitted by a PRIOR successful kernel-release run is
+# an explicit reusable source. The current kernel run must be excluded; a newer failed, pending or
+# different-success source (standalone or kernel) remains the latest fact and revokes reuse.
+kernel_reuse_plan="$work/producer-reuse-kernel-plan.json"
+write_scenario reuse_kernel_prior '
+scenario["workflows"]["kernel-release.yml"] = wf(808, ".github/workflows/kernel-release.yml", runs=[
+    run(9701, 72, workflow_id=808),
+    run(77777, 73, status="in_progress", conclusion=None, workflow_id=808),
+])
+scenario["artifacts"]["9701"] = {"name": "linux-amd64-" + sha}
+'
+TEST_GITHUB_RUN_ID=77777
+expect_ok "producer reuse plan: prior successful exact-SHA kernel artifact is an explicit Linux source" \
+  producer-reuse-plan --repo o/r --sha "$SHA" --out "$kernel_reuse_plan" \
+  --workflow .github/workflows/server-linux-amd64.yml --caller-run-id 77777
+reuse_expect "reuse plan: kernel provenance is explicit and the current in-flight kernel run is excluded" "$kernel_reuse_plan" \
+  "doc['targets'][0]['decision'] == 'reuse' and doc['targets'][0]['run_id'] == 9701 and doc['targets'][0]['run_attempt'] == 1 and doc['targets'][0]['workflow'] == '.github/workflows/server-linux-amd64.yml' and doc['targets'][0]['artifact_source_kind'] == 'kernel-release-linux-artifact' and doc['targets'][0]['artifact_source_workflow'] == '.github/workflows/kernel-release.yml' and doc['targets'][0]['artifact_name'] == 'linux-amd64-' + sha and doc['targets'][0]['artifact_digest'].startswith('sha256:')"
+expect_ok "producer reuse re-check: prior kernel-source artifact passes with the current kernel run excluded" \
+  producer-reuse-recheck --repo o/r --sha "$SHA" --plan "$kernel_reuse_plan"
+reuse_gate_is "reuse gate: a valid kernel-source plan and fetch output true" true \
+  --repo o/r --sha "$SHA" --plan "$kernel_reuse_plan" --planned true --fetch-outcome success
+
+expect_ok "producer reuse plan: without excluding the caller, its newer in-flight kernel run is the fact" \
+  producer-reuse-plan --repo o/r --sha "$SHA" --out "$reuse_plan" \
+  --workflow .github/workflows/server-linux-amd64.yml --caller-run-id 88888
+reuse_expect "reuse plan: an unexcluded pending run is in-flight -> run, never trusted as evidence" "$reuse_plan" \
+  "doc['targets'][0]['decision'] == 'run' and doc['targets'][0]['reason'] == 'latest-attempt-in-flight' and doc['targets'][0]['run_id'] == 77777 and doc['targets'][0]['artifact_source_kind'] == 'kernel-release-linux-artifact'"
+
+TEST_GITHUB_RUN_ID=
+expect_fail "producer reuse re-check: kernel-source plan without a caller cannot exclude itself" \
+  "requires the current kernel run id" -- \
+  producer-reuse-recheck --repo o/r --sha "$SHA" --plan "$kernel_reuse_plan"
+python3 - "$kernel_reuse_plan" "$work/producer-reuse-kernel-bad-source.json" <<'PY'
+import json, sys
+doc = json.load(open(sys.argv[1]))
+doc["targets"][0]["artifact_source_workflow"] = ".github/workflows/other.yml"
+json.dump(doc, open(sys.argv[2], "w"))
+PY
+TEST_GITHUB_RUN_ID=77777
+expect_fail "producer reuse re-check: kernel provenance cannot be relabelled or pointed at another workflow" \
+  "not a well-formed reuse plan" -- \
+  producer-reuse-recheck --repo o/r --sha "$SHA" --plan "$work/producer-reuse-kernel-bad-source.json"
+
+write_scenario reuse_kernel_failed '
+scenario["workflows"]["kernel-release.yml"] = wf(808, ".github/workflows/kernel-release.yml", runs=[
+    run(9702, 74, conclusion="failure", workflow_id=808),
+])
+scenario["artifacts"]["9702"] = {"name": "linux-amd64-" + sha}
+'
+expect_ok "producer reuse plan: newest kernel source failed -> real Linux rebuild" \
+  producer-reuse-plan --repo o/r --sha "$SHA" --out "$reuse_plan" \
+  --workflow .github/workflows/server-linux-amd64.yml --caller-run-id 77777
+reuse_expect "reuse plan: latest kernel-source failure revokes an older standalone green" "$reuse_plan" \
+  "doc['targets'][0]['decision'] == 'run' and doc['targets'][0]['reason'] == 'latest-attempt-conclusion-failure' and doc['targets'][0]['run_id'] == 9702 and doc['targets'][0]['artifact_source_kind'] == 'kernel-release-linux-artifact' and 'artifact_id' not in doc['targets'][0]"
+
+write_scenario reuse_kernel_later_attempt '
+scenario["workflows"]["kernel-release.yml"] = wf(808, ".github/workflows/kernel-release.yml", runs=[
+    run(9703, 75, workflow_id=808),
+])
+scenario["workflows"]["kernel-release.yml"]["runs"][0]["run_attempt"] = 2
+scenario["artifacts"]["9703"] = {"name": "linux-amd64-" + sha}
+'
+expect_ok "producer reuse plan: a non-first successful kernel source is not attributed" \
+  producer-reuse-plan --repo o/r --sha "$SHA" --out "$reuse_plan" \
+  --workflow .github/workflows/server-linux-amd64.yml --caller-run-id 77777
+reuse_expect "reuse plan: kernel-source attempt 2 -> run (no attempt guessing)" "$reuse_plan" \
+  "doc['targets'][0]['decision'] == 'run' and doc['targets'][0]['reason'] == 'latest-attempt-not-first' and doc['targets'][0]['run_id'] == 9703 and doc['targets'][0]['run_attempt'] == 2"
+
+write_scenario reuse_kernel_no_artifact '
+scenario["workflows"]["kernel-release.yml"] = wf(808, ".github/workflows/kernel-release.yml", runs=[
+    run(9704, 76, workflow_id=808),
+])
+'
+expect_ok "producer reuse plan: prior kernel run without a unique live Linux artifact cannot be reused" \
+  producer-reuse-plan --repo o/r --sha "$SHA" --out "$reuse_plan" \
+  --workflow .github/workflows/server-linux-amd64.yml --caller-run-id 77777
+reuse_expect "reuse plan: kernel source needs the unique live linux payload artifact" "$reuse_plan" \
+  "doc['targets'][0]['decision'] == 'run' and doc['targets'][0]['reason'] == 'no-unique-live-payload-artifact' and doc['targets'][0]['run_id'] == 9704"
+
+write_scenario reuse_kernel_recheck_base '
+scenario["workflows"]["kernel-release.yml"] = wf(808, ".github/workflows/kernel-release.yml", runs=[
+    run(9701, 72, workflow_id=808),
+    run(77777, 73, status="in_progress", conclusion=None, workflow_id=808),
+])
+scenario["artifacts"]["9701"] = {"name": "linux-amd64-" + sha}
+'
+expect_ok "producer reuse plan: create a frozen kernel-source plan for invalidation cases" \
+  producer-reuse-plan --repo o/r --sha "$SHA" --out "$kernel_reuse_plan" \
+  --workflow .github/workflows/server-linux-amd64.yml --caller-run-id 77777
+expect_ok "producer reuse re-check: unchanged kernel source plan passes before invalidation" \
+  producer-reuse-recheck --repo o/r --sha "$SHA" --plan "$kernel_reuse_plan"
+
+write_scenario reuse_kernel_recheck_new_standalone '
+scenario["workflows"]["kernel-release.yml"] = wf(808, ".github/workflows/kernel-release.yml", runs=[
+    run(9701, 72, workflow_id=808),
+    run(77777, 73, status="in_progress", conclusion=None, workflow_id=808),
+])
+scenario["artifacts"]["9701"] = {"name": "linux-amd64-" + sha}
+scenario["workflows"][linux_wf]["runs"].append(run(9015, 82, conclusion="failure", workflow_id=linux_id))
+'
+expect_fail "producer reuse re-check: a newer same-SHA standalone failure revokes a kernel-source plan" \
+  "latest exact-SHA Linux producer source" -- \
+  producer-reuse-recheck --repo o/r --sha "$SHA" --plan "$kernel_reuse_plan"
+reuse_gate_is "reuse gate: a newer same-SHA standalone failure outputs false for a kernel-source plan" false \
+  --repo o/r --sha "$SHA" --plan "$kernel_reuse_plan" --planned true --fetch-outcome success
+
+write_scenario reuse_kernel_recheck_new_success '
+scenario["workflows"]["kernel-release.yml"] = wf(808, ".github/workflows/kernel-release.yml", runs=[
+    run(9701, 72, workflow_id=808),
+    run(77777, 73, status="in_progress", conclusion=None, workflow_id=808),
+])
+scenario["artifacts"]["9701"] = {"name": "linux-amd64-" + sha}
+scenario["workflows"][linux_wf]["runs"].append(run(9016, 84, workflow_id=linux_id))
+scenario["artifacts"]["9016"] = {"name": "linux-amd64-" + sha}
+'
+expect_fail "producer reuse re-check: a newer same-SHA standalone success is a different latest source" \
+  "latest exact-SHA Linux producer source" -- \
+  producer-reuse-recheck --repo o/r --sha "$SHA" --plan "$kernel_reuse_plan"
+
+write_scenario reuse_kernel_recheck_new_kernel_failed '
+scenario["workflows"]["kernel-release.yml"] = wf(808, ".github/workflows/kernel-release.yml", runs=[
+    run(9701, 72, workflow_id=808),
+    run(77777, 73, status="in_progress", conclusion=None, workflow_id=808),
+    run(9705, 83, conclusion="failure", workflow_id=808),
+])
+scenario["artifacts"]["9701"] = {"name": "linux-amd64-" + sha}
+'
+expect_fail "producer reuse re-check: a newer same-SHA kernel-source failure revokes reuse" \
+  "latest exact-SHA Linux producer source" -- \
+  producer-reuse-recheck --repo o/r --sha "$SHA" --plan "$kernel_reuse_plan"
+
+write_scenario reuse_kernel_recheck_digest '
+scenario["workflows"]["kernel-release.yml"] = wf(808, ".github/workflows/kernel-release.yml", runs=[
+    run(9701, 72, workflow_id=808),
+    run(77777, 73, status="in_progress", conclusion=None, workflow_id=808),
+])
+scenario["artifacts"]["9701"] = {"name": "linux-amd64-" + sha, "digest": "sha256:" + "9" * 64}
+'
+expect_fail "producer reuse re-check: a changed kernel-source artifact digest is refused live" \
+  "not the planned id=" -- \
+  producer-reuse-recheck --repo o/r --sha "$SHA" --plan "$kernel_reuse_plan"
+TEST_GITHUB_RUN_ID=
 
 write_scenario reuse_none "pass"
 expect_ok "producer reuse plan: no run at the candidate still produces a plan" \
