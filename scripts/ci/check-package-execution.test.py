@@ -9,14 +9,48 @@ shell continuation) is exercised in the same process that CI uses.
 """
 
 import os
+import shutil
 import subprocess
 import sys
 import tempfile
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 SCRIPT = os.path.join(HERE, "check-package-execution.py")
+REPO_ROOT = os.path.dirname(os.path.dirname(HERE))
 
 PACKAGES = "./covered\n./new\n./joined\n"
+
+# The packages that Verify run 51472324680 reported as newly uncovered after the Darwin unit
+# commands moved behind `darwin-unit-reuse.py run-unit`. They are the real regression witness;
+# `./common/windivert` was already the one accepted baseline gap and is deliberately not here.
+DARWIN_UNIT_EXECUTED_PACKAGES = """\
+./experimental/clashmode
+./protocol/bridge
+./protocol/group
+./protocol/hysteria
+./protocol/ikev2
+./protocol/mixed
+./protocol/naive/quic
+./protocol/redirect
+./protocol/snell
+./protocol/socks
+./protocol/ssh
+./protocol/sstp
+./protocol/trojan
+./protocol/vless
+./protocol/vless/encryption
+./protocol/vmess
+./service/api
+./service/ccm
+./service/origin_ca
+./service/powerreport
+./transport/trojan
+./transport/v2raygrpc
+./transport/v2raygrpclite
+./transport/v2rayhttp
+./transport/v2rayhttpupgrade
+./transport/v2raywebsocket
+"""
 
 
 def write(directory: str, name: str, content: str) -> str:
@@ -254,6 +288,68 @@ def main() -> int:
         if "  ./customtag" in output.split("cannot execute")[1] or "  ./combined" in output.split("cannot execute")[1]:
             failures.append("a repository tag passed on the line must clear the control for ./customtag and "
                             "./combined:\n%s" % output)
+
+        # Darwin's release unit command moved into darwin-unit-reuse.py run-unit. The census must
+        # import the same expected_contract() (packages + tags) when the real workflows invoke that
+        # exact helper entry point. This is the actual regression list from Verify run 51472324680.
+        helper_packages = write(scratch, "helper-packages.txt", DARWIN_UNIT_EXECUTED_PACKAGES)
+        helper_empty_baseline = write(scratch, "helper-empty-baseline.txt", "")
+        real_workflows = os.path.join(REPO_ROOT, ".github", "workflows")
+        code, output = run(real_workflows, helper_packages, helper_empty_baseline)
+        if code != 0 or "packages with tests that no workflow runs: 0 of 26" not in output:
+            failures.append("the real native/client workflows did not credit the shared Darwin unit "
+                            "contract packages (%d):\n%s" % (code, output))
+        if "cannot execute" in output and "cannot execute (build tags exclude every test file): 0" not in output:
+            failures.append("a package executed through the Darwin helper was reported vacuous:\n" + output)
+
+        # Synthetic root/workflow controls: a helper that drops one real package must lose coverage
+        # for that package, and a workflow that does not invoke the exact helper entry point must
+        # leave all packages uncovered. These deliberately do not weaken or extend the baseline.
+        helper_src = os.path.join(HERE, "darwin-unit-reuse.py")
+        tags_src = os.path.join(REPO_ROOT, "release", "DEFAULT_BUILD_TAGS")
+        darwin_root = os.path.join(scratch, "darwin-root")
+        os.makedirs(os.path.join(darwin_root, "scripts", "ci"))
+        os.makedirs(os.path.join(darwin_root, "release"))
+        shutil.copyfile(helper_src, os.path.join(darwin_root, "scripts", "ci", "darwin-unit-reuse.py"))
+        shutil.copyfile(tags_src, os.path.join(darwin_root, "release", "DEFAULT_BUILD_TAGS"))
+        real_helper_workflows = os.path.join(scratch, "real-helper-workflows")
+        os.makedirs(real_helper_workflows)
+        write(real_helper_workflows, "helper.yml", """jobs:
+  test:
+    steps:
+      - run: python3 scripts/ci/darwin-unit-reuse.py run-unit
+""")
+        code, output = run(real_helper_workflows, helper_packages, helper_empty_baseline,
+                           extra=["--root", darwin_root])
+        if code != 0 or "packages with tests that no workflow runs: 0 of 26" not in output:
+            failures.append("the helper invocation did not credit its shared contract packages:\n" + output)
+
+        no_helper_workflows = os.path.join(scratch, "no-helper-workflows")
+        os.makedirs(no_helper_workflows)
+        write(no_helper_workflows, "nothing.yml", """jobs:
+  test:
+    steps:
+      - run: echo no Darwin unit helper is invoked here
+""")
+        code, output = run(no_helper_workflows, helper_packages, helper_empty_baseline)
+        if code != 1 or "./protocol/group" not in output:
+            failures.append("missing Darwin helper invocation must leave its packages uncovered, got %d:\n%s"
+                            % (code, output))
+
+        dropped_root = os.path.join(scratch, "darwin-root-dropped-package")
+        shutil.copytree(darwin_root, dropped_root)
+        dropped_helper = os.path.join(dropped_root, "scripts", "ci", "darwin-unit-reuse.py")
+        original_helper = open(dropped_helper, "r", encoding="utf-8").read()
+        changed_helper = original_helper.replace('    "./experimental/clashmode",\n', "", 1)
+        if changed_helper == original_helper:
+            failures.append("could not build the helper-dropped-package fixture")
+        else:
+            write(os.path.dirname(dropped_helper), "darwin-unit-reuse.py", changed_helper)
+        code, output = run(real_helper_workflows, helper_packages, helper_empty_baseline,
+                           extra=["--root", dropped_root])
+        if code != 1 or "./experimental/clashmode" not in output:
+            failures.append("a package removed from the shared helper contract must be uncovered, got %d:\n%s"
+                            % (code, output))
 
     if failures:
         for failure in failures:

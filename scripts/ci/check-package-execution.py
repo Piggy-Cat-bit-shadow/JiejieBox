@@ -11,6 +11,13 @@ Granularity: "executed" means some workflow line runs `go test` with a pattern t
 package. `go test -run '^$' ./...` is COMPILE ONLY and deliberately does not count, because that is the
 exact line that made the gap invisible in the first place.
 
+The Darwin release-unit suite is invoked through `python3 scripts/ci/darwin-unit-reuse.py run-unit`.
+The census recognizes that exact helper invocation and imports the same expected_contract() that
+run-unit uses for its package list and build tags. It does not treat the helper as `./...`: a package
+removed from the helper list, or a workflow that stops invoking the helper, is still reported as a
+gap. The synthetic go-test command only feeds the existing coverage/tag analysis; the helper itself
+is already checked by test-native-macos-release-gate.py.
+
 # Build-tag vacuity: a match that compiles the package and runs nothing
 
 A pattern match is necessary, not sufficient. When every `_test.go` file in a package carries a
@@ -76,9 +83,11 @@ Exit codes: 0 ok, 1 a new uncovered package/nested module (or a bad baseline), 2
 
 import argparse
 import glob
+import importlib.util
 import os
 import posixpath
 import re
+import shlex
 import subprocess
 import sys
 
@@ -88,6 +97,15 @@ MODULE = "github.com/sagernet/sing-box"
 # `go test` with this run expression builds the test binary and runs nothing. It must not count as
 # execution; see the module docstring.
 COMPILE_ONLY = re.compile(r"-run[= ]['\"]?\^?\$['\"]?")
+
+# Darwin's release unit suite is executed by the shared helper rather than by a literal `go test`
+# workflow line. Its run-unit command uses expected_contract() for both the package list and the
+# effective build tags. Import that same contract only after a workflow line is proven to invoke
+# the helper with the exact run-unit entry point at the repository root; synthesize the equivalent
+# package command for the census. Removing a package from the helper list (or removing the helper
+# call from workflows) therefore makes the package uncovered - there is no wildcard credit.
+DARWIN_UNIT_HELPER = "scripts/ci/darwin-unit-reuse.py"
+DARWIN_UNIT_COMMAND = "run-unit"
 
 # The identifiers Go itself defines, plus the tags the Go toolchain adds for a platform, architecture,
 # cgo, sanitizer, or release version. They are NOT repository tags: a census running on one host
@@ -300,10 +318,67 @@ def workflow_shell_commands(workflows_dir: str) -> list[tuple[str, str, dict[str
     return commands
 
 
-def workflow_commands(workflows_dir: str) -> list[tuple[str, str, dict[str, str]]]:
-    """The `go test` lines: executed packages, compile-only lines excluded."""
-    return [(directory, line, assignments) for directory, line, assignments in workflow_shell_commands(workflows_dir)
-            if "go test" in line and not COMPILE_ONLY.search(line)]
+def darwin_unit_contract(root: str) -> dict | None:
+    """Load the shared run-unit contract from its inspected root, without executing the helper."""
+    helper_path = os.path.join(root, *DARWIN_UNIT_HELPER.split("/"))
+    if not os.path.isfile(helper_path):
+        return None
+    try:
+        spec = importlib.util.spec_from_file_location("_package_census_darwin_unit_reuse", helper_path)
+        if spec is None or spec.loader is None:
+            raise RuntimeError("cannot create an import spec")
+        module = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(module)
+        contract = module.expected_contract(root)
+        packages = contract.get("packages") if isinstance(contract, dict) else None
+        tags = contract.get("tags") if isinstance(contract, dict) else None
+        if (not isinstance(packages, list) or not packages
+                or not all(isinstance(item, str)
+                           and re.fullmatch(r"\./[A-Za-z0-9_./-]+", item) for item in packages)
+                or not isinstance(tags, str) or not tags):
+            raise RuntimeError("expected_contract did not return a valid package/tag list")
+        return {"packages": packages, "tags": tags}
+    except Exception as exc:
+        print("WARN: cannot read the shared Darwin unit contract at %s: %s"
+              % (helper_path, exc), file=sys.stderr)
+        return None
+
+
+def darwin_unit_invocation(line: str, directory: str, root: str) -> str | None:
+    """Return the synthetic go-test line for a proven helper run-unit invocation, else None.
+
+    The line must be exactly `python[3] <repo-relative helper> run-unit` (after the shell parser's
+    cd handling). Mentioning the helper inside a longer command, calling another subcommand, or
+    placing it under a wrong directory does not earn package coverage.
+    """
+    try:
+        tokens = shlex.split(line, posix=True)
+    except ValueError:
+        return None
+    if (len(tokens) != 3 or tokens[0] not in ("python", "python3")
+            or tokens[2] != DARWIN_UNIT_COMMAND):
+        return None
+    script = posixpath.normpath(posixpath.join(directory, tokens[1]))
+    if script != DARWIN_UNIT_HELPER:
+        return None
+    contract = darwin_unit_contract(root)
+    if contract is None:
+        return None
+    packages = contract["packages"]
+    return "go test -tags %s -count=1 -timeout 25m %s" % (
+        shlex.quote(contract["tags"]), " ".join(packages))
+
+
+def workflow_commands(workflows_dir: str, root: str = ROOT) -> list[tuple[str, str, dict[str, str]]]:
+    """The `go test` lines: direct commands plus proven shared Darwin helper invocations."""
+    commands: list[tuple[str, str, dict[str, str]]] = []
+    for directory, line, assignments in workflow_shell_commands(workflows_dir):
+        if "go test" in line and not COMPILE_ONLY.search(line):
+            commands.append((directory, line, assignments))
+        synthesized = darwin_unit_invocation(line, directory, root)
+        if synthesized is not None:
+            commands.append((directory, synthesized, {}))
+    return commands
 
 
 def vet_commands(workflows_dir: str) -> list[tuple[str, str, dict[str, str]]]:
@@ -757,7 +832,7 @@ def main() -> int:
         packages = packages_with_tests(args.root)
         nested = read_nested_modules(args.nested_modules) if args.nested_modules else discover_nested_modules(args.root)
 
-    commands = workflow_commands(args.workflows)
+    commands = workflow_commands(args.workflows, args.root)
     vets = vet_commands(args.workflows)
     missing = uncovered(packages, commands)
     vacuous = vacuous_matches(packages, commands, args.root)
