@@ -72,7 +72,7 @@
     "path": "clients/android",
     "repository": "Piggy-Cat-bit-shadow/sing-box-for-android",
     "branch": "main",
-    "commit": "c84975995bbbaad3c512d62cca6cca8eec88dae3",
+    "commit": "bd7ae7d5349b59d8e68a63f6ea88cc42cc667419",
     "lock": "libbox.lock.properties",
     "lock_sha256": "28a05b605c21e28f720d98638561e43f13df10f8bf29acc54723ca6f8185c93e"
   },
