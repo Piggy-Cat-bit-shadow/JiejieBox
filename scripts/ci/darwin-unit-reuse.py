@@ -17,7 +17,9 @@ opts in and this module proves that:
     one-way `environment_sha256` equals the client's fingerprint of the complete closed
     environment handed to both `go test` and every probe (including CPATH, deployment target,
     SDK/tool path and flags) and of the complete effective `go env -json` measured there
-    (including GOARM64 and other architecture/CGO knobs).
+    (including GOARM64 and other architecture/CGO knobs). The sole canonicalization is the random
+    go-build directory identity inside GOGCCFLAGS's `-ffile-prefix-map` source; its real flags and
+    destination, and every other effective setting, remain compared.
 
 The uploaded report never includes the raw controlled environment or raw go env: arbitrary GO*
 values or URL userinfo can be credentials, so only an explicit non-secret summary and the
@@ -63,6 +65,12 @@ REPORT_FILENAME = "darwin-unit-report.json"
 MAX_REPORT_BYTES = 1024 * 1024
 SHA_RE = re.compile(r"^[0-9a-f]{40}$")
 REPO_RE = re.compile(r"^[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+$")
+# Match only the source half of Go's -ffile-prefix-map=<dir>/go-buildNN=<dest> token. Keep the
+# token's prefix and destination verbatim; every other compiler flag is also left untouched.
+_GO_BUILD_PREFIX_MAP_SOURCE = re.compile(
+    r"(?P<prefix>(?:^|\s)-ffile-prefix-map=)(?:[^\s=]*/)?go-build[0-9]+(?==)"
+)
+_GO_BUILD_TEMP_PLACEHOLDER = "<go-build-temp>"
 
 # This is the one owned release-unit contract. Both workflows call run-unit, and the report is
 # validated against this same list/flags. `native-macos.yml`'s UoT -count=3 step is separate and
@@ -92,6 +100,10 @@ REQUIRED_GOPRIVATE = "github.com/Piggy-Cat-bit-shadow/*"
 # The complete effective `go env -json` is recorded and compared. This deliberately includes
 # GOARM64, GOAMD64, GO386, GOARM, GOPPC64, GORISCV64, GOWASM, CGO_*, GOEXPERIMENT and every other
 # value the toolchain reports for the exact environment handed to `go test`.
+# The one exception is the per-invocation go-build directory that `go env` itself puts into the
+# source half of GOGCCFLAGS' `-ffile-prefix-map`. Its random identity is not a build input; that
+# source is canonicalized in the comparison view. Every other GOGCCFLAGS token and its prefix-map
+# destination remain part of the fingerprint.
 #
 # We also stop inheriting the rest of the runner/job environment into the test process. The
 # closed pass-through below is the ONLY inherited part; everything else is removed from the child.
@@ -363,11 +375,26 @@ def collect_environment(contract=None):
 
 
 def comparable_environment(environment):
-    """The equivalence view: retain every collected execution property except the runner name."""
+    """The equivalence view: retain every execution property except ephemeral identities.
+
+    Apart from the runner name, mask only the random go-build directory that the Go command embeds
+    as the source of its `-ffile-prefix-map` token in GOGCCFLAGS. Keep every compiler flag and the
+    map's destination: either changing still means a different build environment.
+    """
     view = copy.deepcopy(environment)
     if isinstance(view.get("runner"), dict):
         view["runner"].pop("name", None)
+    go = view.get("go")
+    if isinstance(go, dict) and isinstance(go.get("GOGCCFLAGS"), str):
+        go["GOGCCFLAGS"] = _canonicalize_go_build_prefix_map(go["GOGCCFLAGS"])
     return view
+
+
+def _canonicalize_go_build_prefix_map(flags):
+    return _GO_BUILD_PREFIX_MAP_SOURCE.sub(
+        lambda match: match.group("prefix") + _GO_BUILD_TEMP_PLACEHOLDER,
+        flags,
+    )
 
 
 def environment_fingerprint(environment):

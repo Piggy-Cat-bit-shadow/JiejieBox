@@ -587,6 +587,48 @@ def behavioral_controls():
     changed_env["runner"]["image_version"] = "14-arm64"
     expect("client runner image differs from report", False, report, evidence, environment_value=changed_env)
 
+    # `go env` invents a fresh go-buildNN directory inside the source half of this one
+    # -ffile-prefix-map token on every call. Two real Mac runs had identical compiler flags and
+    # all other 46 go env keys; only these digits differed. Mask that ephemeral identity, but keep
+    # the actual flags and the mapping destination part of the comparison.
+    base_gccflags = (
+        "-fPIC -arch arm64 -pthread -fno-caret-diagnostics -Qunused-arguments "
+        "-fmessage-length=0 "
+        "-ffile-prefix-map=/var/folders/e09/5vzg8sbd773_zrnp__3dbh_40000gn/T/"
+        "go-build4159766198=/tmp/go-build -gno-record-gcc-switches -fno-common"
+    )
+    other_gccflags = base_gccflags.replace("go-build4159766198", "go-build988876208")
+    gccflags_environment = copy.deepcopy(environment)
+    gccflags_environment["go"]["GOGCCFLAGS"] = base_gccflags
+    gccflags_report = helper.build_report(
+        contract, gccflags_environment, [], REPO, SHA, RUN_ID, ATTEMPT,
+        helper.JOB_KEY, "workflow_dispatch", "refs/heads/testing", ("success", "success"),
+    )
+    other_gccflags_environment = copy.deepcopy(environment)
+    other_gccflags_environment["go"]["GOGCCFLAGS"] = other_gccflags
+    expect("only the random go-build prefix-map source differs", True,
+           gccflags_report, evidence, environment_value=other_gccflags_environment)
+    cases += 1
+    if (gccflags_environment["go"]["GOGCCFLAGS"]
+            != other_gccflags_environment["go"]["GOGCCFLAGS"]
+            and helper.environment_fingerprint(gccflags_environment)
+            == helper.environment_fingerprint(other_gccflags_environment)):
+        print("ok   GOGCCFLAGS random go-build source maps to the same environment fingerprint")
+    else:
+        failures += 1
+        print("FAIL: random GOGCCFLAGS go-build source changed the fingerprint or was erased",
+              file=sys.stderr)
+    for name, changed_gccflags in (
+        ("real GOGCCFLAGS compiler flag",
+         base_gccflags.replace("-fno-common", "-fcommon")),
+        ("GOGCCFLAGS prefix-map destination",
+         base_gccflags.replace("=/tmp/go-build ", "=/tmp/go-build-review ", 1)),
+    ):
+        changed_gccflags_environment = copy.deepcopy(gccflags_environment)
+        changed_gccflags_environment["go"]["GOGCCFLAGS"] = changed_gccflags
+        expect(name + " drift", False, gccflags_report, evidence,
+               environment_value=changed_gccflags_environment)
+
     for name, mutate in (
         ("later native failure", lambda e: (
             e["workflows"][0].__setitem__("decision", "failed"),
@@ -929,7 +971,7 @@ def behavioral_controls():
             "GOPPC64": "power8", "GORISCV64": "rva20u64", "GOWASM": "",
             "GOEXPERIMENT": "", "GOFLAGS": "", "CGO_CFLAGS": "", "CGO_CPPFLAGS": "",
             "CGO_CXXFLAGS": "", "CGO_FFLAGS": "", "CGO_LDFLAGS": "", "GOTOOLCHAIN": "auto",
-            "GOFIPS140": "off",
+            "GOFIPS140": "off", "GOGCCFLAGS": base_gccflags,
         }
         collector_state = {"go_env": copy.deepcopy(collector_go_base)}
         captured_collector_envs = []
@@ -1032,8 +1074,11 @@ def behavioral_controls():
             if (all(secret.encode("utf-8") not in report_bytes for secret in synthetic_secrets)
                     and b"GO_PROXY_TOKEN" not in report_bytes
                     and b"GOPROXY" not in report_bytes
+                    and b"GOGCCFLAGS" not in report_bytes
+                    and b"go-build4159766198" not in report_bytes
                     and "environment" not in collected_report
                     and "test_process_env" not in collected_report
+                    and "GOGCCFLAGS" not in collected_report
                     and collected_report.get("environment_sha256")
                     == helper.environment_fingerprint(collected_base)
                     and "environment_summary" in collected_report):
@@ -1064,11 +1109,32 @@ def behavioral_controls():
                 print(f"FAIL: collector baseline did not permit exact report: {positive}",
                       file=sys.stderr)
 
+            collector_state["go_env"] = copy.deepcopy(collector_go_base)
+            collector_state["go_env"]["GOGCCFLAGS"] = other_gccflags
+            go_build_other, go_build_problems = helper.collect_environment(contract)
+            go_build_decision, go_build_output = collector_decision(
+                "go-gccflags-random-go-build-source")
+            cases += 1
+            if (not go_build_problems
+                    and collected_base["go"]["GOGCCFLAGS"]
+                    != go_build_other["go"]["GOGCCFLAGS"]
+                    and helper.environment_fingerprint(collected_base)
+                    == helper.environment_fingerprint(go_build_other)
+                    and go_build_decision.get("skip") is True
+                    and "skip=true\n" in go_build_output):
+                print("ok   collector GOGCCFLAGS random go-build source -> equal fingerprint -> "
+                      "decide skip=true")
+            else:
+                failures += 1
+                print(f"FAIL: collector did not normalize the random GOGCCFLAGS source: "
+                      f"{go_build_decision}", file=sys.stderr)
+
             variants = (
                 ("GOARM64", "v8.4"), ("GOAMD64", "v3"), ("GO386", "softfloat"),
                 ("GOARM", "5"), ("GOPPC64", "power9"), ("GORISCV64", "rva22u64"),
                 ("GOWASM", "satconv"), ("GOEXPERIMENT", "arenas"),
                 ("CGO_CFLAGS", "-O0"), ("GOFLAGS", "-trimpath"),
+                ("GOGCCFLAGS", base_gccflags.replace("-fno-common", "-fcommon")),
             )
             for field, changed_value in variants:
                 collector_state["go_env"] = copy.deepcopy(collector_go_base)
