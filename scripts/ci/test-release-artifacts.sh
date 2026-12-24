@@ -1355,6 +1355,86 @@ expect_fail "dry-run rehearsal: the stage boundary recheck still blocks a revoke
   "latest exact-SHA run of" -- \
   producer-reuse-recheck --repo o/r --sha "$SHA" --plan "$dryrun_reuse_plan"
 
+# review-036: run the actual producer_reuse workflow step (extracted from kernel-release.yml)
+# against the mock gh, with API failure injected BEFORE the plan command can produce a plan.
+# dry_run=true must exit 0 with planned_linux=false, no plan file / no artifact download and the
+# gate then printing false -> the real linux producer runs. dry_run=false keeps failing closed.
+dryrun_step_dir="$work/dryrun-plan-step"
+mkdir -p "$dryrun_step_dir"
+dryrun_step_script="$dryrun_step_dir/producer_reuse.sh"
+python3 - "$repo_root/.github/workflows/kernel-release.yml" "$dryrun_step_script" <<'PY'
+import pathlib
+import sys
+import yaml
+
+doc = yaml.safe_load(open(sys.argv[1], encoding="utf-8"))
+step = next(s for s in doc["jobs"]["freeze"]["steps"] if s.get("id") == "producer_reuse")
+pathlib.Path(sys.argv[2]).write_bytes(step["run"].encode("utf-8"))
+PY
+
+run_producer_reuse_step() { # <dir> <dry-run true|false>
+  local dir="$1" dry="$2"
+  rm -rf "$dir"
+  mkdir -p "$dir/scripts/ci"
+  cp "$repo_root/scripts/ci/release-artifacts.sh" "$repo_root/scripts/ci/lib.sh" "$dir/scripts/ci/"
+  chmod +x "$dir/scripts/ci/release-artifacts.sh"
+  : > "$dir/github_output"
+  : > "$dir/summary"
+  if (
+    cd "$dir" || exit 1
+    env PATH="$work/bin:$PATH" MOCK_STATE="$work/state" MOCK_FIXTURES="$work/fixtures" \
+      GITHUB_REPOSITORY=o/r GITHUB_SHA="$SHA" GH_TOKEN=fixture-token \
+      DRY_RUN="$dry" GITHUB_OUTPUT="$dir/github_output" GITHUB_STEP_SUMMARY="$dir/summary" \
+      RELEASE_EXTRA_PLATFORMS=true RELEASE_SELF_SIGN_IPA=true RELEASE_SFA_APK=true \
+      bash "$dryrun_step_script" >"$dir/stdout.log" 2>"$dir/stderr.log"
+  ); then
+    step_rc=0
+  else
+    step_rc=$?
+  fi
+}
+
+write_scenario dryrun_plan_step_hit "pass"
+run_producer_reuse_step "$work/dryrun-plan-step-hit" true
+if [ "$step_rc" -eq 0 ] && grep -qx 'planned_linux=true' "$work/dryrun-plan-step-hit/github_output" \
+   && grep -Eq '^linux_artifact_id=[0-9]+$' "$work/dryrun-plan-step-hit/github_output" \
+   && grep -Eq '^linux_artifact_digest=sha256:[0-9a-f]{64}$' "$work/dryrun-plan-step-hit/github_output"; then
+  report "dry-run plan step: a valid query sets planned_linux=true and pins the artifact" 0 0
+else
+  report "dry-run plan step: a valid query sets planned_linux=true and pins the artifact" 0 1 \
+    "rc=$step_rc output=$(tr '\n' ' ' < "$work/dryrun-plan-step-hit/github_output") err=$(tail -2 "$work/dryrun-plan-step-hit/stderr.log" | tr '\n' ' ')"
+fi
+
+for dryrun_plan_case in \
+  'workflow-query|actions/workflows/server-linux-amd64.yml' \
+  'latest-runs-query|actions/workflows/101/runs'; do
+  dryrun_case_name="${dryrun_plan_case%%|*}"
+  dryrun_case_api="${dryrun_plan_case#*|}"
+  dryrun_case_dir="$work/dryrun-plan-step-$dryrun_case_name"
+  write_scenario "dryrun_plan_step_${dryrun_case_name//-/_}" "scenario['fail_api'] = '$dryrun_case_api'"
+  run_producer_reuse_step "$dryrun_case_dir" true
+  if [ "$step_rc" -eq 0 ] \
+     && [ "$(cat "$dryrun_case_dir/github_output")" = "planned_linux=false" ] \
+     && [ ! -e "$dryrun_case_dir/release-producer-reuse-plan.json" ] \
+     && ! grep -q 'actions/artifacts' "$work/state/calls.log" \
+     && ! grep -Eq '^(release |UNEXPECTED )' "$work/state/calls.log"; then
+    report "dry-run plan step: $dryrun_case_name failure falls back to planned_linux=false, no fetch/re-upload" 0 0
+  else
+    report "dry-run plan step: $dryrun_case_name failure falls back to planned_linux=false, no fetch/re-upload" 0 1 \
+      "rc=$step_rc output=$(tr '\n' ' ' < "$dryrun_case_dir/github_output") calls=$(tr '\n' ' ' < "$work/state/calls.log")"
+  fi
+done
+
+write_scenario dryrun_plan_step_formal_query_fail 'scenario["fail_api"] = "actions/workflows/server-linux-amd64.yml"'
+run_producer_reuse_step "$work/dryrun-plan-step-formal-queried-failure" false
+if [ "$step_rc" -ne 0 ] \
+   && [ ! -s "$work/dryrun-plan-step-formal-queried-failure/github_output" ]; then
+  report "dry-run plan step: formal dry_run=false keeps the original fail-closed exit on query failure" 0 0
+else
+  report "dry-run plan step: formal dry_run=false keeps the original fail-closed exit on query failure" 0 1 \
+    "rc=$step_rc output=$(tr '\n' ' ' < "$work/dryrun-plan-step-formal-queried-failure/github_output")"
+fi
+
 write_scenario reuse_none "pass"
 expect_ok "producer reuse plan: no run at the candidate still produces a plan" \
   producer-reuse-plan --repo o/r --sha 2222222222222222222222222222222222222222 --out "$reuse_plan" \

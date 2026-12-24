@@ -186,15 +186,34 @@ jobs:
         id: producer_reuse
         env:
           GH_TOKEN: ${{ github.token }}
+          DRY_RUN: ${{ inputs.dry_run }}
           RELEASE_EXTRA_PLATFORMS: 'true'
           RELEASE_SELF_SIGN_IPA: 'true'
           RELEASE_SFA_APK: 'true'
         run: |
           set -euo pipefail
+          # A dry-run rehearsal must still be able to try the real linux producer when the plan
+          # query is unavailable: fall back to planned_linux=false (no fetch, no re-upload) instead
+          # of failing freeze. The formal path keeps the original fail-closed exit status.
+          plan_rc=0
           ./scripts/ci/release-artifacts.sh producer-reuse-plan \
             --repo "$GITHUB_REPOSITORY" --sha "$GITHUB_SHA" \
             --workflow .github/workflows/server-linux-amd64.yml \
-            --out release-producer-reuse-plan.json
+            --out release-producer-reuse-plan.json || plan_rc=$?
+          if [ "$plan_rc" -ne 0 ]; then
+            if [ "$DRY_RUN" = "true" ]; then
+              rm -f release-producer-reuse-plan.json
+              echo "::warning::dry-run: producer reuse plan query failed (exit $plan_rc); planned_linux=false and the real linux producer will run"
+              echo "planned_linux=false" >> "$GITHUB_OUTPUT"
+              {
+                echo "### Producer artifact reuse plan"
+                echo ""
+                echo "Dry run: reuse plan query unavailable (exit \`$plan_rc\`). \`planned_linux=false\`; the real linux producer runs and no artifact is downloaded or re-uploaded."
+              } >> "$GITHUB_STEP_SUMMARY"
+              exit 0
+            fi
+            exit "$plan_rc"
+          fi
           reuse_linux="$(jq -r '.targets[] | select(.workflow == ".github/workflows/server-linux-amd64.yml") | .decision' release-producer-reuse-plan.json)"
           case "$reuse_linux" in reuse|run) ;; *) echo "::error::unexpected producer reuse decision '$reuse_linux'"; exit 1 ;; esac
           [ "$reuse_linux" = reuse ] && reuse_linux=true || reuse_linux=false

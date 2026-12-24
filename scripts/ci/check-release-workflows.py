@@ -2818,6 +2818,28 @@ def check_e10_shared_publisher_and_recovery():
     report("E10 dry-run: no active step can write a tag/Release or reach the shared publisher",
            not dry_write_markers and dry_hit.get("publish") == "skipped",
            "write markers in dry-run active steps: %s" % dry_write_markers)
+    report("E10 dry-run: a producer-reuse plan query failure writes planned_linux=false and exits 0 only in dry-run",
+           (reuse_step.get("env") or {}).get("DRY_RUN") == "${{ inputs.dry_run }}"
+           and "plan_rc=0" in reuse_run
+           and "|| plan_rc=$?" in reuse_run
+           and 'if [ "$plan_rc" -ne 0 ]; then' in reuse_run
+           and 'if [ "$DRY_RUN" = "true" ]; then' in reuse_run
+           and 'echo "planned_linux=false" >> "$GITHUB_OUTPUT"' in reuse_run
+           and "rm -f release-producer-reuse-plan.json" in reuse_run
+           and 'exit "$plan_rc"' in reuse_run
+           and "exit 0" in reuse_run,
+           "DRY_RUN=%r" % (reuse_step.get("env") or {}).get("DRY_RUN"))
+    dry_freeze_miss_names = _kernel_step_names(
+        freeze_steps, dry_run=True, outputs={},
+        step_outputs={"producer_reuse.planned_linux": "false", "reuse_gate.reuse_linux": "false"})
+    report("E10 dry-run: after a false/absent plan the fetch and re-upload skip, the gate still runs and so does real linux",
+           "Plan reuse of existing standalone producer artifacts" in dry_freeze_miss_names
+           and "Decide whether the fetched reuse is still the current latest exact-SHA fact" in dry_freeze_miss_names
+           and "Fetch the reusable linux producer artifact by ID and verify its digest" not in dry_freeze_miss_names
+           and "Re-publish the verified reused linux artifact into this run" not in dry_freeze_miss_names
+           and dry_fallback.get("linux") == "success" and dry_fallback.get("stage") == "success"
+           and dry_fallback.get("publish") == "skipped",
+           "miss freeze=%r" % dry_freeze_miss_names)
 
     sfa_text = open(os.path.join(WF, "sfa-apk-release.yml"), encoding="utf-8").read()
     report("E10 SFA: the producer always runs and its current signing identity is authoritative",
