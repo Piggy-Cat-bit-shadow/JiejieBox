@@ -54,8 +54,8 @@ require (
 	github.com/sagernet/asc-go v0.0.0-20260914163356-9e3d45a797c1
 	github.com/sagernet/bbolt v0.0.0-20260915102804-500ee1e84832
 	github.com/sagernet/cors v1.2.1
-	github.com/sagernet/cronet-go v0.0.1-143.0.7499.109-2.0.20261221002314-782738344ee5
-	github.com/sagernet/cronet-go/all v0.0.0-20261220125256-01801c0821fb
+	github.com/sagernet/cronet-go v0.0.1-143.0.7499.109-2.0.20261224172335-e01869dd56bf
+	github.com/sagernet/cronet-go/all v0.0.0-20261224153222-7ea82bd9ec8c
 	github.com/sagernet/fswatch v0.1.3-0.20261206004412-0f3da2cc8c36
 	github.com/sagernet/gliderssh v0.3.4-0.20261023092853-e0cad6d28647
 	github.com/sagernet/netlink v0.0.0-20261125120807-b006b90aa077
@@ -166,13 +166,13 @@ require (
 	github.com/quic-go/qpack v0.6.0 // indirect
 	github.com/safchain/ethtool v0.7.0 // indirect
 	github.com/sagernet/cronet-go/lib/android_386 v0.0.0-20261210181843-05d39c3f300a // indirect
-	github.com/sagernet/cronet-go/lib/android_amd64 v0.0.0-20261220124337-42b76a07535c // indirect
+	github.com/sagernet/cronet-go/lib/android_amd64 v0.0.0-20261224152329-5cb02380d61d // indirect
 	github.com/sagernet/cronet-go/lib/android_arm v0.0.0-20261210181843-05d39c3f300a // indirect
-	github.com/sagernet/cronet-go/lib/android_arm64 v0.0.0-20261220124337-42b76a07535c // indirect
+	github.com/sagernet/cronet-go/lib/android_arm64 v0.0.0-20261224152329-5cb02380d61d // indirect
 	github.com/sagernet/cronet-go/lib/darwin_amd64 v0.0.0-20261210181843-05d39c3f300a // indirect
-	github.com/sagernet/cronet-go/lib/darwin_arm64 v0.0.0-20261220124337-42b76a07535c // indirect
+	github.com/sagernet/cronet-go/lib/darwin_arm64 v0.0.0-20261224152329-5cb02380d61d // indirect
 	github.com/sagernet/cronet-go/lib/ios_amd64_simulator v0.0.0-20261210181843-05d39c3f300a // indirect
-	github.com/sagernet/cronet-go/lib/ios_arm64 v0.0.0-20261220124337-42b76a07535c // indirect
+	github.com/sagernet/cronet-go/lib/ios_arm64 v0.0.0-20261224152329-5cb02380d61d // indirect
 	github.com/sagernet/cronet-go/lib/ios_arm64_simulator v0.0.0-20261210181843-05d39c3f300a // indirect
 	github.com/sagernet/cronet-go/lib/linux_386 v0.0.0-20261210181843-05d39c3f300a // indirect
 	github.com/sagernet/cronet-go/lib/linux_386_musl v0.0.0-20261210181843-05d39c3f300a // indirect
@@ -192,7 +192,7 @@ require (
 	github.com/sagernet/cronet-go/lib/tvos_amd64_simulator v0.0.0-20261210181843-05d39c3f300a // indirect
 	github.com/sagernet/cronet-go/lib/tvos_arm64 v0.0.0-20261210181843-05d39c3f300a // indirect
 	github.com/sagernet/cronet-go/lib/tvos_arm64_simulator v0.0.0-20261210181843-05d39c3f300a // indirect
-	github.com/sagernet/cronet-go/lib/windows_amd64 v0.0.0-20261220124337-42b76a07535c // indirect
+	github.com/sagernet/cronet-go/lib/windows_amd64 v0.0.0-20261224152329-5cb02380d61d // indirect
 	github.com/sagernet/cronet-go/lib/windows_arm64 v0.0.0-20261210181843-05d39c3f300a // indirect
 	github.com/sagernet/gvisor v0.0.0-20260727.0-sing-box-mod.1 // indirect
 	github.com/sagernet/sing-ffi v0.1.0-beta.5 // indirect
@@ -261,25 +261,25 @@ replace github.com/sagernet/sing => github.com/Piggy-Cat-bit-shadow/sing v0.9.6-
 // release/cronet-provenance.txt are the same ones 362e63b carried. `all` resolves to the
 // same publish commit, which regenerates the aggregate module and the lib requires. The
 // fork's `go` branch is the publish line these pins name.
-replace github.com/sagernet/cronet-go => github.com/Piggy-Cat-bit-shadow/cronet-go v0.0.1-143.0.7499.109-2.0.20261221003209-86ab484d435f
+replace github.com/sagernet/cronet-go => github.com/Piggy-Cat-bit-shadow/cronet-go v0.0.1-143.0.7499.109-2.0.20261224173351-2b465c6aa954
 
-replace github.com/sagernet/cronet-go/all => github.com/Piggy-Cat-bit-shadow/cronet-go/all v0.0.0-20261221003209-86ab484d435f
+replace github.com/sagernet/cronet-go/all => github.com/Piggy-Cat-bit-shadow/cronet-go/all v0.0.0-20261224173351-2b465c6aa954
 
 replace github.com/sagernet/cronet-go/lib/android_386 => github.com/Piggy-Cat-bit-shadow/cronet-go/lib/android_386 v0.0.0-20261202054604-956013155a1e
 
-replace github.com/sagernet/cronet-go/lib/android_amd64 => github.com/Piggy-Cat-bit-shadow/cronet-go/lib/android_amd64 v0.0.0-20261220124337-42b76a07535c
+replace github.com/sagernet/cronet-go/lib/android_amd64 => github.com/Piggy-Cat-bit-shadow/cronet-go/lib/android_amd64 v0.0.0-20261224152329-5cb02380d61d
 
 replace github.com/sagernet/cronet-go/lib/android_arm => github.com/Piggy-Cat-bit-shadow/cronet-go/lib/android_arm v0.0.0-20261202054604-956013155a1e
 
-replace github.com/sagernet/cronet-go/lib/android_arm64 => github.com/Piggy-Cat-bit-shadow/cronet-go/lib/android_arm64 v0.0.0-20261220124337-42b76a07535c
+replace github.com/sagernet/cronet-go/lib/android_arm64 => github.com/Piggy-Cat-bit-shadow/cronet-go/lib/android_arm64 v0.0.0-20261224152329-5cb02380d61d
 
 replace github.com/sagernet/cronet-go/lib/darwin_amd64 => github.com/Piggy-Cat-bit-shadow/cronet-go/lib/darwin_amd64 v0.0.0-20261202054604-956013155a1e
 
-replace github.com/sagernet/cronet-go/lib/darwin_arm64 => github.com/Piggy-Cat-bit-shadow/cronet-go/lib/darwin_arm64 v0.0.0-20261220124337-42b76a07535c
+replace github.com/sagernet/cronet-go/lib/darwin_arm64 => github.com/Piggy-Cat-bit-shadow/cronet-go/lib/darwin_arm64 v0.0.0-20261224152329-5cb02380d61d
 
 replace github.com/sagernet/cronet-go/lib/ios_amd64_simulator => github.com/Piggy-Cat-bit-shadow/cronet-go/lib/ios_amd64_simulator v0.0.0-20261202054604-956013155a1e
 
-replace github.com/sagernet/cronet-go/lib/ios_arm64 => github.com/Piggy-Cat-bit-shadow/cronet-go/lib/ios_arm64 v0.0.0-20261220124337-42b76a07535c
+replace github.com/sagernet/cronet-go/lib/ios_arm64 => github.com/Piggy-Cat-bit-shadow/cronet-go/lib/ios_arm64 v0.0.0-20261224152329-5cb02380d61d
 
 replace github.com/sagernet/cronet-go/lib/ios_arm64_simulator => github.com/Piggy-Cat-bit-shadow/cronet-go/lib/ios_arm64_simulator v0.0.0-20261202054604-956013155a1e
 
@@ -319,7 +319,7 @@ replace github.com/sagernet/cronet-go/lib/tvos_arm64 => github.com/Piggy-Cat-bit
 
 replace github.com/sagernet/cronet-go/lib/tvos_arm64_simulator => github.com/Piggy-Cat-bit-shadow/cronet-go/lib/tvos_arm64_simulator v0.0.0-20261202054604-956013155a1e
 
-replace github.com/sagernet/cronet-go/lib/windows_amd64 => github.com/Piggy-Cat-bit-shadow/cronet-go/lib/windows_amd64 v0.0.0-20261220124337-42b76a07535c
+replace github.com/sagernet/cronet-go/lib/windows_amd64 => github.com/Piggy-Cat-bit-shadow/cronet-go/lib/windows_amd64 v0.0.0-20261224152329-5cb02380d61d
 
 replace github.com/sagernet/cronet-go/lib/windows_arm64 => github.com/Piggy-Cat-bit-shadow/cronet-go/lib/windows_arm64 v0.0.0-20261202054604-956013155a1e
 

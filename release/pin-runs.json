@@ -3403,12 +3403,12 @@
     {
       "repo": "Piggy-Cat-bit-shadow/cronet-go",
       "branch": "go",
-      "tip": "86ab484d435f7a86a836c6e26d6444a2558eb643",
-      "pin": "86ab484d435f",
+      "tip": "2b465c6aa9540afea5046d1d70bbb02bf38d11e3",
+      "pin": "2b465c6aa954",
       "relation": "identical",
       "policy": "controlled",
-      "observed_at": "2026-12-21",
-      "note": "2026-12-21 controlled Go-only publication consumed (workflow_dispatch run 50700096671, head 0419d737, publish success, go_only=true): go tip 86ab484d435f, root/all pin 86ab484d435f at canonical v0.0.1-143.0.7499.109-2.0.20261221003209-86ab484d435f / v0.0.0-20261221003209-86ab484d435f; main tip 0419d737055f5eae21290f3023ad448dbaad056c; all 29 native lib replace pins unchanged (five 42b76a07535c, 24 956013155a1e); previous go tip 01801c0821fb archived as archive/go-previous-01801c0821fb."
+      "observed_at": "2026-12-25",
+      "note": "2026-12-24 E07 controlled native generation published successfully (Build run 51599105339 attempt1, main f3c5f2cf4e65, go 7ea82bd9ec8c): five rebuilt native lib modules moved to 5cb02380d61d, other 24 replace pins remained 956013155a1e. H2 controlled Go-only publication succeeded (run 51627494918 attempt1 at main 1551d3948e79, publish-go-only success): go tip/pin 2b465c6aa9540afea5046d1d70bbb02bf38d11e3, root/all replace canonical v0.0.1-143.0.7499.109-2.0.20261224173351-2b465c6aa954 / v0.0.0-20261224173351-2b465c6aa954; root require e01869dd56bf; five libs keep require+replace 5cb02380d61d; other24 require 05d39c3f300a, replace 956013155a1e. Observations only: no actual Verify parent run exists yet at this new local lock; strict completion coverage must come from post-push exact-SHA evidence, not backfill."
     },
     {
       "repo": "Piggy-Cat-bit-shadow/sing-box-for-apple",
