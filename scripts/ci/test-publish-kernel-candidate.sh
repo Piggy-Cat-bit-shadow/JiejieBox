@@ -250,6 +250,11 @@ if [ "${1:-}" = "evidence-state" ]; then
     echo "FAIL: evidence-state: ${E10_EVIDENCE_FAIL_TEXT:-simulated latest-attempt failure}" >&2
     exit 1
   fi
+  # Simulate a newer same-SHA Linux failure arriving while this evidence-state query runs:
+  # evidence-state still succeeds, but the frozen-plan re-check that follows must revoke reuse.
+  if [ -n "${E10_EVIDENCE_REVOKE_PLAN_ON:-}" ] && [ "$n" = "$E10_EVIDENCE_REVOKE_PLAN_ON" ]; then
+    printf 'revoked\n' > "$E10_STATE/reuse-plan-revoked"
+  fi
   out=""
   while [ "$#" -gt 0 ]; do
     case "$1" in
@@ -266,6 +271,10 @@ if [ "${1:-}" = "producer-reuse-recheck" ]; then
   [ -f "${E10_STATE:?}/reuse-plan-count" ] && n="$(cat "$E10_STATE/reuse-plan-count")"
   n=$((n + 1))
   printf '%s\n' "$n" > "$E10_STATE/reuse-plan-count"
+  if [ -f "${E10_STATE:?}/reuse-plan-revoked" ]; then
+    echo "FAIL: producer-reuse-recheck: simulated latest exact-SHA failure" >&2
+    exit 1
+  fi
   if [ -n "${E10_REUSE_PLAN_FAIL_ON:-}" ] && [ "$n" = "$E10_REUSE_PLAN_FAIL_ON" ]; then
     echo "FAIL: producer-reuse-recheck: simulated latest exact-SHA failure" >&2
     exit 1
@@ -575,6 +584,11 @@ if [ "$(grep -c '^producer-reuse-recheck' "$EVIDENCE_LOG")" -eq 2 ]; then
 else
   bad_case "reuse-plan: publisher re-checked the frozen plan before its first write and before promotion" "$(cat "$EVIDENCE_LOG")"
 fi
+if [ "$(awk '{print $1}' "$EVIDENCE_LOG" | paste -sd' ' -)" = "evidence-state producer-reuse-recheck evidence-state producer-reuse-recheck" ]; then
+  ok_case "reuse-plan: each authority check runs evidence-state first, then the frozen-plan re-check"
+else
+  bad_case "reuse-plan: each authority check runs evidence-state first, then the frozen-plan re-check" "$(cat "$EVIDENCE_LOG")"
+fi
 
 new_case candidate-reuse-plan-first-fails
 add_approval candidate
@@ -592,6 +606,24 @@ assert_state "reuse-plan: a revoked plan keeps the draft unpublished (draft pres
 expect_gh_has "reuse-plan: the draft had already been written before revocation" "release upload v0.1.59"
 if grep -qF "release edit" "$GHCALLS"; then bad_case "reuse-plan: a revoked plan never promotes the draft" "release edit was called"; else ok_case "reuse-plan: a revoked plan never promotes the draft"; fi
 if grep -q "gh release delete" "$OUT"; then bad_case "reuse-plan: a revoked plan never deletes the draft" "delete present"; else ok_case "reuse-plan: a revoked plan never deletes the draft"; fi
+
+# review-029: a newer same-SHA Linux failure that appears while the second evidence-state query is
+# running must still be caught. evidence-state succeeds (it knows nothing about the Linux run), and
+# the frozen-plan re-check placed AFTER it is the last check before promotion must fail.
+new_case candidate-reuse-plan-revoked-during-evidence
+add_approval candidate
+printf '{"schema":1}\n' > "$FIXTURE/reuse-plan.json"
+run_publisher candidate RELEASE_REUSE_PLAN="$FIXTURE/reuse-plan.json" E10_EVIDENCE_REVOKE_PLAN_ON=2
+expect_exit "reuse-plan: a Linux failure during evidence-state blocks promotion" 1 "simulated latest exact-SHA failure"
+assert_state "reuse-plan: a revocation during evidence-state keeps the draft unpublished" "rel and rel['draft'] is True and rel['prerelease'] is False and len(rel['assets']) == 4"
+expect_gh_has "reuse-plan: the draft had already been written before the evidence-state revocation" "release upload v0.1.59"
+if grep -qF "release edit" "$GHCALLS"; then bad_case "reuse-plan: a revocation during evidence-state never promotes" "release edit was called"; else ok_case "reuse-plan: a revocation during evidence-state never promotes"; fi
+if grep -q "gh release delete" "$OUT"; then bad_case "reuse-plan: a revocation during evidence-state never deletes the draft" "delete present"; else ok_case "reuse-plan: a revocation during evidence-state never deletes the draft"; fi
+if [ "$(wc -l < "$EVIDENCE_LOG")" -eq 4 ] && [ "$(awk '{print $1}' "$EVIDENCE_LOG" | paste -sd' ' -)" = "evidence-state producer-reuse-recheck evidence-state producer-reuse-recheck" ]; then
+  ok_case "reuse-plan: evidence-state succeeded before the last pre-promotion frozen-plan re-check"
+else
+  bad_case "reuse-plan: evidence-state succeeded before the last pre-promotion frozen-plan re-check" "$(cat "$EVIDENCE_LOG")"
+fi
 
 # 3. Live evidence re-check before promotion: a later same-SHA failure revokes green.
 new_case evidence-revoked
