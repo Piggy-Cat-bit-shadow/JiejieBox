@@ -535,20 +535,30 @@ def behavioral_controls():
         ("unit step failure", lambda r: r["steps"][0].__setitem__("outcome", "failure")),
         ("UoT step skipped", lambda r: r["steps"][1].__setitem__("outcome", "skipped")),
         ("incomplete environment", lambda r: r.__setitem__("environment_complete", False)),
-        ("different runner image", lambda r: r["environment"]["runner"].__setitem__("image_version", "14-arm64")),
-        ("different macOS build", lambda r: r["environment"]["host"].__setitem__("macos_build_version", "other")),
-        ("different Go toolchain", lambda r: r["environment"]["go"].__setitem__("GOVERSION", "go1.26.1")),
-        ("different GOARM64", lambda r: r["environment"]["go"].__setitem__("GOARM64", "v8.4")),
-        ("different GOAMD64", lambda r: r["environment"]["go"].__setitem__("GOAMD64", "v3")),
-        ("different CGO_CFLAGS", lambda r: r["environment"]["go"].__setitem__("CGO_CFLAGS", "-O0")),
-        ("different raw GOARM64 process env",
-         lambda r: r["environment"]["test_process_env"].__setitem__("GOARM64", "v8.4")),
-        ("different compiler", lambda r: r["environment"]["compiler"].__setitem__("cc_version", "Apple clang version 16")),
-        ("different SDK", lambda r: r["environment"]["compiler"].__setitem__("sdk_version", "14.5")),
+        ("different public GOARM64 summary",
+         lambda r: r["environment_summary"]["go"].__setitem__("GOARM64", "v8.4")),
     ):
         changed = copy.deepcopy(report)
         mutate(changed)
         expect(name + " drift", False, changed, evidence)
+
+    # Environment drift is tested against the client's local measurement; uploaded reports now
+    # carry only the safe summary plus a fingerprint. The digest still catches raw-only fields.
+    for name, mutate in (
+        ("runner image", lambda e: e["runner"].__setitem__("image_version", "14-arm64")),
+        ("macOS build", lambda e: e["host"].__setitem__("macos_build_version", "other")),
+        ("Go toolchain", lambda e: e["go"].__setitem__("GOVERSION", "go1.26.1")),
+        ("GOARM64", lambda e: e["go"].__setitem__("GOARM64", "v8.4")),
+        ("GOAMD64", lambda e: e["go"].__setitem__("GOAMD64", "v3")),
+        ("CGO_CFLAGS", lambda e: e["go"].__setitem__("CGO_CFLAGS", "-O0")),
+        ("raw GOARM64 process env",
+         lambda e: e["test_process_env"].__setitem__("GOARM64", "v8.4")),
+        ("compiler", lambda e: e["compiler"].__setitem__("cc_version", "Apple clang version 16")),
+        ("SDK", lambda e: e["compiler"].__setitem__("sdk_version", "14.5")),
+    ):
+        changed_env = copy.deepcopy(environment)
+        mutate(changed_env)
+        expect(name + " drift", False, report, evidence, environment_value=changed_env)
 
     changed_env = copy.deepcopy(environment)
     changed_env["go"]["GOVERSION"] = "go1.26.1"
@@ -849,11 +859,24 @@ def behavioral_controls():
         # itself (only OS probes/go are substituted), then decide(). A single architecture tuning
         # value -- including reviewer's GOARM64 v8.0 -> v8.4 counterexample -- must change the
         # fingerprint and write skip=false.
+        synthetic_go_proxy_token = "SYNTHETIC_E09_GO_PROXY_TOKEN_ONLY_FOR_TEST_4f1a"
+        synthetic_proxy_user = "SYNTHETIC_E09_PROXY_USER"
+        synthetic_proxy_password = "SYNTHETIC_E09_PROXY_PASSWORD"
+        synthetic_goproxy = (
+            "https://%s:%s@proxy.example.invalid/synthetic-path"
+            % (synthetic_proxy_user, synthetic_proxy_password)
+        )
         collector_os = {
             "RUNNER_NAME": "mac-runner-1", "RUNNER_ENVIRONMENT": "github-hosted",
             "RUNNER_OS": "macOS", "RUNNER_ARCH": "ARM64", "ImageOS": "macOS",
             "ImageVersion": "15-arm64", "GOPRIVATE": helper.REQUIRED_GOPRIVATE,
             "GOARM64": "v8.0", "GOAMD64": "v1", "CGO_CFLAGS": "",
+            # Synthetic credentials prove the uploaded report never serializes raw controlled env
+            # or arbitrary GO* values. No real credential is read or printed by this test.
+            "GO_PROXY_TOKEN": synthetic_go_proxy_token,
+            "GOPROXY": synthetic_goproxy,
+            "GITHUB_TOKEN": "SYNTHETIC_E09_GITHUB_TOKEN_MUST_BE_DROPPED",
+            "ACTIONS_RUNTIME_TOKEN": "SYNTHETIC_E09_ACTIONS_TOKEN_MUST_BE_DROPPED",
             # These are inherited by the real test process only because the controlled pass-through
             # explicitly includes them. A changed value must change the fingerprint and skip=false.
             "TMPDIR": "/var/folders/reviewer-random/T",
@@ -881,6 +904,7 @@ def behavioral_controls():
             "GOHOSTOS": "darwin", "GOHOSTARCH": "arm64",
             "GOROOT": "/opt/hostedtoolcache/go/1.27.4/arm64",
             "GOPRIVATE": helper.REQUIRED_GOPRIVATE, "GOMAXPROCS": "4", "CC": "clang",
+            "GOPROXY": synthetic_goproxy,
             "GOARM64": "v8.0", "GOAMD64": "v1", "GO386": "sse2", "GOARM": "7",
             "GOPPC64": "power8", "GORISCV64": "rva20u64", "GOWASM": "",
             "GOEXPERIMENT": "", "GOFLAGS": "", "CGO_CFLAGS": "", "CGO_CPPFLAGS": "",
@@ -929,6 +953,12 @@ def behavioral_controls():
                     and collected_base["test_process_env"]["TMPDIR"] == "/tmp"
                     and "REVIEW_UNCONTROLLED_CLANG_INPUT"
                     not in collected_base["test_process_env"]
+                    and collected_base["go"].get("GOPROXY") == synthetic_goproxy
+                    and collected_base["test_process_env"].get("GO_PROXY_TOKEN")
+                    == synthetic_go_proxy_token
+                    and collected_base["test_process_env"].get("GOPROXY") == synthetic_goproxy
+                    and "GITHUB_TOKEN" not in collected_base["test_process_env"]
+                    and "ACTIONS_RUNTIME_TOKEN" not in collected_base["test_process_env"]
                     and "RUNNER_NAME" not in collected_base["test_process_env"]
                     and "GITHUB_ACTIONS" not in collected_base["test_process_env"]
                     and env_capture and env_capture[-1].get("GOOS") == "darwin"
@@ -950,6 +980,33 @@ def behavioral_controls():
                     json.dumps(collected_report).encode("utf-8")).hexdigest(),
                 "zip_sha256": artifact["digest"],
             }
+
+            # Final report serialization: synthetic credentials are in the local full environment
+            # (and therefore the fingerprint), but none of their plaintext or the raw environment
+            # keys may occur in the bytes written to the artifact.
+            serialized_report = pathlib.Path(td) / "collected-report-serialized.json"
+            helper._write_json(serialized_report, collected_report)
+            report_bytes = serialized_report.read_bytes()
+            synthetic_secrets = (
+                synthetic_go_proxy_token, synthetic_proxy_user, synthetic_proxy_password,
+                synthetic_goproxy,
+                "SYNTHETIC_E09_GITHUB_TOKEN_MUST_BE_DROPPED",
+                "SYNTHETIC_E09_ACTIONS_TOKEN_MUST_BE_DROPPED",
+            )
+            cases += 1
+            if (all(secret.encode("utf-8") not in report_bytes for secret in synthetic_secrets)
+                    and b"GO_PROXY_TOKEN" not in report_bytes
+                    and b"GOPROXY" not in report_bytes
+                    and "environment" not in collected_report
+                    and "test_process_env" not in collected_report
+                    and collected_report.get("environment_sha256")
+                    == helper.environment_fingerprint(collected_base)
+                    and "environment_summary" in collected_report):
+                print("ok   final uploaded report bytes contain no synthetic credential or raw environment")
+            else:
+                failures += 1
+                print("FAIL: final uploaded report leaked a synthetic credential/raw environment",
+                      file=sys.stderr)
 
             def collector_decision(label):
                 out = pathlib.Path(td) / ("collector-%s-decision.json" % label)
@@ -1006,6 +1063,9 @@ def behavioral_controls():
             inherited_variants = (
                 ("CPATH", "/opt/reviewer/include"),
                 ("MACOSX_DEPLOYMENT_TARGET", "15.0"),
+                ("GO_PROXY_TOKEN", "SYNTHETIC_E09_GO_PROXY_TOKEN_ROTATED"),
+                ("GOPROXY", "https://SYNTHETIC_E09_ROTATED_USER:SYNTHETIC_E09_ROTATED_PASSWORD"
+                            "@proxy.example.invalid/rotated-path"),
                 ("C_INCLUDE_PATH", "/opt/reviewer/c-include"),
                 ("CPLUS_INCLUDE_PATH", "/opt/reviewer/cxx-include"),
                 ("OBJC_INCLUDE_PATH", "/opt/reviewer/objc-include"),
@@ -1048,6 +1108,28 @@ def behavioral_controls():
                     failures += 1
                     print(f"FAIL: collector inherited {field} drift was not rejected end-to-end: "
                           f"{decision}", file=sys.stderr)
+
+            # A credential-bearing GOPROXY can come from the effective go env even if its raw env
+            # value is the same. Only the fingerprint changes/serializes; it must still revoke reuse.
+            collector_state["go_env"] = copy.deepcopy(collector_go_base)
+            collector_state["go_env"]["GOPROXY"] = (
+                "https://SYNTHETIC_E09_GOPROXY_GO_ENV_USER:"
+                "SYNTHETIC_E09_GOPROXY_GO_ENV_PASSWORD@proxy.example.invalid/go-env-path"
+            )
+            goenv_credential_other, goenv_credential_problems = helper.collect_environment(contract)
+            goenv_credential_decision, goenv_credential_output = collector_decision(
+                "go-env-goproxy-credential")
+            cases += 1
+            if (not goenv_credential_problems
+                    and helper.environment_fingerprint(collected_base)
+                    != helper.environment_fingerprint(goenv_credential_other)
+                    and goenv_credential_decision.get("skip") is False
+                    and "skip=false\n" in goenv_credential_output):
+                print("ok   credential-bearing effective go env GOPROXY drift => skip=false")
+            else:
+                failures += 1
+                print("FAIL: credential-bearing go env GOPROXY drift was not rejected",
+                      file=sys.stderr)
 
             collector_state["go_env"] = copy.deepcopy(collector_go_base)
             with mock.patch.dict(os.environ, {"GOARM64": "v8.4"}):

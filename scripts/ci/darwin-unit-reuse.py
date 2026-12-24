@@ -13,10 +13,15 @@ opts in and this module proves that:
   * the report artifact belongs to that exact run id and attempt, is live and unexpired, and its
     zip bytes match the API digest and size;
   * the report source, workflow, job, both required step outcomes, tags, package list, target,
-    GOPRIVATE, the complete closed environment handed to both `go test` and every probe (including
-    CPATH, deployment target, SDK/tool path and flags), the complete effective `go env -json`
-    measured under that exact environment (including GOARM64 and other architecture/CGO knobs),
-    and the runner/toolchain environment equal the client's.
+    GOPRIVATE and its non-secret runner/toolchain summary equal the client's. The report's
+    one-way `environment_sha256` equals the client's fingerprint of the complete closed
+    environment handed to both `go test` and every probe (including CPATH, deployment target,
+    SDK/tool path and flags) and of the complete effective `go env -json` measured there
+    (including GOARM64 and other architecture/CGO knobs).
+
+The uploaded report never includes the raw controlled environment or raw go env: arbitrary GO*
+values or URL userinfo can be credentials, so only an explicit non-secret summary and the
+one-way fingerprint are serialized.
 
 Anything missing, stale, ambiguous, unreadable or different returns skip=false, never an error
 that turns a missing report into a green gate or a hard failure. The caller keeps every other
@@ -113,6 +118,19 @@ CONTROLLED_ENV_PREFIXES = (
 # TMPDIR normally contains a per-VM random directory on macOS. Both test processes get the same
 # usable directory instead, and that fixed value is part of the recorded controlled environment.
 CONTROLLED_TMPDIR = "/tmp"
+
+# The uploaded report must never contain the raw controlled environment or the complete go env:
+# `GO*` can contain arbitrary credential names (e.g. GO_PROXY_TOKEN) and GOPROXY can be a URL with
+# user:pass. Only these fixed, non-secret toolchain facts are serialized for audit; the complete
+# local environment participates only through the one-way environment fingerprint.
+PUBLIC_GO_ENV_KEYS = (
+    "GOVERSION", "GOOS", "GOARCH", "CGO_ENABLED", "GOHOSTOS", "GOHOSTARCH",
+    "GOTOOLCHAIN", "GOEXPERIMENT", "GOFIPS140", "GOMAXPROCS",
+    "GOARM64", "GOAMD64", "GO386", "GOARM", "GOPPC64", "GORISCV64", "GOWASM",
+)
+PUBLIC_RUNNER_KEYS = ("environment", "os", "arch", "image_os", "image_version")
+PUBLIC_HOST_KEYS = ("system", "machine", "release", "macos_product_version", "macos_build_version")
+PUBLIC_COMPILER_KEYS = ("cc_version", "sdk_version", "sdk_path", "clang_path", "xcode_select_path")
 
 
 class ReuseRejected(Exception):
@@ -224,8 +242,10 @@ def collect_environment(contract=None):
     def value(label, function):
         try:
             return function()
-        except Exception as exc:
-            problems.append("%s unavailable: %s" % (label, exc))
+        except Exception:
+            # Never serialize exception text here: a command line derived from CC/CXX or similar
+            # could include a credential-looking argument. The label is fixed and non-sensitive.
+            problems.append("%s unavailable" % label)
             return ""
 
     runner = {
@@ -275,7 +295,7 @@ def collect_environment(contract=None):
         try:
             cc_parts = shlex.split(cc)
         except ValueError as exc:
-            problems.append("C compiler command is unusable: %s" % exc)
+            problems.append("C compiler command is unusable")
             cc_parts = []
         if cc_parts:
             cc_version = value(
@@ -332,6 +352,21 @@ def environment_fingerprint(environment):
     return json_sha256(comparable_environment(environment))
 
 
+def public_environment(environment):
+    """Return only fixed, non-secret audit fields; never the raw go env or process environment."""
+    runner = environment.get("runner") if isinstance(environment.get("runner"), dict) else {}
+    host = environment.get("host") if isinstance(environment.get("host"), dict) else {}
+    go = environment.get("go") if isinstance(environment.get("go"), dict) else {}
+    compiler = environment.get("compiler") if isinstance(environment.get("compiler"), dict) else {}
+    return {
+        "runner": {key: runner.get(key, "") for key in PUBLIC_RUNNER_KEYS},
+        "host": {key: host.get(key, "") for key in PUBLIC_HOST_KEYS},
+        "go": {key: go[key] for key in PUBLIC_GO_ENV_KEYS if key in go},
+        "go_version": environment.get("go_version", ""),
+        "compiler": {key: compiler.get(key, "") for key in PUBLIC_COMPILER_KEYS},
+    }
+
+
 def run_unit():
     contract = expected_contract()
     if contract["goprivate"] != REQUIRED_GOPRIVATE:
@@ -383,7 +418,9 @@ def build_report(contract, environment, environment_problems, repository, head_s
         "result": "passed",
         "contract": copy.deepcopy(contract),
         "contract_sha256": json_sha256(contract),
-        "environment": copy.deepcopy(environment),
+        # Safe public facts only. The complete effective environment and raw go env stay local;
+        # they enter the uploaded artifact solely through this irreversible fingerprint.
+        "environment_summary": public_environment(environment),
         "environment_complete": not environment_problems,
         "environment_problems": list(environment_problems),
         "environment_sha256": environment_fingerprint(environment),
@@ -679,17 +716,14 @@ def validate_reuse(report, evidence, contract, environment, repository, head_sha
              "native report contract digest is inconsistent")
     _require(report.get("environment_complete") is True and report.get("environment_problems") == [],
              "native report environment measurement is incomplete")
-    report_env = report.get("environment")
-    if (not isinstance(report_env, dict)
-            or canonical_bytes(comparable_environment(report_env)) != canonical_bytes(comparable_environment(environment))):
-        raise ReuseRejected("native report and client environments are not equivalent: %s"
-                            % ", ".join(_diff_keys(comparable_environment(report_env)
-                                                   if isinstance(report_env, dict) else {},
-                                                   comparable_environment(environment))))
-    _require(report.get("environment_sha256") == environment_fingerprint(report_env),
-             "native report environment digest is inconsistent")
+    expected_summary = public_environment(environment)
+    if canonical_bytes(report.get("environment_summary")) != canonical_bytes(expected_summary):
+        raise ReuseRejected("native report environment summary differs from the client's effective "
+                            "environment: %s"
+                            % ", ".join(_diff_keys(report.get("environment_summary"), expected_summary)))
     _require(report.get("environment_sha256") == environment_fingerprint(environment),
-             "native report environment digest differs from the client")
+             "native report environment fingerprint differs from the client's complete effective "
+             "environment")
     return {
         "workflow": WORKFLOW,
         "workflow_path": ".github/workflows/native-macos.yml",
