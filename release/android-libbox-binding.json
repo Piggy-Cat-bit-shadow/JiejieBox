@@ -152,37 +152,37 @@
   "selector_proof": {
     "schema_version": 2,
     "candidate": {
-      "commit": "a0839485d1160f3696b9f10974ccba9a1e5631aa",
-      "source_digest": "f9f75c9f45d0e5aa11166797708e829aa8a64e712ccd53d6797eb19e7bad68dc",
+      "commit": "ac8935a0a898470f7fcff97254f1432dfe5e73f0",
+      "source_digest": "663ec906c51df383d020631dea005e822362356011689e5df31b30bfddb3eab3",
       "source_count": 2957,
       "selector_inputs_digest": "0a34c5174309bf3080811114b595764ab985214f7023a4013a38af996104c794",
       "release_version": "0.1.68"
     },
     "binding": {
       "producer": {
-        "commit": "dc276675d9a2c789435b003a1436871b97d5b900",
-        "run_id": 51429051036,
-        "run_attempt": "1",
+        "commit": "69a53b78ac934ca5be09aad15e05741e9f2b0f2b",
+        "run_id": 51640210440,
+        "run_attempt": "2",
         "version": "0.1.68"
       },
       "additional_producers": [
         {
           "abi": "android/x86_64",
-          "commit": "dc276675d9a2c789435b003a1436871b97d5b900",
-          "run_id": 51429099894,
+          "commit": "69a53b78ac934ca5be09aad15e05741e9f2b0f2b",
+          "run_id": 51651144644,
           "run_attempt": "1",
           "version": "0.1.68",
-          "record_sha256": "aac3157058be808749ed3339805aeb07fdc2c0bd0c3f7156941c5f5ed3cd2865"
+          "record_sha256": "748db991f20e3db613535c1e618d5e5a3ddb8e43835a73947d0b3ad9202ae0c1"
         }
       ],
       "consumer": {
-        "commit": "c84975995bbbaad3c512d62cca6cca8eec88dae3",
-        "lock_sha256": "28a05b605c21e28f720d98638561e43f13df10f8bf29acc54723ca6f8185c93e"
+        "commit": "319ec9bca2bdec6d7767d57b30d0ddc65d9bfb08",
+        "lock_sha256": "a0511c9d69542108ddcf36b0da78719a151d653adb9e273fb5a795d05fdc9753"
       },
       "build_inputs": {
-        "source_digest": "f9f75c9f45d0e5aa11166797708e829aa8a64e712ccd53d6797eb19e7bad68dc",
+        "source_digest": "663ec906c51df383d020631dea005e822362356011689e5df31b30bfddb3eab3",
         "source_count": 2957,
-        "digest": "627e1fc7a06ddabfde1376d475c8847909e63884dc9d848e133c0107296f8836",
+        "digest": "1077d9507c7ac48338565f494a4caf0c2322f94a5ecbe394dfc0382c72a7b758",
         "count": 2958
       }
     },
@@ -195,9 +195,9 @@
       "android-main": {
         "tags": "with_quic,with_wireguard,with_utls,with_naive_outbound,with_xhttp,with_trusttunnel,with_awg,with_clash_api,with_usbip,with_openvpn,with_openconnect,with_ikev2,badlinkname,tfogo_checklinkname0,with_tailscale,ts_omit_logtail,ts_omit_ssh,ts_omit_drive,ts_omit_taildrop,ts_omit_webclient,ts_omit_doctor,ts_omit_capture,ts_omit_kube,ts_omit_aws,ts_omit_synology,ts_omit_bird,with_dhcp,grpcnotrace,http2legacy,with_low_memory",
         "tags_sha256": "626a43896d3f0449042640c3bd40356bbf34fd360092874ba2c9abc2b47ce90a",
-        "graph_digest": "b02c665e55b090d412bcb87b0b93822555641ba162ecd585486ceff0c38db14a",
+        "graph_digest": "ec4ea32e98b82deeb2a86465060154e2d1fa5cc1c7862e9148fd3b6b542f66ef",
         "graph_packages": 1173,
-        "dependency_files": 6727,
+        "dependency_files": 6728,
         "in_tree_files": 1210,
         "in_tree_digest": "f4b3abc72ab9274e0f47aa523505f63b445cf5b74f485f927dbe48ebebe55a83"
       },
@@ -215,11 +215,11 @@
       "kind": "github-actions-run-step",
       "repository": "Piggy-Cat-bit-shadow/JiejieBox",
       "workflow_path": ".github/workflows/android-libbox-binding.yml",
-      "run_id": 51435807679,
+      "run_id": 51654844003,
       "run_attempt": 1,
       "job_name": "Android libbox binding",
       "step_name": "Every resolved dependency file is inside the hashed input set",
-      "head_sha": "a0839485d1160f3696b9f10974ccba9a1e5631aa"
+      "head_sha": "ac8935a0a898470f7fcff97254f1432dfe5e73f0"
     }
   }
 }
