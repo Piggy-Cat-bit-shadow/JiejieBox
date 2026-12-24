@@ -87,6 +87,26 @@ def _one(steps, name):
     return matches[0] if len(matches) == 1 else None
 
 
+def _literal_workflow_env(path, job_name, step_name):
+    """Read the actual workflow env declarations for one unit step.
+
+    Only literal scalar values are returned. GitHub expressions (for example GH_TOKEN) are not
+    runner inputs for the unit command and are deliberately omitted from this fixture. This reads
+    the real YAML files; it is not a hand-crafted hypothetical environment.
+    """
+    workflow = yaml.safe_load(path.read_text(encoding="utf-8"))
+    job = (workflow.get("jobs") or {}).get(job_name) or {}
+    step = _one(job.get("steps") or [], step_name)
+    if step is None:
+        raise AssertionError("missing workflow step %r in %s" % (step_name, path))
+    declared = {}
+    for layer in (workflow.get("env") or {}, job.get("env") or {}, step.get("env") or {}):
+        for key, value in layer.items():
+            if isinstance(value, str) and "${{" not in value:
+                declared[str(key)] = value
+    return declared
+
+
 def _helper_contract():
     env = os.environ.copy()
     env["GOPRIVATE"] = helper.REQUIRED_GOPRIVATE
@@ -954,8 +974,7 @@ def behavioral_controls():
                     and "REVIEW_UNCONTROLLED_CLANG_INPUT"
                     not in collected_base["test_process_env"]
                     and collected_base["go"].get("GOPROXY") == synthetic_goproxy
-                    and collected_base["test_process_env"].get("GO_PROXY_TOKEN")
-                    == synthetic_go_proxy_token
+                    and "GO_PROXY_TOKEN" not in collected_base["test_process_env"]
                     and collected_base["test_process_env"].get("GOPROXY") == synthetic_goproxy
                     and "GITHUB_TOKEN" not in collected_base["test_process_env"]
                     and "ACTIONS_RUNTIME_TOKEN" not in collected_base["test_process_env"]
@@ -969,6 +988,22 @@ def behavioral_controls():
                 failures += 1
                 print(f"FAIL: collector did not capture the effective test environment: "
                       f"{collector_problems!r}", file=sys.stderr)
+
+            # GO_PROXY_TOKEN is not a Go-recognized input and must not be swept in by a GO*
+            # wildcard. Rotating it cannot leak into the test process/fingerprint.
+            with mock.patch.dict(os.environ, {
+                    "GO_PROXY_TOKEN": "SYNTHETIC_E09_GO_PROXY_TOKEN_ROTATED"}):
+                ignored_token_env, ignored_token_problems = helper.collect_environment(contract)
+            cases += 1
+            if (not ignored_token_problems
+                    and "GO_PROXY_TOKEN" not in ignored_token_env["test_process_env"]
+                    and helper.environment_fingerprint(collected_base)
+                    == helper.environment_fingerprint(ignored_token_env)):
+                print("ok   GO_PROXY_TOKEN is stripped as non-Go orchestration metadata")
+            else:
+                failures += 1
+                print("FAIL: GO_PROXY_TOKEN entered the controlled test environment",
+                      file=sys.stderr)
 
             collected_report = helper.build_report(
                 contract, collected_base, [], REPO, SHA, RUN_ID, ATTEMPT,
@@ -1063,7 +1098,6 @@ def behavioral_controls():
             inherited_variants = (
                 ("CPATH", "/opt/reviewer/include"),
                 ("MACOSX_DEPLOYMENT_TARGET", "15.0"),
-                ("GO_PROXY_TOKEN", "SYNTHETIC_E09_GO_PROXY_TOKEN_ROTATED"),
                 ("GOPROXY", "https://SYNTHETIC_E09_ROTATED_USER:SYNTHETIC_E09_ROTATED_PASSWORD"
                             "@proxy.example.invalid/rotated-path"),
                 ("C_INCLUDE_PATH", "/opt/reviewer/c-include"),
@@ -1160,6 +1194,90 @@ def behavioral_controls():
             else:
                 failures += 1
                 print("FAIL: raw GOARM64 process-env drift was not refused", file=sys.stderr)
+
+            # Positive control based on the two real workflow env declarations, not an ideal
+            # hand-built pair: client declares GOOS_TARGET/GOARCH_TARGET/CGO_ENABLED_TARGET while
+            # native does not. The shared constructor must drop those orchestration values, yield
+            # an equal closed env/fingerprint for otherwise identical conditions, and the real
+            # collector -> build_report -> decide path must write skip=true.
+            native_declared_env = _literal_workflow_env(
+                NATIVE, "naive-uot", helper.UNIT_STEP)
+            client_declared_env = _literal_workflow_env(
+                CLIENT, "macos-arm64", "unit tests (macOS tags)")
+            orchestration_only = {"GOOS_TARGET", "GOARCH_TARGET", "CGO_ENABLED_TARGET"}
+            cases += 1
+            if (orchestration_only <= set(client_declared_env)
+                    and not (orchestration_only & set(native_declared_env))
+                    and client_declared_env.get("GOPRIVATE") == helper.REQUIRED_GOPRIVATE
+                    and native_declared_env.get("GOPRIVATE") == helper.REQUIRED_GOPRIVATE):
+                print("ok   actual workflow env declarations contain client-only orchestration targets")
+            else:
+                failures += 1
+                print("FAIL: could not read the expected orchestration targets from the workflows",
+                      file=sys.stderr)
+
+            common_runner_env = {
+                "PATH": "/opt/reviewer/bin:/usr/bin:/bin", "HOME": "/Users/reviewer",
+                "USER": "reviewer", "LOGNAME": "reviewer", "SHELL": "/bin/bash",
+                "LANG": "en_US.UTF-8",
+            }
+            common_workflow_base = dict(collector_os)
+            common_workflow_base.update(common_runner_env)
+            collector_state["go_env"] = copy.deepcopy(collector_go_base)
+            with mock.patch.dict(os.environ, {
+                    **common_workflow_base, **native_declared_env}, clear=True):
+                workflow_native_env, workflow_native_problems = helper.collect_environment(contract)
+            with mock.patch.dict(os.environ, {
+                    **common_workflow_base, **client_declared_env}, clear=True):
+                workflow_client_env, workflow_client_problems = helper.collect_environment(contract)
+                workflow_contract = helper.expected_contract(ROOT)
+                workflow_report = helper.build_report(
+                    contract, workflow_native_env, [], REPO, SHA, RUN_ID, ATTEMPT,
+                    helper.JOB_KEY, "workflow_dispatch", "refs/heads/testing",
+                    ("success", "success"),
+                )
+                workflow_report_path = pathlib.Path(td) / "actual-workflow-report.json"
+                helper._write_json(workflow_report_path, workflow_report)
+                workflow_report_bytes = workflow_report_path.read_bytes()
+                workflow_out = pathlib.Path(td) / "actual-workflow-decision.json"
+                workflow_github = pathlib.Path(td) / "actual-workflow-output"
+                workflow_remote = {
+                    "report": workflow_report, "artifact": artifact,
+                    "report_sha256": "sha256:" + hashlib.sha256(
+                        json.dumps(workflow_report).encode("utf-8")).hexdigest(),
+                    "zip_sha256": artifact["digest"],
+                }
+                with mock.patch.object(helper, "repository_head", return_value=SHA), \
+                        mock.patch.object(helper, "fetch_remote_report",
+                                          return_value=workflow_remote):
+                    helper.decide(REPO, SHA, str(evidence_file), td,
+                                  str(workflow_out), str(workflow_github))
+                workflow_decision = json.loads(workflow_out.read_text(encoding="utf-8"))
+                workflow_output = workflow_github.read_text(encoding="utf-8")
+            cases += 1
+            workflow_targets_dropped = (
+                not workflow_native_problems and not workflow_client_problems
+                and orchestration_only.isdisjoint(workflow_native_env["test_process_env"])
+                and orchestration_only.isdisjoint(workflow_client_env["test_process_env"])
+                and all(key not in workflow_client_env["test_process_env"]
+                        for key in ("BINARY", "TAGS_FILE"))
+                and workflow_native_env["test_process_env"]
+                == workflow_client_env["test_process_env"]
+                and workflow_contract == contract
+            )
+            cases += 1
+            if workflow_targets_dropped \
+                    and helper.environment_fingerprint(workflow_native_env) \
+                    == helper.environment_fingerprint(workflow_client_env) \
+                    and workflow_decision.get("skip") is True \
+                    and "skip=true\n" in workflow_output \
+                    and all(key.encode() not in workflow_report_bytes
+                            for key in orchestration_only | {"BINARY", "TAGS_FILE"}):
+                print("ok   real native/client workflow env declarations -> equal fingerprint -> decide skip=true")
+            else:
+                failures += 1
+                print("FAIL: actual workflow env declarations did not produce a reusable positive path",
+                      file=sys.stderr)
 
     print(f"behavioral reuse controls: {cases} cases, {failures} failed")
     return 1 if failures else 0

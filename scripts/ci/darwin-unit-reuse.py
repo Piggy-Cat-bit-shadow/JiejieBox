@@ -93,28 +93,50 @@ REQUIRED_GOPRIVATE = "github.com/Piggy-Cat-bit-shadow/*"
 # GOARM64, GOAMD64, GO386, GOARM, GOPPC64, GORISCV64, GOWASM, CGO_*, GOEXPERIMENT and every other
 # value the toolchain reports for the exact environment handed to `go test`.
 #
-# We also stop inheriting the rest of the runner/job environment into the test process. Compiler
-# drivers consult many more variables than a hand-picked Go list can cover: CPATH and friends,
-# MACOSX_DEPLOYMENT_TARGET, SDKROOT, DEVELOPER_DIR, LIBRARY_PATH, COMPILER_PATH, CFLAGS/LDFLAGS,
-# dynamic-loader paths and so on. The closed pass-through below is the ONLY inherited part;
-# everything else is removed from the child. CPATH and MACOSX_DEPLOYMENT_TARGET are included so a
-# changed inherited value is compared (and makes reuse ineligible) rather than ignored.
+# We also stop inheriting the rest of the runner/job environment into the test process. The
+# closed pass-through below is the ONLY inherited part; everything else is removed from the child.
+# It is an explicit allowlist, not a prefix match: workflow orchestration variables such as
+# GOOS_TARGET/GOARCH_TARGET/CGO_ENABLED_TARGET (or any future GO*-looking job metadata) must not
+# enter the fingerprint. CPATH, MACOSX_DEPLOYMENT_TARGET, include/library/SDK/flags/dyld and the
+# full known Go/CGO knob set remain so real drift is compared.
 CONTROLLED_ENV_EXACT = frozenset({
-    "PATH", "HOME", "USER", "LOGNAME", "SHELL", "LANG", "TZ",
+    "PATH", "HOME", "USER", "LOGNAME", "SHELL", "LANG", "LANGUAGE", "TZ",
+    "LC_ALL", "LC_CTYPE", "LC_MESSAGES", "LC_NUMERIC", "LC_TIME", "LC_COLLATE", "LC_MONETARY",
     # C/C++/Objective-C compiler and linker driver inputs.
-    "CC", "CXX", "CPP", "AR", "AS", "LD", "NM", "RANLIB", "STRIP",
+    "CC", "CXX", "CPP", "AR", "AS", "LD", "NM", "RANLIB", "STRIP", "LIBTOOL",
     "CFLAGS", "CXXFLAGS", "CPPFLAGS", "OBJCFLAGS", "OBJCXXFLAGS", "LDFLAGS",
     "ASFLAGS", "ARFLAGS",
     "CPATH", "C_INCLUDE_PATH", "CPLUS_INCLUDE_PATH", "OBJC_INCLUDE_PATH",
     "OBJCPLUS_INCLUDE_PATH", "LIBRARY_PATH", "COMPILER_PATH", "GCC_EXEC_PREFIX",
     "SDKROOT", "MACOSX_DEPLOYMENT_TARGET", "MACOSX_RPATH", "DEVELOPER_DIR",
     "DEVELOPER_SDK_DIR", "TOOLCHAINS", "XCODE_XCCONFIG_FILE",
-    "PKG_CONFIG",
+    "CCC_OVERRIDE_OPTIONS", "CCC_PRINT_OPTIONS", "CCC_PRINT_PHASES", "CCC_ADD_ARGS",
+    "PKG_CONFIG", "PKG_CONFIG_PATH", "PKG_CONFIG_LIBDIR", "PKG_CONFIG_SYSROOT_DIR",
+    "PKG_CONFIG_SYSTEM_INCLUDE_PATH", "PKG_CONFIG_SYSTEM_LIBRARY_PATH",
+    "PKG_CONFIG_ALLOW_SYSTEM_CFLAGS", "PKG_CONFIG_ALLOW_SYSTEM_LIBS",
+    "DYLD_LIBRARY_PATH", "DYLD_FALLBACK_LIBRARY_PATH", "DYLD_FRAMEWORK_PATH",
+    "DYLD_FALLBACK_FRAMEWORK_PATH", "DYLD_INSERT_LIBRARIES", "DYLD_ROOT_PATH",
+    "DYLD_SHARED_CACHE_DIR", "DYLD_SHARED_REGION", "DYLD_IMAGE_SUFFIX",
+    "DYLD_PRINT_LIBRARIES", "DYLD_PRINT_RPATHS", "DYLD_PRINT_INITIALIZERS",
+    "DYLD_PRINT_STATISTICS",
+    "LD_LIBRARY_PATH", "LD_RUN_PATH", "LD_PRELOAD",
+    "ASAN_OPTIONS", "TSAN_OPTIONS", "MSAN_OPTIONS", "UBSAN_OPTIONS",
+    # Known Go command/runtime and CGO inputs. Deliberately no "GO*" wildcard:
+    # GOOS_TARGET/GOARCH_TARGET/CGO_ENABLED_TARGET are client-only orchestration values.
+    "GO111MODULE", "GO386", "GOAMD64", "GOARCH", "GOARM", "GOARM64", "GOAUTH", "GOBIN",
+    "GOCACHE", "GOCACHEPROG", "GOCOVERDIR", "GOCROSSCOMPILECGO", "GODEBUG", "GOENV",
+    "GOEXPERIMENT", "GOFIPS140", "GOFLAGS", "GOGC", "GOHOSTARCH", "GOHOSTOS",
+    "GOINSECURE", "GOTELEMETRY",
+    "GOMAXPROCS", "GOMEMLIMIT", "GOMIPS", "GOMIPS64", "GOMODCACHE", "GONOPROXY",
+    "GONOSUMDB", "GOOS", "GOPATH", "GOPPC64", "GOPRIVATE", "GOPROXY", "GORACE",
+    "GORISCV64", "GOROOT", "GOSUMDB", "GOTMPDIR", "GOTOOLCHAIN", "GOTRACEBACK",
+    "GOVCS", "GOVERSION", "GOWASM", "GOWORK",
+    "CGO_ENABLED", "CGO_CFLAGS", "CGO_CFLAGS_ALLOW", "CGO_CFLAGS_DISALLOW",
+    "CGO_CPPFLAGS", "CGO_CPPFLAGS_ALLOW", "CGO_CPPFLAGS_DISALLOW",
+    "CGO_CXXFLAGS", "CGO_CXXFLAGS_ALLOW", "CGO_CXXFLAGS_DISALLOW",
+    "CGO_FFLAGS", "CGO_FFLAGS_ALLOW", "CGO_FFLAGS_DISALLOW",
+    "CGO_LDFLAGS", "CGO_LDFLAGS_ALLOW", "CGO_LDFLAGS_DISALLOW",
 })
-CONTROLLED_ENV_PREFIXES = (
-    "GO", "CGO_", "LC_", "CCC_", "MACOSX_", "XCODE_", "DYLD_", "LD_", "PKG_CONFIG_",
-    "ASAN_", "TSAN_", "MSAN_", "UBSAN_",
-)
 # TMPDIR normally contains a per-VM random directory on macOS. Both test processes get the same
 # usable directory instead, and that fixed value is part of the recorded controlled environment.
 CONTROLLED_TMPDIR = "/tmp"
@@ -209,7 +231,7 @@ def test_process_environment(contract=None):
     contract = expected_contract() if contract is None else contract
     env = {}
     for key, value in os.environ.items():
-        if key in CONTROLLED_ENV_EXACT or key.startswith(CONTROLLED_ENV_PREFIXES):
+        if key in CONTROLLED_ENV_EXACT:
             env[key] = value
     env.update({"TMPDIR": CONTROLLED_TMPDIR, "TMP": CONTROLLED_TMPDIR,
                 "TEMP": CONTROLLED_TMPDIR})
