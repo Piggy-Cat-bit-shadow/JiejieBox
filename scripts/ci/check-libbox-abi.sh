@@ -57,11 +57,11 @@ CONTRACT_CHECK="$script_dir/libbox-ffi-contract.py"
 # The client revisions this gate was verified against. The superproject gitlinks must resolve to
 # these. A checkout of either client at another revision has not been shown to carry the sing-ffi
 # bindings (Frameworks/Libbox on Apple, the new Kotlin API on Android).
-# bd7ae7d5349b is a direct child of verified c84975995bbb: it changes only
-# app/src/test/java/io/nekohasekai/sfa/utils/SubscriptionFetcherTest.kt. The
-# sing-ffi Kotlin sources, libbox.lock.properties and AAR producer pins are
-# byte-identical to that verified client.
-VERIFIED_ANDROID_SHA="bd7ae7d5349b59d8e68a63f6ea88cc42cc667419"
+# 319ec9bca2bd is the binding-generated client commit on verified bd7ae7d5349b.
+# It changes only libbox.lock.properties (the 12 lock fields) to record the
+# new ARM64/x86_64 producers at 69a53b78ac93; the sing-ffi Kotlin sources are
+# byte-identical to the previously verified client.
+VERIFIED_ANDROID_SHA="319ec9bca2bdec6d7767d57b30d0ddc65d9bfb08"
 # 3cd7d437 is the MEM-02 Apple pin: memory-control files/tests plus the internal access fix
 # for ExtensionMemoryControl's extension; no Frameworks/Libbox or sing-ffi binding file moved.
 VERIFIED_APPLE_SHA="3cd7d43744cac3affe1aee56b28d920786535daa"

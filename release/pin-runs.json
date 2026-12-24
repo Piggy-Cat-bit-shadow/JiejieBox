@@ -3428,7 +3428,7 @@
       "relation": "identical",
       "policy": "update",
       "observed_at": "2026-12-25",
-      "note": "2026-12-25 round29 candidate: client bd7ae7d5349b is the direct test-only child of verified c84975995bbb (only SubscriptionFetcherTest.kt +16/-4; sing-ffi Kotlin sources, libbox.lock.properties and dual-ABI AAR pins are byte-identical). Client observation only, not new producer evidence: binding remains pending-production for the E07/H2 go.mod/go.sum inputs; new producers are required."
+      "note": "2026-12-25 round29: new dual-ABI producers built at kernel 69a53b78ac93 (ARM64 run51640210440 attempt2; x86_64 run51651144644 attempt1); android-libbox-binding.py bind verified their bytes and generated lock-only client 319ec9bca2bd plus root binding. The recorded tip/pin here is still the last remote observation bd7ae7d5349b; push C=319ec9bca2bd to sing-box-for-android main, then rerun release-freeze resolve/check and check-pin-runs --update-observations to record C. selector_proof stale pending the real binding workflow."
     },
     {
       "repo": "Piggy-Cat-bit-shadow/sing-box-for-desktop",
