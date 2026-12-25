@@ -924,6 +924,11 @@ func (t *adaptiveTimer) start(carriedState *timerState) {
 	t.pressureGCLastValidUsage = 0
 	if carriedState != nil {
 		t.timerState = *carriedState
+		// Keep the published band consistent with the carried state. A fresh timer's atom is
+		// zero (None); without this the first reloaded poll (previous state already Triggered)
+		// would skip the flow-observation sample although the offer gate can be open. The next
+		// poll's normal t.pressure.Store below would have corrected it only after that poll.
+		t.pressure.Store(uint32(t.state.memoryPressure()))
 		t.timer = time.AfterFunc(t.minInterval, t.poll)
 		return
 	}
@@ -1153,11 +1158,20 @@ func (t *adaptiveTimer) poll() {
 	}
 	var directorFlows []adapter.FlowObservation
 	var directorFlowSummary adapter.FlowReclaimSummary
-	if t.memoryDirectorFlowObservations != nil {
+	directorFlowsSampled := false
+	// The candidate-offer gate requires a sustained Triggered state (published Critical).
+	// FlowObservations allocates a slice of every tracked connection and takes one copy-owner
+	// lock per connection; sampling it on every Armed/Warning poll (the 100 ms band cadence)
+	// pays that scan for candidates the gate cannot offer. The atom is the state published by
+	// the previous poll (or by the crisis/pressure Critical publication). A poll whose sample
+	// newly enters Triggered is the edge poll: the gate rejects it ('not-trigger-edge') and
+	// the next poll, whose atom is Critical, samples again.
+	if t.memoryDirectorFlowObservations != nil && tun.MemoryPressure(t.pressure.Load()) == tun.MemoryPressureCritical {
 		directorFlows = t.memoryDirectorFlowObservations()
 		if t.memoryDirectorFlowSummary != nil {
 			directorFlowSummary = t.memoryDirectorFlowSummary()
 		}
+		directorFlowsSampled = true
 	}
 	var directorTUN adapter.TUNMemoryObservation
 	if t.memoryDirectorTUNObservation != nil {
@@ -1334,7 +1348,7 @@ func (t *adaptiveTimer) poll() {
 	// obligation submitted in this poll owns the single queue slot first. The step only calls
 	// the pure planner; a selected Action becomes a normal queued reclaimDirector request.
 	if (t.memoryDirectorDNSTrim != nil && t.memoryDirectorDNSStats != nil) || t.memoryDirectorFlowObservations != nil || t.memoryDirectorTUNObservation != nil {
-		t.memoryDirectorStepWithFlowsAndTUNLocked(sample, connections, state, triggered, directorStats, directorFlows, directorFlowSummary, directorTUN, observation)
+		t.memoryDirectorStepWithFlowsAndTUNLocked(sample, connections, state, triggered, directorStats, directorFlows, directorFlowSummary, directorTUN, observation, directorFlowsSampled)
 	} else if t.memoryDiagnosticsEnabled() {
 		// Non-NetworkExtension policies (including the Windows memory_limit timer) have no
 		// memory-director step, but the generic action-end rebound watch must still see every

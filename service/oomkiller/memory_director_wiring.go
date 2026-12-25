@@ -133,6 +133,7 @@ const (
 	memoryDirectorSupplyReasonInvalidObservation = "invalid-observation"
 	memoryDirectorSupplyReasonGenerationMismatch = "generation-mismatch"
 	memoryDirectorSupplyReasonNoIdleCapacity     = "no-idle-capacity"
+	memoryDirectorSupplyReasonNotSampled         = "not-sampled"
 )
 
 // memoryDirectorFlowCandidateID encodes the owner instance and the flow's own (ID, generation)
@@ -920,17 +921,22 @@ func (t *adaptiveTimer) memoryDirectorStepLocked(sample memorySample, connection
 	// Direct test/legacy callers do not go through poll's pre-sample observationSeq.Add(1);
 	// mark this call as its own sample so post-terminal retest ordering still works for them.
 	observationSequence := t.observationSeq.Add(1)
-	return t.memoryDirectorStepWithFlowsAndTUNLocked(sample, connections, state, triggered, stats, nil, adapter.FlowReclaimSummary{}, adapter.TUNMemoryObservation{}, observationSequence)
+	return t.memoryDirectorStepWithFlowsAndTUNLocked(sample, connections, state, triggered, stats, nil, adapter.FlowReclaimSummary{}, adapter.TUNMemoryObservation{}, observationSequence, true)
 }
 
 // memoryDirectorStepWithFlowsLocked is memoryDirectorStepLocked with the connection manager's
 // flow snapshot. The DNS-only wrapper above keeps the legacy call sites (and tests) unchanged.
 func (t *adaptiveTimer) memoryDirectorStepWithFlowsLocked(sample memorySample, connections int, state pressureState, triggered bool, stats adapter.MemoryCacheStats, flows []adapter.FlowObservation, flowSummary adapter.FlowReclaimSummary) MemoryDirectorDecision {
 	observationSequence := t.observationSeq.Add(1)
-	return t.memoryDirectorStepWithFlowsAndTUNLocked(sample, connections, state, triggered, stats, flows, flowSummary, adapter.TUNMemoryObservation{}, observationSequence)
+	return t.memoryDirectorStepWithFlowsAndTUNLocked(sample, connections, state, triggered, stats, flows, flowSummary, adapter.TUNMemoryObservation{}, observationSequence, true)
 }
 
-func (t *adaptiveTimer) memoryDirectorStepWithFlowsAndTUNLocked(sample memorySample, connections int, state pressureState, triggered bool, stats adapter.MemoryCacheStats, flows []adapter.FlowObservation, flowSummary adapter.FlowReclaimSummary, tunObservation adapter.TUNMemoryObservation, observationSequence uint64) MemoryDirectorDecision {
+// flowsSampled reports whether this poll's caller actually took the flow observation (and
+// summary) snapshot. poll() skips it while the previously published pressure is not Critical
+// because the offer gate cannot be open in that band; the direct wrappers above always pass
+// true because their caller supplied the flows explicitly. A false value must not be compared
+// with the stored flow owner/generation: a zero summary is "not observed", not a new owner.
+func (t *adaptiveTimer) memoryDirectorStepWithFlowsAndTUNLocked(sample memorySample, connections int, state pressureState, triggered bool, stats adapter.MemoryCacheStats, flows []adapter.FlowObservation, flowSummary adapter.FlowReclaimSummary, tunObservation adapter.TUNMemoryObservation, observationSequence uint64, flowsSampled bool) MemoryDirectorDecision {
 	now := t.clockNow()
 	t.memoryDirectorEnsureInstanceLocked()
 	crisisReboundWasLatched := t.memoryDirectorCrisisRebound
@@ -944,7 +950,7 @@ func (t *adaptiveTimer) memoryDirectorStepWithFlowsAndTUNLocked(sample memorySam
 		t.memoryDirectorDNSPolicyGeneration = stats.PolicyGeneration
 		t.memoryDirectorDNSNetworkGeneration = stats.NetworkGeneration
 	}
-	if t.memoryDirectorFlowObservations != nil {
+	if t.memoryDirectorFlowObservations != nil && flowsSampled {
 		if !t.memoryDirectorHaveFlowGeneration || flowSummary.OwnerID != t.memoryDirectorFlowOwner || flowSummary.Generation != t.memoryDirectorFlowGeneration {
 			t.memoryDirectorHaveFlowGeneration = true
 			t.memoryDirectorFlowOwner = flowSummary.OwnerID
@@ -1070,7 +1076,9 @@ func (t *adaptiveTimer) memoryDirectorStepWithFlowsAndTUNLocked(sample memorySam
 		}
 
 		flowSupply := MemoryDiagnosticSupply{Provider: "flow", Wired: t.memoryDirectorFlowObservations != nil}
-		if flowSupply.Wired {
+		if flowSupply.Wired && !flowsSampled {
+			flowSupply.Reason = memoryDirectorSupplyReasonNotSampled
+		} else if flowSupply.Wired {
 			flowSupply.Observed = len(flows)
 			for _, flow := range flows {
 				if candidate, ok := memoryDirectorFlowCandidate(flow, obs.Generation); ok {

@@ -578,6 +578,14 @@ type memoryDirectorAttempt struct {
 	// attempt's key and counters survive any estimate drift.
 	ActionEstimateBytes uint64
 	ActionTargetBytes   uint64
+	// Retired is set when the owner receipt for this attempt reported the candidate's object
+	// retired (ObjectRetired) or an outcome that explicitly retired it. Such an attempt is
+	// terminal: once the candidate is no longer offered there is nothing left to suppress.
+	// Candidate IDs with a per-object identity (route-flow:owner:flow:generation) are
+	// monotonic and never reused, so Next drops Retired attempts whose CandidateID is absent
+	// from the offered list; this keeps a long sustained Triggered epoch from accumulating one
+	// entry per retired flow (and cloning all of them on every Next call).
+	Retired bool
 }
 
 type memoryDirectorEstimate struct {
@@ -970,6 +978,26 @@ func (p *MemoryDirectorPlanner) Next(obs MemoryDirectorObs, candidates []MemoryD
 		return decision
 	}
 
+	// A terminal attempt for an object that was retired is dead weight once the candidate is
+	// no longer offered: the per-object candidate ID (route-flow:owner:flow:generation) is
+	// monotonic and never reused, so its suppression state cannot be observed again. Drop it
+	// here (the candidate list is the current offered truth) so a long Triggered epoch does
+	// not accumulate one attempt per retired flow and clone all of them on every Next.
+	if len(p.attempts) > 0 {
+		kept := p.attempts[:0]
+		for index := range p.attempts {
+			attempt := p.attempts[index]
+			if attempt.Retired && !memoryDirectorCandidateOffered(candidates, attempt.CandidateID) {
+				continue
+			}
+			kept = append(kept, attempt)
+		}
+		for index := len(kept); index < len(p.attempts); index++ {
+			p.attempts[index] = memoryDirectorAttempt{}
+		}
+		p.attempts = kept
+	}
+
 	// Candidate eligibility: candidate + permission + fresh generation + not suppressed +
 	// not in an uncertain shared group. A drop in footprint never creates a candidate.
 	type eligibleCandidate struct {
@@ -1313,11 +1341,17 @@ func (p *MemoryDirectorPlanner) applyReceipt(receipt MemoryDirectorReceipt, obse
 		until := now.Add(p.Config.SettleWindow)
 		p.settle = memoryDirectorSettle{kind: wait, until: until, actionID: action.ActionID, candidateID: action.CandidateID, generation: action.Generation}
 		p.recordReleasePending(action, now, until)
+		if receipt.ObjectRetired {
+			p.markAttemptRetired(action)
+		}
 		return true, MemoryDirectorOutcomeReleaseWait, remaining, ""
 	case wait == MemoryDirectorWaitPagePending || (receipt.ObjectRetired && !receipt.PagesReturnedKnown):
 		until := now.Add(p.Config.SettleWindow)
 		p.settle = memoryDirectorSettle{kind: MemoryDirectorWaitPagePending, until: until, actionID: action.ActionID, candidateID: action.CandidateID, generation: action.Generation}
 		p.recordPagesPending(action, now, until)
+		if receipt.ObjectRetired {
+			p.markAttemptRetired(action)
+		}
 		return true, MemoryDirectorOutcomePagesPending, remaining, ""
 	case credit > 0:
 		if remaining == 0 {
@@ -1400,6 +1434,28 @@ func (p *MemoryDirectorPlanner) findAttempt(key string) (memoryDirectorAttempt, 
 	return memoryDirectorAttempt{}, false
 }
 
+// memoryDirectorCandidateOffered reports whether candidateID is in this observation's
+// offered candidate list (pure, allocation-free).
+func memoryDirectorCandidateOffered(candidates []MemoryDirectorCandidate, candidateID string) bool {
+	for index := range candidates {
+		if candidates[index].ID == candidateID {
+			return true
+		}
+	}
+	return false
+}
+
+// markAttemptRetired flags the already-recorded attempt for this action so the next Next
+// call can drop it once the candidate is no longer offered.
+func (p *MemoryDirectorPlanner) markAttemptRetired(action MemoryDirectorAction) {
+	for index := range p.attempts {
+		if p.attempts[index].Key == action.DedupKey {
+			p.attempts[index].Retired = true
+			return
+		}
+	}
+}
+
 func (p *MemoryDirectorPlanner) findEstimate(candidateID string, generation uint64) (memoryDirectorEstimate, bool) {
 	for i := range p.estimates {
 		if p.estimates[i].CandidateID == candidateID && p.estimates[i].Generation == generation {
@@ -1474,6 +1530,7 @@ func (p *MemoryDirectorPlanner) creditAction(action MemoryDirectorAction, actual
 
 func (p *MemoryDirectorPlanner) recordLowYield(action MemoryDirectorAction, now time.Time, retired bool) {
 	attempt := p.ensureAttempt(action, now)
+	attempt.Retired = retired
 	attempt.LowYields++
 	attempt.Failures = 0
 	attempt.Outcome = MemoryDirectorOutcomeLowYield
@@ -1486,6 +1543,7 @@ func (p *MemoryDirectorPlanner) recordLowYield(action MemoryDirectorAction, now 
 
 func (p *MemoryDirectorPlanner) recordProgress(action MemoryDirectorAction, now time.Time, outcome MemoryDirectorOutcome, remaining uint64, retired bool) {
 	attempt := p.ensureAttempt(action, now)
+	attempt.Retired = retired
 	attempt.LowYields = 0
 	attempt.Failures = 0
 	attempt.Outcome = outcome
