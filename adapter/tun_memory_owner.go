@@ -1,10 +1,12 @@
 package adapter
 
 import (
+	"errors"
 	"sync"
 	"sync/atomic"
 	"time"
 
+	"github.com/sagernet/sing-box/common/resourceguard"
 	"github.com/sagernet/sing-tun"
 )
 
@@ -14,6 +16,12 @@ const (
 	tunMemoryOwnerReceiptWaitLimit = 30 * time.Second
 	tunMemoryOwnerReceiptPollMin   = time.Millisecond
 	tunMemoryOwnerReceiptPollMax   = 16 * time.Millisecond
+)
+
+var (
+	errTUNMemoryPressureGateGeneration  = errors.New("tun memory pressure gate: generation mismatch")
+	errTUNMemoryPressureGateBusy        = errors.New("tun memory pressure gate: a trim is outstanding")
+	errTUNMemoryPressureGateUnavailable = errors.New("tun memory pressure gate: tun unavailable")
 )
 
 // tunMemoryOutstandingTrim is an engine trim whose terminal receipt has not been observed yet.
@@ -65,6 +73,11 @@ type TUNMemoryOwnerHandle struct {
 	nextDirectiveVersion uint64
 	outstanding          *tunMemoryOutstandingTrim
 	receiptWaitLimit     time.Duration
+	// pressureFrozen records that a Critical-pressure trim closed the read-growth gate through
+	// this handle. It is only a local marker: the engine is the authority for the gate field,
+	// and a successful SetTUNMemoryPressureGate(false) (or the snapshot already matching the
+	// requested state) keeps this marker in step with it.
+	pressureFrozen bool
 }
 
 func NewTUNMemoryOwnerHandle(control tun.TUNMemoryControl) *TUNMemoryOwnerHandle {
@@ -74,6 +87,8 @@ func NewTUNMemoryOwnerHandle(control tun.TUNMemoryControl) *TUNMemoryOwnerHandle
 		receiptWaitLimit: tunMemoryOwnerReceiptWaitLimit,
 	}
 }
+
+var _ TUNMemoryPressureGate = (*TUNMemoryOwnerHandle)(nil)
 
 func (o *TUNMemoryOwnerHandle) observation() TUNMemoryObservation {
 	if o == nil || o.control == nil {
@@ -199,16 +214,27 @@ func (o *TUNMemoryOwnerHandle) TrimTUNMemoryWithPermit(actionID uint64, permit T
 	// terminal receipt happens after unlocking so Publish/Revoke and cancellation remain possible.
 	o.nextDirectiveVersion++
 	version := o.nextDirectiveVersion
+	// A trim granted while pressure is Critical also closes the read-growth gate, in the same
+	// engine directive as the trim. The trim has just lowered the limit to the floor; without
+	// the freeze the next busy window would grow the pool back from fresh demand. The gate only
+	// limits future read-slot growth: already-read packets and live flows are untouched. The
+	// scheduler releases it (SetTUNMemoryPressureGate(false, generation)) when pressure leaves
+	// Triggered or the owner lifecycle stops.
+	pressureFreeze := permit.Level >= uint8(resourceguard.LevelCritical)
+	freeze := snapshot.FreezeReadGrowth || pressureFreeze
 	err := o.control.ApplyTUNMemoryDirective(tun.TUNMemoryDirective{
 		Version:          version,
 		ReadBatchCeiling: snapshot.ReadBatchCeiling,
-		FreezeReadGrowth: snapshot.FreezeReadGrowth,
+		FreezeReadGrowth: freeze,
 		TrimActionID:     actionID,
 	})
 	if err != nil {
 		o.mu.Unlock()
 		result.Receipt = tun.TUNMemoryTrimReceipt{ActionID: actionID, DirectiveVersion: version, Executed: false, Reason: "apply-failed: " + err.Error()}
 		return result
+	}
+	if pressureFreeze {
+		o.pressureFrozen = true
 	}
 	outstanding := &tunMemoryOutstandingTrim{
 		actionID:         actionID,
@@ -242,6 +268,48 @@ func (o *TUNMemoryOwnerHandle) TrimTUNMemoryWithPermit(actionID uint64, permit T
 		ActionID: actionID, DirectiveVersion: version, Executed: false, Reason: waitResult,
 	}
 	return result
+}
+
+// SetTUNMemoryPressureGate implements TUNMemoryPressureGate. It changes only the existing
+// sing-tun FreezeReadGrowth field for this generation: no permit is consumed, no trim runs and no
+// engine-owned capacity is touched. freeze=true closes the gate at the current read limit (the
+// limit a Critical trim already lowered to the floor); freeze=false restores normal
+// demand-sized growth. The owner lock is held only for the short directive publication, and a
+// still-outstanding trim is reported as busy instead of revoking its pending action.
+func (o *TUNMemoryOwnerHandle) SetTUNMemoryPressureGate(freeze bool, generation uint64) error {
+	if o == nil || o.control == nil || generation == 0 || generation != o.generation {
+		return errTUNMemoryPressureGateGeneration
+	}
+	o.mu.Lock()
+	defer o.mu.Unlock()
+	if generation != o.generation {
+		return errTUNMemoryPressureGateGeneration
+	}
+	if !freeze && !o.pressureFrozen {
+		// This handle never froze a Critical trim (or already released it): nothing to change.
+		return nil
+	}
+	if o.outstanding != nil {
+		return errTUNMemoryPressureGateBusy
+	}
+	snapshot := o.control.TUNMemorySnapshot()
+	if !snapshot.Running {
+		return errTUNMemoryPressureGateUnavailable
+	}
+	if snapshot.FreezeReadGrowth == freeze {
+		o.pressureFrozen = freeze
+		return nil
+	}
+	o.nextDirectiveVersion++
+	if err := o.control.ApplyTUNMemoryDirective(tun.TUNMemoryDirective{
+		Version:          o.nextDirectiveVersion,
+		ReadBatchCeiling: snapshot.ReadBatchCeiling,
+		FreezeReadGrowth: freeze,
+	}); err != nil {
+		return err
+	}
+	o.pressureFrozen = freeze
+	return nil
 }
 
 // reapTUNOutstandingLocked clears an unconfirmed outstanding record only when the engine already

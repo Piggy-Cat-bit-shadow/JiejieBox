@@ -41,6 +41,8 @@ func (c *tunMemoryOwnerTestControl) ApplyTUNMemoryDirective(directive tun.TUNMem
 	c.version = directive.Version
 	c.directives = append(c.directives, directive)
 	c.snapshot.DirectiveVersion = directive.Version
+	c.snapshot.ReadBatchCeiling = directive.ReadBatchCeiling
+	c.snapshot.FreezeReadGrowth = directive.FreezeReadGrowth
 	if directive.TrimActionID == 0 {
 		if c.pending != 0 {
 			actionID := c.pending

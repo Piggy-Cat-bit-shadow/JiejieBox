@@ -34,7 +34,6 @@ func newTUNMemoryDirectorBinding(source func() adapter.TUNMemoryOwner) *tunMemor
 
 func (b *tunMemoryDirectorBinding) Observation() adapter.TUNMemoryObservation {
 	b.mu.Lock()
-	defer b.mu.Unlock()
 	var owner adapter.TUNMemoryOwner
 	if b.source != nil {
 		owner = b.source()
@@ -44,13 +43,29 @@ func (b *tunMemoryDirectorBinding) Observation() adapter.TUNMemoryObservation {
 		observation = owner.TUNMemoryObservation()
 	}
 	changed := owner != b.owner || observation.Generation != b.gen || observation.Available != b.available
+	var retiredOwner adapter.TUNMemoryOwner
+	var retiredGeneration uint64
 	if changed {
 		if b.owner != nil && (b.owner != owner || b.available || observation.Generation != b.gen) {
 			b.owner.RevokeTUNMemoryPermit()
+			if b.owner != owner || observation.Generation != b.gen {
+				// The previous generation is retiring. Reopen the read gate its Critical trim
+				// may have closed; the owner-side generation check makes this exactly that old
+				// handle and never the successor. Done after releasing b.mu (the owner call
+				// takes the owner lock) and a busy/stale failure is simply left to teardown.
+				retiredOwner = b.owner
+				retiredGeneration = b.gen
+			}
 		}
 		b.owner = owner
 		b.gen = observation.Generation
 		b.available = observation.Available
+	}
+	b.mu.Unlock()
+	if retiredOwner != nil && retiredGeneration != 0 {
+		if gate, ok := retiredOwner.(adapter.TUNMemoryPressureGate); ok {
+			_ = gate.SetTUNMemoryPressureGate(false, retiredGeneration)
+		}
 	}
 	return observation
 }
@@ -120,4 +135,23 @@ func (b *tunMemoryDirectorBinding) Cancel(actionID uint64, permit adapter.TUNMem
 		return false
 	}
 	return canceller.CancelTUNMemoryTrim(actionID, permit)
+}
+
+// ReleasePressureGate reopens the read-growth gate on the current owner after pressure has left
+// Triggered (or the timer stops). The generation check is the same one Trim uses: a late release
+// naming a retired owner is refused and can never unfreeze the successor that replaced it.
+func (b *tunMemoryDirectorBinding) ReleasePressureGate(generation uint64) bool {
+	b.mu.Lock()
+	owner := b.owner
+	available := b.available
+	current := b.gen
+	b.mu.Unlock()
+	if owner == nil || !available || generation == 0 || current != generation {
+		return false
+	}
+	gate, ok := owner.(adapter.TUNMemoryPressureGate)
+	if !ok {
+		return false
+	}
+	return gate.SetTUNMemoryPressureGate(false, generation) == nil
 }

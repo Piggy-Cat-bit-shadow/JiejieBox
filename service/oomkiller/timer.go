@@ -689,6 +689,12 @@ type adaptiveTimer struct {
 	memoryDirectorTUNCancelPermit       func(uint64, adapter.TUNMemoryExecutionPermit) bool
 	memoryDirectorTUNCancelPending      adapter.TUNMemoryExecutionPermit
 	memoryDirectorTUNCancelPendingValid bool
+	// memoryDirectorTUNReleaseGate clears the read-growth gate a Critical-pressure TUN trim
+	// closed, once pressure has left Triggered or the timer stops. It is an owner call (the
+	// owner takes its lock and checks the generation), so it runs only after t.access is
+	// unlocked. A release naming a retired generation is refused and cannot unfreeze a
+	// successor TUN handle.
+	memoryDirectorTUNReleaseGate func(uint64) bool
 	// memoryDirectorTUNAwaitDone is non-nil while an accepted TUN trim owner call is still
 	// waiting for its receipt (including a detached wait that no longer occupies the single
 	// reclaim executor). Completion is delivered back through finishMemoryDirectorTUNTrim;
@@ -1069,6 +1075,12 @@ func (t *adaptiveTimer) stop() timerState {
 	executorStarted := t.reclaimStarted
 	stopChannel := t.reclaimStop
 	exitedChannel := t.reclaimExited
+	tunGateRelease := uint64(0)
+	if t.memoryDirectorTUNReleaseGate != nil {
+		if observation := t.memoryDirectorTUNLastObservation; observation.Available && observation.Generation != 0 {
+			tunGateRelease = observation.Generation
+		}
+	}
 	state := t.stoppedStateLocked()
 	t.access.Unlock()
 
@@ -1110,6 +1122,11 @@ func (t *adaptiveTimer) stop() timerState {
 		// The barrier proves the work is done; this proves the worker itself has left, so a reload
 		// cannot accumulate one sleeping goroutine per instance.
 		<-exitedChannel
+	}
+	if tunGateRelease != 0 {
+		// Stop must not leave the owner frozen: pressure is no longer scheduled after this point.
+		// The owner checks the generation, so a reloaded successor handle is never touched.
+		t.memoryDirectorTUNReleaseGate(tunGateRelease)
 	}
 
 	return state
@@ -1403,12 +1420,23 @@ func (t *adaptiveTimer) poll() {
 	applePolicyDispatch := t.memoryDirectorApplePolicyPrepareLocked(state)
 	directorReclaimRecords := t.memoryDirectorPendingReclaimRecords
 	t.memoryDirectorPendingReclaimRecords = nil
+	tunGateRelease := uint64(0)
+	if t.memoryDirectorTUNReleaseGate != nil && directorTUN.Available &&
+		directorTUN.Generation != 0 && t.state != pressureStateTriggered {
+		// A Critical-pressure trim closed the owner's read gate. Leaving Triggered is the
+		// authority to reopen it; the owner call happens after this lock is released and the
+		// owner's own generation check keeps it away from a successor TUN.
+		tunGateRelease = directorTUN.Generation
+	}
 	t.access.Unlock()
 	// Diagnostics delivery runs here, after t.access is released and before the poll's lifecycle
 	// barrier is Done, so a stop cannot return while an old timer is still inside the sink.
 	t.flushMemoryDiagnostics()
 	defer t.pressureCallbacks.Done()
 	t.deliverMemoryDirectorTUNCancel()
+	if tunGateRelease != 0 {
+		t.memoryDirectorTUNReleaseGate(tunGateRelease)
+	}
 	for _, record := range directorReclaimRecords {
 		t.reclaim.forwardIdentity(record)
 	}
@@ -4576,8 +4604,17 @@ func (t *adaptiveTimer) publishReclaimCriticalPressure() (coverArmed bool) {
 		t.memoryDirectorTUNRevokePermit()
 	}
 	applePolicyDispatch := t.memoryDirectorApplePolicyPrepareLocked(t.state)
+	tunGateRelease := uint64(0)
+	if t.memoryDirectorTUNReleaseGate != nil && t.state != pressureStateTriggered {
+		if observation := t.memoryDirectorTUNLastObservation; observation.Available && observation.Generation != 0 {
+			tunGateRelease = observation.Generation
+		}
+	}
 	t.access.Unlock()
 	t.deliverMemoryDirectorTUNCancel()
+	if tunGateRelease != 0 {
+		t.memoryDirectorTUNReleaseGate(tunGateRelease)
+	}
 	t.deliverMemoryDirectorApplePolicy(applePolicyDispatch)
 	if permitToPublish {
 		t.memoryDirectorDNSPublishPermit(directorPermitToPublish)

@@ -58,6 +58,8 @@ func (c *memoryDirectorTUNTestControl) ApplyTUNMemoryDirective(directive tun.TUN
 	c.version = directive.Version
 	c.directives = append(c.directives, directive)
 	c.snapshot.DirectiveVersion = directive.Version
+	c.snapshot.ReadBatchCeiling = directive.ReadBatchCeiling
+	c.snapshot.FreezeReadGrowth = directive.FreezeReadGrowth
 	if directive.TrimActionID == 0 {
 		if c.pending != 0 {
 			actionID := c.pending
@@ -620,6 +622,7 @@ func TestServiceStartTimerWiresProductionTUNOwnerDiscovery(t *testing.T) {
 	require.NotNil(t, timer.memoryDirectorTUNPublishPermit)
 	require.NotNil(t, timer.memoryDirectorTUNRevokePermit)
 	require.NotNil(t, timer.memoryDirectorTUNTrimPermit)
+	require.NotNil(t, timer.memoryDirectorTUNReleaseGate)
 	require.False(t, timer.memoryDirectorTUNObservation().Available,
 		"no InboundManager entry means no invented TUN candidate")
 

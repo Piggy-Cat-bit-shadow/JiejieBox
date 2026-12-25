@@ -64,6 +64,17 @@ type TUNMemoryOwnerCanceller interface {
 	CancelTUNMemoryTrim(actionID uint64, permit TUNMemoryExecutionPermit) bool
 }
 
+// TUNMemoryPressureGate is the optional sustained-pressure companion implemented by the
+// production TUN owner handle. A TUN trim granted while pressure is Critical also closes the read
+// growth gate; SetTUNMemoryPressureGate(false, generation) releases that gate when pressure
+// leaves Triggered or the owner lifecycle stops. It consumes no permit and performs no reclaim:
+// it only sets the existing sing-tun FreezeReadGrowth field for that generation. The generation
+// is the owner handle's identity, so a release aimed at a retired owner can never unfreeze its
+// successor. Calls must be made outside the scheduler boundary lock (the owner takes its lock).
+type TUNMemoryPressureGate interface {
+	SetTUNMemoryPressureGate(freeze bool, generation uint64) error
+}
+
 // TUNMemoryOwnerProvider is the optional method a production inbound implements to expose its
 // current TUN memory owner. The oomkiller finds it through adapter.InboundManager.Inbounds(); no
 // test-only injection is needed. Returning nil means this inbound has no controllable Go stack.
