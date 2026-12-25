@@ -62,9 +62,12 @@ CONTRACT_CHECK="$script_dir/libbox-ffi-contract.py"
 # new ARM64/x86_64 producers at 69a53b78ac93; the sing-ffi Kotlin sources are
 # byte-identical to the previously verified client.
 VERIFIED_ANDROID_SHA="319ec9bca2bdec6d7767d57b30d0ddc65d9bfb08"
-# 3cd7d437 is the MEM-02 Apple pin: memory-control files/tests plus the internal access fix
-# for ExtensionMemoryControl's extension; no Frameworks/Libbox or sing-ffi binding file moved.
-VERIFIED_APPLE_SHA="3cd7d43744cac3affe1aee56b28d920786535daa"
+# e16ed4ed is the 2026-12-26 memory-diagnostics Apple pin on top of verified 3cd7d437.
+# It adds bounded report archive/draft reads, explicit PowerReport defaults and PacketFlow
+# generation/budget fixes. Diff against 3cd7d437 does not move Frameworks/Libbox, Sources/Libbox
+# or Package.swift, so the sing-ffi binding files are unchanged. Host Swift checks cover the
+# changed sources; real Apple SDK compile remains a native CI gate (no local SDK claim).
+VERIFIED_APPLE_SHA="e16ed4ed5a48959af049e1724661a5d66a0bb896"
 
 client_root=""
 skip_client=0
