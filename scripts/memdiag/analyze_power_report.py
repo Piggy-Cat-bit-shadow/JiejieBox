@@ -289,6 +289,12 @@ def parse_v2(metadata: dict[str, Any], timeline: list[dict[str, Any]], events: l
         if isinstance(op, str) and op:
             operation_groups.setdefault(op, []).append(event)
     groups = []
+    diagnosticKinds: dict[str, int] = {}
+    for event in events:
+        diag = event.get("memoryDiagnostics")
+        if isinstance(diag, dict) and diag.get("kind", "").startswith("oom."):
+            kind = diag["kind"]
+            diagnosticKinds[kind] = diagnosticKinds.get(kind, 0) + 1
     for op, members in operation_groups.items():
         ordered = sorted(members, key=lambda e: (e.get("eventId", 0), e.get("monoMS", -1)))
         first_event_mono = min(e.get("monoMS", 0) for e in ordered)
@@ -342,6 +348,7 @@ def parse_v2(metadata: dict[str, Any], timeline: list[dict[str, Any]], events: l
             "memorySampleSeq": (event["memoryDiagnostics"].get("memory") or {}).get("sampleSeq"),
         } for event in events if isinstance(event.get("memoryDiagnostics"), dict)
             and event["memoryDiagnostics"].get("kind") == "memory-observation"],
+        "producerDiagnosticKinds": diagnosticKinds,
         "postClosePresent": any(e.get("kind") == "post-close" for e in events),
         "crisisTableCovered": False,
         "answers": [
