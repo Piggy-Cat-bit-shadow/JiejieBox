@@ -581,6 +581,12 @@ jobs:
         run: |
           set -euo pipefail
           mkdir -p "$RUNNER_TEMP/apple-tf-authorization/pre"
+          # The release path executes the tag's pinned tooling after this clean-tree proof. Its
+          # authorization reader expects this local ref, so materialize the immutable candidate
+          # approval record explicitly in the parent shell before the signing tools re-verify it.
+          git fetch --quiet --no-tags origin \
+            "+refs/tags/release-approval/v$VERSION:refs/approval/v$VERSION"
+          test "$(git cat-file -t "refs/approval/v$VERSION")" = tag
           args=(--repo "$GITHUB_REPOSITORY" --source "$SOURCE" --version "$VERSION" \
                 --candidate-sha "$SOURCE_SHA" --platform "$PLATFORM" \
                 --out "$RUNNER_TEMP/apple-tf-authorization/pre")
