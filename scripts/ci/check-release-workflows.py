@@ -1880,7 +1880,7 @@ def check_kernel_release_graph():
            str(jobs["stage"]["needs"]))
     report("kernel release: only promotion can write after staging",
            set(jobs["publish"]["needs"]) == {"freeze", "stage"}
-           and jobs["publish"].get("if") == "${{ github.event.inputs.dry_run != 'true' && github.event.inputs.rehearse_producer_plan_failure != 'true' }}"
+           and jobs["publish"].get("if") == "${{ !cancelled() && needs.freeze.result == 'success' && needs.stage.result == 'success' && github.event.inputs.dry_run == 'false' && github.event.inputs.rehearse_producer_plan_failure == 'false' }}"
            and workflow["permissions"]["contents"] == "read"
            and all(job.get("permissions", {}).get("contents") != "write"
                    for name, job in jobs.items() if name != "publish"),
@@ -2736,7 +2736,7 @@ def check_e10_shared_publisher_and_recovery():
     rehearsal_fallback_graph = _kernel_dry_run_plan(
         kernel_doc, dry_run=True, reuse_linux=False, rehearse=True)
     report("E10 rehearsal: publish is unreachable when the rehearsal flag is set, even outside dry-run",
-           "github.event.inputs.rehearse_producer_plan_failure != 'true'"
+           "github.event.inputs.rehearse_producer_plan_failure == 'false'"
            in str((kernel_doc.get("jobs") or {}).get("publish", {}).get("if") or "")
            and rehearsal_live_graph.get("publish") == "skipped"
            and rehearsal_fallback_graph.get("linux") == "success"
