@@ -8,9 +8,10 @@ import "fmt"
 // path: no second worker, queue, manager or copy of the layer logic.
 //
 // The composite ladder has no owner-byte ledger. Its receipt therefore never supplies
-// ActualReleasedBytes (creditedBytes stays untouched); it reports ProgressObserved only when
-// the executor measured a footprint drop at or above the existing benefit floor. The ordinary
-// poll's later Retest still carries the L4 delta for the next decision.
+// ActualReleasedBytes (creditedBytes stays untouched); it copies the executor's ONE
+// finishLayeredReclaim summary: measured/lowYield/cooldown/before-after/stage/actionID. Progress
+// Observed means measured && !LowYield under that executor's rule; unmeasured is a separate
+// no-penalty outcome. The ordinary poll's later Retest still carries the L4 delta.
 func (t *adaptiveTimer) runDirectorOrdinaryReclaim(request *reclaimRequest) {
 	action := request.directorAction
 	stillWanted := func() bool {
@@ -58,44 +59,68 @@ func (t *adaptiveTimer) runDirectorOrdinaryReclaim(request *reclaimRequest) {
 	})
 	t.access.Unlock()
 
-	before := t.readFootprint()
-	t.runIdleReclaimLocked(&reclaimRequest{
-		kind:        reclaimIdle,
-		sample:      request.sample,
-		connections: request.connections,
-	})
-	after := t.readFootprint()
-	progress := droppedBytes(before, after) >= defaultIdleBenefitFloor
+	// The executor's finishLayeredReclaim records the only before/after pair and the only
+	// low-yield decision. Capture THAT summary (and give the nested legacy request the original
+	// Director ActionID) instead of measuring a second footprint pair around this call.
+	result := layeredReclaimResult{ActionID: action.ActionID}
+	previousSink := t.layeredResultSink
+	t.layeredResultSink = &result
+	func() {
+		defer func() { t.layeredResultSink = previousSink }()
+		t.runIdleReclaimLocked(&reclaimRequest{
+			kind:           reclaimIdle,
+			sample:         request.sample,
+			connections:    request.connections,
+			directorAction: action,
+		})
+	}()
+	if !result.Recorded {
+		// Legacy early-return paths that never call finishLayeredReclaim did not produce an
+		// outcome or a record. Do not invent low-yield/progress evidence for them.
+		t.memoryDirectorNotExecuted(request, "ordinary layered executor returned without a recorded action")
+		return
+	}
+	if result.ActionID != action.ActionID {
+		t.memoryDirectorNotExecuted(request, "ordinary layered executor record did not carry the selected action ID")
+		return
+	}
 
-	now := t.clockNow()
+	now := result.At
+	if now.IsZero() {
+		now = t.clockNow()
+	}
 	receipt := MemoryDirectorReceipt{
 		ActionID:    action.ActionID,
 		CandidateID: action.CandidateID,
 		Generation:  action.Generation,
 		Executed:    true,
-		// The composite executor really called the legacy layer owners (or refused/skipped a
-		// layer through their existing guards). It is therefore owner-called for the crisis
-		// rebound latch, even though it has no per-owner byte ledger to credit.
-		OwnerCalled:      true,
-		RequestedBytes:   action.EstimateBytes,
-		ProgressObserved: progress,
-		WaitKind:         MemoryDirectorWaitNone,
-		ReceivedAt:       now,
+		// OwnerCalled is true only when the shared summary shows at least one layer actually
+		// executed (an owner/GC boundary reached). A measured "none" pass does not consume the
+		// crisis rebound latch; no-layer is not reported as progress.
+		OwnerCalled:         result.LayerRan,
+		RequestedBytes:      action.EstimateBytes,
+		ProgressObserved:    result.Measured && !result.LowYield,
+		FootprintUnmeasured: !result.Measured,
+		WaitKind:            MemoryDirectorWaitNone,
+		ReceivedAt:          now,
 	}
 	outcome := MemoryDirectorOutcomeLowYield
-	if progress {
+	if !result.Measured {
+		outcome = MemoryDirectorOutcomeUnmeasured
+	} else if !result.LowYield {
 		outcome = MemoryDirectorOutcomeProgress
 	}
 	t.access.Lock()
 	t.memoryDirectorReceipts = append(t.memoryDirectorReceipts, receipt)
 	t.memoryDirectorRecordEventLocked(memoryDirectorEvent{
-		At:                  now,
-		Event:               "completed",
-		ActionID:            action.ActionID,
-		CandidateID:         action.CandidateID,
-		Generation:          action.Generation,
-		Outcome:             outcome,
-		Reason:              fmt.Sprintf("ordinary layered executor completed: footprint=%d->%d gain=%d bytes; owner-byte credit unavailable (creditedBytes untouched)", before.bytes, after.bytes, droppedBytes(before, after)),
+		At:          now,
+		Event:       "completed",
+		ActionID:    action.ActionID,
+		CandidateID: action.CandidateID,
+		Generation:  action.Generation,
+		Outcome:     outcome,
+		Reason: fmt.Sprintf("ordinary layered executor completed: actionID=%s stage=%s measured=%t lowYield=%t footprint=%d->%d gain=%d bytes layerRan=%t gc=%t; owner-byte credit unavailable (creditedBytes untouched)",
+			result.ActionID, result.Stage, result.Measured, result.LowYield, result.BeforeBytes, result.AfterBytes, result.GainBytes, result.LayerRan, result.GCRan),
 		RequestedBytes:      action.EstimateBytes,
 		TargetBytes:         action.TargetBytes,
 		ActualReleasedBytes: 0,

@@ -231,6 +231,28 @@ type reclaimRequest struct {
 	directorTUNPermitReady <-chan struct{}
 }
 
+// layeredReclaimResult is the exact executor outcome that finishLayeredReclaim records and
+// applies. It is filled only for the single reclaimLoop ordinary action (releaseAccess is held
+// for the whole call) so MemoryDirector can use the SAME before/after pair, measured flag,
+// low-yield decision and cooldown as the legacy record. It is deliberately not a second
+// measurement: there is one finishLayeredReclaim and one summary.
+type layeredReclaimResult struct {
+	Recorded            bool
+	ActionID            string
+	At                  time.Time
+	Measured            bool
+	LowYield            bool
+	BeforeBytes         uint64
+	AfterBytes          uint64
+	GainBytes           uint64
+	Stage               string
+	CooldownUntil       time.Time
+	LayerRan            bool
+	GCRan               bool
+	CacheEntriesRemoved int
+	CacheEntriesKnown   bool
+}
+
 type memorySample struct {
 	usage          uint64
 	available      uint64
@@ -436,6 +458,10 @@ type adaptiveTimer struct {
 	// reclaim is the observation sink for completed actions. It is nil in fixtures that do not
 	// care, and nil-safe on the recording side, so no production path branches on it.
 	reclaim *reclaimObserver
+	// layeredResultSink is set only by runDirectorOrdinaryReclaim around the single
+	// runIdleReclaimLocked call it makes while holding releaseAccess. finishLayeredReclaim fills
+	// it from the same locals it records; no second footprint pair is measured.
+	layeredResultSink *layeredReclaimResult
 	// diagnostics is the optional additive read-only event feed (memory_diagnostics.go). It is
 	// nil unless a MemoryDiagnosticObserver is installed; nil keeps every old path cost-free.
 	diagnostics atomic.Pointer[MemoryDiagnosticObserver]
@@ -1202,8 +1228,8 @@ func (t *adaptiveTimer) poll() {
 	// Director can actually offer or has an obligation that needs those snapshots; the reads
 	// happen outside t.access exactly as before. A poll that cannot offer carries the
 	// detailsSampled=false flag instead of mistaking a zero snapshot for an empty owner.
-	detailsKnown := !sample.footprintUnavailable && sample.usage > 0
-	dnsNeeded, flowsNeeded, tunNeeded := t.memoryDirectorDetailNeeds(detailsKnown)
+	detailPlan := t.memoryDirectorDetailNeeds(sample, observation)
+	dnsNeeded, flowsNeeded, tunNeeded := detailPlan.dns, detailPlan.flows, detailPlan.tun
 	var directorStats adapter.MemoryCacheStats
 	var directorFlows []adapter.FlowObservation
 	var directorFlowSummary adapter.FlowReclaimSummary
@@ -1232,9 +1258,10 @@ func (t *adaptiveTimer) poll() {
 	if directorCarrierStatesSampled {
 		directorCarrierStates = t.memoryDirectorCarrierStates()
 	}
-	directorDetailsSampled := (t.memoryDirectorDNSStats == nil || directorDNSStatsSampled) &&
-		(t.memoryDirectorFlowObservations == nil || directorFlowsSampled) &&
-		(t.memoryDirectorTUNObservation == nil || directorTUNSampled)
+	directorDetailsSampled := detailPlan.candidateReady &&
+		(t.memoryDirectorDNSStats == nil || !detailPlan.dns || directorDNSStatsSampled) &&
+		(t.memoryDirectorFlowObservations == nil || !detailPlan.flows || directorFlowsSampled) &&
+		(t.memoryDirectorTUNObservation == nil || !detailPlan.tun || directorTUNSampled)
 
 	t.access.Lock()
 	if t.timer == nil || t.reclaimStopped {
@@ -3298,6 +3325,13 @@ func (t *adaptiveTimer) finishLayeredReclaim(kind string, before footprintReadin
 	if trace != nil {
 		actionID = trace.actionID
 	}
+	if sink := t.layeredResultSink; actionID == "" && sink != nil {
+		// With diagnostics off there is no trace from runIdleReclaimLocked, but a
+		// Director-selected ordinary action still owns its planner ActionID. The wrapper
+		// pre-fills that ID on the sink before calling the executor; the legacy record and
+		// the Director receipt must carry the same identity.
+		actionID = sink.ActionID
+	}
 	if actionID == "" && t.memoryDiagnosticsEnabled() {
 		if trace == nil {
 			trace = &memoryDiagnosticReclaimTrace{variant: kind}
@@ -3306,6 +3340,42 @@ func (t *adaptiveTimer) finishLayeredReclaim(kind string, before footprintReadin
 		actionID = trace.actionID
 		finishDiagnosticAction := t.enterReclaimDiagnosticAction(actionID)
 		defer finishDiagnosticAction()
+	}
+	if sink := t.layeredResultSink; sink != nil {
+		// layeredStage names the last layer that actually executed, or "none"; it is the same
+		// value the reclaim record gets. With diagnostics on, trace.steps has the per-layer
+		// detail; with diagnostics off the stage is still an exact executed/no-layer summary.
+		layerRan := !strings.HasPrefix(stage, "none")
+		gcRan := strings.HasPrefix(stage, reclaimLayerRuntime)
+		if trace != nil {
+			layerRan = false
+			gcRan = false
+			for _, step := range trace.steps {
+				if !step.Executed {
+					continue
+				}
+				layerRan = true
+				if step.Name == reclaimLayerRuntime {
+					gcRan = true
+				}
+			}
+		}
+		*sink = layeredReclaimResult{
+			Recorded:            true,
+			ActionID:            actionID,
+			At:                  now,
+			Measured:            measured,
+			LowYield:            lowYield,
+			BeforeBytes:         before.bytes,
+			AfterBytes:          after.bytes,
+			GainBytes:           gain,
+			Stage:               stage,
+			CooldownUntil:       cooldownUntil,
+			LayerRan:            layerRan,
+			GCRan:               gcRan,
+			CacheEntriesRemoved: cacheEntries,
+			CacheEntriesKnown:   cacheEntries >= 0,
+		}
 	}
 	t.reclaim.record(reclaimActionRecord{
 		Kind:                kind,

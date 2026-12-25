@@ -67,11 +67,17 @@ func TestMemoryDirectorSkipsFlowObservationWhileArmed(t *testing.T) {
 	require.Equal(t, pressureStateTriggered, memoryDirectorTimerState(t, timer))
 	waitForReclaimActions(t, timer, host.observer, host.clock, 1)
 
-	// From the next poll the published band is Critical, so flow sampling is allowed again.
+	// Still inside the crisis cooldown: Critical alone is not permission to enumerate flows.
 	host.advance(2 * time.Second)
 	host.pollStable()
+	require.Zero(t, calls.Load(),
+		"a Critical poll inside the crisis cooldown must not enumerate flows when the gate cannot open")
+
+	// Once the cooldown has elapsed, a poll in the sustained Critical band samples flows again.
+	host.advance(29 * time.Second)
+	host.pollStable()
 	require.Greater(t, calls.Load(), int64(0),
-		"a poll whose previous published pressure is Critical must sample the flow candidates")
+		"a sustained Critical poll whose gate can open must sample the flow candidates")
 }
 
 // A reload may carry a Triggered state into a fresh timer. The fresh timer's pressure atom

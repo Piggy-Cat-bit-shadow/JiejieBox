@@ -670,22 +670,51 @@ func (t *adaptiveTimer) memoryDirectorNoteCrisisSubmittedLocked(sample memorySam
 // crisis worker publishes completion while such a poll is between readSample() and its lock,
 // the poll's sequence is at or below memoryDirectorCrisisCompletedSeq and must not become
 // "post-action evidence" even though it now sees Completed=true and enough fake time passed.
+// memoryDirectorCrisisReboundEvidenceEligibleLocked is the cheap validity test shared by the
+// observe step and the detail-read precheck. A post-crisis, post-completion, measured sample is
+// the only one that may arm (or retain) the crisis-rebound evidence latch.
+func (t *adaptiveTimer) memoryDirectorCrisisReboundEvidenceEligibleLocked(sample memorySample, state pressureState, observationSequence uint64) bool {
+	if state != pressureStateTriggered {
+		return false
+	}
+	if sample.footprintUnavailable || sample.usage == 0 || !t.memoryDirectorCrisisBaselineValid {
+		return false
+	}
+	if !t.memoryDirectorCrisisCompleted {
+		// The pass is still queued/running (or was never submitted by this timer): its own
+		// in-flight flags and the single queue remain the admission gate.
+		return false
+	}
+	if observationSequence <= t.memoryDirectorCrisisCompletedSeq {
+		// A sample allocated at or below the completion watermark may have been read while the
+		// crisis was still executing. It is ignored; it neither creates nor clears a latch.
+		return false
+	}
+	return true
+}
+
+// memoryDirectorCrisisReboundWouldArmLocked is a pure prediction of what
+// memoryDirectorObserveCrisisReboundLocked will do for this sample. DetailNeeds uses it to
+// decide whether a poll currently inside the crisis cooldown can still open the gate through
+// the fresh-evidence exception (and therefore deserves detailed snapshots).
+func (t *adaptiveTimer) memoryDirectorCrisisReboundWouldArmLocked(sample memorySample, state pressureState, observationSequence uint64) bool {
+	if !t.memoryDirectorCrisisReboundEvidenceEligibleLocked(sample, state, observationSequence) {
+		return false
+	}
+	if t.memoryDirectorCrisisRebound {
+		return true
+	}
+	return sample.usage >= t.memoryDirectorCrisisBaselineUsage+defaultIdleBenefitFloor ||
+		(t.memoryDirectorCrisisLastUsage > 0 &&
+			sample.usage >= t.memoryDirectorCrisisLastUsage+defaultIdleBenefitFloor)
+}
+
 func (t *adaptiveTimer) memoryDirectorObserveCrisisReboundLocked(sample memorySample, state pressureState, observationSequence uint64) {
 	if state != pressureStateTriggered {
 		t.memoryDirectorResetCrisisReboundLocked()
 		return
 	}
-	if sample.footprintUnavailable || sample.usage == 0 || !t.memoryDirectorCrisisBaselineValid {
-		return
-	}
-	if !t.memoryDirectorCrisisCompleted {
-		// The pass is still queued/running (or was never submitted by this timer): its own
-		// in-flight flags and the single queue remain the admission gate.
-		return
-	}
-	if observationSequence <= t.memoryDirectorCrisisCompletedSeq {
-		// A sample allocated at or below the completion watermark may have been read while the
-		// crisis was still executing. It is ignored; it neither creates nor clears a latch.
+	if !t.memoryDirectorCrisisReboundEvidenceEligibleLocked(sample, state, observationSequence) {
 		return
 	}
 	if t.memoryDirectorCrisisRebound {
@@ -696,10 +725,7 @@ func (t *adaptiveTimer) memoryDirectorObserveCrisisReboundLocked(sample memorySa
 		t.memoryDirectorCrisisLastUsage = sample.usage
 		return
 	}
-	worse := sample.usage >= t.memoryDirectorCrisisBaselineUsage+defaultIdleBenefitFloor ||
-		(t.memoryDirectorCrisisLastUsage > 0 &&
-			sample.usage >= t.memoryDirectorCrisisLastUsage+defaultIdleBenefitFloor)
-	if worse {
+	if t.memoryDirectorCrisisReboundWouldArmLocked(sample, state, observationSequence) {
 		t.memoryDirectorCrisisRebound = true
 	}
 	t.memoryDirectorCrisisLastUsage = sample.usage
@@ -957,43 +983,57 @@ func (t *adaptiveTimer) memoryDirectorStepWithFlowsLocked(sample memorySample, c
 	return t.memoryDirectorStepWithFlowsAndTUNLocked(sample, connections, state, triggered, stats, flows, flowSummary, adapter.TUNMemoryObservation{}, observationSequence, true, true, true, true, false, nil, false)
 }
 
+// memoryDirectorDetailNeed is the detailed owner-read plan for one poll. dns/flows/tun say
+// which owner snapshots are worth taking; candidateReady says all providers needed to build
+// the independent candidates that remain eligible were included. A Flow return that withholds
+// only Flow candidates therefore has flows=false, dns/tun as wired and candidateReady=true.
+type memoryDirectorDetailNeed struct {
+	dns            bool
+	flows          bool
+	tun            bool
+	candidateReady bool
+}
+
 // memoryDirectorDetailNeeds is poll()'s cheap, lock-protected precheck before the detailed
 // owner reads (DNS stats, FlowObservations/FlowSummary, TUN observation). Those reads take the
-// owners' locks and allocate; the returned booleans say which ones this poll can actually use:
+// owners' locks and allocate, so cheap time/cooldown/flow-wait predicates are checked first:
 //
 //   - a receipt is waiting: all three snapshots revalidate its generation even when the gate
 //     cannot open, and a positive receipt may itself be the continuation exception;
 //   - the first poll needs one DNS snapshot to seed the policy/network generation and to see
 //     a limit lowered before this timer instance existed (restore obligation);
 //   - after leaving Triggered, a DNS restore or a TUN read-gate release recorded as owed asks
-//     only that owner's snapshot; the other detailed reads stay skipped;
-//   - the previous state is sustained Triggered, a pending Director action needs its owner
-//     generation revalidated, a terminal flow return waits for its retest sample, or the
-//     cheap structural subset of the offer gate (no queue/executor/post-close blocker) passes.
-//     A pending ordinary-layered action in Armed/Normal also needs the snapshots because its
-//     generation is the timer observation generation (Slice 2); other non-Triggered pending
-//     kinds are cancelled by the level permission check and stay lazy.
+//     only that owner's snapshot; a pending ordinary action still revalidates generation;
+//   - in sustained Triggered: receipts/pending actions first, then the same cheap gate
+//     (policy/state/edge/queue/in-flight/post-close/release interval/crisis cooldown). A closed
+//     time gate or cooldown buys NO detailed scan (apart from the one-time DNS baseline);
+//   - flowReturnPending withholds only Flow candidates: take DNS/TUN (independent continuation)
+//     and skip the Flow enumeration. flowRetestPending takes the detailed snapshots only when
+//     this sample can link the retest and the gate is otherwise open; an invalid/pre-return
+//     sample pauses offering and pays nothing for owner scans.
 //
 // A previous Armed/Normal/Warning epoch can only enter Triggered as an EDGE on this poll, and
 // the edge belongs to the crisis pass (the gate rejects it), so skipping the detailed reads
-// here cannot lose an offer. Time-based gate blockers (release interval, crisis cooldown) are
-// left to the real gate: sampling in the Triggered band is bounded and keeps the diagnostic
-// gate-attempt record (blockedBy) intact; Armed/Warning and legacy-executor-busy polls skip.
-func (t *adaptiveTimer) memoryDirectorDetailNeeds(known bool) (dns bool, flows bool, tun bool) {
+// here cannot lose an offer. Time-based blockers now skip BEFORE the owner reads (r4).
+func (t *adaptiveTimer) memoryDirectorDetailNeeds(sample memorySample, observationSequence uint64) memoryDirectorDetailNeed {
 	hasDNS := t.memoryDirectorDNSStats != nil
 	hasFlows := t.memoryDirectorFlowObservations != nil
 	hasTUN := t.memoryDirectorTUNObservation != nil
 	if !hasDNS && !hasFlows && !hasTUN {
-		return false, false, false
+		return memoryDirectorDetailNeed{}
 	}
 	t.access.Lock()
 	defer t.access.Unlock()
-	all := func() (bool, bool, bool) { return hasDNS, hasFlows, hasTUN }
+	all := func() memoryDirectorDetailNeed {
+		return memoryDirectorDetailNeed{dns: hasDNS, flows: hasFlows, tun: hasTUN, candidateReady: true}
+	}
 	if len(t.memoryDirectorReceipts) > 0 {
 		return all()
 	}
-	dns = hasDNS && !t.memoryDirectorHaveDNSGeneration
+	known := !sample.footprintUnavailable && sample.usage > 0
+	dns := hasDNS && !t.memoryDirectorHaveDNSGeneration
 	if t.state != pressureStateTriggered {
+		tun := false
 		if t.memoryDirectorDNSRestoreOwed && hasDNS {
 			dns = true
 		}
@@ -1004,13 +1044,10 @@ func (t *adaptiveTimer) memoryDirectorDetailNeeds(known bool) (dns bool, flows b
 			pending.Kind == MemoryDirectorKindOrdinaryLayeredReclaim {
 			return all()
 		}
-		return dns, false, tun
+		return memoryDirectorDetailNeed{dns: dns, tun: tun}
 	}
 	if !known {
-		return dns, false, false
-	}
-	if t.memoryDirectorPendingFlowReturnRetestLocked() != nil {
-		return all()
+		return memoryDirectorDetailNeed{dns: dns}
 	}
 	// A pending Director action needs its owner/generation revalidated while it is in flight;
 	// that is the one executor-busy case that still takes the detailed snapshots. Busy from a
@@ -1018,12 +1055,50 @@ func (t *adaptiveTimer) memoryDirectorDetailNeeds(known bool) (dns bool, flows b
 	if _, pending := t.memoryDirector.PendingAction(); pending {
 		return all()
 	}
-	// Cheap structural subset of memoryDirectorGateEvaluateLocked: a previous sustained
-	// Triggered band without an executor/obligation blocker can reach the gate this poll.
-	if t.pendingReclaim != nil || t.inFlightReclaim != reclaimNone ||
-		t.crisisInFlight || t.pressureInFlight || t.idleInFlight || t.postCloseInFlight ||
-		t.postCloseRequested || t.postCloseResume != nil || len(t.postCloseLateObservations) > 0 {
-		return dns, false, false
+	retestPending := t.memoryDirectorPendingFlowReturnRetestLocked()
+	if retestPending != nil {
+		linkable := false
+		for _, record := range t.memoryDirectorFlowReturns {
+			if record == nil || record.Retest != nil || record.NextDecision != nil {
+				continue
+			}
+			if record.CompletedAt == nil && record.TimedOutAt == nil {
+				continue
+			}
+			if observationSequence > record.TerminalObservationSequence {
+				linkable = true
+				break
+			}
+		}
+		if !linkable {
+			return memoryDirectorDetailNeed{dns: dns}
+		}
+	}
+	// Evaluate the same pure gate the step will evaluate. This is cheap (no owner reads) and
+	// includes the release interval and crisis cooldown exceptions. If it cannot open, none
+	// of the details can serve a candidate this poll. The step calls
+	// ObserveCrisisRebound before this gate; a fresh worse sample inside the cooldown can arm
+	// the latch, so predict that pure decision and only then pay for details.
+	now := t.clockNow()
+	gateWillOpen := t.memoryDirectorGateEvaluateLocked(t.state, false, now, false, nil)
+	if !gateWillOpen && t.memoryDirectorCrisisReboundWouldArmLocked(sample, t.state, observationSequence) {
+		previousRebound := t.memoryDirectorCrisisRebound
+		t.memoryDirectorCrisisRebound = true // pure gate read; restored before returning under t.access
+		gateWillOpen = t.memoryDirectorGateEvaluateLocked(t.state, false, now, false, nil)
+		t.memoryDirectorCrisisRebound = previousRebound
+	}
+	if !gateWillOpen {
+		return memoryDirectorDetailNeed{dns: dns}
+	}
+	if retestPending != nil {
+		// This sample links a post-terminal retest and may reopen candidate offering in the
+		// same step, so only now is paying for all owner details justified.
+		return all()
+	}
+	if t.memoryDirectorPendingFlowReturnLocked() != nil {
+		// Only Flow candidates are withheld. DNS/TUN have their own generation/permit/ledger
+		// and stay independently offerable; do not enumerate the waiting Flow owner.
+		return memoryDirectorDetailNeed{dns: hasDNS, tun: hasTUN, candidateReady: true}
 	}
 	return all()
 }
@@ -1216,30 +1291,29 @@ func (t *adaptiveTimer) memoryDirectorStepWithFlowsAndTUNLocked(sample memorySam
 		flowSupply := MemoryDiagnosticSupply{Provider: "flow", Wired: t.memoryDirectorFlowObservations != nil}
 		if !flowSupply.Wired {
 			flowSupply.Reason = memoryDirectorSupplyReasonNotWired
+		} else if flowReturnPending != nil {
+			// A second retire-flow while the previous flow's copy owners/disposal are still
+			// unwinding would depend on that old flow completion; keep it withheld. The Flow
+			// enumeration is deliberately not sampled in this poll (r4): DNS and TUN are
+			// independent (own generations, permits, shared groups and ledgers).
+			flowSupply.Reason = memoryDirectorSupplyReasonFlowReturnPending
 		} else if !flowsSampled {
 			flowSupply.Reason = memoryDirectorSupplyReasonNotSampled
 		} else {
 			flowSupply.Observed = len(flows)
-			if flowReturnPending != nil {
-				// A second retire-flow while the previous flow's copy owners/disposal are still
-				// unwinding would depend on that old flow completion; keep it withheld. DNS and
-				// TUN are independent (own generations, permits, shared groups and ledgers).
-				flowSupply.Reason = memoryDirectorSupplyReasonFlowReturnPending
-			} else {
-				for _, flow := range flows {
-					if candidate, ok := memoryDirectorFlowCandidate(flow, obs.Generation); ok {
-						candidates = append(candidates, candidate)
-						flowSupply.Offered++
-					}
+			for _, flow := range flows {
+				if candidate, ok := memoryDirectorFlowCandidate(flow, obs.Generation); ok {
+					candidates = append(candidates, candidate)
+					flowSupply.Offered++
 				}
-				switch {
-				case flowSupply.Observed == 0:
-					flowSupply.Reason = memoryDirectorSupplyReasonEmpty
-				case flowSupply.Offered == 0:
-					flowSupply.Reason = memoryDirectorSupplyReasonInvalidObservation
-				default:
-					flowSupply.Reason = memoryDirectorSupplyReasonOffered
-				}
+			}
+			switch {
+			case flowSupply.Observed == 0:
+				flowSupply.Reason = memoryDirectorSupplyReasonEmpty
+			case flowSupply.Offered == 0:
+				flowSupply.Reason = memoryDirectorSupplyReasonInvalidObservation
+			default:
+				flowSupply.Reason = memoryDirectorSupplyReasonOffered
 			}
 		}
 

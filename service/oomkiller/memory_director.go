@@ -339,12 +339,18 @@ type MemoryDirectorReceipt struct {
 	ObjectRetired       bool
 	PagesReturnedKnown  bool
 	PagesReturnedBytes  uint64
-	// ProgressObserved is set only by the ordinary-layered-reclaim executor after it measured
-	// a footprint drop at least defaultIdleBenefitFloor. It is progress evidence (L4/retest),
-	// never a byte credit; ActualReleasedBytes stays zero because the composite legacy ladder
-	// has no owner byte ledger to attribute it to.
+	// ProgressObserved is set only by the ordinary-layered-reclaim executor when its single
+	// finishLayeredReclaim result was measured and NOT low-yield (the executor's existing
+	// after+floor >= before rule). It is progress evidence (L4/retest), never a byte credit;
+	// ActualReleasedBytes stays zero because the composite legacy ladder has no owner byte
+	// ledger to attribute it to.
 	ProgressObserved bool
-	WaitKind         MemoryDirectorWaitKind
+	// FootprintUnmeasured marks an ordinary-layered receipt whose executor could not measure
+	// both sides of its footprint pair. It is neither progress nor low yield: applying it
+	// consumes the pending slot but spends no low-yield attempt/cooldown (the executor itself
+	// also recorded lowYield=false, cooldown zero). False for all other receipt kinds.
+	FootprintUnmeasured bool
+	WaitKind            MemoryDirectorWaitKind
 	// TUNReceipt is the complete owner receipt for a TUN idle-capacity action (logical read
 	// slots/handed buffers/cached slabs; PagesReturnedKnown stays false). Nil for other kinds.
 	TUNReceipt *adapter.TUNMemoryTrimReceipt
@@ -383,12 +389,15 @@ const (
 	MemoryDirectorOutcomeNotExecuted  MemoryDirectorOutcome = "not-executed"
 	MemoryDirectorOutcomeReleaseWait  MemoryDirectorOutcome = "release-pending"
 	MemoryDirectorOutcomePagesPending MemoryDirectorOutcome = "pages-pending"
-	// MemoryDirectorOutcomeProgress is an executed ordinary layered reclaim whose only benefit
-	// evidence is the executor's measured footprint drop at/above the existing benefit floor.
-	// It advances attempt/retest state but adds NO creditedBytes.
-	MemoryDirectorOutcomeProgress  MemoryDirectorOutcome = "progress-observed"
-	MemoryDirectorOutcomeTimedOut  MemoryDirectorOutcome = "timed-out"
-	MemoryDirectorOutcomeCancelled MemoryDirectorOutcome = "cancelled"
+	// MemoryDirectorOutcomeProgress is an executed ordinary layered reclaim whose executor
+	// measured a footprint drop that its own recorded low-yield rule classifies as progress
+	// (measured && !LowYield). It advances attempt/retest state but adds NO creditedBytes.
+	MemoryDirectorOutcomeProgress MemoryDirectorOutcome = "progress-observed"
+	// MemoryDirectorOutcomeUnmeasured is an executed ordinary layered receipt with a missing
+	// side in the executor's footprint pair. It spends no low-yield quota or cooldown.
+	MemoryDirectorOutcomeUnmeasured MemoryDirectorOutcome = "unmeasured"
+	MemoryDirectorOutcomeTimedOut   MemoryDirectorOutcome = "timed-out"
+	MemoryDirectorOutcomeCancelled  MemoryDirectorOutcome = "cancelled"
 )
 
 // MemoryDirectorSignal names the event that should bring the director back. For Wait it is
@@ -1568,6 +1577,12 @@ func (p *MemoryDirectorPlanner) applyReceipt(receipt MemoryDirectorReceipt, obse
 		}
 		p.recordProgress(action, now, MemoryDirectorOutcomePartial, remaining, receipt.ObjectRetired)
 		return true, MemoryDirectorOutcomePartial, remaining, ""
+	case receipt.FootprintUnmeasured:
+		// Same executor summary says both sides of the footprint pair were not measured.
+		// Keep the pending slot closed, but do not charge the low-yield attempt cap or start a
+		// cooldown on evidence that was never obtained.
+		p.recordUnmeasured(action, now)
+		return true, MemoryDirectorOutcomeUnmeasured, remaining, ""
 	case receipt.ProgressObserved:
 		// Executed by the ordinary-layered executor with a measured footprint reduction, but
 		// with no owner-byte ledger: advance continuation/retest accounting without touching
@@ -1772,6 +1787,18 @@ func (p *MemoryDirectorPlanner) recordProgress(action MemoryDirectorAction, now 
 		attempt.CooldownUntil = now
 		attempt.Exhausted = false
 	}
+	attempt.ActionEstimateBytes = action.EstimateBytes
+	attempt.ActionTargetBytes = action.TargetBytes
+}
+
+// recordUnmeasured applies an executed ordinary-layered receipt whose shared executor summary
+// says measured=false. It records the observation time/outcome for audit but deliberately does
+// not increment LowYields or Failures, does not set Exhausted, and does not shorten/extend an
+// existing cooldown: a failed footprint read is not evidence of a low-yield pass.
+func (p *MemoryDirectorPlanner) recordUnmeasured(action MemoryDirectorAction, now time.Time) {
+	attempt := p.ensureAttempt(action, now)
+	attempt.Outcome = MemoryDirectorOutcomeUnmeasured
+	attempt.LastAt = now
 	attempt.ActionEstimateBytes = action.EstimateBytes
 	attempt.ActionTargetBytes = action.TargetBytes
 }

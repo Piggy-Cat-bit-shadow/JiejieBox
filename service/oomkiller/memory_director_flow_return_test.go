@@ -608,8 +608,8 @@ func TestMemoryDirectorFlowRetestConcurrentPollOwnSequence(t *testing.T) {
 	actionID := firstAction.Action.ActionID
 	host.poll()
 	m16AdvanceClock(host, 3*time.Second)
-	oldSummary := timer.memoryDirectorFlowSummary
 	oldSample := timer.sampleFunc
+	oldHook := timer.afterSampleHook
 	olderSampled := make(chan struct{})
 	resumeOlder := make(chan struct{})
 	newerStarted := make(chan struct{})
@@ -622,13 +622,15 @@ func TestMemoryDirectorFlowRetestConcurrentPollOwnSequence(t *testing.T) {
 		}
 		return oldSample()
 	}
-	var summaries atomic.Int32
-	timer.memoryDirectorFlowSummary = func() adapter.FlowReclaimSummary {
-		if summaries.Add(1) == 1 {
+	var hookCalls atomic.Int32
+	timer.afterSampleHook = func() {
+		if hookCalls.Add(1) == 1 {
 			close(olderSampled)
 			<-resumeOlder
 		}
-		return oldSummary()
+		if oldHook != nil {
+			oldHook()
+		}
 	}
 	oldDone := make(chan struct{})
 	go func() {
@@ -779,9 +781,9 @@ func TestMemoryDirectorFlowRetestTwoPreReturnSamplesBlockedByBoundary(t *testing
 	owner.mu.Unlock()
 
 	oldRead := timer.sampleFunc
-	oldSummary := timer.memoryDirectorFlowSummary
+	oldHook := timer.afterSampleHook
 	var reads atomic.Int32
-	var summaries atomic.Int32
+	var hookCalls atomic.Int32
 	olderSampled := make(chan struct{})
 	newerSampled := make(chan struct{})
 	resumeOlder := make(chan struct{})
@@ -790,8 +792,8 @@ func TestMemoryDirectorFlowRetestTwoPreReturnSamplesBlockedByBoundary(t *testing
 		reads.Add(1)
 		return oldRead()
 	}
-	timer.memoryDirectorFlowSummary = func() adapter.FlowReclaimSummary {
-		switch summaries.Add(1) {
+	timer.afterSampleHook = func() {
+		switch hookCalls.Add(1) {
 		case 1:
 			close(olderSampled)
 			<-resumeOlder
@@ -799,7 +801,9 @@ func TestMemoryDirectorFlowRetestTwoPreReturnSamplesBlockedByBoundary(t *testing
 			close(newerSampled)
 			<-resumeNewer
 		}
-		return oldSummary()
+		if oldHook != nil {
+			oldHook()
+		}
 	}
 	oldDone := make(chan struct{})
 	go func() {
@@ -852,7 +856,7 @@ func TestMemoryDirectorFlowRetestTwoPreReturnSamplesBlockedByBoundary(t *testing
 	timer.now = oldClock
 	timer.access.Unlock()
 	timer.sampleFunc = oldRead
-	timer.memoryDirectorFlowSummary = oldSummary
+	timer.afterSampleHook = oldHook
 	host.setUsage(46)
 	host.poll()
 	require.Eventually(t, func() bool { return owner.calls() == 2 }, 5*time.Second, time.Millisecond,
