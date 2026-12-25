@@ -10,7 +10,9 @@ package oomkiller
 //     pure: it has no owner call, no clock read and no side effect. Inputs come from the same
 //     real sample/state poll just decided on: DNS MemoryCacheStats, Flow observations when
 //     the previous published band is Critical, and the current TUN owner observation. The
-//     offer gate only opens in sustained Triggered state. A gate-open empty result records
+//     offer gate only opens in sustained Triggered state for the owner-byte kinds. The
+//     ordinary-layered drop/shrink kind is additionally permitted in Armed/Normal by its own
+//     permission row, using the legacy idle evidence predicate. A gate-open empty result records
 //     per-provider diagnostic supplies (wired/offered/observed/reason) instead of making
 //     "no candidate" indistinguishable from "not sampled" or "owner unavailable".
 //   - A planner Action becomes one new reclaim request kind (reclaimDirector) queued through
@@ -91,6 +93,17 @@ const (
 	memoryDirectorFlowOwner               = "route-connection-manager"
 	memoryDirectorFlowCandidateConfidence = uint8(40)
 	memoryDirectorFlowCandidateCostRank   = 100
+
+	// The ordinary layered reclaim represents the legacy drop/shrink-triggered idle ladder
+	// (cache → pools → runtime). The Director owns this evidence-driven decision in every NE
+	// policy band (Normal/Armed/Triggered); its permission row makes Normal an explicit
+	// exception to the owner-byte kinds' Critical-only gate. CostRank 0 keeps the legacy
+	// ordering: a drop-driven ordinary pass was submitted before Director actions in the old
+	// poll, so when it is genuinely offered it is selected first.
+	memoryDirectorOrdinaryCandidateID = "ordinary-layered"
+	memoryDirectorOrdinaryOwner       = "adaptive-timer"
+	memoryDirectorOrdinaryConfidence  = uint8(90)
+	memoryDirectorOrdinaryCostRank    = 0
 
 	// memoryDirectorDNSCacheMinStepBytes is the smallest quantum one DNS candidate asks for.
 	// It reuses the timer's existing 512 KiB benefit floor. The candidate declaration is
@@ -184,6 +197,23 @@ func memoryDirectorFlowCandidate(flow adapter.FlowObservation, observationGenera
 		SharedGroup:   sharedGroup,
 		Available:     true,
 	}, true
+}
+
+// memoryDirectorOrdinaryCandidate is the Director decision token for the existing legacy
+// layered reclaim executor. It carries no byte estimate/target: the composite ladder has no
+// owner-byte ledger. Its receipt reports measured footprint progress (ProgressObserved) and
+// never supplies creditedBytes; retest remains the L4 evidence.
+func memoryDirectorOrdinaryCandidate(observationGeneration uint64) MemoryDirectorCandidate {
+	return MemoryDirectorCandidate{
+		ID:         memoryDirectorOrdinaryCandidateID,
+		Kind:       MemoryDirectorKindOrdinaryLayeredReclaim,
+		Owner:      memoryDirectorOrdinaryOwner,
+		Generation: observationGeneration,
+		Confidence: memoryDirectorOrdinaryConfidence,
+		CostRank:   memoryDirectorOrdinaryCostRank,
+		LastResult: "legacy drop/shrink evidence",
+		Available:  true,
+	}
 }
 
 // memoryDirectorDNSCacheCandidate derives the one real candidate of this wiring slice from
@@ -916,14 +946,14 @@ func (t *adaptiveTimer) memoryDirectorStepLocked(sample memorySample, connection
 	// Direct test/legacy callers do not go through poll's pre-sample observationSeq.Add(1);
 	// mark this call as its own sample so post-terminal retest ordering still works for them.
 	observationSequence := t.observationSeq.Add(1)
-	return t.memoryDirectorStepWithFlowsAndTUNLocked(sample, connections, state, triggered, stats, nil, adapter.FlowReclaimSummary{}, adapter.TUNMemoryObservation{}, observationSequence, true, true, true, true)
+	return t.memoryDirectorStepWithFlowsAndTUNLocked(sample, connections, state, triggered, stats, nil, adapter.FlowReclaimSummary{}, adapter.TUNMemoryObservation{}, observationSequence, true, true, true, true, false)
 }
 
 // memoryDirectorStepWithFlowsLocked is memoryDirectorStepLocked with the connection manager's
 // flow snapshot. The DNS-only wrapper above keeps the legacy call sites (and tests) unchanged.
 func (t *adaptiveTimer) memoryDirectorStepWithFlowsLocked(sample memorySample, connections int, state pressureState, triggered bool, stats adapter.MemoryCacheStats, flows []adapter.FlowObservation, flowSummary adapter.FlowReclaimSummary) MemoryDirectorDecision {
 	observationSequence := t.observationSeq.Add(1)
-	return t.memoryDirectorStepWithFlowsAndTUNLocked(sample, connections, state, triggered, stats, flows, flowSummary, adapter.TUNMemoryObservation{}, observationSequence, true, true, true, true)
+	return t.memoryDirectorStepWithFlowsAndTUNLocked(sample, connections, state, triggered, stats, flows, flowSummary, adapter.TUNMemoryObservation{}, observationSequence, true, true, true, true, false)
 }
 
 // memoryDirectorDetailNeeds is poll()'s cheap, lock-protected precheck before the detailed
@@ -939,6 +969,9 @@ func (t *adaptiveTimer) memoryDirectorStepWithFlowsLocked(sample memorySample, c
 //   - the previous state is sustained Triggered, a pending Director action needs its owner
 //     generation revalidated, a terminal flow return waits for its retest sample, or the
 //     cheap structural subset of the offer gate (no queue/executor/post-close blocker) passes.
+//     A pending ordinary-layered action in Armed/Normal also needs the snapshots because its
+//     generation is the timer observation generation (Slice 2); other non-Triggered pending
+//     kinds are cancelled by the level permission check and stay lazy.
 //
 // A previous Armed/Normal/Warning epoch can only enter Triggered as an EDGE on this poll, and
 // the edge belongs to the crisis pass (the gate rejects it), so skipping the detailed reads
@@ -965,6 +998,10 @@ func (t *adaptiveTimer) memoryDirectorDetailNeeds(known bool) (dns bool, flows b
 		}
 		if t.memoryDirectorTUNFreezeOwed && hasTUN {
 			tun = true
+		}
+		if pending, ok := t.memoryDirector.PendingAction(); ok &&
+			pending.Kind == MemoryDirectorKindOrdinaryLayeredReclaim {
+			return all()
 		}
 		return dns, false, tun
 	}
@@ -997,7 +1034,7 @@ func (t *adaptiveTimer) memoryDirectorDetailNeeds(known bool) (dns bool, flows b
 // with the stored flow owner/generation: a zero summary is "not observed", not a new owner.
 // detailsSampled is the same contract for the DNS stats and TUN observation: false means the
 // caller's lazy-observation precheck skipped them, so a zero value is not an unavailable owner.
-func (t *adaptiveTimer) memoryDirectorStepWithFlowsAndTUNLocked(sample memorySample, connections int, state pressureState, triggered bool, stats adapter.MemoryCacheStats, flows []adapter.FlowObservation, flowSummary adapter.FlowReclaimSummary, tunObservation adapter.TUNMemoryObservation, observationSequence uint64, flowsSampled bool, dnsSampled bool, tunSampled bool, detailsSampled bool) MemoryDirectorDecision {
+func (t *adaptiveTimer) memoryDirectorStepWithFlowsAndTUNLocked(sample memorySample, connections int, state pressureState, triggered bool, stats adapter.MemoryCacheStats, flows []adapter.FlowObservation, flowSummary adapter.FlowReclaimSummary, tunObservation adapter.TUNMemoryObservation, observationSequence uint64, flowsSampled bool, dnsSampled bool, tunSampled bool, detailsSampled bool, ordinaryOpportunity bool) MemoryDirectorDecision {
 	now := t.clockNow()
 	t.memoryDirectorEnsureInstanceLocked()
 	crisisReboundWasLatched := t.memoryDirectorCrisisRebound
@@ -1137,6 +1174,23 @@ func (t *adaptiveTimer) memoryDirectorStepWithFlowsAndTUNLocked(sample memorySam
 	// candidate from those snapshots.
 	gateAllowed := offerAllowed
 	offerAllowed = offerAllowed && detailsSampled
+	// The ordinary layered gate is the legacy drop/shrink evidence that poll computed (it
+	// already checked the resume line, legacy idle cooldowns and busy flags). Outside sustained
+	// Triggered the normal gate rejects purely because state!=Triggered; evaluate the same
+	// remaining safety gate conditions as if Triggered (queue/in-flight/post-close/interval/
+	// crisis cooldown). No detailed DNS/flow/TUN snapshot is required for this composite
+	// candidate; its executor re-reads the real resources.
+	ordinaryGateAllowed := false
+	if ordinaryOpportunity && known && flowRetestPending == nil {
+		if state == pressureStateTriggered {
+			ordinaryGateAllowed = gateAllowed
+		} else {
+			ordinaryGateAllowed = t.memoryDirectorGateEvaluateLocked(pressureStateTriggered, false, now, false, nil)
+		}
+	}
+	if ordinaryGateAllowed {
+		candidates = append(candidates, memoryDirectorOrdinaryCandidate(obs.Generation))
+	}
 	var supplies []MemoryDiagnosticSupply
 	if offerAllowed {
 		// The per-provider inventory mirrors exactly the candidate builders below; it is only
@@ -1212,11 +1266,16 @@ func (t *adaptiveTimer) memoryDirectorStepWithFlowsAndTUNLocked(sample memorySam
 			supplies = []MemoryDiagnosticSupply{dnsSupply, flowSupply, tunSupply}
 		}
 	}
+	if diagnosticOffer != nil && ordinaryGateAllowed {
+		supplies = append(supplies, MemoryDiagnosticSupply{
+			Provider: "ordinary", Wired: true, Offered: 1, Reason: memoryDirectorSupplyReasonOffered,
+		})
+	}
 	if diagnosticOffer != nil {
 		flowCandidatesWithheld := t.memoryDirectorFlowObservations != nil && flowReturnPending != nil
 		diagnosticOffer.Preconditions = memoryDiagnosticOfferPreconditions(known, detailsSampled, flowCandidatesWithheld, flowRetestPending == nil)
 		diagnosticOffer.CandidatesBuilt = len(candidates)
-		diagnosticOffer.Offered = offerAllowed
+		diagnosticOffer.Offered = offerAllowed || ordinaryGateAllowed
 		diagnosticOffer.Supplies = supplies
 	}
 	// The candidate slice is a complete inventory only when the offer gate actually ran and
@@ -1278,6 +1337,12 @@ func (t *adaptiveTimer) memoryDirectorStepWithFlowsAndTUNLocked(sample memorySam
 	}
 
 	if decision.Kind == MemoryDirectorDecisionAction {
+		if decision.Action.Kind == MemoryDirectorKindOrdinaryLayeredReclaim {
+			// The Director has just consumed the drop/shrink opportunity (the evidence baselines
+			// advanced before the gate). Stamp the legacy lastRelease now, after the gate, so the
+			// release-interval throttle still spaces this action from the next one.
+			t.lastRelease = now
+		}
 		request := &reclaimRequest{
 			kind:                      reclaimDirector,
 			sample:                    sample,
@@ -1697,7 +1762,11 @@ func (t *adaptiveTimer) runDirectorReclaim(request *reclaimRequest) {
 	if stopped {
 		return
 	}
-	if state != pressureStateTriggered {
+	// The ordinary layered candidate is legal in Armed/Normal as well (it represents the
+	// legacy drop/shrink idle ladder whose evidence predicate already includes the resume
+	// line and cooldowns). Every other Director owner action still requires sustained
+	// Triggered authority.
+	if state != pressureStateTriggered && action.Kind != MemoryDirectorKindOrdinaryLayeredReclaim {
 		t.memoryDirectorNotExecuted(request, "pressure state left Triggered before the side effect")
 		return
 	}
@@ -1707,6 +1776,10 @@ func (t *adaptiveTimer) runDirectorReclaim(request *reclaimRequest) {
 	}
 	if action.Kind == MemoryDirectorKindRetireFlow {
 		t.runDirectorFlowRetire(request)
+		return
+	}
+	if action.Kind == MemoryDirectorKindOrdinaryLayeredReclaim {
+		t.runDirectorOrdinaryReclaim(request)
 		return
 	}
 	if action.Kind != MemoryDirectorKindDNSCacheTrim {

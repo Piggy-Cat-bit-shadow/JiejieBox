@@ -189,6 +189,13 @@ const (
 	// boundary, scheduler permit, one-shot action), so like DNS it is permitted only at Critical;
 	// it never retires live flows or changes the legacy pool-trim permission row.
 	MemoryDirectorKindTUNPoolTrim MemoryDirectorCandidateKind = "tun-pool-trim"
+	// MemoryDirectorKindOrdinaryLayeredReclaim authorizes the existing legacy layered idle
+	// reclaim executor (cache → pools → runtime) from measured drop/shrink evidence. The
+	// executor's footprint reduction is progress/retest evidence only (no owner-byte ledger,
+	// so ActualReleasedBytes stays zero). Its permission row is the deliberate exception at
+	// Normal/Warning/Critical: the legacy drop/shrink evidence predicate is the gate (resume
+	// line, release interval, cooldowns and busy flags), not the Triggered state alone.
+	MemoryDirectorKindOrdinaryLayeredReclaim MemoryDirectorCandidateKind = "ordinary-layered-reclaim"
 )
 
 // MemoryDirectorPermission is one row of the explicit level -> allowed-kind table.
@@ -213,6 +220,9 @@ var memoryDirectorPermissionTable = [...]MemoryDirectorPermission{
 	{Kind: MemoryDirectorKindNetworkReset, MinimumLevel: resourceguard.LevelCritical},
 	{Kind: MemoryDirectorKindDNSCacheTrim, MinimumLevel: resourceguard.LevelCritical},
 	{Kind: MemoryDirectorKindTUNPoolTrim, MinimumLevel: resourceguard.LevelCritical},
+	// Slice 2: ordinary drop/shrink evidence is the gate (the legacy idle evidence includes the
+	// resume line and its cooldowns); the level row itself imposes no extra pressure threshold.
+	{Kind: MemoryDirectorKindOrdinaryLayeredReclaim, MinimumLevel: resourceguard.LevelNormal},
 }
 
 // MemoryDirectorMinimumLevel returns the minimum level of a known kind. Unknown kinds are
@@ -306,7 +316,12 @@ type MemoryDirectorReceipt struct {
 	ObjectRetired       bool
 	PagesReturnedKnown  bool
 	PagesReturnedBytes  uint64
-	WaitKind            MemoryDirectorWaitKind
+	// ProgressObserved is set only by the ordinary-layered-reclaim executor after it measured
+	// a footprint drop at least defaultIdleBenefitFloor. It is progress evidence (L4/retest),
+	// never a byte credit; ActualReleasedBytes stays zero because the composite legacy ladder
+	// has no owner byte ledger to attribute it to.
+	ProgressObserved bool
+	WaitKind         MemoryDirectorWaitKind
 	// TUNReceipt is the complete owner receipt for a TUN idle-capacity action (logical read
 	// slots/handed buffers/cached slabs; PagesReturnedKnown stays false). Nil for other kinds.
 	TUNReceipt *adapter.TUNMemoryTrimReceipt
@@ -345,8 +360,12 @@ const (
 	MemoryDirectorOutcomeNotExecuted  MemoryDirectorOutcome = "not-executed"
 	MemoryDirectorOutcomeReleaseWait  MemoryDirectorOutcome = "release-pending"
 	MemoryDirectorOutcomePagesPending MemoryDirectorOutcome = "pages-pending"
-	MemoryDirectorOutcomeTimedOut     MemoryDirectorOutcome = "timed-out"
-	MemoryDirectorOutcomeCancelled    MemoryDirectorOutcome = "cancelled"
+	// MemoryDirectorOutcomeProgress is an executed ordinary layered reclaim whose only benefit
+	// evidence is the executor's measured footprint drop at/above the existing benefit floor.
+	// It advances attempt/retest state but adds NO creditedBytes.
+	MemoryDirectorOutcomeProgress  MemoryDirectorOutcome = "progress-observed"
+	MemoryDirectorOutcomeTimedOut  MemoryDirectorOutcome = "timed-out"
+	MemoryDirectorOutcomeCancelled MemoryDirectorOutcome = "cancelled"
 )
 
 // MemoryDirectorSignal names the event that should bring the director back. For Wait it is
@@ -1001,7 +1020,22 @@ func (p *MemoryDirectorPlanner) Next(obs MemoryDirectorObs, candidates []MemoryD
 		decision.DeadlineSignal = MemoryDirectorSignalNextObservation
 		return decision
 	}
+	normalCandidateOffered := false
 	if obs.Level == resourceguard.LevelNormal {
+		// Normal is normally a hard Stop for the Director. The one exception is a candidate
+		// whose kind the permission table explicitly permits at Normal (today only the
+		// ordinary-layered-reclaim drop/shrink candidate). The evidence gate already checked
+		// the legacy resume line/cooldowns/busy flags; if no such candidate was offered, keep
+		// the original Normal Stop unchanged.
+		for index := range candidates {
+			candidate := candidates[index]
+			if candidate.Available && MemoryDirectorKindPermitted(obs.Level, candidate.Kind) {
+				normalCandidateOffered = true
+				break
+			}
+		}
+	}
+	if obs.Level == resourceguard.LevelNormal && !normalCandidateOffered {
 		decision.Kind = MemoryDirectorDecisionStop
 		decision.Reason = fmt.Sprintf("pressure level normal at footprint %d B: memory director emits no action; a new pressure level re-evaluates", obs.FootprintBytes)
 		decision.DeadlineSignal = MemoryDirectorSignalPressureChange
@@ -1459,6 +1493,12 @@ func (p *MemoryDirectorPlanner) applyReceipt(receipt MemoryDirectorReceipt, obse
 		}
 		p.recordProgress(action, now, MemoryDirectorOutcomePartial, remaining, receipt.ObjectRetired)
 		return true, MemoryDirectorOutcomePartial, remaining, ""
+	case receipt.ProgressObserved:
+		// Executed by the ordinary-layered executor with a measured footprint reduction, but
+		// with no owner-byte ledger: advance continuation/retest accounting without touching
+		// creditedBytes. This is an explicit outcome so it cannot be mistaken for owner credit.
+		p.recordProgress(action, now, MemoryDirectorOutcomeProgress, remaining, false)
+		return true, MemoryDirectorOutcomeProgress, remaining, ""
 	default:
 		// Executed with zero actual release (and no pending-release wait state): low
 		// yield. An already-retired object is exhausted immediately; otherwise the
@@ -1650,6 +1690,13 @@ func (p *MemoryDirectorPlanner) recordProgress(action MemoryDirectorAction, now 
 	attempt.LastAt = now
 	attempt.CooldownUntil = now.Add(p.Config.SuccessCooldown)
 	attempt.Exhausted = retired || remaining == 0
+	if outcome == MemoryDirectorOutcomeProgress {
+		// A progress-only ordinary action has no byte estimate to exhaust, and the executor's
+		// release-interval gate already supplies its throttle. Keep the attempt re-offerable
+		// on the next fresh drop evidence instead of permanently exhausting it for this epoch.
+		attempt.CooldownUntil = now
+		attempt.Exhausted = false
+	}
 	attempt.ActionEstimateBytes = action.EstimateBytes
 	attempt.ActionTargetBytes = action.TargetBytes
 }

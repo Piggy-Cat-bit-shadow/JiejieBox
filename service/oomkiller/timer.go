@@ -1347,6 +1347,10 @@ func (t *adaptiveTimer) poll() {
 		// order; guard.Advance and its shed hooks stay in the post-unlock hook below.
 		publish(sample, state)
 	}
+	directorConfigured := (t.memoryDirectorDNSTrim != nil && t.memoryDirectorDNSStats != nil) ||
+		t.memoryDirectorFlowObservations != nil || t.memoryDirectorTUNObservation != nil
+	directorOwnsOrdinary := directorConfigured && t.policyMode == policyModeNetworkExtension
+	directorOrdinaryOpportunity := false
 	zeroDue := false
 	if zeroIdleEligible {
 		// Always advance the zero-episode latch, including on a poll whose pressure state is
@@ -1371,13 +1375,29 @@ func (t *adaptiveTimer) poll() {
 		// after the explicit pass. The pass itself is submitted first, because an explicit request
 		// outranks the inference an idle opportunity is; when it cannot run (executor busy) the idle
 		// opportunity keeps its ordinary meaning and is submitted as before.
-		opportunity := t.idleOpportunityLocked(sample, connections, goroutines)
+		var opportunity bool
+		if directorOwnsOrdinary {
+			// Director owns the drop/shrink ordinary decision in every NE band. Keep the
+			// legacy evidence predicate (resume line, release interval, cooldowns, busy
+			// flags), but do not stamp lastRelease yet: that would close the Director gate's
+			// interval check in this same poll.
+			opportunity = t.idleOpportunityEvidenceLocked(sample, connections, goroutines)
+		} else {
+			opportunity = t.idleOpportunityLocked(sample, connections, goroutines)
+		}
 		if t.submitPostCloseLocked(sample, connections) {
 			opportunity = false
 			zeroDue = false
 		}
 		if opportunity {
-			t.submitIdleLocked(sample, connections)
+			if directorOwnsOrdinary {
+				directorOrdinaryOpportunity = true
+				// Director decides in Triggered, Armed and Normal; the selected ordinary
+				// candidate reuses runIdleReclaimLocked through the single reclaim executor
+				// (no direct legacy enqueue here). zeroIdle/quiet remain on their legacy path.
+			} else {
+				t.submitIdleLocked(sample, connections)
+			}
 		} else if zeroDue && t.submitZeroIdleLocked(sample, connections) {
 			// The sustained-empty episode's one thorough ordinary pass was claimed. Nothing
 			// else may claim the same episode; consumed is set on the successful submission.
@@ -1396,8 +1416,8 @@ func (t *adaptiveTimer) poll() {
 	// submissions so the legacy drop-triggered idle keeps its place, and so an explicit
 	// obligation submitted in this poll owns the single queue slot first. The step only calls
 	// the pure planner; a selected Action becomes a normal queued reclaimDirector request.
-	if (t.memoryDirectorDNSTrim != nil && t.memoryDirectorDNSStats != nil) || t.memoryDirectorFlowObservations != nil || t.memoryDirectorTUNObservation != nil {
-		t.memoryDirectorStepWithFlowsAndTUNLocked(sample, connections, state, triggered, directorStats, directorFlows, directorFlowSummary, directorTUN, observation, directorFlowsSampled, directorDNSStatsSampled, directorTUNSampled, directorDetailsSampled)
+	if directorConfigured {
+		t.memoryDirectorStepWithFlowsAndTUNLocked(sample, connections, state, triggered, directorStats, directorFlows, directorFlowSummary, directorTUN, observation, directorFlowsSampled, directorDNSStatsSampled, directorTUNSampled, directorDetailsSampled, directorOrdinaryOpportunity)
 	} else if t.memoryDiagnosticsEnabled() {
 		// Non-NetworkExtension policies (including the Windows memory_limit timer) have no
 		// memory-director step, but the generic action-end rebound watch must still see every
@@ -1728,6 +1748,19 @@ func (t *adaptiveTimer) releaseIdleMemory(sample memorySample, connections int) 
 // to the sample that observed it, not to a second tick that arrives while the first action is still
 // working; queueing those duplicates is how one drop becomes several trims.
 func (t *adaptiveTimer) idleOpportunityLocked(sample memorySample, connections int, goroutines int) bool {
+	if !t.idleOpportunityEvidenceLocked(sample, connections, goroutines) {
+		return false
+	}
+	t.lastRelease = t.clockNow()
+	return true
+}
+
+// idleOpportunityEvidenceLocked is the evidence predicate of idleOpportunityLocked without the
+// legacy lastRelease stamp. Poll's sustained-Triggered ordinary path hands this evidence to the
+// Director gate instead of immediately submitting the legacy idle; stamping lastRelease would
+// close that gate's release-interval check in the very poll it just opened. Legacy callers still
+// use idleOpportunityLocked above and keep the original stamp.
+func (t *adaptiveTimer) idleOpportunityEvidenceLocked(sample memorySample, connections int, goroutines int) bool {
 	shrank := hasMeaningfulDrop(t.lastGoroutines, goroutines) || hasMeaningfulDrop(t.lastConnections, connections)
 	dropped := t.lastUsage > sample.usage && t.lastUsage-sample.usage >= defaultIdleBenefitFloor
 	t.lastGoroutines = goroutines
@@ -1752,7 +1785,6 @@ func (t *adaptiveTimer) idleOpportunityLocked(sample memorySample, connections i
 		t.pendingReclaim != nil || t.inFlightReclaim != reclaimNone {
 		return false
 	}
-	t.lastRelease = now
 	return true
 }
 
