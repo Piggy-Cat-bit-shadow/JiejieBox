@@ -779,6 +779,13 @@ func (c *Client) backgroundRefreshSuppressed() bool {
 }
 
 func (c *Client) initializeMemoryCache() {
+	// Publication and the report's read of the same fields share cacheBudgetAccess. The Power
+	// Report auxiliary sampler starts before Box.Start (and therefore before preStart's
+	// AttachCacheStores/Client.Start); without this lock MemoryCacheStats reads c.cache while
+	// this function writes it. The lock is the one the store/trim/stat protocols already use,
+	// so a report read still sees a consistent ledger and never causes initialization itself.
+	c.cacheBudgetAccess.Lock()
+	defer c.cacheBudgetAccess.Unlock()
 	if c.disableCache || c.cache != nil {
 		return
 	}

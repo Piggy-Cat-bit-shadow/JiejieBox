@@ -101,6 +101,11 @@ func nxdomainCacheForCapacity(cacheCapacity uint32) uint32 {
 // initializeNXDomainCache sets up the name cache. It is a no-op when caching is
 // disabled, so a client built with disable_cache has no negative cache either.
 func (c *Client) initializeNXDomainCache() {
+	// Same publication lock as initializeMemoryCache: MemoryCacheStats may run from the Power
+	// Report auxiliary sampler during Box startup, while this function publishes the negative
+	// cache. Without the lock that read races with these writes.
+	c.cacheBudgetAccess.Lock()
+	defer c.cacheBudgetAccess.Unlock()
 	if c.disableCache {
 		return
 	}

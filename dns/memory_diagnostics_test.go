@@ -1,9 +1,11 @@
 package dns
 
 import (
+	"sync"
 	"testing"
 	"time"
 
+	"github.com/sagernet/sing-box/adapter"
 	"github.com/stretchr/testify/require"
 )
 
@@ -44,4 +46,70 @@ func TestRouterMemoryDiagnosticsReusesTheCacheLedger(t *testing.T) {
 	require.True(t, diagnostics.CacheAvailable)
 	require.Equal(t, before, diagnostics.Cache)
 	require.False(t, diagnostics.HistoryAvailable, "history is off in this fixture")
+}
+
+// TestRouterMemoryDiagnosticsConcurrentWithCacheInitialization pins the D17/D09 read-path race:
+// the Power Report auxiliary sampler starts before Box.Start, so it can call MemoryDiagnostics
+// while preStart's AttachCacheStores (or Client.Start) is publishing the lazy caches for the first
+// time. The reader is held at that exact boundary and keeps reading while initialization resumes;
+// -race must not see a concurrent field read/write, and the diagnostic must still report the real
+// cache after initialization. Reading the report must never trigger cache creation itself.
+func TestRouterMemoryDiagnosticsConcurrentWithCacheInitialization(t *testing.T) {
+	router := newHistoryTestRouter(t)
+	client := router.concreteClient
+	require.NotNil(t, client)
+	require.Nil(t, client.cache, "NewRouter leaves the memory cache unpublished until AttachCacheStores/Start")
+	require.False(t, router.MemoryDiagnostics().CacheAvailable,
+		"a report read before initialization is unavailable, not a measured zero")
+	require.Nil(t, client.cache, "reading the report must not initialize the cache")
+
+	initEntered := make(chan struct{})
+	allowInit := make(chan struct{})
+	client.initDNSCacheFunc = func() adapter.DNSCacheStore {
+		close(initEntered)
+		<-allowInit
+		return nil
+	}
+	initDone := make(chan struct{})
+	go func() {
+		defer close(initDone)
+		router.AttachCacheStores()
+	}()
+	select {
+	case <-initEntered:
+	case <-time.After(5 * time.Second):
+		t.Fatal("cache initialization did not reach the DNS store factory")
+	}
+
+	stop := make(chan struct{})
+	var readers sync.WaitGroup
+	for range 4 {
+		readers.Add(1)
+		go func() {
+			defer readers.Done()
+			for {
+				select {
+				case <-stop:
+					return
+				default:
+					_ = router.MemoryDiagnostics()
+				}
+			}
+		}()
+	}
+	close(allowInit)
+	select {
+	case <-initDone:
+	case <-time.After(5 * time.Second):
+		t.Fatal("cache initialization did not return")
+	}
+	close(stop)
+	readers.Wait()
+
+	diagnostics := router.MemoryDiagnostics()
+	require.True(t, diagnostics.CacheAvailable, "the published cache must be visible after initialization")
+	require.Zero(t, diagnostics.Cache.UsedBytes)
+	require.NotNil(t, client.cache)
+	require.NotNil(t, client.cacheBudget)
+	require.NotNil(t, client.nxdomainCache)
 }
