@@ -1,6 +1,10 @@
 package adapter
 
-import "time"
+import (
+	"time"
+
+	"github.com/sagernet/sing-box/common/resourceguard"
+)
 
 // CopyBufferCapacityScope describes exactly what CopyBufferCapacityStats covers. It is
 // narrower than the estimate fields: only userspace stream read buffers allocated through sing's
@@ -178,6 +182,16 @@ type ConnectionMemoryDiagnostics struct {
 // managers do not have to invent a snapshot.
 type ConnectionMemoryDiagnosticsProvider interface {
 	ConnectionMemoryDiagnostics() ConnectionMemoryDiagnostics
+}
+
+// GrowthBudgetStatsProvider is the optional read-only capability a ConnectionManager exposes for
+// the process's relay copy-growth budget. The snapshot is the budget's OWN existing accounting:
+// capacity units, in-use/reserved units, grant/refusal and ticket outcomes, and the geometry
+// account. A unit is one grown read buffer (the copy engine's vectorised path holds
+// DefaultBatchSize units per direction); these are NOT bytes and not a heap measurement.
+// known=false means this manager has no growth budget installed, not a measured zero.
+type GrowthBudgetStatsProvider interface {
+	GrowthBudgetStats() (stats resourceguard.GrowthStats, known bool)
 }
 
 // TUNMemorySnapshotValue is a host-independent, flattened copy of the pinned sing-tun owner's

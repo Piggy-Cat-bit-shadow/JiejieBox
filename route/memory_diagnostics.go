@@ -4,6 +4,7 @@ import (
 	"time"
 
 	"github.com/sagernet/sing-box/adapter"
+	"github.com/sagernet/sing-box/common/resourceguard"
 )
 
 // copyDiagnosticState is the bounded aggregate behind CopyBufferStats. It is updated only at
@@ -205,3 +206,15 @@ func (m *ConnectionManager) ConnectionMemoryDiagnostics() adapter.ConnectionMemo
 }
 
 var _ adapter.ConnectionMemoryDiagnosticsProvider = (*ConnectionManager)(nil)
+
+// GrowthBudgetStats implements adapter.GrowthBudgetStatsProvider. It reads the existing growth
+// budget's own snapshot; it admits, releases, advances or samples nothing. The unit meaning and
+// the unknown-vs-zero boundary are the resourceguard.GrowthStats ones, not redefined here.
+func (m *ConnectionManager) GrowthBudgetStats() (resourceguard.GrowthStats, bool) {
+	if m == nil || m.growth == nil {
+		return resourceguard.GrowthStats{}, false
+	}
+	return m.growth.Stats(), true
+}
+
+var _ adapter.GrowthBudgetStatsProvider = (*ConnectionManager)(nil)

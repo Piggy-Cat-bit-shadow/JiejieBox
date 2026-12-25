@@ -175,6 +175,13 @@ func newServiceWithMode(ctx context.Context, logger log.ContextLogger, tag strin
 	if s.recorder != nil {
 		s.recorder.SetExtraMetadata("buildGate", s.buildGateMetadata)
 	}
+	// The relay copy-growth budget is the third admission ledger: it owns the grown-buffer
+	// units of the stream copy path, which is a different resource from the creation gate and
+	// the build overlap. Its counters already exist on resourceguard.GrowthBudget; this only
+	// makes the snapshot readable next to the other two (additive, no new sampler).
+	if s.recorder != nil {
+		s.recorder.SetExtraMetadata("growthBudget", s.growthBudgetMetadata)
+	}
 	// The queue ledger is the measurement side of the same question (audit Q08/Q15): how many rounds
 	// and probes are running, how many are WAITING, and what the round queue's bound is. Without it a
 	// reader can see the build reservation and the resident objects but not the one queue whose growth
@@ -310,6 +317,58 @@ func (s *Service) guardMetadata() any {
 		"rateRefused":      stats.Rate.Refused,
 		"rateFastFailures": stats.Rate.FastFailures,
 		"rateRecovered":    stats.Rate.Recovered,
+	}
+}
+
+// growthBudgetMetadata renders the route copy-growth budget for the OOM report. The numbers are
+// the existing resourceguard.GrowthBudget snapshot's own counters (the same snapshot the copy
+// seam consults), not a byte estimate: in ordinary mode a unit is one grown read buffer and a
+// vectorised direction holds DefaultBatchSize units; geometry has its own fixed account. A
+// manager without an installed growth budget writes no key, and TicketMode is the caller's
+// evidence of whether the ledger is the Authority-backed ticket mode or the legacy counters.
+func (s *Service) growthBudgetMetadata() any {
+	if s == nil || s.connections == nil {
+		return nil
+	}
+	provider, isProvider := s.connections.(adapter.GrowthBudgetStatsProvider)
+	if !isProvider {
+		return nil
+	}
+	stats, known := provider.GrowthBudgetStats()
+	if !known {
+		return nil
+	}
+	return map[string]any{
+		"measure":                 "growth-budget-units",
+		"unit":                    "grown-buffer units (about 64 KiB each), not bytes",
+		"level":                   stats.Level.String(),
+		"flows":                   stats.Flows,
+		"reserve":                 stats.Reserve,
+		"inUse":                   stats.InUse,
+		"reservedInUse":           stats.ReservedInUse,
+		"peak":                    stats.Peak,
+		"granted":                 stats.Granted,
+		"released":                stats.Released,
+		"refused":                 stats.Refused,
+		"geometryNeeded":          stats.GeometryNeeded,
+		"doubleReleases":          stats.DoubleReleases,
+		"ticketMode":              stats.TicketMode,
+		"budgetVersion":           stats.BudgetVersion,
+		"budgetSampleSeq":         stats.BudgetSampleSeq,
+		"budgetGeneration":        stats.BudgetGeneration,
+		"budgetGenerationActive":  stats.BudgetGenerationActive,
+		"ticketGranted":           stats.TicketGranted,
+		"ticketCommitted":         stats.TicketCommitted,
+		"ticketCancelled":         stats.TicketCancelled,
+		"ticketRefused":           stats.TicketRefused,
+		"ticketStale":             stats.TicketStale,
+		"ticketGenerationRejects": stats.TicketGenerationRejects,
+		"ticketReleased":          stats.TicketReleased,
+		"ticketOpen":              stats.TicketOpen,
+		"geometryLimit":           stats.GeometryLimit,
+		"geometryInUse":           stats.GeometryInUse,
+		"geometryGranted":         stats.GeometryGranted,
+		"geometryRefused":         stats.GeometryRefused,
 	}
 }
 
