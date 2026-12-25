@@ -9,6 +9,7 @@ import (
 	runtimeDebug "runtime/debug"
 	"runtime/metrics"
 	"strconv"
+	"strings"
 	"sync"
 	"time"
 
@@ -49,6 +50,14 @@ const (
 	// fit, with room for the rest of the report under the 64 MiB per-directory archive bound.
 	maxRetainedHeapDumps     = 2
 	maxRetainedHeapDumpBytes = 56 << 20
+
+	// Snapshot profile/auxiliary payload budget for one draft. The full bundle (six pprof
+	// profiles, connections.json, configuration copy and runtimeinfo) is charged only to a
+	// manual WriteReport. Automatic pressure/reset snapshots use the light bundle instead and
+	// stop taking even that once the draft's snapshot-* payload files fill this budget. A0's
+	// full snapshot payload was ~623 KB, so 4 MiB leaves room for six manual reports while
+	// bounding automatic snapshot evidence if a goroutine profile grows much larger than A0.
+	maxSnapshotPayloadBytes = 4 << 20
 )
 
 const (
@@ -82,6 +91,14 @@ const (
 	// the single reclaim executor is exactly the diagnostic cost a crisis cannot afford.
 	// Manual WriteReport (heapDump=true, forced) remains the way to take a full dump.
 	crisisResetHeapDumpSkipReason = "crisis-reset-sync-dump-disabled"
+
+	snapshotPayloadResultFull    = "full"
+	snapshotPayloadResultLight   = "light"
+	snapshotPayloadResultSkipped = "skipped"
+
+	snapshotPayloadSkipBudget              = "snapshot-payload-budget"
+	snapshotPayloadSkipLightCallbackAbsent = "light-snapshot-callback-unavailable"
+	snapshotPayloadSkipFullCallbackAbsent  = "full-snapshot-callback-unavailable"
 )
 
 type RecorderOptions struct {
@@ -91,7 +108,14 @@ type RecorderOptions struct {
 	MetadataCallback func(status ReportStatus) any
 	OwnerCallback    func(path string)
 	LogCallback      func() []byte
+	// SnapshotCallback writes the complete snapshot payload and is used only for manual
+	// snapshots (WriteReport), where the operator explicitly asks for all evidence.
 	SnapshotCallback func(directory string, prefix string)
+	// LightSnapshotCallback writes the bounded automatic snapshot payload (for pressure and
+	// reset snapshots). It is deliberately a separate, cheaper callback: when nil, automatic
+	// snapshots keep their event/runtime counters but take no profile bundle and record
+	// snapshotPayloadSkipReason instead of silently running the full callback.
+	LightSnapshotCallback func(directory string, prefix string)
 }
 
 type ReportStatus struct {
@@ -162,14 +186,15 @@ func (s ReportStatus) ObservedBudget() (uint64, bool) {
 }
 
 type Recorder struct {
-	basePath         string
-	draftPath        string
-	logger           logger.Logger
-	acceptDraft      func(metadataContent []byte) bool
-	metadataCallback func(status ReportStatus) any
-	ownerCallback    func(path string)
-	logCallback      func() []byte
-	snapshotCallback func(directory string, prefix string)
+	basePath              string
+	draftPath             string
+	logger                logger.Logger
+	acceptDraft           func(metadataContent []byte) bool
+	metadataCallback      func(status ReportStatus) any
+	ownerCallback         func(path string)
+	logCallback           func() []byte
+	snapshotCallback      func(directory string, prefix string)
+	lightSnapshotCallback func(directory string, prefix string)
 
 	access           sync.Mutex
 	started          bool
@@ -202,6 +227,8 @@ type Recorder struct {
 	heapDumpMaxCount int
 	heapDumpMaxBytes int64
 	heapDumpWriter   func(*os.File)
+	// Zero selects maxSnapshotPayloadBytes; tests use a tiny budget.
+	snapshotPayloadBudgetBytes int64
 }
 
 type retainedHeapDump struct {
@@ -224,6 +251,18 @@ type heapDumpOutcome struct {
 	retainedBytes int64
 	budgetBytes   int64
 	exceeded      bool
+}
+
+// snapshotPayloadOutcome is the per-snapshot cost record of the auxiliary snapshot bundle.
+type snapshotPayloadOutcome struct {
+	result      string
+	bytes       int64
+	duration    time.Duration
+	ran         bool
+	skipReason  string
+	totalBytes  int64
+	budgetBytes int64
+	exceeded    bool
 }
 
 type timelineRow struct {
@@ -314,6 +353,16 @@ type eventRecord struct {
 	HeapDumpRetainedBytes  int64    `json:"heapDumpRetainedBytes,omitempty"`
 	HeapDumpBudgetBytes    int64    `json:"heapDumpBudgetBytes,omitempty"`
 	HeapDumpBudgetExceeded bool     `json:"heapDumpBudgetExceeded,omitempty"`
+	// SnapshotPayload* describe the files written by the snapshot callback bundle (pprof,
+	// runtimeinfo, connections.json, configuration snapshot). Automatic pressure/reset
+	// snapshots use the light bundle; manual WriteReport keeps the full bundle.
+	SnapshotPayloadResult         string `json:"snapshotPayloadResult,omitempty"`
+	SnapshotPayloadBytes          int64  `json:"snapshotPayloadBytes,omitempty"`
+	SnapshotPayloadDurationNs     *int64 `json:"snapshotPayloadDurationNs,omitempty"`
+	SnapshotPayloadSkipReason     string `json:"snapshotPayloadSkipReason,omitempty"`
+	SnapshotPayloadTotalBytes     int64  `json:"snapshotPayloadTotalBytes,omitempty"`
+	SnapshotPayloadBudgetBytes    int64  `json:"snapshotPayloadBudgetBytes,omitempty"`
+	SnapshotPayloadBudgetExceeded bool   `json:"snapshotPayloadBudgetExceeded,omitempty"`
 	// FootprintUnavailable means the event's memoryBytes is not a measurement. See timelineRow.
 	FootprintUnavailable bool `json:"footprintUnavailable,omitempty"`
 }
@@ -341,14 +390,15 @@ func NewRecorder(options RecorderOptions) *Recorder {
 		recorderLogger = logger.NOP()
 	}
 	return &Recorder{
-		basePath:         options.BasePath,
-		draftPath:        filepath.Join(options.BasePath, DraftDirectoryName),
-		logger:           recorderLogger,
-		acceptDraft:      options.AcceptDraft,
-		metadataCallback: options.MetadataCallback,
-		ownerCallback:    options.OwnerCallback,
-		logCallback:      options.LogCallback,
-		snapshotCallback: options.SnapshotCallback,
+		basePath:              options.BasePath,
+		draftPath:             filepath.Join(options.BasePath, DraftDirectoryName),
+		logger:                recorderLogger,
+		acceptDraft:           options.AcceptDraft,
+		metadataCallback:      options.MetadataCallback,
+		ownerCallback:         options.OwnerCallback,
+		logCallback:           options.LogCallback,
+		snapshotCallback:      options.SnapshotCallback,
+		lightSnapshotCallback: options.LightSnapshotCallback,
 		metricsSamples: []metrics.Sample{
 			{Name: "/memory/classes/total:bytes"},
 			{Name: "/gc/heap/live:bytes"},
@@ -672,9 +722,7 @@ func (r *Recorder) snapshot(reason string, sample memorySample, heapDump bool, f
 	}
 	r.lastSnapshotAt[reason] = now
 	prefix := "snapshot-" + strconv.Itoa(sequence) + "-" + reason
-	if r.snapshotCallback != nil {
-		r.snapshotCallback(r.draftPath, prefix)
-	}
+	payload := r.runSnapshotPayload(reason, prefix)
 	var dump heapDumpOutcome
 	if heapDump {
 		dump = r.writeHeapDump(prefix)
@@ -734,8 +782,117 @@ func (r *Recorder) snapshot(reason string, sample memorySample, heapDump bool, f
 		event.HeapDumpBudgetBytes = dump.budgetBytes
 		event.HeapDumpBudgetExceeded = dump.exceeded
 	}
+	if payload.result != "" {
+		event.SnapshotPayloadResult = payload.result
+		event.SnapshotPayloadBytes = payload.bytes
+		if payload.ran {
+			durationNs := payload.duration.Nanoseconds()
+			event.SnapshotPayloadDurationNs = &durationNs
+		}
+		event.SnapshotPayloadSkipReason = payload.skipReason
+		event.SnapshotPayloadTotalBytes = payload.totalBytes
+		event.SnapshotPayloadBudgetBytes = payload.budgetBytes
+		event.SnapshotPayloadBudgetExceeded = payload.exceeded
+	}
 	r.appendEventLocked(event)
 	return nil
+}
+
+func (r *Recorder) snapshotPayloadBudgetLimit() int64 {
+	if r.snapshotPayloadBudgetBytes > 0 {
+		return r.snapshotPayloadBudgetBytes
+	}
+	return maxSnapshotPayloadBytes
+}
+
+// snapshotPayloadBytesInDraft sums the snapshot-* files actually on disk, excluding heap dumps
+// (which have their own retention budget). Reading the directory makes the budget follow real
+// bytes after a draft directory was lost/recreated and charges manual snapshot payloads too.
+func (r *Recorder) snapshotPayloadBytesInDraft() int64 {
+	entries, err := os.ReadDir(r.draftPath)
+	if err != nil {
+		return 0
+	}
+	var total int64
+	for _, entry := range entries {
+		name := entry.Name()
+		if entry.IsDir() || !strings.HasPrefix(name, "snapshot-") || strings.HasSuffix(name, heapDumpFileSuffix) {
+			continue
+		}
+		info, err := entry.Info()
+		if err != nil || !info.Mode().IsRegular() {
+			continue
+		}
+		total += info.Size()
+	}
+	return total
+}
+
+func snapshotPayloadFilesBytes(draftPath string, prefix string) int64 {
+	entries, err := os.ReadDir(draftPath)
+	if err != nil {
+		return 0
+	}
+	prefixWithDot := prefix + "."
+	var total int64
+	for _, entry := range entries {
+		if entry.IsDir() || !strings.HasPrefix(entry.Name(), prefixWithDot) {
+			continue
+		}
+		info, err := entry.Info()
+		if err != nil || !info.Mode().IsRegular() {
+			continue
+		}
+		total += info.Size()
+	}
+	return total
+}
+
+// runSnapshotPayload applies the snapshot bundle budget. Manual snapshots (WriteReport) get the
+// full callback and are never refused by the automatic budget; pressure/reset snapshots get only
+// the light callback, and no callback at all once the draft's snapshot-* payload has reached the
+// byte budget. Every outcome is reported with the actual measured bytes/duration and a truthful
+// skip reason rather than silently dropping files.
+func (r *Recorder) runSnapshotPayload(reason string, prefix string) snapshotPayloadOutcome {
+	if r.snapshotCallback == nil && r.lightSnapshotCallback == nil {
+		return snapshotPayloadOutcome{}
+	}
+	full := reason == SnapshotReasonManual
+	budget := r.snapshotPayloadBudgetLimit()
+	total := r.snapshotPayloadBytesInDraft()
+	out := snapshotPayloadOutcome{totalBytes: total, budgetBytes: budget, exceeded: total > budget}
+	callback := r.lightSnapshotCallback
+	if full {
+		callback = r.snapshotCallback
+	}
+	if callback == nil {
+		out.result = snapshotPayloadResultSkipped
+		if full {
+			out.skipReason = snapshotPayloadSkipFullCallbackAbsent
+		} else {
+			out.skipReason = snapshotPayloadSkipLightCallbackAbsent
+		}
+		return out
+	}
+	if !full && total >= budget {
+		out.result = snapshotPayloadResultSkipped
+		out.skipReason = snapshotPayloadSkipBudget
+		return out
+	}
+	started := time.Now()
+	callback(r.draftPath, prefix)
+	out.duration = time.Since(started)
+	out.ran = true
+	out.bytes = snapshotPayloadFilesBytes(r.draftPath, prefix)
+	total = r.snapshotPayloadBytesInDraft()
+	out.totalBytes = total
+	out.exceeded = total > budget
+	if full {
+		out.result = snapshotPayloadResultFull
+	} else {
+		out.result = snapshotPayloadResultLight
+	}
+	return out
 }
 
 // recordHeapDumpSkip makes a suppressed heap-dump attempt visible. It records only when heapDump

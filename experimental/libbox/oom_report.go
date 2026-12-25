@@ -30,6 +30,12 @@ var oomReportProfiles = []string{
 	"threadcreate",
 }
 
+// oomReportLightProfiles is the automatic pressure/reset snapshot bundle. The goroutine profile
+// plus runtimeinfo answer "what was running and how much runtime memory was in play" without
+// the six-profile bundle, the connections dump or the configuration copy; those stay in the
+// full bundle that only a manual WriteReport takes.
+var oomReportLightProfiles = []string{"goroutine"}
+
 type oomReportMetadata struct {
 	reportMetadata
 	RecordedAt  string `json:"recordedAt"`
@@ -80,20 +86,38 @@ func OOMRecorderOptions(startedService *daemon.StartedService) oomkiller.Recorde
 			return formatLogEntries(startedService.SavedLog())
 		},
 		SnapshotCallback: func(directory string, prefix string) {
-			for _, name := range oomReportProfiles {
-				writeOOMProfile(filepath.Join(directory, prefix+"."+name+".pb"), name)
-			}
-			runtimeInfoPath := filepath.Join(directory, prefix+".runtime.json")
-			err := runtimeinfo.WriteFile(runtimeInfoPath)
-			if err == nil {
-				chownReport(runtimeInfoPath)
-			}
-			copyConfigSnapshot(directory)
-			content := oomConnectionsContent(startedService)
-			if content != nil {
-				writeReportFile(directory, prefix+".connections.json", content)
-			}
+			writeOOMSnapshot(startedService, directory, prefix, true)
 		},
+		LightSnapshotCallback: func(directory string, prefix string) {
+			writeOOMSnapshot(startedService, directory, prefix, false)
+		},
+	}
+}
+
+// writeOOMSnapshot writes one snapshot payload. Automatic pressure/reset snapshots use the light
+// set (goroutine profile + runtimeinfo); the full set (all six profiles, runtimeinfo, config copy
+// and the connections dump) is reserved for manual WriteReport. The Recorder budgets the on-disk
+// snapshot-* payload and reports degradation/skips in the snapshot event.
+func writeOOMSnapshot(startedService *daemon.StartedService, directory string, prefix string, full bool) {
+	profiles := oomReportLightProfiles
+	if full {
+		profiles = oomReportProfiles
+	}
+	for _, name := range profiles {
+		writeOOMProfile(filepath.Join(directory, prefix+"."+name+".pb"), name)
+	}
+	runtimeInfoPath := filepath.Join(directory, prefix+".runtime.json")
+	err := runtimeinfo.WriteFile(runtimeInfoPath)
+	if err == nil {
+		chownReport(runtimeInfoPath)
+	}
+	if !full {
+		return
+	}
+	copyConfigSnapshot(directory)
+	content := oomConnectionsContent(startedService)
+	if content != nil {
+		writeReportFile(directory, prefix+".connections.json", content)
 	}
 }
 
