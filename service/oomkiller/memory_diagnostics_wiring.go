@@ -204,50 +204,82 @@ func (t *adaptiveTimer) memoryDirectorGateEvaluateLocked(state pressureState, tr
 		return false
 	}
 
+	// detail is an argument to condition, so it is evaluated before the closure can see
+	// record == false. Every detail string (concatenation, String(), fmt.Sprintf, time
+	// formatting) is therefore built only inside an `if record` block: with diagnostics off
+	// (attempt == nil, the hot path) the gate is pure predicates with no text formatting.
 	if t.policyMode != policyModeNetworkExtension {
-		condition("policy-network-extension", true, "policyMode="+t.policyMode.String())
+		if record {
+			condition("policy-network-extension", true, "policyMode="+t.policyMode.String())
+		}
 		return deny(0, "policy-network-extension")
 	}
-	condition("policy-network-extension", false, "policyMode="+t.policyMode.String())
+	if record {
+		condition("policy-network-extension", false, "policyMode="+t.policyMode.String())
+	}
 
 	if state != pressureStateTriggered {
-		condition("state-sustained-triggered", true, "state="+state.String())
+		if record {
+			condition("state-sustained-triggered", true, "state="+state.String())
+		}
 		return deny(1, "state-sustained-triggered")
 	}
-	condition("state-sustained-triggered", false, "state="+state.String())
+	if record {
+		condition("state-sustained-triggered", false, "state="+state.String())
+	}
 
 	if triggered {
-		condition("not-trigger-edge", true, "triggered=true (this poll is the Triggered edge; the crisis pass owns it)")
+		if record {
+			condition("not-trigger-edge", true, "triggered=true (this poll is the Triggered edge; the crisis pass owns it)")
+		}
 		return deny(2, "not-trigger-edge")
 	}
-	condition("not-trigger-edge", false, "triggered=false")
+	if record {
+		condition("not-trigger-edge", false, "triggered=false")
+	}
 
 	if t.pendingReclaim != nil || t.inFlightReclaim != reclaimNone {
-		condition("queue-free", true, fmt.Sprintf("pendingReclaim=%t inFlightReclaim=%s", t.pendingReclaim != nil, reclaimKindName(t.inFlightReclaim)))
+		if record {
+			condition("queue-free", true, fmt.Sprintf("pendingReclaim=%t inFlightReclaim=%s", t.pendingReclaim != nil, reclaimKindName(t.inFlightReclaim)))
+		}
 		return deny(3, "queue-free")
 	}
-	condition("queue-free", false, fmt.Sprintf("pendingReclaim=false inFlightReclaim=%s", reclaimKindName(t.inFlightReclaim)))
+	if record {
+		condition("queue-free", false, fmt.Sprintf("pendingReclaim=false inFlightReclaim=%s", reclaimKindName(t.inFlightReclaim)))
+	}
 
 	if t.crisisInFlight || t.pressureInFlight || t.idleInFlight || t.postCloseInFlight {
-		condition("no-other-reclaim-inflight", true, fmt.Sprintf("crisis=%t pressure=%t idle=%t postClose=%t",
-			t.crisisInFlight, t.pressureInFlight, t.idleInFlight, t.postCloseInFlight))
+		if record {
+			condition("no-other-reclaim-inflight", true, fmt.Sprintf("crisis=%t pressure=%t idle=%t postClose=%t",
+				t.crisisInFlight, t.pressureInFlight, t.idleInFlight, t.postCloseInFlight))
+		}
 		return deny(4, "no-other-reclaim-inflight")
 	}
-	condition("no-other-reclaim-inflight", false, "crisis=false pressure=false idle=false postClose=false")
+	if record {
+		condition("no-other-reclaim-inflight", false, "crisis=false pressure=false idle=false postClose=false")
+	}
 
 	if t.postCloseRequested || t.postCloseResume != nil || len(t.postCloseLateObservations) > 0 {
-		condition("no-post-close-obligation", true, fmt.Sprintf("requested=%t resume=%t lateObservations=%d",
-			t.postCloseRequested, t.postCloseResume != nil, len(t.postCloseLateObservations)))
+		if record {
+			condition("no-post-close-obligation", true, fmt.Sprintf("requested=%t resume=%t lateObservations=%d",
+				t.postCloseRequested, t.postCloseResume != nil, len(t.postCloseLateObservations)))
+		}
 		return deny(5, "no-post-close-obligation")
 	}
-	condition("no-post-close-obligation", false, "requested=false resume=false lateObservations=0")
+	if record {
+		condition("no-post-close-obligation", false, "requested=false resume=false lateObservations=0")
+	}
 
 	elapsed := now.Sub(t.lastRelease)
 	if elapsed < defaultReleaseInterval {
-		condition("release-interval-elapsed", true, fmt.Sprintf("elapsed=%s required=%s", elapsed, defaultReleaseInterval))
+		if record {
+			condition("release-interval-elapsed", true, fmt.Sprintf("elapsed=%s required=%s", elapsed, defaultReleaseInterval))
+		}
 		return deny(6, "release-interval-elapsed")
 	}
-	condition("release-interval-elapsed", false, fmt.Sprintf("elapsed=%s required=%s", elapsed, defaultReleaseInterval))
+	if record {
+		condition("release-interval-elapsed", false, fmt.Sprintf("elapsed=%s required=%s", elapsed, defaultReleaseInterval))
+	}
 
 	// The Director waits for the CRISIS completion cooldown only. idleCooldownUntil is the
 	// legacy idle ladder's self-repeat cooldown: a legacy idle low-yield pass renews it for 30s
@@ -264,17 +296,19 @@ func (t *adaptiveTimer) memoryDirectorGateEvaluateLocked(state pressureState, tr
 			attempt.SameCrisisCooldown = crisisCooldownActive
 			attempt.CrisisRebound = rebound
 			attempt.ReceiptContinuation = receiptContinuation
-		}
-		detail := fmt.Sprintf("crisisCooldownUntil=%s remaining=%s crisisCooldownActive=%t crisisRebound=%t allowReceiptContinuation=%t receiptContinuation=%t legacyIdleCooldownUntil=%s legacyIdleCooldownIgnored=true",
-			t.memoryDirectorCrisisCooldownUntil.UTC().Format(time.RFC3339Nano), t.memoryDirectorCrisisCooldownUntil.Sub(now),
-			crisisCooldownActive, rebound, allowReceiptContinuation, receiptContinuation,
-			t.idleCooldownUntil.UTC().Format(time.RFC3339Nano))
-		if !rebound && !receiptContinuation {
-			condition("idle-cooldown-elapsed-or-exception", true, detail)
+			detail := fmt.Sprintf("crisisCooldownUntil=%s remaining=%s crisisCooldownActive=%t crisisRebound=%t allowReceiptContinuation=%t receiptContinuation=%t legacyIdleCooldownUntil=%s legacyIdleCooldownIgnored=true",
+				t.memoryDirectorCrisisCooldownUntil.UTC().Format(time.RFC3339Nano), t.memoryDirectorCrisisCooldownUntil.Sub(now),
+				crisisCooldownActive, rebound, allowReceiptContinuation, receiptContinuation,
+				t.idleCooldownUntil.UTC().Format(time.RFC3339Nano))
+			if !rebound && !receiptContinuation {
+				condition("idle-cooldown-elapsed-or-exception", true, detail)
+				return deny(7, "idle-cooldown-elapsed-or-exception")
+			}
+			condition("idle-cooldown-elapsed-or-exception", false, detail)
+		} else if !rebound && !receiptContinuation {
 			return deny(7, "idle-cooldown-elapsed-or-exception")
 		}
-		condition("idle-cooldown-elapsed-or-exception", false, detail)
-	} else {
+	} else if record {
 		condition("idle-cooldown-elapsed-or-exception", false, fmt.Sprintf("crisisCooldownUntil=%s remaining=%s (no active crisis cooldown; exception not evaluated); legacyIdleCooldownUntil=%s legacyIdleCooldownIgnored=true",
 			t.memoryDirectorCrisisCooldownUntil.UTC().Format(time.RFC3339Nano), t.memoryDirectorCrisisCooldownUntil.Sub(now),
 			t.idleCooldownUntil.UTC().Format(time.RFC3339Nano)))
