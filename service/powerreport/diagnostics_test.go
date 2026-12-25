@@ -5,6 +5,7 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -257,4 +258,55 @@ func TestEnqueuedDiagnosticsAreDrainedByWorkerAndOverflowIsCounted(t *testing.T)
 	require.EqualValues(t, 1, recorder.samplingStatsDocument().DiagnosticsDropped)
 	recorder.diagnosticClosed.Store(true)
 	require.False(t, recorder.EnqueueMemoryDiagnostic(MemoryDiagnosticEvent{Kind: "oom.offer"}))
+}
+
+func TestAuxiliarySnapshotIsReadOutsideRecorderLockByWorker(t *testing.T) {
+	var recorderPtr atomic.Pointer[Recorder]
+	var calls atomic.Int64
+	var lockWasFree atomic.Bool
+	manager := NewManager()
+	require.NoError(t, manager.Start(Options{
+		BasePath: t.TempDir(), SampleInterval: 25 * time.Millisecond, FlushInterval: time.Hour,
+		FallbackInterval: 20 * time.Millisecond,
+		AuxiliarySnapshot: func() AuxiliaryMemorySnapshot {
+			calls.Add(1)
+			if rec := recorderPtr.Load(); rec != nil && rec.access.TryLock() {
+				lockWasFree.Store(true)
+				rec.access.Unlock()
+			}
+			return AuxiliaryMemorySnapshot{
+				Provider: "apple.packetFlow", ObservedAt: time.Now().Add(-5 * time.Millisecond),
+				Data: map[string]any{"available": true, "pendingBytes": 0, "retainedPendingBytes": 4096, "estimated": false},
+			}
+		},
+	}))
+	t.Cleanup(func() { _ = manager.Close() })
+	recorder := manager.Recorder()
+	recorderPtr.Store(recorder)
+	require.Eventually(t, func() bool { return calls.Load() >= 2 }, 2*time.Second, 10*time.Millisecond)
+	require.NoError(t, manager.Close())
+	archives, err := os.ReadDir(filepath.Join(filepath.Dir(recorder.draftPath), ReportsDirectoryName))
+	require.NoError(t, err)
+	require.Len(t, archives, 1)
+	rows := readJSONLines[timelineRow](t, filepath.Join(filepath.Dir(recorder.draftPath), ReportsDirectoryName, archives[0].Name(), timelineFileName))
+	require.NotEmpty(t, rows)
+	var checked int
+	for _, row := range rows {
+		if row.ResourceSnapshot == nil {
+			continue
+		}
+		checked++
+		snapshot := row.ResourceSnapshot
+		require.EqualValues(t, MemoryDiagnosticsVersion, snapshot.Version)
+		require.Equal(t, recorder.reportID, snapshot.ReportID)
+		require.Equal(t, recorder.processEpochID, snapshot.ProcessEpoch)
+		require.Equal(t, row.MemoryV2.SampleSeq, snapshot.SampleSeq)
+		require.Equal(t, "apple.packetFlow", snapshot.Provider)
+		require.Equal(t, DiagnosticComplete, snapshot.Completeness)
+		require.GreaterOrEqual(t, snapshot.CapturedToSampleMS, int64(0))
+		require.Contains(t, string(snapshot.Data), `"pendingBytes":0`)
+		require.Contains(t, string(snapshot.Data), `"estimated":false`)
+	}
+	require.GreaterOrEqual(t, checked, 1)
+	require.True(t, lockWasFree.Load(), "Swift-compatible provider callback must run outside recorder.access")
 }

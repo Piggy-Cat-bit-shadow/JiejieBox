@@ -75,6 +75,10 @@ type Options struct {
 	// ConnectionStats is the tracker's current view, or nil when the caller has no tracker to
 	// offer. It is called from the sampling worker; it must not block.
 	ConnectionStats func() ConnectionStats
+	// AuxiliarySnapshot is optional. The existing worker calls it at most once per due memory
+	// sample, outside access. It must be bounded, immutable, side-effect free and must not block
+	// on a pressure/policy path; nil means the feature is absent, not an empty measurement.
+	AuxiliarySnapshot func() AuxiliaryMemorySnapshot
 }
 
 type Recorder struct {
@@ -117,28 +121,29 @@ type Recorder struct {
 	dnsAccess  sync.Mutex
 	dnsDomains map[string]uint64
 
-	access           sync.Mutex
-	networkType      string
-	networkPath      string
-	rows             []timelineRow
-	events           []eventRecord
-	previous         previousSample
-	lastFlushAt      time.Time
-	started          bool
-	closed           bool
-	metricsSamples   []metrics.Sample
-	lastDeviceState  deviceState
-	deviceStateValid bool
-	profiles         []profileEntry
-	lastProfileAt    time.Time
-	profileFile      *os.File
-	profileTimer     *time.Timer
-	awake            bool
-	wakeAt           time.Time
-	wakeUsage        systemUsage
-	wakeDNSQueries   uint64
-	wakeConnections  uint64
-	windowRate       float64
+	access            sync.Mutex
+	networkType       string
+	networkPath       string
+	rows              []timelineRow
+	events            []eventRecord
+	previous          previousSample
+	lastFlushAt       time.Time
+	started           bool
+	closed            bool
+	metricsSamples    []metrics.Sample
+	auxiliarySnapshot func() AuxiliaryMemorySnapshot
+	lastDeviceState   deviceState
+	deviceStateValid  bool
+	profiles          []profileEntry
+	lastProfileAt     time.Time
+	profileFile       *os.File
+	profileTimer      *time.Timer
+	awake             bool
+	wakeAt            time.Time
+	wakeUsage         systemUsage
+	wakeDNSQueries    uint64
+	wakeConnections   uint64
+	windowRate        float64
 
 	connectionStats    func() ConnectionStats
 	lastConnGeneration string
@@ -253,32 +258,33 @@ func NewRecorder(options Options) *Recorder {
 		burstMaxPerHour = defaultBurstMaxPerHour
 	}
 	return &Recorder{
-		draftPath:        filepath.Join(options.BasePath, DraftDirectoryName),
-		logger:           recorderLogger,
-		metadata:         options.Metadata,
-		ownerCallback:    options.OwnerCallback,
-		logCallback:      options.LogCallback,
-		profileCallback:  options.ProfileCallback,
-		gateNano:         int64(gateInterval),
-		sampleNano:       int64(sampleInterval),
-		flushInterval:    flushInterval,
-		fallbackInterval: fallbackInterval,
-		burstInterval:    burstInterval,
-		burstDuration:    burstDuration,
-		burstCooldown:    burstCooldown,
-		burstMaxPerHour:  burstMaxPerHour,
-		baseTime:         time.Now(),
-		notify:           make(chan struct{}, 1),
-		traffic:          make(map[trafficKey]*TrafficCounter),
-		dnsDomains:       make(map[string]uint64),
-		connectionStats:  options.ConnectionStats,
-		burstTriggers:    make(map[string]uint64),
-		metricsSamples:   newMemoryMetrics(),
-		reportID:         diagnosticID("report"),
-		processEpochID:   processEpoch(),
-		diagnosticQueue:  make(chan queuedMemoryDiagnostic, 512),
-		done:             make(chan struct{}),
-		workerDone:       make(chan struct{}),
+		draftPath:         filepath.Join(options.BasePath, DraftDirectoryName),
+		logger:            recorderLogger,
+		metadata:          options.Metadata,
+		ownerCallback:     options.OwnerCallback,
+		logCallback:       options.LogCallback,
+		profileCallback:   options.ProfileCallback,
+		gateNano:          int64(gateInterval),
+		sampleNano:        int64(sampleInterval),
+		flushInterval:     flushInterval,
+		fallbackInterval:  fallbackInterval,
+		burstInterval:     burstInterval,
+		burstDuration:     burstDuration,
+		burstCooldown:     burstCooldown,
+		burstMaxPerHour:   burstMaxPerHour,
+		baseTime:          time.Now(),
+		notify:            make(chan struct{}, 1),
+		traffic:           make(map[trafficKey]*TrafficCounter),
+		dnsDomains:        make(map[string]uint64),
+		connectionStats:   options.ConnectionStats,
+		auxiliarySnapshot: options.AuxiliarySnapshot,
+		burstTriggers:     make(map[string]uint64),
+		metricsSamples:    newMemoryMetrics(),
+		reportID:          diagnosticID("report"),
+		processEpochID:    processEpoch(),
+		diagnosticQueue:   make(chan queuedMemoryDiagnostic, 512),
+		done:              make(chan struct{}),
+		workerDone:        make(chan struct{}),
 	}
 }
 
@@ -757,6 +763,8 @@ func (r *Recorder) worker() {
 
 func (r *Recorder) process() {
 	r.drainQueuedDiagnostics()
+	candidateNow := time.Now()
+	auxiliary := r.captureAuxiliaryIfDue(candidateNow)
 	now := time.Now()
 	r.access.Lock()
 	if !r.started || r.closed {
@@ -773,7 +781,7 @@ func (r *Recorder) process() {
 	}
 	if nowNano-r.lastSampleAt.Load() >= interval {
 		r.lastSampleAt.Store(nowNano)
-		request = r.sampleLocked(now)
+		request = r.sampleLockedWithAuxiliary(now, auxiliary)
 		if burstActive {
 			r.burstSamples++
 			r.scheduleBurstTickLocked()
@@ -862,6 +870,10 @@ func (r *Recorder) resetPreviousLocked(now time.Time, snapshot *memorySnapshotV2
 }
 
 func (r *Recorder) sampleLocked(now time.Time) *profileRequest {
+	return r.sampleLockedWithAuxiliary(now, nil)
+}
+
+func (r *Recorder) sampleLockedWithAuxiliary(now time.Time, auxiliary *capturedAuxiliarySnapshot) *profileRequest {
 	previous := r.previous
 	snapshot := r.readMemorySnapshot(now)
 	mode := "regular"
@@ -910,6 +922,7 @@ func (r *Recorder) sampleLocked(now time.Time) *profileRequest {
 		NetworkPathUpdates: current.networkPathUpdates - previous.networkPathUpdates,
 		MemoryV2:           snapshot,
 		MemoryDiagnostics:  diagnostic,
+		ResourceSnapshot:   r.resourceSnapshotRecord(snapshot.SampleSeq, now, auxiliary),
 	}
 	row.MemoryBytes = snapshot.legacyFootprint()
 	r.attachConnectionStatsLocked(&row)

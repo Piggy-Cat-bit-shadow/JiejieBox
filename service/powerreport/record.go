@@ -70,6 +70,9 @@ type timelineRow struct {
 	// unique sample sequence, mode and planned-vs-actual window. Absence in an old report means
 	// unknown, not zero gap and not a startup checkpoint.
 	MemoryDiagnostics *sampleDiagnosticRecord `json:"memoryDiagnostics,omitempty"`
+	// ResourceSnapshot is the optional bounded owner/platform account captured by the worker
+	// immediately before this sample. Old reports and runs without a provider omit it.
+	ResourceSnapshot  *resourceSnapshotRecord `json:"resourceSnapshot,omitempty"`
 	DNSQueries        uint64                  `json:"dnsQueries,omitempty"`
 	ConnectionsOpened uint64                  `json:"connectionsOpened,omitempty"`
 	// TrackedActiveConnections and TrackedConnectionsClosed describe the traffic-control tracker,

@@ -25,6 +25,7 @@ const (
 	DiagnosticUnavailable = "unavailable"
 
 	maxDiagnosticPayloadBytes = 16 * 1024
+	maxAuxiliarySnapshotBytes = 64 * 1024
 )
 
 // MemoryCheckpoint is a named, real-instant sample. The recorder captures memory itself so a
@@ -75,6 +76,45 @@ type MemoryObservation struct {
 	Missing        []string
 	Payload        any
 	Urgent         bool
+}
+
+// AuxiliaryMemorySnapshot is a bounded, immutable read from an optional resource provider
+// (for example the Apple PacketFlow pending lane or per-owner ledgers). The recorder calls the
+// provider only from its existing sampling worker before taking recorder.access, so a Swift
+// queue.sync read cannot block a pressure callback or recorder producers. Data must be a small
+// JSON value with no live pointers. Available=false / Completeness=unavailable is recorded, not
+// mistaken for measured zero.
+type AuxiliaryMemorySnapshot struct {
+	Provider     string
+	ObservedAt   time.Time
+	Completeness string
+	Missing      []string
+	Data         any
+}
+
+type capturedAuxiliarySnapshot struct {
+	provider     string
+	observed     time.Time
+	completeness string
+	missing      []string
+	data         json.RawMessage
+}
+
+// resourceSnapshotRecord is attached to one periodic timeline row. SampleSeq ties it to the
+// exact memory snapshot taken in the same worker cycle; ObservedAt/CapturedToSampleMS retain
+// that the external read happened before the memory read and never claim simultaneity.
+type resourceSnapshotRecord struct {
+	Version            int             `json:"version"`
+	ReportID           string          `json:"reportId"`
+	ProcessEpoch       string          `json:"processEpoch"`
+	SampleSeq          uint64          `json:"sampleSeq"`
+	Provider           string          `json:"provider"`
+	ObservedAt         string          `json:"observedAt"`
+	ObservedMonoMS     int64           `json:"observedMonoMS"`
+	CapturedToSampleMS int64           `json:"capturedToSampleMs"`
+	Completeness       string          `json:"completeness"`
+	Missing            []string        `json:"missing,omitempty"`
+	Data               json.RawMessage `json:"data,omitempty"`
 }
 
 type sampleDiagnosticRecord struct {
@@ -427,4 +467,88 @@ func (r *Recorder) recordStartDiagnosticLocked(now time.Time, snapshot *memorySn
 	ev.Diagnostic = record
 	r.events = append(r.events, ev)
 	r.quickFlushRequested.Store(true)
+}
+
+// captureAuxiliaryIfDue runs only on the existing worker. The due decision takes the recorder
+// lock briefly, then the possibly blocking platform callback runs completely outside it. The
+// worker is single-threaded, so no second capture can overtake this sample.
+func (r *Recorder) captureAuxiliaryIfDue(now time.Time) *capturedAuxiliarySnapshot {
+	if r == nil || r.auxiliarySnapshot == nil {
+		return nil
+	}
+	r.access.Lock()
+	if !r.started || r.closed {
+		r.access.Unlock()
+		return nil
+	}
+	interval := r.sampleNano
+	if r.inBurstLocked(now) {
+		interval = int64(r.burstInterval)
+	}
+	due := int64(now.Sub(r.baseTime))-r.lastSampleAt.Load() >= interval
+	r.access.Unlock()
+	if !due {
+		return nil
+	}
+	return r.encodeAuxiliarySnapshot()
+}
+
+func (r *Recorder) encodeAuxiliarySnapshot() (captured *capturedAuxiliarySnapshot) {
+	observed := time.Now()
+	captured = &capturedAuxiliarySnapshot{observed: observed, completeness: DiagnosticComplete}
+	defer func() {
+		if recover() != nil {
+			captured = &capturedAuxiliarySnapshot{
+				observed: observed, completeness: DiagnosticUnavailable,
+				missing: []string{"providerPanic"},
+			}
+		}
+	}()
+	observation := r.auxiliarySnapshot()
+	captured.provider = observation.Provider
+	if !observation.ObservedAt.IsZero() {
+		captured.observed = observation.ObservedAt
+	}
+	captured.missing = append([]string(nil), observation.Missing...)
+	captured.completeness = diagnosticCompleteness(observation.Completeness, captured.missing)
+	if observation.Data == nil {
+		if captured.completeness == DiagnosticComplete {
+			captured.completeness = DiagnosticPartial
+			captured.missing = append(captured.missing, "providerDataAbsent")
+		}
+		return captured
+	}
+	encoded, err := json.Marshal(observation.Data)
+	if err != nil {
+		captured.completeness = DiagnosticPartial
+		captured.missing = append(captured.missing, "providerEncodingFailed")
+		return captured
+	}
+	if len(encoded) > maxAuxiliarySnapshotBytes {
+		captured.completeness = DiagnosticPartial
+		captured.missing = append(captured.missing, "providerDataTruncated")
+		captured.data = json.RawMessage(fmt.Sprintf(`{"truncated":true,"originalBytes":%d}`, len(encoded)))
+		return captured
+	}
+	captured.data = append(json.RawMessage(nil), encoded...)
+	return captured
+}
+
+func (r *Recorder) resourceSnapshotRecord(sampleSeq uint64, sampleTime time.Time, captured *capturedAuxiliarySnapshot) *resourceSnapshotRecord {
+	if captured == nil {
+		return nil
+	}
+	return &resourceSnapshotRecord{
+		Version:            MemoryDiagnosticsVersion,
+		ReportID:           r.reportID,
+		ProcessEpoch:       r.processEpochID,
+		SampleSeq:          sampleSeq,
+		Provider:           captured.provider,
+		ObservedAt:         captured.observed.UTC().Format(time.RFC3339Nano),
+		ObservedMonoMS:     int64(captured.observed.Sub(r.baseTime) / time.Millisecond),
+		CapturedToSampleMS: sampleTime.Sub(captured.observed).Milliseconds(),
+		Completeness:       captured.completeness,
+		Missing:            append([]string(nil), captured.missing...),
+		Data:               append(json.RawMessage(nil), captured.data...),
+	}
 }
