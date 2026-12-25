@@ -27,6 +27,7 @@ import (
 	"github.com/sagernet/sing-box/common/artifact"
 	"github.com/sagernet/sing-box/common/buildgate"
 	"github.com/sagernet/sing-box/common/dialer"
+	"github.com/sagernet/sing-box/common/resourceguard"
 	C "github.com/sagernet/sing-box/constant"
 	"github.com/sagernet/sing-box/log"
 	"github.com/sagernet/sing-box/option"
@@ -524,7 +525,15 @@ func (s *ProviderRemote) UpdateWithReportContext(ctx context.Context) (*ApplyRep
 	}
 	fetchContext, cancel := s.fetchContext(ctx)
 	defer cancel()
-	return s.fetchReport(fetchContext, false)
+	report, err := s.fetchReport(fetchContext, false)
+	if s.ticker != nil && errors.Is(err, buildgate.ErrDeferred) {
+		// The explicit refresh was refused by the same pressure gate as the scheduled one. Its ticker
+		// reset above must not turn that refusal into a full update_interval wait, so arm the same
+		// bounded deferred retry the automatic loop uses. A manual success keeps its historical
+		// reset-at-start cadence.
+		s.ticker.Reset(resourceguard.DeferredRetryDelay(s.updateInterval, 1))
+	}
+	return report, err
 }
 
 func (s *ProviderRemote) UpdatedAt() time.Time {
@@ -583,10 +592,18 @@ func (s *ProviderRemote) resolveTransport() (adapter.HTTPTransport, error) {
 	return defaultTransport, nil
 }
 
-func (s *ProviderRemote) updateOnce() {
-	if err := s.fetch(s.ctx, false); err != nil {
-		s.logger.Error("update outbound provider: ", err)
+func (s *ProviderRemote) updateOnce() error {
+	err := s.fetch(s.ctx, false)
+	if err != nil {
+		if errors.Is(err, buildgate.ErrDeferred) {
+			// A deferral is a safe, retryable pressure decision, not an operator error. Retries are
+			// bounded, but logging each one at Error would still make a long Critical episode noisy.
+			s.logger.Debug("update outbound provider deferred: ", err)
+		} else {
+			s.logger.Error("update outbound provider: ", err)
+		}
 	}
+	return err
 }
 
 // fetchContext binds the provider's build gate and lifecycle to the caller's cancellation and deadline.
@@ -1121,6 +1138,10 @@ func (s *ProviderRemote) loopUpdate() {
 	case <-s.ticker.C:
 	default:
 	}
+	// Only consecutive BuildGate deferrals count: a successful refresh (or an ordinary failure)
+	// returns the loop to update_interval, leaving the normal update cadence untouched.
+	var deferredAttempts int
+	lastAttemptDeferred := false
 	if remaining := time.Until(func() time.Time {
 		s.infoMu.RLock()
 		defer s.infoMu.RUnlock()
@@ -1128,19 +1149,38 @@ func (s *ProviderRemote) loopUpdate() {
 	}().Add(s.updateInterval)); remaining > 0 {
 		s.ticker.Reset(remaining)
 	} else {
-		s.updateOnce()
-		s.ticker.Reset(s.updateInterval)
+		delay, deferred := s.nextAutoUpdateDelay(s.updateOnce(), &deferredAttempts)
+		lastAttemptDeferred = deferred
+		s.ticker.Reset(delay)
 	}
 	for {
-		runtime.GC()
+		// A deferred attempt did not download or build anything. Running a full GC before its short
+		// retry would turn pressure recovery itself into extra heap work.
+		if !lastAttemptDeferred {
+			runtime.GC()
+		}
 		select {
 		case <-s.ctx.Done():
 			return
 		case <-s.ticker.C:
-			s.updateOnce()
-			s.ticker.Reset(s.updateInterval)
+			delay, deferred := s.nextAutoUpdateDelay(s.updateOnce(), &deferredAttempts)
+			lastAttemptDeferred = deferred
+			s.ticker.Reset(delay)
 		}
 	}
+}
+
+// nextAutoUpdateDelay schedules the next automatic refresh. A BuildGate deferral retries the same
+// provider document after a bounded, jittered backoff; the retry still goes through BuildGate and
+// keeps the published version. Any non-deferred attempt resets the streak and restores the normal
+// update_interval cadence.
+func (s *ProviderRemote) nextAutoUpdateDelay(err error, deferredAttempts *int) (time.Duration, bool) {
+	if errors.Is(err, buildgate.ErrDeferred) {
+		*deferredAttempts = *deferredAttempts + 1
+		return resourceguard.DeferredRetryDelay(s.updateInterval, *deferredAttempts), true
+	}
+	*deferredAttempts = 0
+	return s.updateInterval, false
 }
 
 // subscriptionCacheContent renders the bytes a cache stores for a normalized document: the raw

@@ -1120,16 +1120,48 @@ func NewURLTestGroupWithExpected(ctx context.Context, outboundManager adapter.Ou
 
 func (g *URLTestGroup) PostStart() {
 	g.access.Lock()
-	defer g.access.Unlock()
 	// A closed group is terminal. Setting started here would leave the group reporting itself
 	// started while it is closed, and would queue background work for a group whose services are
 	// gone - the exact contradiction `closed` exists to prevent.
 	if g.closed {
+		g.access.Unlock()
 		return
 	}
 	g.started = true
 	g.lastActive.Store(time.Now())
-	go g.CheckOutbounds(g.ctx, false)
+	g.access.Unlock()
+	if g.backgroundRoundAllowed() {
+		go g.CheckOutbounds(g.ctx, false)
+		return
+	}
+	// Critical pressure (or an inactive Authority generation) refuses background work. The
+	// initial automatic measurement is still owed, so retry with the same bounded backoff as
+	// other pressure-deferred background work, then run exactly one round once allowed.
+	go g.recoverInitialBackgroundRound()
+}
+
+// recoverInitialBackgroundRound retries a PostStart round that BackgroundAllowed refused. It
+// never bypasses the gate (the retry re-runs backgroundRoundAllowed), it runs at most one round
+// after a permit, and it exits when the group's context is cancelled. DeferredRetryDelay bounds
+// both the wait after recovery and the retry rate while Critical persists.
+func (g *URLTestGroup) recoverInitialBackgroundRound() {
+	for attempt := 1; ; attempt++ {
+		timer := time.NewTimer(resourceguard.DeferredRetryDelay(g.interval, attempt))
+		select {
+		case <-g.ctx.Done():
+			timer.Stop()
+			return
+		case <-timer.C:
+		}
+		if g.ctx.Err() != nil {
+			return
+		}
+		if !g.backgroundRoundAllowed() {
+			continue
+		}
+		g.CheckOutbounds(g.ctx, false)
+		return
+	}
 }
 
 // MeasurementScope reports the target and status set this group measures against.

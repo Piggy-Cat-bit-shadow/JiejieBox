@@ -5,6 +5,7 @@ import (
 	"context"
 	"crypto/sha256"
 	"encoding/hex"
+	"errors"
 	"io"
 	"net/http"
 	"os"
@@ -732,15 +733,22 @@ func (s *RemoteRuleSet) publishBuilt(rules []adapter.HeadlessRule, metadata adap
 	return s.commitGeneration(0, rules, metadata, nil)
 }
 
-func (s *RemoteRuleSet) updateOnce() {
+func (s *RemoteRuleSet) updateOnce() error {
 	err := s.fetch(s.ctx, false)
 	if err != nil {
-		s.logger.Error("fetch rule-set ", s.tag, ": ", err)
+		if errors.Is(err, buildgate.ErrDeferred) {
+			// A deferral is a safe, retryable pressure decision; the updater retries it with
+			// backoff. Logging each refusal at Error would make a long Critical episode noisy.
+			s.logger.Debug("fetch rule-set ", s.tag, " deferred: ", err)
+		} else {
+			s.logger.Error("fetch rule-set ", s.tag, ": ", err)
+		}
 	} else if s.refs.Load() == 0 {
 		s.access.Lock()
 		s.rules = nil
 		s.access.Unlock()
 	}
+	return err
 }
 
 func (s *RemoteRuleSet) fetch(ctx context.Context, isStart bool) (fetchErr error) {

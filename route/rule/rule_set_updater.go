@@ -2,6 +2,7 @@ package rule
 
 import (
 	"context"
+	"errors"
 	"maps"
 	"runtime"
 	"slices"
@@ -10,7 +11,9 @@ import (
 
 	"github.com/sagernet/fswatch"
 	"github.com/sagernet/sing-box/adapter"
+	"github.com/sagernet/sing-box/common/buildgate"
 	"github.com/sagernet/sing-box/common/power"
+	"github.com/sagernet/sing-box/common/resourceguard"
 	E "github.com/sagernet/sing/common/exceptions"
 	"github.com/sagernet/sing/common/logger"
 	"github.com/sagernet/sing/service"
@@ -189,6 +192,9 @@ func (u *RuleSetUpdater) loopUpdate() {
 		return
 	}
 	nextUpdates := make([]time.Time, len(u.ruleSets))
+	// Consecutive BuildGate deferrals per rule-set. Reset as soon as one refresh gets past the
+	// gate, so a successful refresh or an ordinary failure keeps update_interval unchanged.
+	deferredAttempts := make([]int, len(u.ruleSets))
 	for i, ruleSet := range u.ruleSets {
 		nextUpdates[i] = ruleSet.lastUpdateTime().Add(ruleSet.updateInterval)
 	}
@@ -228,7 +234,16 @@ func (u *RuleSetUpdater) loopUpdate() {
 			if now.Before(nextUpdates[i]) {
 				continue
 			}
-			ruleSet.updateOnce()
+			err := ruleSet.updateOnce()
+			if errors.Is(err, buildgate.ErrDeferred) {
+				// BuildGate refused before downloading. Retry the same refresh after a bounded,
+				// jittered backoff instead of losing it for the full update_interval; the retry
+				// will take the gate again and keep the version that is currently serving.
+				deferredAttempts[i]++
+				nextUpdates[i] = time.Now().Add(resourceguard.DeferredRetryDelay(ruleSet.updateInterval, deferredAttempts[i]))
+				continue
+			}
+			deferredAttempts[i] = 0
 			// Measured from when this refresh FINISHED, not from the `now` taken before it.
 			// Scheduling from the start makes any refresh that outlasts update_interval due
 			// immediately, which turns the interval into 0 for a slow server: back-to-back
