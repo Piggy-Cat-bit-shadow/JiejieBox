@@ -66,10 +66,9 @@ func TestMemoryDirectorRejectedFlowChurnAttemptsBounded(t *testing.T) {
 	baseline := testing.AllocsPerRun(50, func() { control.Next(obs, nil, nil) })
 	after := testing.AllocsPerRun(50, func() { planner.Next(obs, nil, nil) })
 	t.Logf("stable empty Next: attempts=%d allocs/run=%.1f control=%.1f", len(planner.attempts), after, baseline)
-	// The race detector's instrumented runtime can report one extra allocation for the same
-	// input; allow that +1. What matters for this regression is the zero-attempt assertion
-	// above (a history would also add one slice-copy allocation on every call).
-	require.LessOrEqual(t, after, baseline+1,
+	// Keep the production allocation bound exact. Only the race-instrumented runtime gets
+	// one extra allocation slack for the same planner call.
+	require.LessOrEqual(t, after, baseline+raceDetectorAllocSlack,
 		"Next must not allocate a growing clone of the discarded failure history on every call")
 }
 
