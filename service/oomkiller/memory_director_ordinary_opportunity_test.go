@@ -99,6 +99,10 @@ func TestDirectorOrdinaryPendingEvidenceInvalidatedBelowResume(t *testing.T) {
 	host := newMemoryDirectorHostFixture(t, 120)
 	timer := host.adaptiveTimer
 	t.Cleanup(func() { timer.stop() })
+	// This test isolates the ordinary drop path. At 22 MiB the separate quiet runtime-only
+	// release is eligible when the real Go runtime happens to report >=512 KiB free spans;
+	// that legitimate action would increment IdleActions and hide what this test measures.
+	timer.runtimeReclaimable = func() uint64 { return 0 }
 	host.pollStable()
 	waitForReclaimActions(t, timer, host.observer, host.clock, 1)
 	host.advance(2 * time.Second)
@@ -107,8 +111,16 @@ func TestDirectorOrdinaryPendingEvidenceInvalidatedBelowResume(t *testing.T) {
 	host.setUsage(22)
 	host.pollStable() // below-resume sample explicitly invalidates the pending drop
 	host.advance(29 * time.Second)
-	host.setUsage(26) // back above resume, but this is a rise, not a new drop
-	host.pollStable()
+	host.setUsage(27) // back above the 26 MiB ordinary line, but this is a rise, not a drop
+	// This boundary test isolates the footprint evidence. A runtime goroutine that exits
+	// between pollStable's baseline assignment and poll's sample would itself be a meaningful
+	// shrink and mask the below-line invalidation. A zero previous goroutine count is never a
+	// drop (0 -> positive is a rise), so it removes that unrelated scheduler noise while all
+	// footprint/conversion evidence remains real.
+	timer.access.Lock()
+	timer.lastGoroutines = 0
+	timer.access.Unlock()
+	timer.poll()
 	final := host.report(t).LastDecision
 	if final.Kind == MemoryDirectorDecisionAction {
 		require.NotEqual(t, MemoryDirectorKindOrdinaryLayeredReclaim, final.Action.Kind)
