@@ -16,6 +16,7 @@ import hashlib
 import json
 import os
 import sys
+import tempfile
 import zipfile
 from datetime import datetime
 from pathlib import Path
@@ -45,6 +46,43 @@ def read_jsonl(archive: zipfile.ZipFile, name: str) -> list[dict[str, Any]]:
             raise ValueError(f"{name}:{line_number}: row is not an object")
         rows.append(row)
     return rows
+
+
+def read_jsonl_audit(archive: zipfile.ZipFile, name: str, allow_incomplete: bool) -> tuple[list[dict[str, Any]], dict[str, Any]]:
+    """Read JSONL records, retaining only the complete prefix for an EXPLICIT incomplete draft.
+
+    Normal/legacy archives keep the strict all-or-nothing contract. A draft carrying report.status.json
+    with an incomplete state may end mid-record: parse up to the first malformed line, report its
+    line/offset and discard the rest instead of failing the whole package or emitting a partial row.
+    Callers must label this result as a trusted prefix only, never a normal complete report.
+    """
+    data = read_member(archive, name)
+    rows: list[dict[str, Any]] = []
+    audit: dict[str, Any] = {"file": name, "bytes": len(data), "valid": True,
+                             "lastValidLine": 0, "trustedPrefixBytes": 0, "gaps": []}
+    consumed = 0
+    for line_number, raw in enumerate(data.splitlines(keepends=True), 1):
+        if not raw.strip():
+            consumed += len(raw)
+            continue
+        try:
+            value = json.loads(raw)
+            if not isinstance(value, dict):
+                raise ValueError("row is not an object")
+        except Exception as exc:
+            if not allow_incomplete:
+                raise ValueError(f"{name}:{line_number}: invalid JSON: {exc}") from exc
+            audit.update({"valid": False, "invalidLine": line_number,
+                          "invalidError": str(exc), "lastValidLine": line_number - 1,
+                          "trustedPrefixBytes": consumed,
+                          "gaps": [f"{name}: incomplete/malformed record at line {line_number}; "
+                                   "stopped after the last complete valid prefix record"]})
+            return rows, audit
+        rows.append(value)
+        consumed += len(raw)
+        audit["lastValidLine"] = line_number
+    audit["trustedPrefixBytes"] = consumed
+    return rows, audit
 
 
 def read_metadata(archive: zipfile.ZipFile) -> dict[str, Any]:
@@ -373,15 +411,16 @@ def parse_legacy(metadata: dict[str, Any], timeline: list[dict[str, Any]], event
     }
 
 
-def parse_v2(metadata: dict[str, Any], timeline: list[dict[str, Any]], events: list[dict[str, Any]]) -> dict[str, Any]:
+def parse_v2(metadata: dict[str, Any], timeline: list[dict[str, Any]], events: list[dict[str, Any]],
+             allow_incomplete: bool = False) -> dict[str, Any]:
     if metadata.get("schemaVersion") != 2:
         raise ValueError("memoryV2 timeline without schemaVersion 2")
     if any("memoryV2" in row and not isinstance(row["memoryV2"], dict) for row in timeline):
         raise ValueError("memoryV2 present but not an object")
     readable = valid_power_v2_rows(timeline)
-    if not readable:
+    if not readable and not allow_incomplete:
         raise ValueError("v2 report has no valid process footprint rows")
-    peak_row = max(readable, key=lambda r: r["memoryBytes"])
+    peak_row = max(readable, key=lambda r: r["memoryBytes"]) if readable else None
 
     def view(row: dict[str, Any] | None) -> dict[str, Any] | None:
         if row is None:
@@ -496,8 +535,9 @@ def parse_v2(metadata: dict[str, Any], timeline: list[dict[str, Any]], events: l
         "timeline": base_timing(timeline, "to"),
         "validMemoryRows": len(readable),
         "missingOrUnavailableMemoryRows": len(timeline) - len(readable),
-        "peakBytes": peak_row.get("memoryBytes"), "peakMiB": mib(peak_row.get("memoryBytes")),
-        "peakMonoMS": peak_row.get("monoMS"),
+        "peakBytes": peak_row.get("memoryBytes") if peak_row else None,
+        "peakMiB": mib(peak_row.get("memoryBytes")) if peak_row else None,
+        "peakMonoMS": peak_row.get("monoMS") if peak_row else None,
         "missingConnectionsRows": sum("trackedActiveConnections" not in row for row in timeline),
         "maxTrackedActiveConnections": max((row["trackedActiveConnections"] for row in timeline if isinstance(row.get("trackedActiveConnections"), int)), default=None),
         "minimumKnownConnections": min((row["trackedActiveConnections"] for row in timeline if isinstance(row.get("trackedActiveConnections"), int)), default=None),
@@ -505,7 +545,7 @@ def parse_v2(metadata: dict[str, Any], timeline: list[dict[str, Any]], events: l
         "eventIdsIncreasing": all(a < b for a, b in zip(event_ids, event_ids[1:])) if len(event_ids) > 1 else None,
         "samplingPlan": metadata.get("samplingPlan"),
         "samplingStats": metadata.get("samplingStats"),
-        "first": view(readable[0]), "last": view(readable[-1]),
+        "first": view(readable[0]) if readable else None, "last": view(readable[-1]) if readable else None,
         "memoryDiagnosticsMetadata": metadata.get("memoryDiagnostics"),
         "producerDiagnostics": producer_views,
         "diagnosticActionGroups": diagnostic_action_groups(producer_views),
@@ -521,24 +561,121 @@ def parse_v2(metadata: dict[str, Any], timeline: list[dict[str, Any]], events: l
     }
 
 
+def diagnostic_identity_issues(metadata: dict[str, Any], timeline: list[dict[str, Any]],
+                               events: list[dict[str, Any]]) -> list[str]:
+    """Return cross-row identity inconsistencies for a report carrying memoryDiagnostics v1."""
+    md = metadata.get("memoryDiagnostics")
+    if not isinstance(md, dict) or md.get("version") != 1:
+        return []
+    issues: list[str] = []
+    report_id, process_epoch = md.get("reportId"), md.get("processEpoch")
+    if not report_id or not process_epoch:
+        issues.append("memoryDiagnostics metadata lacks reportId/processEpoch")
+    seen_samples: dict[int, str] = {}
+
+    def add_sample(value: Any, where: str) -> None:
+        if isinstance(value, int) and not isinstance(value, bool) and value > 0:
+            if value in seen_samples:
+                issues.append(f"duplicate memory sampleSeq {value}: {seen_samples[value]} and {where}")
+            else:
+                seen_samples[value] = where
+
+    for row_index, row in enumerate(timeline, 1):
+        diagnostic = row.get("memoryDiagnostics")
+        if not isinstance(diagnostic, dict):
+            continue
+        if (diagnostic.get("version") != 1 or diagnostic.get("reportId") != report_id
+                or diagnostic.get("processEpoch") != process_epoch):
+            issues.append(f"timeline row {row_index} diagnostic report/process identity mismatch")
+        add_sample(diagnostic.get("sampleSeq"), f"timeline row {row_index}")
+    for event in events:
+        diagnostic = event.get("memoryDiagnostics")
+        if not isinstance(diagnostic, dict):
+            continue
+        if (diagnostic.get("version") != 1 or diagnostic.get("reportId") != report_id
+                or diagnostic.get("processEpoch") != process_epoch):
+            issues.append(f"event {event.get('eventId')} diagnostic report/process identity mismatch")
+        memory = diagnostic.get("memory")
+        if isinstance(memory, dict):
+            add_sample(memory.get("sampleSeq"), f"event {event.get('eventId')} memory snapshot")
+    return issues
+
+
 def inspect_archive(path: Path) -> dict[str, Any]:
     raw = path.read_bytes()
     digest = hashlib.sha256(raw).hexdigest()
     with zipfile.ZipFile(path) as archive:
         metadata = read_metadata(archive)
-        timeline = read_jsonl(archive, "timeline.jsonl")
-        events = read_jsonl(archive, "events.jsonl")
-        if not timeline:
+        member_names = {name.split("/")[-1] for name in archive.namelist()}
+        has_completion_marker = "report.complete" in member_names
+        status_document: dict[str, Any] | None = None
+        if "report.status.json" in member_names:
+            try:
+                loaded_status = json.loads(read_member(archive, "report.status.json"))
+                if not isinstance(loaded_status, dict):
+                    raise ValueError("status is not an object")
+                status_document = loaded_status
+            except Exception as exc:
+                if not has_completion_marker:
+                    raise ValueError(f"report.status.json is invalid: {exc}") from exc
+        # Only an explicit machine-readable incomplete status may unlock prefix-only parsing.
+        # A normal archive with a missing/malformed tail keeps the strict all-or-nothing path.
+        allow_incomplete = bool(
+            not has_completion_marker and isinstance(status_document, dict)
+            and status_document.get("complete") is False
+            and status_document.get("hasCompletionMarker") is False)
+        timeline, timeline_audit = read_jsonl_audit(archive, "timeline.jsonl", allow_incomplete)
+        events, event_audit = read_jsonl_audit(archive, "events.jsonl", allow_incomplete)
+        if not timeline and not allow_incomplete:
             raise ValueError("timeline.jsonl has no rows")
-    if any(isinstance(row.get("memoryV2"), dict) for row in timeline):
-        detail = parse_v2(metadata, timeline, events)
+    if (any(isinstance(row.get("memoryV2"), dict) for row in timeline)
+            or (allow_incomplete and metadata.get("schemaVersion") == 2 and "memoryReclaim" not in metadata)):
+        detail = parse_v2(metadata, timeline, events, allow_incomplete=allow_incomplete)
     elif "memoryReclaim" in metadata:
         detail = parse_legacy(metadata, timeline, events)
     else:
         raise ValueError("unrecognized report generation: neither memoryV2 nor legacy memoryReclaim")
+
+    identity_issues = diagnostic_identity_issues(metadata, timeline, events)
+    if not allow_incomplete:
+        if detail.get("duplicateEventIds"):
+            raise ValueError("normal archive contains duplicate eventId values")
+        if detail.get("eventIdsIncreasing") is False:
+            raise ValueError("normal archive eventId order is not strictly increasing")
+        if identity_issues:
+            raise ValueError("normal archive identity mismatch: " + "; ".join(identity_issues[:3]))
+    gaps = list(timeline_audit["gaps"]) + list(event_audit["gaps"])
+    if allow_incomplete:
+        gaps.append("report.complete is absent and report.status.json explicitly declares an incomplete draft; "
+                    "only the trusted complete-record prefix is analyzed")
+        gaps.extend(identity_issues)
+        detail["answers"] = [
+            "explicitly marked incomplete draft: only complete valid prefix records before the first gap are summarized"]
+        detail["answers"] += list(detail.get("answers") or [])
+        detail["cannotAnswer"] = [
+            "explicitly marked incomplete draft: the missing/malformed tail is not zero, complete, or evidence of absence"] + list(detail.get("cannotAnswer") or [])
+    if allow_incomplete:
+        report_state = str(status_document.get("state") or "incompleteDraft") if status_document else "incompleteDraft"
+    elif detail.get("schema") == "legacy-memoryV1-timeline":
+        report_state = "legacy"
+    elif has_completion_marker:
+        report_state = "complete"
+    else:
+        report_state = "unmarkedV2"
     return {
         "archive": path.name, "bytes": len(raw), "sha256": digest,
         "timelineRows": len(timeline), "eventRows": len(events),
+        "reportState": report_state,
+        "reportStatus": status_document,
+        "integrity": {
+            "complete": has_completion_marker,
+            "explicitIncompleteDraft": allow_incomplete,
+            "trustedPrefixOnly": allow_incomplete,
+            "timeline": timeline_audit,
+            "events": event_audit,
+            "identityIssues": identity_issues,
+            "gaps": gaps,
+        },
         **detail,
     }
 
@@ -596,7 +733,61 @@ def self_test() -> None:
     assert enhanced["producerDiagnostics"][1]["observationSeqNamespace"] == "oomkiller.poll"
     assert any("reclaim.steps" in item for item in enhanced["answers"])
     assert not any("stage is only the final layer" in item for item in enhanced["cannotAnswer"])
-    print("self-test PASS: missing-not-zero, legacy gain mismatch, duplicate event ids, no zero-peak erosion")
+    # Incomplete-draft controls: only an explicit status document unlocks prefix parsing. Normal
+    # archives with malformed JSON or duplicate identities must still be rejected.
+    with tempfile.TemporaryDirectory() as directory:
+        root = Path(directory)
+        meta = {"schemaVersion": 2, "memoryDiagnostics": {"version": 1, "reportId": "r", "processEpoch": "p"}}
+        status = {"complete": False, "hasCompletionMarker": False, "inQuarantine": True, "state": "incompleteDraft"}
+        event = {"eventId": 1, "t": "memory-checkpoint", "memoryDiagnostics": {
+            "version": 1, "reportId": "r", "processEpoch": "p", "kind": "memory-checkpoint",
+            "checkpoint": "report-start", "memory": {"sampleSeq": 1}}}
+        empty_timeline = root / "empty-timeline-incomplete.zip"
+        with zipfile.ZipFile(empty_timeline, "w") as archive:
+            archive.writestr("metadata.json", json.dumps(meta))
+            archive.writestr("timeline.jsonl", "")
+            archive.writestr("events.jsonl", json.dumps(event) + "\n")
+            archive.writestr("report.status.json", json.dumps(status))
+        partial = inspect_archive(empty_timeline)
+        assert partial["reportState"] == "incompleteDraft"
+        assert partial["timelineRows"] == 0 and partial["eventRows"] == 1
+        assert partial["integrity"]["explicitIncompleteDraft"] is True
+        assert partial["integrity"]["trustedPrefixOnly"] is True
+        truncated_events = root / "truncated-events-incomplete.zip"
+        with zipfile.ZipFile(truncated_events, "w") as archive:
+            archive.writestr("metadata.json", json.dumps(meta))
+            archive.writestr("timeline.jsonl", json.dumps(rows[0]) + "\n")
+            archive.writestr("events.jsonl", json.dumps(event) + "\n{\n")
+            archive.writestr("report.status.json", json.dumps(status))
+        partial = inspect_archive(truncated_events)
+        assert partial["reportState"] == "incompleteDraft" and partial["eventRows"] == 1
+        assert partial["integrity"]["events"]["valid"] is False
+        assert partial["integrity"]["events"]["invalidLine"] == 2
+        assert partial["integrity"]["events"]["lastValidLine"] == 1
+        assert partial["integrity"]["events"]["trustedPrefixBytes"] == len(json.dumps(event) + "\n")
+        normal_truncated = root / "truncated-normal.zip"
+        with zipfile.ZipFile(normal_truncated, "w") as archive:
+            archive.writestr("metadata.json", json.dumps(meta))
+            archive.writestr("timeline.jsonl", json.dumps(rows[0]) + "\n")
+            archive.writestr("events.jsonl", json.dumps(event) + "\n{\n")
+            archive.writestr("report.complete", "complete")
+        try:
+            inspect_archive(normal_truncated)
+            raise AssertionError("normal archive with truncated events must be rejected")
+        except ValueError:
+            pass
+        duplicate_identity = root / "duplicate-normal.zip"
+        with zipfile.ZipFile(duplicate_identity, "w") as archive:
+            archive.writestr("metadata.json", json.dumps(meta))
+            archive.writestr("timeline.jsonl", json.dumps(rows[0]) + "\n")
+            archive.writestr("events.jsonl", json.dumps(event) + "\n" + json.dumps(event) + "\n")
+            archive.writestr("report.complete", "complete")
+        try:
+            inspect_archive(duplicate_identity)
+            raise AssertionError("normal archive with duplicate identities must be rejected")
+        except ValueError:
+            pass
+    print("self-test PASS: missing-not-zero, legacy gain mismatch, duplicate event ids, no zero-peak erosion, explicit incomplete prefix")
 
 
 def main() -> int:
