@@ -81,6 +81,11 @@ type Instance struct {
 	// to. Keeping it makes sync idempotent when two state notifications race and arrive
 	// after the state has already reached the same recorder again.
 	powerReportWiredRecorder *powerreport.Recorder
+	// copyObservationTestHook is a test-only deterministic barrier for the sampling
+	// authorization path: stage 0 runs after the candidate recorder token was captured and
+	// stage 1 runs after the recording-match check under powerReportAccess, before Enable.
+	// It is nil in production.
+	copyObservationTestHook func(stage int)
 }
 
 func (s *StartedService) CheckConfig(ctx context.Context, configContent string) error {
@@ -505,6 +510,41 @@ func (i *Instance) syncPowerReportWiring() {
 	diagnosticSink := &oomMemoryDiagnosticSink{manager: i.powerReportManager, generation: i.instanceIdentity}
 	diagnosticSink.observer = i.powerReportOOM.EnableMemoryDiagnostics(diagnosticSink)
 	i.powerReportWiredRecorder = recorder
+}
+
+// authorizeCopyBufferObservation is the single authority that may open copy-buffer observation.
+// expectedRecorder is the recorder token the sample saw when it started. It is re-read under
+// powerReportAccess, the same lock that serializes recording-state revocation and Instance.Close:
+//   - a live, identical recorder grants (the sample belongs to the current recording);
+//   - no recorder (stop/close) revokes;
+//   - a different live recorder is a newer generation, so an old sample cannot enable (or disable)
+//     it; only that newer recorder's own sample may grant.
+//
+// The check and Enable/Disable are one critical section, so a stop listener cannot interleave
+// between them. Manager.access is never taken here, so a blocked worker can never be waited on
+// by this path.
+func (i *Instance) authorizeCopyBufferObservation(boxInstance *box.Box, expectedRecorder *powerreport.Recorder) {
+	if boxInstance == nil {
+		return
+	}
+	i.powerReportAccess.Lock()
+	defer i.powerReportAccess.Unlock()
+	if i.powerReportManager == nil {
+		boxInstance.DisableCopyBufferObservation()
+		return
+	}
+	current := i.powerReportManager.Recorder()
+	if current == nil {
+		boxInstance.DisableCopyBufferObservation()
+		return
+	}
+	if expectedRecorder == nil || current != expectedRecorder {
+		return
+	}
+	if hook := i.copyObservationTestHook; hook != nil {
+		hook(1)
+	}
+	boxInstance.EnableCopyBufferObservation()
 }
 
 func (i *Instance) Box() *box.Box {

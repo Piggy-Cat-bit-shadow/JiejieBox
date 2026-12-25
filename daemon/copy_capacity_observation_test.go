@@ -278,3 +278,169 @@ func TestCopyBufferObservationSameBoxStopReopenAndHeldBorrow(t *testing.T) {
 	require.Nil(t, manager.Recorder())
 	require.False(t, boxInstance.CopyBufferObservationEnabled())
 }
+
+// TestCopyBufferObservationOverlapSampleCannotReviveAfterStop puts a deterministic barrier
+// between the recorder-match check and Enable while the sample holds powerReportAccess. Stop's
+// listener must wait for that same boundary, then revoke after the sample releases. The sample
+// therefore cannot leave the flag true after StopPowerReport returns.
+func TestCopyBufferObservationOverlapSampleCannotReviveAfterStop(t *testing.T) {
+	ctx := libboxContext(t)
+	started := NewStartedService(ServiceOptions{Context: ctx})
+	t.Cleanup(func() { started.Close() })
+	manager := powerreport.NewManager()
+	service.MustRegister[*powerreport.Manager](ctx, manager)
+	require.NoError(t, started.StartOrReloadService(context.Background(), minimalConfig, nil))
+	instance := started.Instance()
+	require.NotNil(t, instance)
+	boxInstance := instance.Box()
+
+	require.NoError(t, manager.Start(copyCapacityPowerReportOptions(t, started, t.TempDir())))
+	require.Equal(t, powerreport.DiagnosticComplete, started.MemoryResourceSnapshot().Completeness)
+	require.True(t, boxInstance.CopyBufferObservationEnabled())
+
+	entered := make(chan struct{})
+	release := make(chan struct{})
+	instance.copyObservationTestHook = func(stage int) {
+		if stage == 1 {
+			close(entered)
+			<-release
+		}
+	}
+	sampleDone := make(chan struct{})
+	go func() {
+		_ = started.MemoryResourceSnapshot()
+		close(sampleDone)
+	}()
+	select {
+	case <-entered:
+	case <-time.After(5 * time.Second):
+		t.Fatal("the sample never reached the post-check barrier")
+	}
+
+	stopDone := make(chan error, 1)
+	go func() {
+		_, stopErr := started.StopPowerReport(context.Background(), &emptypb.Empty{})
+		stopDone <- stopErr
+	}()
+	require.Eventually(t, func() bool { return manager.Recorder() == nil }, 5*time.Second, time.Millisecond,
+		"Stop must have swapped the recorder nil while the sample is parked after its match check")
+	select {
+	case stopErr := <-stopDone:
+		t.Fatalf("StopPowerReport returned while the sample still owned the authorization boundary: %v", stopErr)
+	default:
+	}
+	close(release)
+	select {
+	case stopErr := <-stopDone:
+		require.NoError(t, stopErr)
+	case <-time.After(5 * time.Second):
+		t.Fatal("StopPowerReport did not finish after the in-flight sample released")
+	}
+	<-sampleDone
+	require.Nil(t, manager.Recorder())
+	require.False(t, boxInstance.CopyBufferObservationEnabled(),
+		"the in-flight sample must not revive observation after the stop returns")
+	instance.copyObservationTestHook = nil
+}
+
+// TestCopyBufferObservationOldSampleCannotEnableReopenedRecording parks a sample after it
+// captured the old recorder token, stops, immediately reopens, and only then lets the old
+// sample continue. Its token is not the new recorder, so it may not enable the new generation;
+// only a new sample taken while the new recorder is current may.
+func TestCopyBufferObservationOldSampleCannotEnableReopenedRecording(t *testing.T) {
+	ctx := libboxContext(t)
+	started := NewStartedService(ServiceOptions{Context: ctx})
+	t.Cleanup(func() { started.Close() })
+	manager := powerreport.NewManager()
+	service.MustRegister[*powerreport.Manager](ctx, manager)
+	require.NoError(t, started.StartOrReloadService(context.Background(), minimalConfig, nil))
+	instance := started.Instance()
+	require.NotNil(t, instance)
+	boxInstance := instance.Box()
+
+	require.NoError(t, manager.Start(copyCapacityPowerReportOptions(t, started, t.TempDir())))
+	entered := make(chan struct{})
+	release := make(chan struct{})
+	instance.copyObservationTestHook = func(stage int) {
+		if stage == 0 {
+			close(entered)
+			<-release
+		}
+	}
+	sampleDone := make(chan struct{})
+	go func() {
+		_ = started.MemoryResourceSnapshot()
+		close(sampleDone)
+	}()
+	select {
+	case <-entered:
+	case <-time.After(5 * time.Second):
+		t.Fatal("the old sample never captured its recorder token")
+	}
+
+	_, err := started.StopPowerReport(context.Background(), &emptypb.Empty{})
+	require.NoError(t, err)
+	require.Nil(t, manager.Recorder())
+	require.False(t, boxInstance.CopyBufferObservationEnabled())
+	require.NoError(t, manager.Start(copyCapacityPowerReportOptions(t, started, t.TempDir())))
+	require.NotNil(t, manager.Recorder())
+	require.False(t, boxInstance.CopyBufferObservationEnabled(),
+		"reopening starts unobserved until the new recorder's own sample")
+
+	close(release)
+	<-sampleDone
+	require.False(t, boxInstance.CopyBufferObservationEnabled(),
+		"the old recorder token must not enable the reopened recording")
+	instance.copyObservationTestHook = nil
+
+	require.Equal(t, powerreport.DiagnosticComplete, started.MemoryResourceSnapshot().Completeness)
+	require.True(t, boxInstance.CopyBufferObservationEnabled(),
+		"the new recorder's own live sample enables observation")
+	_, err = started.StopPowerReport(context.Background(), &emptypb.Empty{})
+	require.NoError(t, err)
+	require.False(t, boxInstance.CopyBufferObservationEnabled())
+}
+
+// TestCopyBufferObservationSampleCannotEnableAfterInstanceClose parks a sample before its
+// authorization commit, closes the owning Instance, then releases it. The closed instance has
+// no current recorder authority, so the old sample may not re-enable the Box.
+func TestCopyBufferObservationSampleCannotEnableAfterInstanceClose(t *testing.T) {
+	ctx := libboxContext(t)
+	started := NewStartedService(ServiceOptions{Context: ctx})
+	t.Cleanup(func() { started.Close() })
+	manager := powerreport.NewManager()
+	service.MustRegister[*powerreport.Manager](ctx, manager)
+	t.Cleanup(func() { _ = manager.Close() })
+	require.NoError(t, started.StartOrReloadService(context.Background(), minimalConfig, nil))
+	instance := started.Instance()
+	require.NotNil(t, instance)
+	boxInstance := instance.Box()
+	require.NoError(t, manager.Start(copyCapacityPowerReportOptions(t, started, t.TempDir())))
+
+	entered := make(chan struct{})
+	release := make(chan struct{})
+	instance.copyObservationTestHook = func(stage int) {
+		if stage == 0 {
+			close(entered)
+			<-release
+		}
+	}
+	sampleDone := make(chan struct{})
+	go func() {
+		_ = started.MemoryResourceSnapshot()
+		close(sampleDone)
+	}()
+	select {
+	case <-entered:
+	case <-time.After(5 * time.Second):
+		t.Fatal("the sample never reached the pre-authorization barrier")
+	}
+
+	require.NoError(t, instance.Close())
+	require.False(t, boxInstance.CopyBufferObservationEnabled(), "Instance.Close revokes eligibility")
+	close(release)
+	<-sampleDone
+	require.False(t, boxInstance.CopyBufferObservationEnabled(),
+		"a sample that entered before Instance.Close must not re-open observation")
+	instance.copyObservationTestHook = nil
+}
