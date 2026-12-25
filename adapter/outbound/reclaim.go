@@ -527,7 +527,8 @@ func (m *Manager) DeferredEvictions() uint64 {
 }
 
 // NoteExpansionPublished is called by a deferred object after it publishes an expansion. It is on the
-// dial path, so it does one atomic add and (only when the trigger fires) one goroutine hand-off.
+// dial path, so it does one atomic add, one allocation-free pressure-level read for the threshold,
+// and (only when the trigger fires) one goroutine hand-off.
 // The trigger compares the pending count with the SAME pressured count bound the sweep enforces:
 // at Critical a production budget of 64 expands to 8 counts, so the ninth expansion must ask for
 // the sweep instead of waiting for the next idle walk (which may never come while pressure holds).
