@@ -579,7 +579,7 @@ func (r *Recorder) RecordServiceStart(createdAt time.Time, reload bool) {
 	event := r.newEvent(eventTypeService, now)
 	event.LogBaseMonoMS = int64(createdAt.Sub(r.baseTime) / time.Millisecond)
 	event.Reload = reload
-	r.events = append(r.events, event)
+	r.appendEventLocked(event)
 	r.access.Unlock()
 	r.notifyWorker()
 }
@@ -613,7 +613,7 @@ func (r *Recorder) recordCloseAllEvent(eventType string, operationID string, con
 	event.ConnectionsAfter = connectionsAfter
 	event.DurationMS = duration.Milliseconds()
 	event.ReclaimAccepted = reclaimAccepted
-	r.events = append(r.events, event)
+	r.appendEventLocked(event)
 	if eventType == eventTypeCloseAllTraversal {
 		// The old traversal event stays exactly the same; this real reading sits beside it so a
 		// consumer no longer has to mistake the next periodic row for the action-end snapshot.
@@ -653,7 +653,7 @@ func (r *Recorder) RecordReclaimWithIdentity(kind string, stage string, at time.
 	if !cooldownUntil.IsZero() {
 		event.CooldownUntil = cooldownUntil.UTC().Format(time.RFC3339)
 	}
-	r.events = append(r.events, event)
+	r.appendEventLocked(event)
 	// Capture a fresh reading adjacent to the executor's credited before/after record. This is
 	// an observation, never a new reclaim decision, GC call or sampling-timer change. Critical
 	// completions request an early worker flush; normal ones follow the existing burst cadence.
@@ -682,7 +682,7 @@ func (r *Recorder) RecordDeviceSleep() {
 	if r.awake {
 		event.Window = r.endWakeWindowLocked(now)
 	}
-	r.events = append(r.events, event)
+	r.appendEventLocked(event)
 	r.access.Unlock()
 	if profileFile != nil {
 		finishProfileStop(profileFile, profileTimer)
@@ -697,7 +697,7 @@ func (r *Recorder) RecordDeviceWake() {
 		r.access.Unlock()
 		return
 	}
-	r.events = append(r.events, r.newEvent(eventTypeWake, now))
+	r.appendEventLocked(r.newEvent(eventTypeWake, now))
 	var request *profileRequest
 	if !r.awake {
 		r.beginWakeWindowLocked(now)
@@ -747,7 +747,7 @@ func (r *Recorder) recordPlatformEvent(eventType string) {
 		r.access.Unlock()
 		return
 	}
-	r.events = append(r.events, r.newEvent(eventType, now))
+	r.appendEventLocked(r.newEvent(eventType, now))
 	r.access.Unlock()
 	r.notifyWorker()
 }
@@ -762,7 +762,7 @@ func (r *Recorder) UpdateNetworkType(networkType string) {
 	r.networkType = networkType
 	event := r.newEvent(eventTypeNetwork, now)
 	event.NetworkType = networkType
-	r.events = append(r.events, event)
+	r.appendEventLocked(event)
 	r.access.Unlock()
 	r.notifyWorker()
 }
@@ -778,7 +778,7 @@ func (r *Recorder) UpdateNetworkPath(description string) {
 	r.networkPath = description
 	event := r.newEvent(eventTypePath, now)
 	event.NetworkPath = description
-	r.events = append(r.events, event)
+	r.appendEventLocked(event)
 	r.access.Unlock()
 	r.notifyWorker()
 }
@@ -910,7 +910,7 @@ func (r *Recorder) consumeBreakLocked() {
 	event.Size = record.size
 	event.NetworkType = r.networkType
 	event.By = record.by
-	r.events = append(r.events, event)
+	r.appendEventLocked(event)
 }
 
 func (r *Recorder) resetPreviousLocked(now time.Time, snapshot *memorySnapshotV2) {
@@ -1118,7 +1118,7 @@ func (r *Recorder) updateDeviceStateLocked(now time.Time) {
 	r.deviceStateValid = true
 	event := r.newEvent(eventTypeDevice, now)
 	event.Device = &state
-	r.events = append(r.events, event)
+	r.appendEventLocked(event)
 }
 
 func profileRate(energyNanojoules uint64, cpuMS int64, duration time.Duration) float64 {

@@ -14,6 +14,18 @@ func (t *adaptiveTimer) memoryDiagnosticsEnabled() bool {
 	return t.diagnostics.Load() != nil
 }
 
+// memoryDiagnosticActionBaseline is frozen by the executor at actual action completion. It
+// carries the observation generation and the sequence watermark allocated at that instant.
+// A rebound watch may start only from a strictly newer valid poll of this same generation;
+// neither processing time nor the generation observed later at consumption is evidence.
+type memoryDiagnosticActionBaseline struct {
+	ActionID       string
+	FootprintBytes uint64
+	At             time.Time
+	Generation     uint64
+	Watermark      uint64
+}
+
 // stageMemoryDiagnostic records a frozen event in the bounded feed. Called with t.access or
 // releaseAccess held: it only takes the observer's leaf mutex and never calls the sink.
 func (t *adaptiveTimer) stageMemoryDiagnostic(event MemoryDiagnosticEvent) {
@@ -22,15 +34,31 @@ func (t *adaptiveTimer) stageMemoryDiagnostic(event MemoryDiagnosticEvent) {
 			event.ActionID, _ = current.(string)
 		}
 	}
-	if event.Kind == MemoryDiagnosticEventReclaim && event.ActionID != "" && event.Reclaim != nil &&
+	observer := t.diagnostics.Load()
+	if observer != nil && event.Kind == MemoryDiagnosticEventReclaim && event.ActionID != "" && event.Reclaim != nil &&
 		event.Reclaim.Stage != "" && event.Reclaim.Stage != "none" {
 		// Handoff to the poll's generic rebound watch without taking t.access. The text-only
 		// baseline is the executor's own afterBytes; the next valid poll compares its sample.
-		t.pendingActionRebound.Store(&MemoryDiagnosticRebound{
-			ActionID: event.ActionID, FootprintBytes: event.Reclaim.AfterBytes, SampleAt: event.Reclaim.At,
-		})
+		baseline := &memoryDiagnosticActionBaseline{
+			ActionID: event.ActionID, FootprintBytes: event.Reclaim.AfterBytes, At: event.Reclaim.At,
+			Generation: t.memoryDirectorDNSGeneration, Watermark: t.observationSeq.Load(),
+		}
+		if prior := t.pendingActionRebound.Swap(baseline); prior != nil && prior.ActionID != baseline.ActionID {
+			// A newer completion replaced a baseline that never had a strictly newer valid
+			// poll. Preserve a readable closure instead of silently overwriting the first action.
+			observer.stage(MemoryDiagnosticEvent{
+				Kind: MemoryDiagnosticEventRebound, At: prior.At, ActionID: prior.ActionID,
+				InstanceID: t.memoryDirectorInstanceID, LifecycleGeneration: t.memoryDirectorLifecycleGeneration,
+				Generation: prior.Generation, GenerationKnown: true, Rebound: &MemoryDiagnosticRebound{
+					Source: "action-end", Event: "closed", BaseSource: "executor-afterBytes",
+					ActionID: prior.ActionID, Generation: prior.Generation, SampleAt: prior.At,
+					BaseFootprintBytes: prior.FootprintBytes, FootprintBytes: prior.FootprintBytes,
+					Closed: true, CloseReason: "superseded-before-valid-sample",
+				},
+			})
+		}
 	}
-	if observer := t.diagnostics.Load(); observer != nil {
+	if observer != nil {
 		observer.stage(event)
 	}
 }
@@ -653,16 +681,34 @@ func (t *adaptiveTimer) memoryDiagnosticObserveActionReboundLocked(obs MemoryDir
 		}
 		closeWatch(reason, obs.FootprintBytes)
 	}
-	if pending := t.pendingActionRebound.Load(); pending != nil && !pending.SampleAt.After(now) &&
-		t.pendingActionRebound.CompareAndSwap(pending, nil) {
-		if watch.active && watch.actionID != pending.ActionID {
-			closeWatch("superseded-by-new-action", obs.FootprintBytes)
-		}
-		*watch = memoryDiagnosticReboundWatch{
-			active: true, source: "action-end", actionID: pending.ActionID,
-			generation: obs.Generation, baseFootprint: pending.FootprintBytes,
-			maxFootprint: pending.FootprintBytes, instanceID: t.memoryDirectorInstanceID,
-			lifecycleGeneration: t.memoryDirectorLifecycleGeneration, lastActionAt: pending.SampleAt,
+	if pending := t.pendingActionRebound.Load(); pending != nil {
+		if obs.Generation != pending.Generation {
+			// The action completed for a generation that has already been replaced. This is
+			// known from the frozen completion identity, not inferred from processing time.
+			if t.pendingActionRebound.CompareAndSwap(pending, nil) {
+				rejected := &MemoryDiagnosticRebound{
+					Source: "action-end", Event: "closed", BaseSource: "executor-afterBytes",
+					ActionID: pending.ActionID, Generation: pending.Generation, SampleAt: now,
+					BaseFootprintBytes: pending.FootprintBytes, FootprintBytes: pending.FootprintBytes,
+					Closed: true, CloseReason: "generation-changed-before-observation",
+				}
+				t.stageMemoryDiagnostic(MemoryDiagnosticEvent{
+					Kind: MemoryDiagnosticEventRebound, At: now, ActionID: pending.ActionID,
+					InstanceID: t.memoryDirectorInstanceID, LifecycleGeneration: t.memoryDirectorLifecycleGeneration,
+					Generation: pending.Generation, GenerationKnown: true, Rebound: rejected,
+				})
+			}
+		} else if obs.Known && sequence > pending.Watermark &&
+			t.pendingActionRebound.CompareAndSwap(pending, nil) {
+			if watch.active && watch.actionID != pending.ActionID {
+				closeWatch("superseded-by-new-action", obs.FootprintBytes)
+			}
+			*watch = memoryDiagnosticReboundWatch{
+				active: true, source: "action-end", actionID: pending.ActionID,
+				generation: pending.Generation, baseFootprint: pending.FootprintBytes,
+				maxFootprint: pending.FootprintBytes, instanceID: t.memoryDirectorInstanceID,
+				lifecycleGeneration: t.memoryDirectorLifecycleGeneration, lastActionAt: pending.At,
+			}
 		}
 	}
 	if !watch.active || !obs.Known || sequence <= watch.lastSequence {

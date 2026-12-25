@@ -4,6 +4,7 @@ import (
 	"time"
 
 	"github.com/sagernet/sing-box/adapter"
+	"github.com/sagernet/sing-box/service/oomkiller"
 	"github.com/sagernet/sing-box/service/powerreport"
 	"github.com/sagernet/sing/service"
 )
@@ -87,18 +88,23 @@ func (s *StartedService) MemoryResourceSnapshot() powerreport.AuxiliaryMemorySna
 		data["box"] = boxInstance.MemoryResourceDiagnostics()
 	}
 	platform := service.FromContext[adapter.PlatformInterface](instance.ctx)
+	reclaimService := service.FromContext[*oomkiller.Service](instance.ctx)
 	s.serviceAccess.RUnlock()
 	// Drop the local Box/Instance pointer before the optional platform read. A provider blocked
 	// in a platform queue must not keep the retired instance alive or mix its Box account with
 	// a bridge belonging to a replacement. The final check below uses only opaque UUID equality.
 	instance = nil
+	expectedBridgeGeneration := uint64(0)
+	if reclaimService != nil {
+		expectedBridgeGeneration = reclaimService.PacketFlowBridgeGeneration()
+	}
 	if provider, capable := platform.(adapter.PacketFlowMemorySnapshotProvider); capable {
 		reader := provider.PacketFlowMemorySnapshot()
 		if reader == nil {
 			data["packetFlow"] = map[string]any{"available": false, "reason": "receiverUnavailable"}
 			missing = append(missing, "packetFlow.receiverUnavailable")
 		} else {
-			snapshot := reader.ReadPacketFlowMemorySnapshot(0)
+			snapshot := reader.ReadPacketFlowMemorySnapshot(expectedBridgeGeneration)
 			var report any = map[string]any{"available": false, "reason": snapshot.Reason}
 			if snapshot.Available {
 				report = packetFlowReportFromAdapter(snapshot)
@@ -106,6 +112,7 @@ func (s *StartedService) MemoryResourceSnapshot() powerreport.AuxiliaryMemorySna
 				missing = append(missing, "packetFlow."+snapshot.Reason)
 			}
 			data["packetFlow"] = report
+			data["packetFlowExpectedGeneration"] = expectedBridgeGeneration
 		}
 	} else {
 		// Absence of this optional Apple-only capability is normal on Windows and on stacks
@@ -139,7 +146,8 @@ func (s *StartedService) AuxiliarySnapshotStillCurrent(snapshot powerreport.Auxi
 	if s == nil || snapshot.Generation == "" {
 		return false
 	}
-	s.serviceAccess.RLock()
-	defer s.serviceAccess.RUnlock()
-	return s.instance != nil && s.instanceID == snapshot.Generation
+	// Worker-path validation is lock-free: it must remain bounded even while a reload holds
+	// serviceAccess for write. setInstanceLocked publishes this pointer on every change.
+	current := s.diagnosticInstanceID.Load()
+	return current != nil && *current == snapshot.Generation
 }

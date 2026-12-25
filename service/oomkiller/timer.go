@@ -444,7 +444,7 @@ type adaptiveTimer struct {
 	// tracker above. touched under t.access; pending action completion is an atomic handoff from
 	// the executor after it releases the policy lock.
 	memoryDiagnosticActionReboundWatch memoryDiagnosticReboundWatch
-	pendingActionRebound               atomic.Pointer[MemoryDiagnosticRebound]
+	pendingActionRebound               atomic.Pointer[memoryDiagnosticActionBaseline]
 	memoryDiagnosticCurrentAction      atomic.Value
 	memoryDiagnosticReclaimSeq         atomic.Uint64
 	// memoryDirectorCrisisCompletedAt is diagnostic-only completion time used for the rebound

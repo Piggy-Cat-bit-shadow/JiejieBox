@@ -102,6 +102,33 @@ func TestOOMDiagnosticSinkReachesPowerReportEnvelope(t *testing.T) {
 	require.Equal(t, "runtime", steps[1].(map[string]any)["name"])
 }
 
+// The recorder worker validates stale auxiliary snapshots through a lock-free generation
+// pointer. It must not wait behind a reload writing serviceAccess; the checker also distinguishes
+// the replaced generation and the stopped service without trusting processing time.
+func TestAuxiliarySnapshotValidatorDoesNotWaitForServiceWriteLock(t *testing.T) {
+	started := &StartedService{}
+	started.serviceAccess.Lock()
+	started.setInstanceLocked(&Instance{instanceIdentity: "box-generation-A"})
+	released := make(chan struct{})
+	go func() {
+		time.Sleep(300 * time.Millisecond)
+		started.serviceAccess.Unlock()
+		close(released)
+	}()
+	begin := time.Now()
+	valid := started.AuxiliarySnapshotStillCurrent(powerreport.AuxiliaryMemorySnapshot{Generation: "box-generation-A"})
+	elapsed := time.Since(begin)
+	require.True(t, valid)
+	require.Less(t, elapsed, 100*time.Millisecond, "validation must not synchronously acquire the service lock")
+	<-released
+	require.False(t, started.AuxiliarySnapshotStillCurrent(powerreport.AuxiliaryMemorySnapshot{Generation: "box-generation-old"}))
+	started.serviceAccess.Lock()
+	started.setInstanceLocked(nil)
+	started.serviceAccess.Unlock()
+	require.False(t, started.AuxiliarySnapshotStillCurrent(powerreport.AuxiliaryMemorySnapshot{Generation: "box-generation-A"}),
+		"a stopped service cannot validate an old auxiliary result")
+}
+
 // This drives the actual daemon entry and a real box.Box: registerPowerReport is reached from
 // newInstance after box.New, then the instance is published, started and stopped. It reads the
 // final archive through ordinary files only, so a missing hook cannot be hidden by in-memory

@@ -175,8 +175,9 @@ func TestGenericActionReboundWatchRejectsOldGenerationPoll(t *testing.T) {
 	timer.diagnostics.Store(observer)
 	now := time.Unix(100, 0)
 	base := uint64(8 * 1024 * 1024)
-	timer.pendingActionRebound.Store(&MemoryDiagnosticRebound{
-		ActionID: "reclaim-crisis-i000001-000001", FootprintBytes: base, SampleAt: now.Add(-100 * time.Millisecond),
+	timer.pendingActionRebound.Store(&memoryDiagnosticActionBaseline{
+		ActionID: "reclaim-crisis-i000001-000001", FootprintBytes: base,
+		At: now.Add(-100 * time.Millisecond), Generation: 2, Watermark: 9,
 	})
 	timer.memoryDiagnosticObserveActionReboundLocked(MemoryDirectorObs{
 		Known: true, Generation: 2, FootprintBytes: base + defaultIdleBenefitFloor,
@@ -204,4 +205,65 @@ func TestGenericActionReboundWatchRejectsOldGenerationPoll(t *testing.T) {
 	}
 	require.NotNil(t, closedOld, "late old-generation sample must close the watch with an explicit reason")
 	require.Equal(t, uint64(11), closedOld.ObservationSequence)
+}
+
+// D18-r2 independent counterexample, kept as a permanent regression: an already-allocated
+// sequence is not newer than the action's watermark, and the generation frozen at completion
+// (not the generation observed when the executor is finally consumed) decides attribution.
+func TestGenericActionReboundWatchRequiresFrozenGenerationAndNewerWatermark(t *testing.T) {
+	now := time.Unix(100, 0)
+	for _, scenario := range []struct {
+		name       string
+		sequence   uint64
+		generation uint64
+		wantRise   bool
+	}{
+		{"allocated-before-action", 10, 2, false},
+		{"first-consumption-after-reload", 11, 3, false},
+		{"strictly-newer-same-generation", 11, 2, true},
+	} {
+		t.Run(scenario.name, func(t *testing.T) {
+			observer := newMemoryDiagnosticObserver(nil)
+			timer := &adaptiveTimer{memoryDirectorDNSGeneration: 2}
+			timer.diagnostics.Store(observer)
+			timer.observationSeq.Store(10)
+			timer.stageMemoryDiagnostic(MemoryDiagnosticEvent{
+				Kind: MemoryDiagnosticEventReclaim, ActionID: "review-action",
+				Reclaim: &MemoryDiagnosticReclaim{
+					ActionID: "review-action", Stage: "cache", At: now,
+					AfterBytes: 45 << 20, Measured: true, Outcome: "completed",
+				},
+			})
+			timer.memoryDirectorDNSGeneration = scenario.generation
+			timer.memoryDiagnosticObserveActionReboundLocked(MemoryDirectorObs{
+				Generation: scenario.generation, Known: true, FootprintBytes: 46 << 20,
+			}, scenario.sequence, now.Add(time.Millisecond))
+			var rises int
+			for _, event := range observer.Snapshot().Recent {
+				if event.Kind == MemoryDiagnosticEventRebound && event.Rebound != nil && !event.Rebound.Closed {
+					rises++
+					require.Equal(t, "review-action", event.Rebound.ActionID)
+					require.Equal(t, uint64(2), event.Rebound.Generation, "baseline identity stays frozen at action completion")
+				}
+			}
+			if scenario.wantRise {
+				require.Equal(t, 1, rises)
+			} else {
+				require.Zero(t, rises, "stale watermark or changed generation cannot be first-rise")
+			}
+		})
+	}
+}
+
+// Optional bridge reads use the generation named by the last actual policy receipt rather
+// than the permissive expectedBridgeGeneration==0 path once a bridge generation is known.
+func TestPacketFlowBridgeGenerationUsesLatestPolicyReceipt(t *testing.T) {
+	service := &Service{}
+	require.Zero(t, service.PacketFlowBridgeGeneration())
+	timer := &adaptiveTimer{}
+	service.adaptiveTimer.Store(timer)
+	require.Zero(t, service.PacketFlowBridgeGeneration(), "no outcome is unknown, not bridge generation zero")
+	timer.memoryDirectorApplePolicyHasOutcome = true
+	timer.memoryDirectorApplePolicyLastOutcome.BridgeGeneration = 41
+	require.EqualValues(t, 41, service.PacketFlowBridgeGeneration())
 }

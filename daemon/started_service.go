@@ -172,6 +172,10 @@ type StartedService struct {
 	// under serviceAccess together with instance, and a stream captures it at subscribe time so a
 	// batch produced by a replaced instance can be told apart from the current one.
 	instanceID string
+	// diagnosticInstanceID mirrors instanceID for the lock-free post-snapshot validation
+	// callback. The recorder worker must not acquire serviceAccess just to reject a stale
+	// auxiliary result while a reload holds the write lock.
+	diagnosticInstanceID atomic.Pointer[string]
 	startedAt  time.Time
 	// beforeInstanceStart is a test seam for the interruption window: the instance is published
 	// and the service is STARTING, but Start has not returned yet. Nil in production.
@@ -198,6 +202,7 @@ func (s *StartedService) setInstanceLocked(instance *Instance) {
 	if instance == nil {
 		s.instanceID = ""
 		s.runningProfile = ""
+		s.diagnosticInstanceID.Store(nil)
 		return
 	}
 	if instance.instanceIdentity != "" {
@@ -207,6 +212,8 @@ func (s *StartedService) setInstanceLocked(instance *Instance) {
 		s.instanceID = uuid.Must(uuid.NewV4()).String()
 		instance.instanceIdentity = s.instanceID
 	}
+	published := s.instanceID
+	s.diagnosticInstanceID.Store(&published)
 }
 
 // connectionStreamBinding returns the running instance and its identity from ONE read.

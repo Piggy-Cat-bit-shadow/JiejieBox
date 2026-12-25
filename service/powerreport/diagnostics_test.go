@@ -433,7 +433,7 @@ func TestAuxiliaryResultFromReplacedGenerationIsRejected(t *testing.T) {
 func TestQueuedDiagnosticsRespectEventCapacityAndAccountEveryAcceptedFact(t *testing.T) {
 	recorder := NewRecorder(Options{})
 	recorder.started = true
-	recorder.events = make([]eventRecord, eventCapacity-1)
+	recorder.events = make([]eventRecord, eventCapacity-2)
 	for index := range 3 {
 		require.True(t, recorder.EnqueueMemoryDiagnostic(MemoryDiagnosticEvent{
 			Kind: "oom.offer", Payload: map[string]any{"index": index},
@@ -441,7 +441,7 @@ func TestQueuedDiagnosticsRespectEventCapacityAndAccountEveryAcceptedFact(t *tes
 	}
 	recorder.access.Lock()
 	recorder.drainQueuedDiagnosticsLocked(false)
-	require.Len(t, recorder.events, eventCapacity, "draining must never exceed the hard event capacity")
+	require.Len(t, recorder.events, eventCapacity-1, "drain keeps one slot reserved for a companion observation")
 	require.Len(t, recorder.diagnosticQueue, 2, "accepted items beyond the cap stay queued until a flush")
 	stats := recorder.samplingStatsDocument()
 	require.EqualValues(t, 3, stats.DiagnosticsAccepted)
@@ -456,6 +456,68 @@ func TestQueuedDiagnosticsRespectEventCapacityAndAccountEveryAcceptedFact(t *tes
 	require.EqualValues(t, 2, stats.DiagnosticsDropped)
 	require.Zero(t, stats.DiagnosticsPending)
 	require.Equal(t, stats.DiagnosticsAccepted, stats.DiagnosticsDrained+stats.DiagnosticsOverflowDropped)
+}
+
+func TestDirectDiagnosticCannotExceedEventCapacity(t *testing.T) {
+	recorder := NewRecorder(Options{})
+	recorder.started = true
+	recorder.baseTime = time.Now()
+	recorder.events = make([]eventRecord, eventCapacity)
+	require.False(t, recorder.RecordMemoryDiagnostic(MemoryDiagnosticEvent{Kind: "review"}))
+	require.Len(t, recorder.events, eventCapacity)
+	require.EqualValues(t, 1, recorder.recordsDropped)
+}
+
+// Repeated recorder starts while a platform provider is already blocked must not accumulate
+// blocked provider calls. One process-wide slot owns the blocking call; later samplers wait on
+// that slot or exit on their own done, and every recorder Close still completes promptly.
+func TestBlockedAuxiliaryProviderSlotsBoundAcrossRepeatedRecorders(t *testing.T) {
+	require.Eventually(t, func() bool { return auxiliaryProviderInFlight.Load() == 0 }, 3*time.Second, 10*time.Millisecond)
+	entered := make(chan struct{})
+	release := make(chan struct{})
+	var enteredOnce sync.Once
+	var calls atomic.Int64
+	provider := func() AuxiliaryMemorySnapshot {
+		calls.Add(1)
+		enteredOnce.Do(func() { close(entered) })
+		<-release
+		return AuxiliaryMemorySnapshot{Provider: "blocked", ObservedAt: time.Now(), Completeness: DiagnosticUnavailable, Missing: []string{"blockedForTest"}}
+	}
+	managers := make([]*Manager, 0, 3)
+	for range 3 {
+		manager := NewManager()
+		require.NoError(t, manager.Start(Options{
+			BasePath: t.TempDir(), SampleInterval: 15 * time.Millisecond,
+			FallbackInterval: 15 * time.Millisecond, FlushInterval: time.Hour,
+			AuxiliarySnapshot: provider,
+		}))
+		managers = append(managers, manager)
+		if len(managers) == 1 {
+			select {
+			case <-entered:
+			case <-time.After(2 * time.Second):
+				t.Fatal("first provider call never started")
+			}
+		}
+	}
+	require.EqualValues(t, 1, calls.Load(), "later recorders must not start another blocking provider while the global slot is held")
+	require.EqualValues(t, 1, auxiliaryProviderInFlight.Load())
+	for _, manager := range managers {
+		started := time.Now()
+		done := make(chan error, 1)
+		go func(manager *Manager) { done <- manager.Close() }(manager)
+		select {
+		case err := <-done:
+			require.NoError(t, err)
+		case <-time.After(time.Second):
+			t.Fatal("Close waited on the bounded auxiliary provider slot")
+		}
+		require.Less(t, time.Since(started), time.Second)
+	}
+	require.EqualValues(t, 1, calls.Load())
+	require.EqualValues(t, 1, auxiliaryProviderInFlight.Load())
+	close(release)
+	require.Eventually(t, func() bool { return auxiliaryProviderInFlight.Load() == 0 }, 2*time.Second, 10*time.Millisecond)
 }
 
 func TestConcurrentDiagnosticEnqueueAndCloseHasNoUnacceptedLoss(t *testing.T) {

@@ -475,6 +475,18 @@ func (o *MemoryDiagnosticObserver) Snapshot() MemoryDiagnosticSnapshot {
 	return snapshot
 }
 
+// DroppedPendingCount reports observer-level backpressure loss without allocating a snapshot.
+// The daemon sink carries this cumulative value in every delivered diagnostic payload once it
+// is non-zero, so report readers can distinguish a complete stream from an observer-side hole.
+func (o *MemoryDiagnosticObserver) DroppedPendingCount() uint64 {
+	if o == nil {
+		return 0
+	}
+	o.access.Lock()
+	defer o.access.Unlock()
+	return o.droppedPending
+}
+
 // copyMemoryDiagnosticEvent deep-copies the slices so a caller cannot mutate the ring.
 func copyMemoryDiagnosticEvent(event MemoryDiagnosticEvent) MemoryDiagnosticEvent {
 	if event.Offer != nil {

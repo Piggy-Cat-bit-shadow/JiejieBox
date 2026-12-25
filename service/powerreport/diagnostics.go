@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"os"
 	"sync"
+	"sync/atomic"
 	"time"
 )
 
@@ -28,6 +29,12 @@ const (
 	maxAuxiliarySnapshotBytes = 64 * 1024
 	auxiliarySnapshotWait     = 500 * time.Millisecond
 )
+
+// auxiliaryProviderSlots bounds blocking optional-provider calls process-wide. Closing a
+// recorder never waits for a blocked call; subsequent recorders do not launch a second blocking
+// provider while the one slot is held, so repeated start/stop cycles cannot accumulate them.
+var auxiliaryProviderSlots = make(chan struct{}, 1)
+var auxiliaryProviderInFlight atomic.Int64
 
 // MemoryCheckpoint is a named, real-instant sample. The recorder captures memory itself so a
 // caller cannot attach a later reading to an earlier event. Name is a stable category such as
@@ -268,6 +275,19 @@ func (r *Recorder) newDiagnosticRecord(kind string, observed time.Time, recorded
 	return record
 }
 
+// appendEventLocked is the single hard-capacity gate for the event stream. It is called with
+// recorder.access held. A caller that receives false must not report success; recordsDropped
+// accounts for every refused event. This closes the path where direct diagnostics, checkpoints,
+// burst boundaries or legacy reclaim events could grow past eventCapacity.
+func (r *Recorder) appendEventLocked(event eventRecord) bool {
+	if len(r.events) >= eventCapacity {
+		r.recordsDropped++
+		return false
+	}
+	r.events = append(r.events, event)
+	return true
+}
+
 // RecordMemoryDiagnostic appends one producer-side fact without touching the sampling timer,
 // reclaim state or GC. It is nil-safe and returns false when no recording is active.
 func (r *Recorder) RecordMemoryDiagnostic(event MemoryDiagnosticEvent) bool {
@@ -301,7 +321,9 @@ func (r *Recorder) RecordMemoryDiagnostic(event MemoryDiagnosticEvent) bool {
 	record.ObservationSeq = event.ObservationSeq
 	ev := r.newEvent(eventTypeMemoryDiagnostic, now)
 	ev.Diagnostic = record
-	r.events = append(r.events, ev)
+	if !r.appendEventLocked(ev) {
+		return false
+	}
 	if event.Urgent {
 		r.quickFlushRequested.Store(true)
 	}
@@ -363,7 +385,10 @@ func (r *Recorder) drainQueuedDiagnosticsLocked(allowClosed bool) {
 	}
 	// Append at most to the existing hard event capacity. If full, leave later accepted items
 	// in the bounded queue; worker flushes this full batch and wakes again to drain the rest.
-	for len(r.events) < eventCapacity {
+	// Keep one slot free for the companion after-reclaim-action observation. If only one slot
+	// were available, the primary would fill it and the companion would previously be silently
+	// skipped. The deferred item stays at the head of the queue until flush makes room.
+	for len(r.events) < eventCapacity-1 {
 		select {
 		case item := <-r.diagnosticQueue:
 			if !r.started || (r.closed && !allowClosed) {
@@ -379,7 +404,9 @@ func (r *Recorder) drainQueuedDiagnosticsLocked(allowClosed bool) {
 			record.ObservationSeq = item.observationSeq
 			event := r.newEvent(eventTypeMemoryDiagnostic, recorded)
 			event.Diagnostic = record
-			r.events = append(r.events, event)
+			if !r.appendEventLocked(event) {
+				return
+			}
 			r.diagnosticDrained.Add(1)
 			if item.kind == "oom.reclaim" && item.actionID != "" && item.generation != "" && len(r.events) < eventCapacity {
 				// The daemon adapter stamps the fixed Box UUID on producer events. Attach a
@@ -475,7 +502,9 @@ func (r *Recorder) recordSnapshotDiagnostic(eventType, name, source, generation,
 	record.Memory = snapshot
 	ev := r.newEvent(eventType, now)
 	ev.Diagnostic = record
-	r.events = append(r.events, ev)
+	if !r.appendEventLocked(ev) {
+		return false
+	}
 	if urgent {
 		r.quickFlushRequested.Store(true)
 	}
@@ -499,7 +528,7 @@ func (r *Recorder) appendObservationLocked(now time.Time, name, source, generati
 	record.Memory = snapshot
 	event := r.newEvent(eventTypeMemoryObservation, now)
 	event.Diagnostic = record
-	r.events = append(r.events, event)
+	r.appendEventLocked(event)
 	if urgent {
 		r.quickFlushRequested.Store(true)
 	}
@@ -512,7 +541,7 @@ func (r *Recorder) recordStartDiagnosticLocked(now time.Time, snapshot *memorySn
 	record.Memory = snapshot
 	ev := r.newEvent(eventTypeMemoryCheckpoint, now)
 	ev.Diagnostic = record
-	r.events = append(r.events, ev)
+	r.appendEventLocked(ev)
 	r.quickFlushRequested.Store(true)
 }
 
@@ -530,7 +559,15 @@ func runAuxiliarySnapshotSampler(requests <-chan chan AuxiliaryMemorySnapshot, d
 		}
 		select {
 		case reply := <-requests:
+			select {
+			case auxiliaryProviderSlots <- struct{}{}:
+			case <-done:
+				return
+			}
+			auxiliaryProviderInFlight.Add(1)
 			observation := callAuxiliarySnapshotProvider(provider)
+			auxiliaryProviderInFlight.Add(-1)
+			<-auxiliaryProviderSlots
 			select {
 			case reply <- observation:
 			case <-done:

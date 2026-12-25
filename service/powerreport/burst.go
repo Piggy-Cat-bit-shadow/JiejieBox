@@ -59,7 +59,7 @@ func (r *Recorder) armBurstLocked(reason string, now time.Time) {
 	}
 	event := r.newEvent(eventTypeBurstStart, now)
 	event.Kind = reason
-	r.events = append(r.events, event)
+	r.appendEventLocked(event)
 }
 
 // endBurstLocked closes the window and opens the cooldown. Caller holds access.
@@ -67,7 +67,7 @@ func (r *Recorder) endBurstLocked(now time.Time) {
 	r.burstUntil = time.Time{}
 	r.burstCooldownAt = now.Add(r.burstCooldown)
 	event := r.newEvent(eventTypeBurstEnd, now)
-	r.events = append(r.events, event)
+	r.appendEventLocked(event)
 }
 
 func (r *Recorder) inBurstLocked(now time.Time) bool {

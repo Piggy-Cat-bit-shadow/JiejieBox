@@ -86,6 +86,25 @@ func (s *Service) MemoryDiagnostics() *MemoryDiagnosticObserver {
 	return s.diagnostics.Load()
 }
 
+// PacketFlowBridgeGeneration returns the bridge generation named by the latest actual Apple
+// policy receipt, or zero when no applied receipt has named one yet. It is read-only and used by
+// the off-worker optional snapshot reader to reject a bridge replaced under the same Box UUID.
+func (s *Service) PacketFlowBridgeGeneration() uint64 {
+	if s == nil {
+		return 0
+	}
+	timer := s.adaptiveTimer.Load()
+	if timer == nil {
+		return 0
+	}
+	timer.access.Lock()
+	defer timer.access.Unlock()
+	if !timer.memoryDirectorApplePolicyHasOutcome {
+		return 0
+	}
+	return timer.memoryDirectorApplePolicyLastOutcome.BridgeGeneration
+}
+
 var serviceLifecycleGenerationSeq atomic.Uint64
 
 func NewService(ctx context.Context, logger log.ContextLogger, tag string, options option.OOMKillerServiceOptions) (adapter.Service, error) {
