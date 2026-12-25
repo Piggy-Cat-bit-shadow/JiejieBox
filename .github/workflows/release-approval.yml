@@ -275,15 +275,24 @@ jobs:
           else
             record_ref="release-approval/v$VERSION"
           fi
-          tag_sha="$(gh api "repos/$GITHUB_REPOSITORY/git/tags" \
+          echo "creating annotated approval tag object for $record_ref"
+          if ! tag_sha="$(gh api "repos/$GITHUB_REPOSITORY/git/tags" \
             -f tag="$record_ref" \
             -f message="$record" \
             -f object="$CANDIDATE" \
             -f type=commit \
-            --jq .sha)"
-          gh api "repos/$GITHUB_REPOSITORY/git/refs" \
+            --jq .sha)"; then
+            echo "::error::could not create the annotated approval tag object for $record_ref" >&2
+            exit 1
+          fi
+          echo "created annotated approval tag object: $tag_sha"
+          echo "creating approval tag ref: refs/tags/$record_ref"
+          if ! gh api "repos/$GITHUB_REPOSITORY/git/refs" \
             -f ref="refs/tags/$record_ref" \
-            -f sha="$tag_sha" >/dev/null
+            -f sha="$tag_sha" >/dev/null; then
+            echo "::error::could not create the approval tag ref refs/tags/$record_ref from object $tag_sha" >&2
+            exit 1
+          fi
           echo "approval record: $record_ref -> tag object $tag_sha"
 
       - name: prove the reader accepts what the writer wrote
