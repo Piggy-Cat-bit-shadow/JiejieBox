@@ -74,7 +74,7 @@ func TestProductionStartStopPowerDiagnosticsSurviveArchive(t *testing.T) {
 
 	eventsPath := newestPowerEventsPath(t, basePath)
 	events := readPowerEvents(t, eventsPath)
-	wantCheckpoints := []string{"report-start", "box-created", "instance-start-begin", "instance-started", "service-ready", "instance-closing", "instance-closed"}
+	wantCheckpoints := []string{"report-start", "after-box-created", "instance-start-begin", "instance-started", "service-ready", "instance-closing", "instance-closed"}
 	found := make(map[string]map[string]any)
 	var operationID string
 	var settled map[string]any
@@ -111,11 +111,11 @@ func TestProductionStartStopPowerDiagnosticsSurviveArchive(t *testing.T) {
 		require.NotEmpty(t, memory["sampleId"])
 		require.NotEmpty(t, memory["processStatus"])
 	}
-	require.Equal(t, first.instanceIdentity, found["box-created"]["memoryDiagnostics"].(map[string]any)["generation"])
+	require.Equal(t, first.instanceIdentity, found["after-box-created"]["memoryDiagnostics"].(map[string]any)["generation"])
 	require.Equal(t, first.instanceIdentity, found["service-ready"]["memoryDiagnostics"].(map[string]any)["generation"])
 	require.Equal(t, first.instanceIdentity, found["instance-closed"]["memoryDiagnostics"].(map[string]any)["generation"])
 	firstID, _ := found["report-start"]["eventId"].(float64)
-	createdID, _ := found["box-created"]["eventId"].(float64)
+	createdID, _ := found["after-box-created"]["eventId"].(float64)
 	readyID, _ := found["service-ready"]["eventId"].(float64)
 	closingID, _ := found["instance-closing"]["eventId"].(float64)
 	require.Less(t, firstID, createdID)

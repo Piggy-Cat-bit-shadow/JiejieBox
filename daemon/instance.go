@@ -408,7 +408,7 @@ func (i *Instance) registerPowerReport(ctx context.Context, reloading bool) {
 	if recorder != nil {
 		recorder.RecordServiceStart(i.instance.CreatedAt(), reloading)
 		recorder.RecordMemoryCheckpoint(powerreport.MemoryCheckpoint{
-			Name: "box-created", Source: "daemon.Instance.newInstance", Generation: i.instanceIdentity,
+			Name: "after-box-created", Source: "daemon.Instance.newInstance", Generation: i.instanceIdentity,
 			Urgent: true,
 			Details: map[string]any{
 				"reload":     reloading,
