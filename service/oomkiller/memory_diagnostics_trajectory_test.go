@@ -26,6 +26,17 @@ func runMemoryDirectorTrajectory(t *testing.T, diagnostics bool) []string {
 			label, decision.Kind, decision.Reason, decision.Action.CandidateID,
 			host.actions(), host.router.MemoryCacheStats().UsedBytes))
 	}
+	// Every accepted poll consumes the pending director receipts into its decision. Wait until
+	// the action selected by THIS poll has produced its receipt before sampling the asynchronous
+	// DNS ledger. Without that, a second trim could complete before one arm's snapshot and after
+	// the other's (seen under -race), making the same deterministic scenario compare different
+	// moments. The receipt is appended only after the real owner trim returned.
+	waitForDirectorReceipt := func() {
+		t.Helper()
+		require.Eventually(t, func() bool {
+			return host.adaptiveTimer.executorIdle() && host.directorReceiptCount() > 0
+		}, 5*time.Second, time.Millisecond, "the selected director action must produce a new receipt")
+	}
 
 	host.pollStable()
 	waitForReclaimActions(t, host.adaptiveTimer, host.observer, host.clock, 1)
@@ -44,11 +55,11 @@ func runMemoryDirectorTrajectory(t *testing.T, diagnostics bool) []string {
 	host.advance(31 * time.Second)
 	host.setUsage(46)
 	host.pollStable()
+	waitForDirectorReceipt()
 	snapshot("46")
-	host.waitDirectorExecuted(t)
 	host.pollStable()
+	waitForDirectorReceipt()
 	snapshot("receipt")
-	host.waitDirectorExecuted(t)
 	host.pollStable()
 	snapshot("final")
 	return trace
