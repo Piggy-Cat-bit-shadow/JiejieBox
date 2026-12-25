@@ -117,30 +117,19 @@ func TestProductionStartStopPowerDiagnosticsSurviveArchive(t *testing.T) {
 		basePath = t.TempDir()
 	}
 	ctx := libboxContext(t)
-	var started *StartedService
+	started := NewStartedService(ServiceOptions{Context: ctx})
+	t.Cleanup(func() { started.Close() })
 	manager := powerreport.NewManager()
 	require.NoError(t, manager.Start(powerreport.Options{
 		BasePath: basePath, Logger: log.NewNOPFactory().Logger(),
 		GateInterval: 20 * time.Millisecond, SampleInterval: 20 * time.Millisecond,
 		BurstInterval: 10 * time.Millisecond, FlushInterval: time.Hour, FallbackInterval: time.Hour,
-		ProfileCallback: func(string) {},
-		ConnectionStats: func() powerreport.ConnectionStats {
-			if started == nil {
-				return powerreport.ConnectionStats{}
-			}
-			return started.ConnectionStats()
-		},
-		AuxiliarySnapshot: func() powerreport.AuxiliaryMemorySnapshot {
-			if started == nil {
-				return powerreport.AuxiliaryMemorySnapshot{Completeness: powerreport.DiagnosticUnavailable, Missing: []string{"startedServiceNotConstructed"}}
-			}
-			return started.MemoryResourceSnapshot()
-		},
+		ProfileCallback:   func(string) {},
+		ConnectionStats:   started.ConnectionStats,
+		AuxiliarySnapshot: started.MemoryResourceSnapshot,
 	}))
 	t.Cleanup(func() { _ = manager.Close() })
 	service.MustRegister[*powerreport.Manager](ctx, manager)
-	started = NewStartedService(ServiceOptions{Context: ctx})
-	t.Cleanup(func() { started.Close() })
 	require.NoError(t, started.StartOrReloadService(context.Background(), minimalConfig, nil))
 	first := started.Instance()
 	require.NotNil(t, first)
