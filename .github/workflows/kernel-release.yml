@@ -513,7 +513,7 @@ jobs:
             echo "- coverage authority: \`check-pin-runs.py PIN_COVERAGE_JOBS\` + candidate source lock"
           } >> "$GITHUB_STEP_SUMMARY"
       - name: Recheck approval and live exact-SHA evidence before staging
-        if: ${{ !inputs.dry_run }}
+        if: ${{ (inputs.dry_run == false || inputs.dry_run == 'false') && (inputs.rehearse_producer_plan_failure == false || inputs.rehearse_producer_plan_failure == 'false') }}
         run: |
           set -euo pipefail
           # No source evidence may be trusted merely because an earlier job or approval record saw
@@ -593,7 +593,7 @@ jobs:
           overwrite: true
 
   publish:
-    if: ${{ !inputs.dry_run && !inputs.rehearse_producer_plan_failure }}
+    if: ${{ (inputs.dry_run == false || inputs.dry_run == 'false') && (inputs.rehearse_producer_plan_failure == false || inputs.rehearse_producer_plan_failure == 'false') }}
     needs: [freeze, stage]
     runs-on: ubuntu-latest
     permissions:

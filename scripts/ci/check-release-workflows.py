@@ -1880,7 +1880,7 @@ def check_kernel_release_graph():
            str(jobs["stage"]["needs"]))
     report("kernel release: only promotion can write after staging",
            set(jobs["publish"]["needs"]) == {"freeze", "stage"}
-           and jobs["publish"].get("if") == "${{ !inputs.dry_run && !inputs.rehearse_producer_plan_failure }}"
+           and jobs["publish"].get("if") == "${{ (inputs.dry_run == false || inputs.dry_run == 'false') && (inputs.rehearse_producer_plan_failure == false || inputs.rehearse_producer_plan_failure == 'false') }}"
            and workflow["permissions"]["contents"] == "read"
            and all(job.get("permissions", {}).get("contents") != "write"
                    for name, job in jobs.items() if name != "publish"),
@@ -2242,7 +2242,7 @@ def check_e09_live_evidence_and_reuse():
                    for step in freeze.get("steps") or []),
            "strict acceptance moved to the final source gate")
     report("E09 kernel: stage rechecks approval + strict live evidence before packaging",
-           stage_check.get("if") == "${{ !inputs.dry_run }}"
+           stage_check.get("if") == "${{ (inputs.dry_run == false || inputs.dry_run == 'false') && (inputs.rehearse_producer_plan_failure == false || inputs.rehearse_producer_plan_failure == 'false') }}"
            and "release-approval.sh check" in stage_check_run
            and "evidence-state" in stage_check_run and "--allow-not-ready" not in stage_check_run
            and '--recovery-run "$GITHUB_RUN_ID" --recovery-attempt "$GITHUB_RUN_ATTEMPT"' in stage_check_run
@@ -2502,7 +2502,7 @@ def _kernel_condition(expression, *, dry_run, rehearse=False, results=None, outp
     text = text.replace("inputs.rehearse_producer_plan_failure", "rehearse")
     if any(token in text for token in ("${{", "inputs.", "needs.", "steps.", "github.")):
         raise ValueError("unsupported expression: %s" % expression)
-    return bool(eval(text, {"__builtins__": {}},
+    return bool(eval(text, {"__builtins__": {}, "true": True, "false": False},
                      {"dry_run": dry_run, "rehearse": rehearse, "results": results or {}, "outputs": outputs or {},
                       "step_outputs": step_outputs or {}}))
 
@@ -2734,7 +2734,8 @@ def check_e10_shared_publisher_and_recovery():
     rehearsal_fallback_graph = _kernel_dry_run_plan(
         kernel_doc, dry_run=True, reuse_linux=False, rehearse=True)
     report("E10 rehearsal: publish is unreachable when the rehearsal flag is set, even outside dry-run",
-           "!inputs.rehearse_producer_plan_failure" in str((kernel_doc.get("jobs") or {}).get("publish", {}).get("if") or "")
+           "inputs.rehearse_producer_plan_failure == false || inputs.rehearse_producer_plan_failure == 'false'"
+           in str((kernel_doc.get("jobs") or {}).get("publish", {}).get("if") or "")
            and rehearsal_live_graph.get("publish") == "skipped"
            and rehearsal_fallback_graph.get("linux") == "success"
            and rehearsal_fallback_graph.get("stage") == "success"
