@@ -76,11 +76,18 @@ func (b *copyCapacityGeneration) released(requested, backing int) {
 
 // EnableCopyBufferObservation turns on the optional sing buffer-capacity hook for stream copies
 // started by this manager from now on. It is one atomic store and does nothing to copies already
-// running (they have no buffer observer attached). Box.MemoryResourceDiagnostics calls it on its
-// existing auxiliary sampling path, so a process that never uses the report pays no per-buffer
-// observer callbacks; disabled/legacy callers also keep the sing API's nil-observer default.
+// running (they have no buffer observer attached). The active Power Report recording sample is
+// the only production caller; a process without an active recorder pays no per-buffer callbacks.
 func (m *ConnectionManager) EnableCopyBufferObservation() {
 	m.copyCapacityObservation.Store(true)
+}
+
+// DisableCopyBufferObservation closes observation eligibility for new stream copies. Copies
+// started earlier keep their observer, so already-borrowed buffers still debit their original
+// generation bucket at final Release even after the report recording stopped. A later recording
+// sample may enable observation again; stopping the recorder itself never does.
+func (m *ConnectionManager) DisableCopyBufferObservation() {
+	m.copyCapacityObservation.Store(false)
 }
 
 // CopyBufferObservationEnabled reports whether new stream copies will attach the observer.

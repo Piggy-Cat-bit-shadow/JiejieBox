@@ -85,6 +85,14 @@ func (s *StartedService) MemoryResourceSnapshot() powerreport.AuxiliaryMemorySna
 	// these, never across the optional Swift queue.sync read below: a stuck platform callback
 	// must not block reload/stop waiting for serviceAccess.
 	if boxInstance := instance.Box(); boxInstance != nil {
+		// Only a live recorder's sampling callback may open copy observation. A late sample
+		// arriving after Manager.Close (Recorder()==nil) must not re-enable it, and a stopped
+		// recording disables it for new copies; already-borrowed buffers keep their observer.
+		if powerManager := service.FromContext[*powerreport.Manager](instance.ctx); powerManager != nil && powerManager.Recorder() != nil {
+			boxInstance.EnableCopyBufferObservation()
+		} else {
+			boxInstance.DisableCopyBufferObservation()
+		}
 		data["box"] = boxInstance.MemoryResourceDiagnostics()
 	}
 	platform := service.FromContext[adapter.PlatformInterface](instance.ctx)

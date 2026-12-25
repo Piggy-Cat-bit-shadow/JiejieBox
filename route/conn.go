@@ -173,8 +173,9 @@ type ConnectionManager struct {
 	copyDiagnosticsAccess sync.Mutex
 	copyDiagnostics       copyDiagnosticState
 	// copyCapacityObservation is the opt-in for the sing buffer-capacity hook. It is false by
-	// default; Box.MemoryResourceDiagnostics enables it when the report sampler runs, so a
-	// process that never uses the report pays no per-buffer observer callbacks. The generation
+	// default; an active Power Report recorder's live sample may enable it, and the recording
+	// state listener closes eligibility when recording stops (a late sample cannot reopen it).
+	// A process that never records a report pays no per-buffer observer callbacks. The generation
 	// buckets below hold only scalar atomics and are keyed by the copy's own network generation.
 	copyCapacityObservation atomic.Bool
 	copyCapacityAccess      sync.Mutex

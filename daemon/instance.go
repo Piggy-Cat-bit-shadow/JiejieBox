@@ -404,6 +404,9 @@ func (i *Instance) Start() error {
 
 func (i *Instance) Close() error {
 	i.powerReportAccess.Lock()
+	if i.instance != nil {
+		i.instance.DisableCopyBufferObservation()
+	}
 	unregister := i.powerReportUnregister
 	i.powerReportUnregister = nil
 	i.powerReportManager = nil
@@ -473,10 +476,19 @@ func (i *Instance) registerPowerReport(ctx context.Context, reloading bool) {
 func (i *Instance) syncPowerReportWiring() {
 	i.powerReportAccess.Lock()
 	defer i.powerReportAccess.Unlock()
-	if i.powerReportManager == nil || i.powerReportOOM == nil {
+	if i.powerReportManager == nil {
 		return
 	}
 	recorder := i.powerReportManager.Recorder()
+	// Copy-buffer observation follows the recording state. Sampling may enable it while a
+	// recorder exists; stopping or a continuation's failure clears new-flow eligibility here.
+	// Buffers already borrowed keep their observer and can still settle after this disable.
+	if recorder == nil && i.instance != nil {
+		i.instance.DisableCopyBufferObservation()
+	}
+	if i.powerReportOOM == nil {
+		return
+	}
 	// A nil recorder always goes through the detach path (idempotent): the constructor-time
 	// "off" state must still clear a sink an earlier wiring may have left. Only a repeated
 	// notification for the SAME live recorder can skip the work.

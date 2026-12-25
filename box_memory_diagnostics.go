@@ -27,6 +27,30 @@ type BoxMemoryResourceDiagnostics struct {
 	DeferredInUse    int
 }
 
+// EnableCopyBufferObservation makes new stream copies of this Box attach the optional sing
+// capacity observer. It is called only by an active Power Report sampling callback, never by
+// the diagnostics snapshot itself.
+func (s *Box) EnableCopyBufferObservation() {
+	if s != nil && s.connection != nil {
+		s.connection.EnableCopyBufferObservation()
+	}
+}
+
+// DisableCopyBufferObservation closes observation eligibility for new stream copies. Copies
+// that already borrowed buffers keep their observer and settle into their original generation
+// bucket at final Release.
+func (s *Box) DisableCopyBufferObservation() {
+	if s != nil && s.connection != nil {
+		s.connection.DisableCopyBufferObservation()
+	}
+}
+
+// CopyBufferObservationEnabled reports whether new stream copies currently attach the
+// capacity observer. It is the eligibility flag, not a claim that any buffer is held.
+func (s *Box) CopyBufferObservationEnabled() bool {
+	return s != nil && s.connection != nil && s.connection.CopyBufferObservationEnabled()
+}
+
 // DatagramUploadBudgetStatus returns the Box-wide MASQUE datagram budget accounting. The
 // snapshot is bounded scalar data; it never includes queued payload or quic-go private memory.
 // A zero snapshot means this Box had no holder (or the test fixture did not create one).
@@ -46,10 +70,6 @@ func (s *Box) MemoryResourceDiagnostics() BoxMemoryResourceDiagnostics {
 		return result
 	}
 	if s.connection != nil {
-		// The report's existing auxiliary sampler is the opt-in boundary for the sing
-		// buffer-capacity hook: only after this point do new stream copies attach the
-		// observer. A process that never samples the report pays no per-buffer callbacks.
-		s.connection.EnableCopyBufferObservation()
 		result.Connection = s.connection.ConnectionMemoryDiagnostics()
 	}
 	if s.outbound != nil {
