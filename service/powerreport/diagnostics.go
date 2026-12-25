@@ -1,0 +1,348 @@
+package powerreport
+
+import (
+	"crypto/rand"
+	"encoding/hex"
+	"encoding/json"
+	"fmt"
+	"os"
+	"sync"
+	"time"
+)
+
+// Memory diagnostics are additive to the schema-v2 report. Existing readers ignore the new
+// event types and unknown fields. New readers must look at memoryDiagnostics.version and must
+// not infer any value from an omitted field.
+const (
+	MemoryDiagnosticsVersion = 1
+
+	eventTypeMemoryDiagnostic  = "memory-diagnostic"
+	eventTypeMemoryCheckpoint  = "memory-checkpoint"
+	eventTypeMemoryObservation = "memory-observation"
+
+	DiagnosticComplete    = "complete"
+	DiagnosticPartial     = "partial"
+	DiagnosticUnavailable = "unavailable"
+
+	maxDiagnosticPayloadBytes = 16 * 1024
+)
+
+// MemoryCheckpoint is a named, real-instant sample. The recorder captures memory itself so a
+// caller cannot attach a later reading to an earlier event. Name is a stable category such as
+// "report-start", "box-created", "tunnel-ready", "idle", "after-reclaim" or "after-rebound".
+// Generation is the caller's captured instance identity, if known at the named instant.
+type MemoryCheckpoint struct {
+	Name           string
+	Source         string
+	Generation     string
+	ActionID       string
+	OperationID    string
+	ObservationSeq uint64
+	Details        any
+	Missing        []string
+	Completeness   string
+	Urgent         bool
+}
+
+// MemoryDiagnosticEvent carries a producer's already-decided diagnostic facts. Payload must be
+// a small immutable value (JSON-marshalable); it is encoded before taking the recorder lock.
+// ObservedAt may predate the call when a producer forwards a buffered observation. A zero value
+// means "observed at this call".
+type MemoryDiagnosticEvent struct {
+	Kind           string
+	Source         string
+	Generation     string
+	ActionID       string
+	OperationID    string
+	ObservationSeq uint64
+	ObservedAt     time.Time
+	Completeness   string
+	Missing        []string
+	Payload        any
+	Urgent         bool
+}
+
+// MemoryObservation asks the recorder to take a fresh reading at a critical edge. Unlike a
+// periodic timeline row it has no previous-sample delta and never advances the periodic timer.
+type MemoryObservation struct {
+	Name           string
+	Source         string
+	Generation     string
+	ActionID       string
+	OperationID    string
+	ObservationSeq uint64
+	Completeness   string
+	Missing        []string
+	Payload        any
+	Urgent         bool
+}
+
+type sampleDiagnosticRecord struct {
+	Version            int    `json:"version"`
+	ReportID           string `json:"reportId"`
+	ProcessEpoch       string `json:"processEpoch"`
+	SampleSeq          uint64 `json:"sampleSeq"`
+	Mode               string `json:"mode"`
+	WindowStartMonoMS  int64  `json:"windowStartMonoMS"`
+	WindowEndMonoMS    int64  `json:"windowEndMonoMS"`
+	WindowSpanMS       int64  `json:"windowSpanMS"`
+	ExpectedIntervalMS int64  `json:"expectedIntervalMS,omitempty"`
+	// GapMS is positive only when the actual window exceeded the planned interval. Zero is
+	// omitted, so absence means "not over plan" rather than an invented measurement.
+	GapMS         int64 `json:"gapMS,omitempty"`
+	FirstPeriodic bool  `json:"firstPeriodic,omitempty"`
+}
+
+// memoryDiagnosticRecord is the common envelope for events. The recorder fills reportId,
+// processEpoch and recorded times; the producer's observed time is kept separately so delayed
+// observations cannot masquerade as fresh readings.
+type memoryDiagnosticRecord struct {
+	Version        int               `json:"version"`
+	ReportID       string            `json:"reportId"`
+	ProcessEpoch   string            `json:"processEpoch"`
+	Kind           string            `json:"kind"`
+	Checkpoint     string            `json:"checkpoint,omitempty"`
+	Source         string            `json:"source,omitempty"`
+	Generation     string            `json:"generation,omitempty"`
+	ActionID       string            `json:"actionId,omitempty"`
+	OperationID    string            `json:"operationId,omitempty"`
+	ObservationSeq uint64            `json:"observationSeq,omitempty"`
+	ObservedAt     string            `json:"observedAt"`
+	ObservedMonoMS int64             `json:"observedMonoMS"`
+	RecordedAt     string            `json:"recordedAt"`
+	RecordedMonoMS int64             `json:"recordedMonoMS"`
+	FreshnessMS    int64             `json:"freshnessMs"`
+	Completeness   string            `json:"completeness"`
+	Missing        []string          `json:"missing,omitempty"`
+	Memory         *memorySnapshotV2 `json:"memory,omitempty"`
+	Payload        json.RawMessage   `json:"payload,omitempty"`
+}
+
+type memoryDiagnosticsMetadata struct {
+	Version      int      `json:"version"`
+	ReportID     string   `json:"reportId"`
+	ProcessEpoch string   `json:"processEpoch"`
+	Capabilities []string `json:"capabilities"`
+}
+
+var (
+	processEpochOnce sync.Once
+	processEpochID   string
+)
+
+func diagnosticID(prefix string) string {
+	var random [12]byte
+	if _, err := rand.Read(random[:]); err == nil {
+		return prefix + "-" + hex.EncodeToString(random[:])
+	}
+	// A failure of the OS random source must not disable the report. The fallback still
+	// separates this process and this recording; it does not make any security claim.
+	return fmt.Sprintf("%s-%d-%d", prefix, os.Getpid(), time.Now().UnixNano())
+}
+
+func processEpoch() string {
+	processEpochOnce.Do(func() { processEpochID = diagnosticID("pe") })
+	return processEpochID
+}
+
+func (r *Recorder) memoryDiagnosticsMetadata() memoryDiagnosticsMetadata {
+	return memoryDiagnosticsMetadata{
+		Version:      MemoryDiagnosticsVersion,
+		ReportID:     r.reportID,
+		ProcessEpoch: r.processEpochID,
+		Capabilities: []string{"checkpoints", "memory-observations", "producer-diagnostics"},
+	}
+}
+
+func diagnosticCompleteness(completeness string, missing []string) string {
+	if len(missing) > 0 && completeness != DiagnosticUnavailable {
+		// A record that names an absent input cannot claim completeness even if the producer
+		// passed a stronger label by mistake.
+		return DiagnosticPartial
+	}
+	switch completeness {
+	case DiagnosticComplete, DiagnosticPartial, DiagnosticUnavailable:
+		return completeness
+	}
+	if len(missing) > 0 {
+		return DiagnosticPartial
+	}
+	return DiagnosticComplete
+}
+
+func encodeDiagnosticPayload(payload any, missing []string) (json.RawMessage, string, []string) {
+	if payload == nil {
+		return nil, "", missing
+	}
+	content, err := json.Marshal(payload)
+	if err != nil || len(content) > maxDiagnosticPayloadBytes {
+		if err != nil {
+			missing = append(missing, "payloadEncodingFailed")
+		} else {
+			missing = append(missing, "payloadTruncated")
+			content = []byte(fmt.Sprintf(`{"truncated":true,"originalBytes":%d}`, len(content)))
+		}
+		return content, DiagnosticPartial, missing
+	}
+	return append(json.RawMessage(nil), content...), "", missing
+}
+
+func (r *Recorder) newDiagnosticRecord(kind string, observed time.Time, recorded time.Time, completeness string, missing []string, payload json.RawMessage) *memoryDiagnosticRecord {
+	record := &memoryDiagnosticRecord{
+		Version:        MemoryDiagnosticsVersion,
+		ReportID:       r.reportID,
+		ProcessEpoch:   r.processEpochID,
+		Kind:           kind,
+		ObservedAt:     observed.UTC().Format(time.RFC3339Nano),
+		ObservedMonoMS: observed.Sub(r.baseTime).Milliseconds(),
+		RecordedAt:     recorded.UTC().Format(time.RFC3339Nano),
+		RecordedMonoMS: recorded.Sub(r.baseTime).Milliseconds(),
+		FreshnessMS:    recorded.Sub(observed).Milliseconds(),
+		Completeness:   completeness,
+		Payload:        payload,
+	}
+	if len(missing) > 0 {
+		record.Missing = append([]string(nil), missing...)
+	}
+	return record
+}
+
+// RecordMemoryDiagnostic appends one producer-side fact without touching the sampling timer,
+// reclaim state or GC. It is nil-safe and returns false when no recording is active.
+func (r *Recorder) RecordMemoryDiagnostic(event MemoryDiagnosticEvent) bool {
+	if r == nil {
+		return false
+	}
+	now := time.Now()
+	observed := event.ObservedAt
+	if observed.IsZero() {
+		observed = now
+	}
+	missing := append([]string(nil), event.Missing...)
+	payload, payloadStatus, missing := encodeDiagnosticPayload(event.Payload, missing)
+	completeness := diagnosticCompleteness(event.Completeness, missing)
+	if payloadStatus == DiagnosticPartial && completeness == DiagnosticComplete {
+		completeness = DiagnosticPartial
+	}
+	// The recorder critical sections are short and never wait for disk or a platform bridge.
+	// A plain lock is deliberate: TryLock turned ordinary worker contention into silent loss
+	// of an important diagnostic (caught by the archive integration probe).
+	r.access.Lock()
+	defer r.access.Unlock()
+	if !r.started || r.closed {
+		return false
+	}
+	record := r.newDiagnosticRecord(event.Kind, observed, now, completeness, missing, payload)
+	record.Source = event.Source
+	record.Generation = event.Generation
+	record.ActionID = event.ActionID
+	record.OperationID = event.OperationID
+	record.ObservationSeq = event.ObservationSeq
+	ev := r.newEvent(eventTypeMemoryDiagnostic, now)
+	ev.Diagnostic = record
+	r.events = append(r.events, ev)
+	if event.Urgent {
+		r.quickFlushRequested.Store(true)
+	}
+	r.notifyWorker()
+	return true
+}
+
+// RecordMemoryObservation captures a fresh memory snapshot at a real edge and stores it as an
+// event, not as a periodic timeline row. The periodic baseline is not altered. It uses a short
+// normal short recorder lock; it never waits for a platform bridge or disk.
+func (r *Recorder) RecordMemoryObservation(observation MemoryObservation) bool {
+	if r == nil {
+		return false
+	}
+	r.access.Lock()
+	if !r.started || r.closed {
+		r.access.Unlock()
+		return false
+	}
+	now := time.Now()
+	snapshot := r.readMemorySnapshot(now)
+	r.access.Unlock()
+	return r.recordSnapshotDiagnostic(eventTypeMemoryObservation, observation.Name, observation.Source, observation.Generation, observation.ActionID, observation.OperationID, observation.ObservationSeq, observation.Completeness, observation.Missing, observation.Payload, observation.Urgent, now, snapshot)
+}
+
+// RecordMemoryCheckpoint is the named-edge form. The name is required; an empty name is
+// rejected rather than persisted as an anonymous checkpoint.
+func (r *Recorder) RecordMemoryCheckpoint(checkpoint MemoryCheckpoint) bool {
+	if checkpoint.Name == "" || r == nil {
+		return false
+	}
+	r.access.Lock()
+	if !r.started || r.closed {
+		r.access.Unlock()
+		return false
+	}
+	now := time.Now()
+	snapshot := r.readMemorySnapshot(now)
+	r.access.Unlock()
+	return r.recordSnapshotDiagnostic(eventTypeMemoryCheckpoint, checkpoint.Name, checkpoint.Source, checkpoint.Generation, checkpoint.ActionID, checkpoint.OperationID, checkpoint.ObservationSeq, checkpoint.Completeness, checkpoint.Missing, checkpoint.Details, checkpoint.Urgent, now, snapshot)
+}
+
+func (r *Recorder) recordSnapshotDiagnostic(eventType, name, source, generation, actionID, operationID string, observationSeq uint64, completeness string, missing []string, details any, urgent bool, observed time.Time, snapshot *memorySnapshotV2) bool {
+	now := time.Now()
+	missing = append([]string(nil), missing...)
+	payload, payloadStatus, missing := encodeDiagnosticPayload(details, missing)
+	completeness = diagnosticCompleteness(completeness, missing)
+	if payloadStatus == DiagnosticPartial && completeness == DiagnosticComplete {
+		completeness = DiagnosticPartial
+	}
+	r.access.Lock()
+	defer r.access.Unlock()
+	if !r.started || r.closed {
+		return false
+	}
+	record := r.newDiagnosticRecord(eventType, observed, now, completeness, missing, payload)
+	record.Checkpoint = name
+	record.Source = source
+	record.Generation = generation
+	record.ActionID = actionID
+	record.OperationID = operationID
+	record.ObservationSeq = observationSeq
+	record.Memory = snapshot
+	ev := r.newEvent(eventType, now)
+	ev.Diagnostic = record
+	r.events = append(r.events, ev)
+	if urgent {
+		r.quickFlushRequested.Store(true)
+	}
+	r.notifyWorker()
+	return true
+}
+
+// appendObservationLocked appends an actual reading immediately after its triggering event.
+// Caller holds access. It is used for the two existing executor edges whose legacy event shape
+// must stay byte-compatible: completion of a reclaim action and completion of close-all
+// traversal. The observation has its own eventId and never moves the periodic sampling timer.
+func (r *Recorder) appendObservationLocked(now time.Time, name, source, generation, actionID, operationID string, observationSeq uint64, urgent bool) {
+	snapshot := r.readMemorySnapshot(now)
+	record := r.newDiagnosticRecord(eventTypeMemoryObservation, now, now, DiagnosticComplete, nil, nil)
+	record.Checkpoint = name
+	record.Source = source
+	record.Generation = generation
+	record.ActionID = actionID
+	record.OperationID = operationID
+	record.ObservationSeq = observationSeq
+	record.Memory = snapshot
+	event := r.newEvent(eventTypeMemoryObservation, now)
+	event.Diagnostic = record
+	r.events = append(r.events, event)
+	if urgent {
+		r.quickFlushRequested.Store(true)
+	}
+}
+
+func (r *Recorder) recordStartDiagnosticLocked(now time.Time, snapshot *memorySnapshotV2) {
+	record := r.newDiagnosticRecord(eventTypeMemoryCheckpoint, now, now, DiagnosticComplete, nil, nil)
+	record.Checkpoint = "report-start"
+	record.Source = "powerreport.recorder.Start"
+	record.Memory = snapshot
+	ev := r.newEvent(eventTypeMemoryCheckpoint, now)
+	ev.Diagnostic = record
+	r.events = append(r.events, ev)
+	r.quickFlushRequested.Store(true)
+}

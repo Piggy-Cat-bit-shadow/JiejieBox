@@ -200,7 +200,13 @@ func (s *StartedService) setInstanceLocked(instance *Instance) {
 		s.runningProfile = ""
 		return
 	}
-	s.instanceID = uuid.Must(uuid.NewV4()).String()
+	if instance.instanceIdentity != "" {
+		s.instanceID = instance.instanceIdentity
+	} else {
+		// Test fixtures may construct Instance without newInstance.
+		s.instanceID = uuid.Must(uuid.NewV4()).String()
+		instance.instanceIdentity = s.instanceID
+	}
 }
 
 // connectionStreamBinding returns the running instance and its identity from ONE read.
@@ -951,6 +957,8 @@ func (s *StartedService) applyServiceChange(ctx context.Context, requestID strin
 	s.updateStatus(ServiceStatus_STARTED)
 	s.serviceAccess.Unlock()
 	runtimeDebug.FreeOSMemory()
+	s.recordPowerCheckpoint("service-ready", instance.instanceIdentity, "daemon.StartedService.Apply",
+		map[string]any{"planStarted": plan.Started}, true)
 	// What the caller asked for is now running; the plan says whether a rebuild was required to
 	// get there or whether the document change was one the running Box could have absorbed.
 	report = &ServiceChangeReport{Plan: plan, Status: ServiceChangeStatusRestarted, RestartRequired: plan.RestartRequired, ActiveRevision: targetRevision}
@@ -1056,6 +1064,8 @@ func (s *StartedService) buildAndStart(ctx context.Context, targetOptions option
 	s.serviceAccess.Lock()
 	s.setInstanceLocked(instance)
 	s.serviceAccess.Unlock()
+	s.recordPowerCheckpoint("instance-start-begin", instance.instanceIdentity, "daemon.StartedService.buildAndStart",
+		map[string]any{"reload": reloading}, true)
 	if s.beforeInstanceStart != nil {
 		s.beforeInstanceStart()
 	}
@@ -1092,6 +1102,8 @@ func (s *StartedService) buildAndStart(ctx context.Context, targetOptions option
 		return nil, err, cleanup
 	}
 	s.serviceAccess.Unlock()
+	s.recordPowerCheckpoint("instance-started", instance.instanceIdentity, "daemon.StartedService.buildAndStart",
+		map[string]any{"reload": reloading}, true)
 	return instance, nil, nil
 }
 
@@ -1129,6 +1141,8 @@ func (s *StartedService) tryRecoverToLastGood(ctx context.Context, reloading boo
 	s.updateStatus(ServiceStatus_STARTED)
 	s.serviceAccess.Unlock()
 	runtimeDebug.FreeOSMemory()
+	s.recordPowerCheckpoint("service-ready", instance.instanceIdentity, "daemon.StartedService.recoverLastGood",
+		map[string]any{"recovered": true}, true)
 	return lastGoodRevision, true, nil
 }
 
@@ -1175,11 +1189,16 @@ func (s *StartedService) closeInstanceForTeardown(instance *Instance) error {
 	if instance == nil {
 		return nil
 	}
+	s.recordPowerCheckpoint("instance-closing", instance.instanceIdentity, "daemon.StartedService.closeInstanceForTeardown",
+		map[string]any{"revision": instance.revision}, true)
 	closeInstance := s.closeInstance
 	if closeInstance == nil {
 		closeInstance = (*Instance).Close
 	}
-	return closeInstance(instance)
+	err := closeInstance(instance)
+	s.recordPowerCheckpoint("instance-closed", instance.instanceIdentity, "daemon.StartedService.closeInstanceForTeardown",
+		map[string]any{"closeFailed": err != nil}, true)
+	return err
 }
 
 func (s *StartedService) logCleanupFailure(failure ServiceCleanupFailure) {
@@ -2228,6 +2247,22 @@ func connectionStatsFrom(instance *Instance, instanceID string) powerreport.Conn
 	}
 }
 
+// recordPowerCheckpoint forwards a real lifecycle edge to the optional Power Report manager.
+// It never creates a manager, retains an instance, or changes the lifecycle result.
+func (s *StartedService) recordPowerCheckpoint(name string, generation string, source string, details any, urgent bool) {
+	if s == nil || s.ctx == nil {
+		return
+	}
+	powerManager := service.FromContext[*powerreport.Manager](s.ctx)
+	if powerManager == nil {
+		return
+	}
+	powerManager.RecordMemoryCheckpoint(powerreport.MemoryCheckpoint{
+		Name: name, Source: source, Generation: generation, Details: details,
+		Urgent: urgent,
+	})
+}
+
 func (s *StartedService) CloseAllConnections(ctx context.Context, empty *emptypb.Empty) (*emptypb.Empty, error) {
 	s.serviceAccess.RLock()
 	nowService := s.instance
@@ -2296,6 +2331,14 @@ func (s *StartedService) CloseAllConnections(ctx context.Context, empty *emptypb
 				connectionsAfter = &active
 			}
 			powerManager.RecordCloseAllTraversal(operationID, connectionsAfter, time.Since(traversalStarted), reclaimAccepted)
+			// The traversal has returned. This is a fresh process reading with the captured
+			// connection generation and operation identity; it is not the asynchronous reclaim
+			// completion and does not wait for it.
+			powerManager.RecordMemoryObservation(powerreport.MemoryObservation{
+				Name: "close-all-settled", Source: "daemon.StartedService.CloseAllConnections",
+				Generation: nowInstanceID, OperationID: operationID, ObservationSeq: 0, Urgent: true,
+				Payload: map[string]any{"connectionsAfter": connectionsAfter, "reclaimAccepted": reclaimAccepted},
+			})
 		}
 	}
 	return &emptypb.Empty{}, nil

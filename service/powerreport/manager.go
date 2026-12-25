@@ -73,3 +73,29 @@ func (m *Manager) RecordReclaimWithIdentity(kind string, stage string, at time.T
 		recorder.RecordReclaimWithIdentity(kind, stage, at, beforeBytes, afterBytes, gainBytes, lowYield, cooldownUntil, operationID, actionID, source)
 	}
 }
+
+// RecordMemoryDiagnostic forwards a producer-side additive diagnostic fact. It is a no-op
+// while recording is off; the producer never needs to own a recorder or a goroutine.
+func (m *Manager) RecordMemoryDiagnostic(event MemoryDiagnosticEvent) bool {
+	if recorder := m.Recorder(); recorder != nil {
+		return recorder.RecordMemoryDiagnostic(event)
+	}
+	return false
+}
+
+// RecordMemoryObservation takes a real-instant snapshot without changing periodic sampling.
+func (m *Manager) RecordMemoryObservation(observation MemoryObservation) bool {
+	if recorder := m.Recorder(); recorder != nil {
+		return recorder.RecordMemoryObservation(observation)
+	}
+	return false
+}
+
+// RecordMemoryCheckpoint names a real reachable edge (report-start is captured by Recorder.Start
+// itself; callers add box/tunnel/idle/reclaim/rebound checkpoints they actually observed).
+func (m *Manager) RecordMemoryCheckpoint(checkpoint MemoryCheckpoint) bool {
+	if recorder := m.Recorder(); recorder != nil {
+		return recorder.RecordMemoryCheckpoint(checkpoint)
+	}
+	return false
+}

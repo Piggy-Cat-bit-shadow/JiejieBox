@@ -100,6 +100,11 @@ func (r *Recorder) metadataDocumentLocked() ([]byte, error) {
 		return nil, err
 	}
 	document["samplingStats"] = stats
+	diagnostics, err := json.Marshal(r.memoryDiagnosticsMetadata())
+	if err != nil {
+		return nil, err
+	}
+	document["memoryDiagnostics"] = diagnostics
 	return json.Marshal(document)
 }
 

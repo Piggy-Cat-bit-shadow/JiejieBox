@@ -65,9 +65,13 @@ type timelineRow struct {
 	MemoryBytes                 uint64        `json:"memoryBytes,omitempty"`
 	// MemoryV2 is the v2 account. The three fields above stay for continuity: they are
 	// populated from this same snapshot, so a reader of either shape sees one instant.
-	MemoryV2          *memorySnapshotV2 `json:"memoryV2,omitempty"`
-	DNSQueries        uint64            `json:"dnsQueries,omitempty"`
-	ConnectionsOpened uint64            `json:"connectionsOpened,omitempty"`
+	MemoryV2 *memorySnapshotV2 `json:"memoryV2,omitempty"`
+	// MemoryDiagnostics carries the additive v1 sampling envelope: report/process identity,
+	// unique sample sequence, mode and planned-vs-actual window. Absence in an old report means
+	// unknown, not zero gap and not a startup checkpoint.
+	MemoryDiagnostics *sampleDiagnosticRecord `json:"memoryDiagnostics,omitempty"`
+	DNSQueries        uint64                  `json:"dnsQueries,omitempty"`
+	ConnectionsOpened uint64                  `json:"connectionsOpened,omitempty"`
 	// TrackedActiveConnections and TrackedConnectionsClosed describe the traffic-control tracker,
 	// not every socket in the process: a DNS dial, a QUIC physical connection or a native engine
 	// connection is not counted here. The pointers keep "not available" distinct from zero
@@ -202,6 +206,9 @@ type eventRecord struct {
 	// ReclaimAccepted reports whether the asynchronous post-close reclaim request was accepted by
 	// the timer. It says nothing about whether the pass ran yet.
 	ReclaimAccepted *bool `json:"reclaimAccepted,omitempty"`
+	// Diagnostic is the versioned additive envelope on memory-diagnostic, memory-checkpoint
+	// and memory-observation events. Old readers ignore this field.
+	Diagnostic *memoryDiagnosticRecord `json:"memoryDiagnostics,omitempty"`
 }
 
 type wakeWindow struct {

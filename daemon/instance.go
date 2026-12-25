@@ -25,12 +25,18 @@ import (
 	"github.com/sagernet/sing/common/x/list"
 	"github.com/sagernet/sing/service"
 	"github.com/sagernet/sing/service/pause"
+
+	"github.com/gofrs/uuid/v5"
 )
 
 type Instance struct {
 	ctx      context.Context
 	cancel   context.CancelFunc
 	instance *box.Box
+	// instanceIdentity is allocated before box.New so early diagnostics carry the same
+	// generation as the running service. setInstanceLocked publishes this identity instead of
+	// minting a second one.
+	instanceIdentity string
 	// options is the document this Box was built from, and revision identifies the profile it was
 	// parsed out of. Together they are what a change plan compares against: the same document a
 	// start would build, not a second reading of the profile text.
@@ -331,6 +337,7 @@ func (s *StartedService) newInstance(ctx context.Context, options option.Options
 		cancel:                cancel,
 		options:               options,
 		revision:              revision,
+		instanceIdentity:      uuid.Must(uuid.NewV4()).String(),
 		urlTestHistoryStorage: urlTestHistoryStorage,
 		artifactRefs:          artifactReferences,
 	}
@@ -400,6 +407,14 @@ func (i *Instance) registerPowerReport(ctx context.Context, reloading bool) {
 	recorder := powerManager.Recorder()
 	if recorder != nil {
 		recorder.RecordServiceStart(i.instance.CreatedAt(), reloading)
+		recorder.RecordMemoryCheckpoint(powerreport.MemoryCheckpoint{
+			Name: "box-created", Source: "daemon.Instance.newInstance", Generation: i.instanceIdentity,
+			Urgent: true,
+			Details: map[string]any{
+				"reload":     reloading,
+				"boxCreated": i.instance.CreatedAt().UTC().Format("2006-01-02T15:04:05.999999999Z07:00"),
+			},
+		})
 	}
 	// The reclaim executor's completed actions are forwarded to the same recorder, so one report
 	// carries the action that ran and the memory curve it ran on. The wiring is per instance and

@@ -101,10 +101,12 @@ type Recorder struct {
 	pendingBreak atomic.Pointer[breakRecord]
 	notify       chan struct{}
 
-	dnsQueries         atomic.Uint64
-	connectionsOpened  atomic.Uint64
-	networkPathUpdates atomic.Uint64
-	eventSeq           atomic.Uint64
+	dnsQueries          atomic.Uint64
+	connectionsOpened   atomic.Uint64
+	networkPathUpdates  atomic.Uint64
+	eventSeq            atomic.Uint64
+	sampleSeq           atomic.Uint64
+	quickFlushRequested atomic.Bool
 
 	trafficAccess sync.RWMutex
 	traffic       map[trafficKey]*TrafficCounter
@@ -139,6 +141,9 @@ type Recorder struct {
 	lastConnGeneration string
 	lastConnClosed     uint64
 	hasConnBaseline    bool
+	reportID           string
+	processEpochID     string
+	periodicSamples    uint64
 
 	burstInterval   time.Duration
 	burstDuration   time.Duration
@@ -266,6 +271,8 @@ func NewRecorder(options Options) *Recorder {
 		connectionStats:  options.ConnectionStats,
 		burstTriggers:    make(map[string]uint64),
 		metricsSamples:   newMemoryMetrics(),
+		reportID:         diagnosticID("report"),
+		processEpochID:   processEpoch(),
 		done:             make(chan struct{}),
 		workerDone:       make(chan struct{}),
 	}
@@ -294,9 +301,13 @@ func (r *Recorder) Start() error {
 	r.lastSampleAt.Store(int64(now.Sub(r.baseTime)))
 	r.lastFlushAt = now
 	r.started = true
+	// The startup snapshot was previously used only to seed deltas and then discarded. Keep it
+	// as its own real-instant event; it is not a synthesized first periodic row.
+	r.recordStartDiagnosticLocked(now, snapshot)
 	r.beginWakeWindowLocked(now)
 	r.updateDeviceStateLocked(now)
 	go r.worker()
+	r.notifyWorker()
 	return nil
 }
 
@@ -543,6 +554,11 @@ func (r *Recorder) recordCloseAllEvent(eventType string, operationID string, con
 	event.DurationMS = duration.Milliseconds()
 	event.ReclaimAccepted = reclaimAccepted
 	r.events = append(r.events, event)
+	if eventType == eventTypeCloseAllTraversal {
+		// The old traversal event stays exactly the same; this real reading sits beside it so a
+		// consumer no longer has to mistake the next periodic row for the action-end snapshot.
+		r.appendObservationLocked(time.Now(), "after-close-all-traversal", "powerreport.recorder.RecordCloseAllTraversal", "", "", operationID, 0, true)
+	}
 	r.armBurstLocked("close-all", now)
 	r.access.Unlock()
 	r.notifyWorker()
@@ -578,6 +594,10 @@ func (r *Recorder) RecordReclaimWithIdentity(kind string, stage string, at time.
 		event.CooldownUntil = cooldownUntil.UTC().Format(time.RFC3339)
 	}
 	r.events = append(r.events, event)
+	// Capture a fresh reading adjacent to the executor's credited before/after record. This is
+	// an observation, never a new reclaim decision, GC call or sampling-timer change. Critical
+	// completions request an early worker flush; normal ones follow the existing burst cadence.
+	r.appendObservationLocked(time.Now(), "after-reclaim", "powerreport.recorder.RecordReclaimWithIdentity", "", actionID, operationID, 0, kind == "crisis" || kind == "post-close" || actionID != "")
 	r.armBurstLocked("reclaim", time.Now())
 	r.access.Unlock()
 	r.notifyWorker()
@@ -758,7 +778,8 @@ func (r *Recorder) process() {
 	if !r.burstUntil.IsZero() && !now.Before(r.burstUntil) {
 		r.endBurstLocked(now)
 	}
-	flushDue := now.Sub(r.lastFlushAt) >= r.flushInterval || len(r.rows) >= rowCapacity || len(r.events) >= eventCapacity
+	urgentFlush := r.quickFlushRequested.Swap(false)
+	flushDue := urgentFlush || now.Sub(r.lastFlushAt) >= r.flushInterval || len(r.rows) >= rowCapacity || len(r.events) >= eventCapacity
 	stopProfile := r.burstPendingProfileStop
 	if stopProfile {
 		r.burstPendingProfileStop = false
@@ -826,6 +847,32 @@ func (r *Recorder) resetPreviousLocked(now time.Time, snapshot *memorySnapshotV2
 func (r *Recorder) sampleLocked(now time.Time) *profileRequest {
 	previous := r.previous
 	snapshot := r.readMemorySnapshot(now)
+	mode := "regular"
+	expectedInterval := r.sampleNano
+	if r.closed {
+		mode = "close"
+		expectedInterval = 0
+	} else if r.inBurstLocked(now) {
+		mode = "burst"
+		expectedInterval = int64(r.burstInterval)
+	}
+	window := now.Sub(previous.at)
+	diagnostic := &sampleDiagnosticRecord{
+		Version:            MemoryDiagnosticsVersion,
+		ReportID:           r.reportID,
+		ProcessEpoch:       r.processEpochID,
+		SampleSeq:          snapshot.SampleSeq,
+		Mode:               mode,
+		WindowStartMonoMS:  int64(previous.at.Sub(r.baseTime) / time.Millisecond),
+		WindowEndMonoMS:    int64(now.Sub(r.baseTime) / time.Millisecond),
+		WindowSpanMS:       window.Milliseconds(),
+		ExpectedIntervalMS: expectedInterval / int64(time.Millisecond),
+		FirstPeriodic:      r.periodicSamples == 0,
+	}
+	if expectedInterval > 0 && window > time.Duration(expectedInterval) {
+		diagnostic.GapMS = (window - time.Duration(expectedInterval)).Milliseconds()
+	}
+	r.periodicSamples++
 	r.resetPreviousLocked(now, snapshot)
 	current := &r.previous
 	row := timelineRow{
@@ -845,6 +892,7 @@ func (r *Recorder) sampleLocked(now time.Time) *profileRequest {
 		NetworkType:        r.networkType,
 		NetworkPathUpdates: current.networkPathUpdates - previous.networkPathUpdates,
 		MemoryV2:           snapshot,
+		MemoryDiagnostics:  diagnostic,
 	}
 	row.MemoryBytes = snapshot.legacyFootprint()
 	r.attachConnectionStatsLocked(&row)

@@ -4,8 +4,6 @@ import (
 	"fmt"
 	"runtime/metrics"
 	"time"
-
-	"github.com/sagernet/sing/common/memory"
 )
 
 // The per-sample memory account, version 2.
@@ -65,6 +63,15 @@ const (
 	metricMetadataOther
 	metricOther
 	metricProfilingBuckets
+	// Additive runtime flow/GC counters. The first five indices are never reordered: the v1
+	// delta arithmetic reads them by position. These fields are cumulative counters, not
+	// snapshots of live memory; a reader must difference them within one process epoch.
+	metricHeapAllocBytes
+	metricHeapFreeBytes
+	metricHeapAllocObjects
+	metricHeapFreeObjects
+	metricGCAutomaticCycles
+	metricGCForcedCycles
 	metricCount
 )
 
@@ -89,6 +96,12 @@ var memoryMetricNames = [metricCount]string{
 	"/memory/classes/metadata/other:bytes",
 	"/memory/classes/other:bytes",
 	"/memory/classes/profiling/buckets:bytes",
+	"/gc/heap/allocs:bytes",
+	"/gc/heap/frees:bytes",
+	"/gc/heap/allocs:objects",
+	"/gc/heap/frees:objects",
+	"/gc/cycles/automatic:gc-cycles",
+	"/gc/cycles/forced:gc-cycles",
 }
 
 func newMemoryMetrics() []metrics.Sample {
@@ -106,6 +119,10 @@ func newMemoryMetrics() []metrics.Sample {
 // metric this Go version does not publish must be absent and named in GoUnsupported.
 type memorySnapshotV2 struct {
 	SampleID string `json:"sampleId"`
+	// SampleSeq is the recorder's monotonic identity for this snapshot. SampleID keeps the
+	// human-readable time prefix for older readers, but two reads in the same millisecond are
+	// distinguished by this sequence. It is never reset within a recording.
+	SampleSeq uint64 `json:"sampleSeq,omitempty"`
 	// ReadStartMS is when this snapshot started, on the recorder's monotonic axis.
 	ReadStartMS int64 `json:"readStartMS"`
 	// SkewMS is the span from the first read to the last read of this snapshot.
@@ -121,6 +138,9 @@ type memorySnapshotV2 struct {
 	// ProcessStatus describes the platform read behind Process.
 	ProcessStatus string           `json:"processStatus"`
 	Process       *processMemoryV2 `json:"process,omitempty"`
+	// ProcessUnavailable names process sub-readings that could not be taken. It is separate
+	// from a measured zero: a missing field is omitted, not coerced to zero.
+	ProcessUnavailable map[string]string `json:"processUnavailable,omitempty"`
 
 	// Unexported: the delta arithmetic in the recorder needs two values that are not part of
 	// the v2 contract on their own (they are already visible through the legacy fields).
@@ -134,21 +154,27 @@ type memorySnapshotV2 struct {
 // (objects is part of total, released is inside total, and so on) is exactly what a reader must
 // not add twice.
 type goMemoryV2 struct {
-	Objects          *uint64 `json:"objects,omitempty"`
-	Free             *uint64 `json:"free,omitempty"`
-	Released         *uint64 `json:"released,omitempty"`
-	Unused           *uint64 `json:"unused,omitempty"`
-	Stacks           *uint64 `json:"stacks,omitempty"`
-	OSStacks         *uint64 `json:"osStacks,omitempty"`
-	MCacheInuse      *uint64 `json:"mcacheInuse,omitempty"`
-	MCacheFree       *uint64 `json:"mcacheFree,omitempty"`
-	MSpanInuse       *uint64 `json:"mspanInuse,omitempty"`
-	MSpanFree        *uint64 `json:"mspanFree,omitempty"`
-	MetadataOther    *uint64 `json:"metadataOther,omitempty"`
-	Other            *uint64 `json:"other,omitempty"`
-	ProfilingBuckets *uint64 `json:"profilingBuckets,omitempty"`
-	Total            *uint64 `json:"total,omitempty"`
-	Live             *uint64 `json:"live,omitempty"`
+	Objects           *uint64 `json:"objects,omitempty"`
+	Free              *uint64 `json:"free,omitempty"`
+	Released          *uint64 `json:"released,omitempty"`
+	Unused            *uint64 `json:"unused,omitempty"`
+	Stacks            *uint64 `json:"stacks,omitempty"`
+	OSStacks          *uint64 `json:"osStacks,omitempty"`
+	MCacheInuse       *uint64 `json:"mcacheInuse,omitempty"`
+	MCacheFree        *uint64 `json:"mcacheFree,omitempty"`
+	MSpanInuse        *uint64 `json:"mspanInuse,omitempty"`
+	MSpanFree         *uint64 `json:"mspanFree,omitempty"`
+	MetadataOther     *uint64 `json:"metadataOther,omitempty"`
+	Other             *uint64 `json:"other,omitempty"`
+	ProfilingBuckets  *uint64 `json:"profilingBuckets,omitempty"`
+	Total             *uint64 `json:"total,omitempty"`
+	Live              *uint64 `json:"live,omitempty"`
+	HeapAllocBytes    *uint64 `json:"heapAllocBytes,omitempty"`
+	HeapFreeBytes     *uint64 `json:"heapFreeBytes,omitempty"`
+	HeapAllocObjects  *uint64 `json:"heapAllocObjects,omitempty"`
+	HeapFreeObjects   *uint64 `json:"heapFreeObjects,omitempty"`
+	GCAutomaticCycles *uint64 `json:"gcAutomaticCycles,omitempty"`
+	GCForcedCycles    *uint64 `json:"gcForcedCycles,omitempty"`
 }
 
 // processMemoryV2 is the platform's own process figure. On Darwin Footprint is
@@ -156,7 +182,24 @@ type goMemoryV2 struct {
 // sing/common/memory reports, which is why the field is named for the measurement and not for
 // a platform.
 type processMemoryV2 struct {
-	Footprint *uint64 `json:"footprint,omitempty"`
+	// Measurement names the platform meaning of TotalBytes/Footprint. It is "phys_footprint"
+	// on Darwin (jetsam footprint) and "working_set" on Windows. A Windows working set must
+	// never be compared with or reported as an Apple footprint.
+	Measurement string `json:"measurement,omitempty"`
+	// TotalBytes is the process total chosen for the platform: phys_footprint on Darwin,
+	// working set on Windows. It feeds the legacy MemoryBytes field from the same snapshot.
+	TotalBytes *uint64 `json:"totalBytes,omitempty"`
+	Footprint  *uint64 `json:"footprint,omitempty"`
+	// WorkingSetBytes and PrivateCommitBytes are Windows PROCESS_MEMORY_COUNTERS_EX readings.
+	WorkingSetBytes    *uint64 `json:"workingSetBytes,omitempty"`
+	PrivateCommitBytes *uint64 `json:"privateCommitBytes,omitempty"`
+	// HandleCount and ThreadCount are optional auxiliary Windows process counts. Thread
+	// enumeration is deliberately sampled with the memory account, not in a hot loop.
+	HandleCount *uint64 `json:"handleCount,omitempty"`
+	ThreadCount *uint64 `json:"threadCount,omitempty"`
+	// ProcessID is the process that produced this account (the running worker/extension),
+	// never a UI process read on its behalf.
+	ProcessID uint32 `json:"processId,omitempty"`
 }
 
 // readMemorySnapshot takes one bounded near-simultaneous snapshot.
@@ -166,9 +209,11 @@ type processMemoryV2 struct {
 // rather than hidden. The caller holds the recorder lock, as it does for every other sample.
 func (r *Recorder) readMemorySnapshot(now time.Time) *memorySnapshotV2 {
 	start := time.Now()
+	sequence := r.sampleSeq.Add(1)
 	snapshot := &memorySnapshotV2{
 		ReadStartMS: start.Sub(r.baseTime).Milliseconds(),
-		SampleID:    fmt.Sprintf("s%d", start.Sub(r.baseTime).Milliseconds()),
+		SampleID:    fmt.Sprintf("s%d-%d", start.Sub(r.baseTime).Milliseconds(), sequence),
+		SampleSeq:   sequence,
 	}
 	metrics.Read(r.metricsSamples)
 
@@ -201,6 +246,12 @@ func (r *Recorder) readMemorySnapshot(now time.Time) *memorySnapshotV2 {
 	assign(metricProfilingBuckets, &goAccount.ProfilingBuckets)
 	assign(metricTotal, &goAccount.Total)
 	assign(metricLive, &goAccount.Live)
+	assign(metricHeapAllocBytes, &goAccount.HeapAllocBytes)
+	assign(metricHeapFreeBytes, &goAccount.HeapFreeBytes)
+	assign(metricHeapAllocObjects, &goAccount.HeapAllocObjects)
+	assign(metricHeapFreeObjects, &goAccount.HeapFreeObjects)
+	assign(metricGCAutomaticCycles, &goAccount.GCAutomaticCycles)
+	assign(metricGCForcedCycles, &goAccount.GCForcedCycles)
 
 	snapshot.GoStatus = goStatusFor(goAccount, unsupported)
 	if len(unsupported) > 0 {
@@ -210,15 +261,7 @@ func (r *Recorder) readMemorySnapshot(now time.Time) *memorySnapshotV2 {
 		snapshot.Go = goAccount
 	}
 
-	if memory.TotalAvailable() {
-		if footprint := memory.Total(); footprint > 0 {
-			snapshot.Process = &processMemoryV2{Footprint: uint64Ptr(footprint)}
-			snapshot.ProcessStatus = memoryStatusOK
-		}
-	}
-	if snapshot.ProcessStatus == "" {
-		snapshot.ProcessStatus = memoryStatusUnavailable
-	}
+	snapshot.Process, snapshot.ProcessStatus, snapshot.ProcessUnavailable = readProcessMemoryV2()
 
 	end := time.Now()
 	snapshot.SkewMS = end.Sub(start).Milliseconds()
@@ -289,7 +332,13 @@ func (s *memorySnapshotV2) legacyGoLive() uint64 {
 }
 
 func (s *memorySnapshotV2) legacyFootprint() uint64 {
-	if s.Process == nil || s.Process.Footprint == nil {
+	if s.Process == nil {
+		return 0
+	}
+	if s.Process.TotalBytes != nil {
+		return *s.Process.TotalBytes
+	}
+	if s.Process.Footprint == nil {
 		return 0
 	}
 	return *s.Process.Footprint

@@ -1,0 +1,204 @@
+package powerreport
+
+import (
+	"encoding/json"
+	"os"
+	"path/filepath"
+	"strings"
+	"testing"
+	"time"
+
+	"github.com/stretchr/testify/require"
+)
+
+func readJSONLines[T any](t *testing.T, path string) []T {
+	t.Helper()
+	content, err := os.ReadFile(path)
+	require.NoError(t, err)
+	var records []T
+	for _, line := range strings.Split(string(content), "\n") {
+		if strings.TrimSpace(line) == "" {
+			continue
+		}
+		var record T
+		require.NoError(t, json.Unmarshal([]byte(line), &record))
+		records = append(records, record)
+	}
+	return records
+}
+
+// This is the lead's first end-to-end probe through the real Manager.Start/Close archive path.
+// The startup reading must exist in the exported files without being forged as a periodic row,
+// and an urgent checkpoint must reach the on-disk draft before a normal flush or Close.
+func TestMemoryDiagnosticsReachCompletedArchiveAndUrgentDraft(t *testing.T) {
+	basePath := t.TempDir()
+	manager := NewManager()
+	require.NoError(t, manager.Start(Options{
+		BasePath:       basePath,
+		SampleInterval: 15 * time.Millisecond,
+		BurstInterval:  10 * time.Millisecond,
+		BurstDuration:  time.Second,
+		FlushInterval:  time.Hour,
+	}))
+	t.Cleanup(func() { _ = manager.Close() })
+	recorder := manager.Recorder()
+	require.NotNil(t, recorder)
+	require.NotEmpty(t, recorder.reportID)
+	require.NotEmpty(t, recorder.processEpochID)
+	startupSeq := recorder.sampleSeq.Load()
+	require.EqualValues(t, 1, startupSeq, "Start must take one real snapshot before any periodic sample")
+
+	draftEventsPath := filepath.Join(basePath, DraftDirectoryName, eventsFileName)
+	require.Eventually(t, func() bool {
+		content, err := os.ReadFile(draftEventsPath)
+		return err == nil && strings.Contains(string(content), `"checkpoint":"report-start"`)
+	}, 3*time.Second, 10*time.Millisecond, "urgent startup checkpoint must be flushed by the worker without waiting for Close")
+
+	observed := time.Now().Add(-2 * time.Second)
+	require.True(t, manager.RecordMemoryDiagnostic(MemoryDiagnosticEvent{
+		Kind: "rebound", Source: "test.synthetic", Generation: "box-2", ActionID: "action-1",
+		ObservationSeq: 77, ObservedAt: observed,
+		Payload: map[string]any{"deltaBytes": uint64(65536), "zeroIsReal": 0},
+	}))
+	require.True(t, manager.RecordMemoryCheckpoint(MemoryCheckpoint{
+		Name: "tunnel-ready", Source: "test.synthetic", Generation: "box-2", Urgent: true,
+		Missing: []string{"platform.nativeQueue"}, Details: map[string]any{"phase": "ready"},
+	}))
+	require.True(t, manager.RecordMemoryObservation(MemoryObservation{
+		Name: "after-action", Source: "test.synthetic", Generation: "box-2", ActionID: "action-1",
+		ObservationSeq: 78,
+	}))
+	// Let at least one real periodic worker sample happen after Start and the diagnostic writes.
+	require.Eventually(t, func() bool { return recorder.sampleSeq.Load() >= 3 }, 2*time.Second, 10*time.Millisecond)
+	require.NoError(t, manager.Close())
+
+	reportsRoot := filepath.Join(basePath, ReportsDirectoryName)
+	archives, err := os.ReadDir(reportsRoot)
+	require.NoError(t, err)
+	require.Len(t, archives, 1)
+	archivePath := filepath.Join(reportsRoot, archives[0].Name())
+	_, err = os.Stat(filepath.Join(archivePath, completionMarkerFileName))
+	require.NoError(t, err, "only a completed archive may carry the normal completion marker")
+
+	metaBytes, err := os.ReadFile(filepath.Join(archivePath, metadataFileName))
+	require.NoError(t, err)
+	var metadata map[string]json.RawMessage
+	require.NoError(t, json.Unmarshal(metaBytes, &metadata))
+	var identity memoryDiagnosticsMetadata
+	require.NoError(t, json.Unmarshal(metadata["memoryDiagnostics"], &identity))
+	require.EqualValues(t, MemoryDiagnosticsVersion, identity.Version)
+	require.Equal(t, recorder.reportID, identity.ReportID)
+	require.Equal(t, recorder.processEpochID, identity.ProcessEpoch)
+
+	rows := readJSONLines[timelineRow](t, filepath.Join(archivePath, timelineFileName))
+	require.NotEmpty(t, rows)
+	seenSamples := map[uint64]bool{}
+	for _, row := range rows {
+		require.NotNil(t, row.MemoryV2, "timeline row must carry its original memory account")
+		require.NotNil(t, row.MemoryDiagnostics)
+		require.EqualValues(t, 1, row.MemoryDiagnostics.Version)
+		require.Equal(t, recorder.reportID, row.MemoryDiagnostics.ReportID)
+		require.Equal(t, recorder.processEpochID, row.MemoryDiagnostics.ProcessEpoch)
+		require.NotZero(t, row.MemoryDiagnostics.SampleSeq)
+		require.False(t, seenSamples[row.MemoryDiagnostics.SampleSeq], "sample identity must never repeat")
+		seenSamples[row.MemoryDiagnostics.SampleSeq] = true
+		require.Equal(t, row.MemoryV2.SampleSeq, row.MemoryDiagnostics.SampleSeq)
+		require.Greater(t, row.MemoryV2.SampleSeq, uint64(1), "periodic rows start after the saved Start snapshot")
+		require.Equal(t, row.MemoryBytes, row.MemoryV2.legacyFootprint())
+		require.NotNil(t, row.MemoryV2.Go)
+		require.NotNil(t, row.MemoryV2.Go.HeapAllocBytes)
+		require.NotNil(t, row.MemoryV2.Go.HeapFreeBytes)
+		require.NotNil(t, row.MemoryV2.Go.GCAutomaticCycles)
+		require.NotNil(t, row.MemoryV2.Go.GCForcedCycles)
+		require.Contains(t, []string{"regular", "burst", "close"}, row.MemoryDiagnostics.Mode)
+	}
+	require.Contains(t, seenSamples, startupSeq+1, "the first real periodic snapshot must be archived")
+
+	events := readJSONLines[eventRecord](t, filepath.Join(archivePath, eventsFileName))
+	var startCheckpoint, readyCheckpoint, rebound, observation *eventRecord
+	for index := range events {
+		event := &events[index]
+		if event.Diagnostic == nil {
+			continue
+		}
+		require.EqualValues(t, 1, event.Diagnostic.Version)
+		require.Equal(t, recorder.reportID, event.Diagnostic.ReportID)
+		require.Equal(t, recorder.processEpochID, event.Diagnostic.ProcessEpoch)
+		switch event.Type {
+		case eventTypeMemoryCheckpoint:
+			require.NotNil(t, event.Diagnostic.Memory)
+			if event.Diagnostic.Checkpoint == "report-start" {
+				startCheckpoint = event
+			}
+			if event.Diagnostic.Checkpoint == "tunnel-ready" {
+				readyCheckpoint = event
+			}
+		case eventTypeMemoryDiagnostic:
+			if event.Diagnostic.Kind == "rebound" {
+				rebound = event
+			}
+		case eventTypeMemoryObservation:
+			if event.Diagnostic.Checkpoint == "after-action" {
+				observation = event
+			}
+		}
+	}
+	require.NotNil(t, startCheckpoint, "Start snapshot must survive archive promotion")
+	require.NotNil(t, startCheckpoint.Diagnostic.Memory)
+	require.EqualValues(t, 1, startCheckpoint.Diagnostic.Memory.SampleSeq)
+	require.Equal(t, "report-start", startCheckpoint.Diagnostic.Checkpoint)
+	require.Less(t, startCheckpoint.Diagnostic.ObservedMonoMS, rows[0].MonoMS)
+	require.NotNil(t, readyCheckpoint)
+	require.Equal(t, "box-2", readyCheckpoint.Diagnostic.Generation)
+	require.Equal(t, []string{"platform.nativeQueue"}, readyCheckpoint.Diagnostic.Missing)
+	require.Equal(t, DiagnosticPartial, readyCheckpoint.Diagnostic.Completeness, "missing data must not be serialized as complete")
+	require.NotNil(t, observation)
+	require.Equal(t, "action-1", observation.Diagnostic.ActionID)
+	require.EqualValues(t, 78, observation.Diagnostic.ObservationSeq)
+	require.NotNil(t, observation.Diagnostic.Memory)
+	require.NotNil(t, rebound)
+	require.Equal(t, "test.synthetic", rebound.Diagnostic.Source)
+	require.Equal(t, "action-1", rebound.Diagnostic.ActionID)
+	require.Equal(t, "box-2", rebound.Diagnostic.Generation)
+	require.EqualValues(t, 77, rebound.Diagnostic.ObservationSeq)
+	require.GreaterOrEqual(t, rebound.Diagnostic.FreshnessMS, int64(1900), "buffered observation must retain its age")
+	require.NotZero(t, rebound.Diagnostic.ObservedAt)
+	require.NotZero(t, rebound.Diagnostic.RecordedAt)
+	var payload map[string]any
+	require.NoError(t, json.Unmarshal(rebound.Diagnostic.Payload, &payload))
+	require.Contains(t, payload, "zeroIsReal", "measured zero must remain a present payload field")
+	require.EqualValues(t, 0, payload["zeroIsReal"])
+}
+
+func TestMemorySampleIdentityIsUniqueWithinSameClockValue(t *testing.T) {
+	recorder := NewRecorder(Options{})
+	now := time.Now()
+	ids := make(map[string]struct{})
+	seenSequences := make(map[uint64]struct{})
+	for range 200 {
+		snapshot := recorder.readMemorySnapshot(now)
+		require.NotEmpty(t, snapshot.SampleID)
+		require.NotZero(t, snapshot.SampleSeq)
+		_, duplicateID := ids[snapshot.SampleID]
+		require.False(t, duplicateID, "two snapshots at the same millisecond must not share an ID")
+		_, duplicateSeq := seenSequences[snapshot.SampleSeq]
+		require.False(t, duplicateSeq)
+		ids[snapshot.SampleID] = struct{}{}
+		seenSequences[snapshot.SampleSeq] = struct{}{}
+	}
+}
+
+func TestDiagnosticPayloadIsBoundedAndMissingStaysExplicit(t *testing.T) {
+	recorder := NewRecorder(Options{})
+	recorder.started = true
+	require.True(t, recorder.RecordMemoryDiagnostic(MemoryDiagnosticEvent{
+		Kind: "oversized", Payload: map[string]string{"blob": strings.Repeat("x", maxDiagnosticPayloadBytes+1)},
+	}))
+	events := eventsOfType(recorder, eventTypeMemoryDiagnostic)
+	require.Len(t, events, 1)
+	diagnostic := events[0].Diagnostic
+	require.LessOrEqual(t, len(diagnostic.Payload), maxDiagnosticPayloadBytes)
+	require.Equal(t, DiagnosticPartial, diagnostic.Completeness)
+	require.Contains(t, diagnostic.Missing, "payloadTruncated")
+	require.True(t, strings.Contains(string(diagnostic.Payload), `"truncated":true`))
+}
