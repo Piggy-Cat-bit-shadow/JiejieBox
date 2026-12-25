@@ -57,11 +57,12 @@ CONTRACT_CHECK="$script_dir/libbox-ffi-contract.py"
 # The client revisions this gate was verified against. The superproject gitlinks must resolve to
 # these. A checkout of either client at another revision has not been shown to carry the sing-ffi
 # bindings (Frameworks/Libbox on Apple, the new Kotlin API on Android).
-# 319ec9bca2bd is the binding-generated client commit on verified bd7ae7d5349b.
-# It changes only libbox.lock.properties (the 12 lock fields) to record the
-# new ARM64/x86_64 producers at 69a53b78ac93; the sing-ffi Kotlin sources are
-# byte-identical to the previously verified client.
-VERIFIED_ANDROID_SHA="319ec9bca2bdec6d7767d57b30d0ddc65d9bfb08"
+# 801365de2f02 is the binding-generated v0.1.69 client commit on verified 319ec9bca2bd.
+# It changes only the 12 libbox.lock.properties fields to record the new ARM64/x86_64
+# producers at fb760e7bef6c; the sing-ffi Kotlin sources are byte-identical to the previously
+# verified client. The real dual-ABI bind evidence names producer runs 51849047710 and
+# 51849077760; this is a lock-only pin move, not a new ABI.
+VERIFIED_ANDROID_SHA="801365de2f02e2e324e95ed5e518a664d3884acb"
 # e16ed4ed is the 2026-12-26 memory-diagnostics Apple pin on top of verified 3cd7d437.
 # It adds bounded report archive/draft reads, explicit PowerReport defaults and PacketFlow
 # generation/budget fixes. Diff against 3cd7d437 does not move Frameworks/Libbox, Sources/Libbox

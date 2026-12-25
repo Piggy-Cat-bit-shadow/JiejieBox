@@ -2936,6 +2936,8 @@ fi
 #   <UPPERCASE>: ${{ inputs.x }}   an env entry - the shell sees a variable, not source
 #   ref: ${{ inputs.x }}           a checkout ref - resolved by the Actions engine
 #   group: release-${{ inputs.x }} a concurrency group - also resolved by the Actions engine
+#   if: ${{ inputs.x ... }}       an Actions condition - evaluated by the workflow engine, never
+#                                  passed to a shell; the whole value must be one ${{ }} expression
 #
 # The concurrency group was added when release.yml gained one keyed on the tag. It is NOT a
 # weakening: `${{ }}` in a `concurrency:` key is evaluated by the runner's workflow engine and
@@ -2945,6 +2947,7 @@ fi
 # see it" would be wrong in the other direction: it would forbid serialising releases per tag.
 bad_tag_lines="$(grep -n 'inputs\.' "$wf" \
   | grep -vE '^[0-9]+: *#' \
+  | grep -vE '^[0-9]+: *if: *\$\{\{[^}]*inputs\.[a-z_]+.*\}\}$' \
   | grep -vE '^[0-9]+: *([A-Z_]+|ref|group):.*\$\{\{ inputs\.[a-z_]+ \}\}' || true)"
 if [ -z "$bad_tag_lines" ]; then
   report "inputs.* is passed as data, never interpolated into run:" 0 0
