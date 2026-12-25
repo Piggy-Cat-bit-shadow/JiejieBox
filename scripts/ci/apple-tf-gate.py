@@ -242,24 +242,31 @@ def verify_release(repo, tag, version, candidate_sha, root=ROOT, env=None):
     return summary
 
 
-def _approval_record(version, root):
-    text = _git(root, "cat-file", "-p", f"refs/approval/v{version}")
-    _headers, separator, message = text.partition("\n\n")
-    require(separator, "the approval tag has no message body")
+def _approval_record(repo, version, root, env):
+    ref = f"refs/tags/release-approval/v{version}"
+    listed = _run(["git", "ls-remote", "--exit-code", "--refs", "origin", ref],
+                  cwd=root, env=env)
+    require(listed.returncode == 0 and listed.stdout.split(),
+            f"could not resolve approval record {ref}: {_detail(listed)}")
+    object_sha = listed.stdout.split()[0]
+    fetched = _run(["gh", "api", f"repos/{repo}/git/tags/{object_sha}"], cwd=root, env=env)
+    require(fetched.returncode == 0,
+            f"could not read approval record {ref} ({object_sha}): {_detail(fetched)}")
     try:
+        message = json.loads(fetched.stdout).get("message", "")
         return json.loads(message)
-    except json.JSONDecodeError as error:
+    except (json.JSONDecodeError, AttributeError) as error:
         raise GateError(f"the approval record message is not JSON: {error}") from error
 
 
-def _check_approval(candidate_sha, version, root, env):
+def _check_approval(repo, candidate_sha, version, root, env):
     result = _run(["bash", str(APPROVAL), "check", "--candidate", candidate_sha,
                    "--version", version, "--workflow", WORKFLOW], cwd=root, env=env)
     require(result.returncode == 0,
             f"protected approval is missing or does not cover this TestFlight write: {_detail(result)}")
     if result.stdout.strip():
         print(result.stdout.strip())
-    return _approval_record(version, root)
+    return _approval_record(repo, version, root, env)
 
 
 def _check_evidence(repo, candidate_sha, out, root, env):
@@ -353,7 +360,7 @@ def authorize(repo, source, version, candidate_sha, platform, out, *,
             }
             record["checks"]["approval"] = {"state": "pending"}
             print("== protected release approval ==")
-            approval = _check_approval(candidate_sha, version, root, run_env)
+            approval = _check_approval(repo, candidate_sha, version, root, run_env)
             record["checks"]["approval"] = dict(validate_approval_plan(approval, version, candidate_sha, platforms),
                                                 state="passed",
                                                 workflow=WORKFLOW)
@@ -366,7 +373,7 @@ def authorize(repo, source, version, candidate_sha, platform, out, *,
                 producer_ref, out / "candidate-evidence.json", root, run_env)
         else:
             print("== protected release approval ==")
-            approval = _check_approval(candidate_sha, version, root, run_env)
+            approval = _check_approval(repo, candidate_sha, version, root, run_env)
             record["checks"]["approval"] = dict(validate_approval_plan(approval, version, candidate_sha, platforms),
                                                 state="passed",
                                                 workflow=WORKFLOW)
