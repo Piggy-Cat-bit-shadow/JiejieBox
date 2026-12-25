@@ -27,6 +27,8 @@ v2 不试图给出一个"精确 native 值"。它把 **Go 自己的分类账**�
 
 归档失败时草稿保留在 `power_draft/`；下次启动按完成标记归档或隔离为 `power_draft.incomplete-*` / `power_draft.unarchived-*`，最多保留 6 份。
 
+Windows Desktop → boxdd 列表同时列出 `power_reports/` 和上述隔离草稿，读取、导出、标记已读、单删与全删均可达。隔离草稿或缺少 `report.complete` 的普通目录在预览和导出里额外带由真实完成标记派生的 `report.status.json`（`complete`、`hasCompletionMarker`、`inQuarantine`、`state`），不写回草稿，也不以目录名冒充完成证明；完整正常归档不增加该文件。超过 1 MiB 的文本预览只读首尾并夹一行 `_powerReportPreview` JSON 标记（`truncated`、`totalBytes`、`headBytes`、`tailStartByte`、`tailBytes`、`omittedBytes`），保持完整行且总长有界；正式导出始终读原始完整文件。
+
 ## 3. timeline 的字段
 
 沿用 v1 字段，新增：

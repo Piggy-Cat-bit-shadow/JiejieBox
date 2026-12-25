@@ -16,6 +16,16 @@ import (
 // archive loop cannot grow the working directory without bound.
 const maxQuarantinedDrafts = 6
 
+// IsQuarantinedDraftName reports whether name is a draft directory that recovery
+// deliberately moved out of power_draft. Incomplete drafts stay quarantined because they have
+// no completion proof; unarchived complete drafts stay enough evidence to export even when the
+// canonical archive rename failed. Consumers that list or delete reports must use the same
+// spelling rather than guess from a directory having been seen in power_reports.
+func IsQuarantinedDraftName(name string) bool {
+	return strings.HasPrefix(name, "power_draft.incomplete-") ||
+		strings.HasPrefix(name, "power_draft.unarchived-")
+}
+
 func DiscardDraft(basePath string) {
 	os.RemoveAll(filepath.Join(basePath, DraftDirectoryName))
 }
@@ -107,7 +117,7 @@ func pruneQuarantinedDrafts(basePath string, protectPath string) {
 			continue
 		}
 		name := entry.Name()
-		if !strings.HasPrefix(name, "power_draft.incomplete-") && !strings.HasPrefix(name, "power_draft.unarchived-") {
+		if !IsQuarantinedDraftName(name) {
 			continue
 		}
 		info, infoErr := entry.Info()

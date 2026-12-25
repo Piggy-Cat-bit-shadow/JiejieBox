@@ -169,8 +169,18 @@ func exportReportArchive(reportsDirectory string, name string, userID string, wi
 	if err != nil {
 		return nil, err
 	}
+	return exportReportArchiveAt(reportsDirectory, fullPath, name, withConfiguration, withLog, encrypt, nil)
+}
+
+// exportReportArchiveAt snapshots only the included regular files. It builds the zip straight
+// from that filtered snapshot instead of first copying the whole report directory and then
+// removing private files from the copy. On the same volume staging uses hard links, so a large
+// attachment is not duplicated on disk just to apply include/exclude options. The in-memory
+// result is still the shape of the existing unary Desktop RPC; callers that make the bytes
+// durable must keep owning their own copy of Data.
+func exportReportArchiveAt(reportsDirectory string, fullPath string, name string, withConfiguration bool, withLog bool, encrypt bool, extraFiles map[string][]byte) (*CrashReportArchive, error) {
 	tempRoot := filepath.Join(filepath.Dir(reportsDirectory), "temp")
-	err = os.MkdirAll(tempRoot, 0o700)
+	err := os.MkdirAll(tempRoot, 0o700)
 	if err != nil {
 		return nil, err
 	}
@@ -180,18 +190,35 @@ func exportReportArchive(reportsDirectory string, name string, userID string, wi
 	}
 	defer os.RemoveAll(tempDirectory)
 	strippedPath := filepath.Join(tempDirectory, name)
-	err = copyDirectory(fullPath, strippedPath)
+	include := func(relativePath string) bool {
+		if _, replaced := extraFiles[relativePath]; replaced {
+			// The generated annotation replaces any stale same-named source entry. Exclude the
+			// source first so writing the annotation cannot mutate a hard-linked original.
+			return false
+		}
+		switch relativePath {
+		case readMarkerFileName, ownerMarkerFileName:
+			return false
+		case configSnapshotFileName:
+			return withConfiguration
+		case goLogFileName, nativeLogFileName:
+			return withLog
+		default:
+			return true
+		}
+	}
+	err = stageReportDirectory(fullPath, strippedPath, include)
 	if err != nil {
 		return nil, err
 	}
-	os.Remove(filepath.Join(strippedPath, readMarkerFileName))
-	os.Remove(filepath.Join(strippedPath, ownerMarkerFileName))
-	if !withConfiguration {
-		os.Remove(filepath.Join(strippedPath, configSnapshotFileName))
-	}
-	if !withLog {
-		os.Remove(filepath.Join(strippedPath, goLogFileName))
-		os.Remove(filepath.Join(strippedPath, nativeLogFileName))
+	for relativeName, content := range extraFiles {
+		if !filepath.IsLocal(relativeName) || relativeName == "." || relativeName != filepath.Base(relativeName) {
+			return nil, status.Error(codes.InvalidArgument, "invalid report archive annotation file name")
+		}
+		err = os.WriteFile(filepath.Join(strippedPath, relativeName), content, 0o600)
+		if err != nil {
+			return nil, err
+		}
 	}
 	fileName := name + ".zip"
 	if encrypt {
@@ -212,7 +239,11 @@ func exportReportArchive(reportsDirectory string, name string, userID string, wi
 	}, nil
 }
 
-func copyDirectory(sourcePath string, destinationPath string) error {
+// stageReportDirectory creates a private, filtered view of one report for zipping. A hard link
+// avoids duplicating report payloads on the normal same-volume path; copy is only the portable
+// fallback. The include predicate applies to top-level regular files, matching the report
+// privacy switches; nested files are not silently dropped just because they share a file name.
+func stageReportDirectory(sourcePath string, destinationPath string, include func(string) bool) error {
 	err := os.MkdirAll(destinationPath, 0o700)
 	if err != nil {
 		return err
@@ -225,7 +256,7 @@ func copyDirectory(sourcePath string, destinationPath string) error {
 		sourceEntryPath := filepath.Join(sourcePath, entry.Name())
 		destinationEntryPath := filepath.Join(destinationPath, entry.Name())
 		if entry.IsDir() {
-			err = copyDirectory(sourceEntryPath, destinationEntryPath)
+			err = stageReportDirectory(sourceEntryPath, destinationEntryPath, nil)
 			if err != nil {
 				return err
 			}
@@ -238,9 +269,15 @@ func copyDirectory(sourcePath string, destinationPath string) error {
 		if !info.Mode().IsRegular() {
 			return status.Error(codes.FailedPrecondition, "report contains a non-regular file")
 		}
-		err = rw.CopyFile(sourceEntryPath, destinationEntryPath)
+		if include != nil && !include(entry.Name()) {
+			continue
+		}
+		err = os.Link(sourceEntryPath, destinationEntryPath)
 		if err != nil {
-			return err
+			err = rw.CopyFile(sourceEntryPath, destinationEntryPath)
+			if err != nil {
+				return err
+			}
 		}
 	}
 	return nil
