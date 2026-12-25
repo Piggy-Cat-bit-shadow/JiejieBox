@@ -174,6 +174,22 @@ type MemoryDiagnosticLateReceipt struct {
 	ReceivedAt          time.Time `json:"receivedAt"`
 }
 
+// MemoryDiagnosticSupply is one candidate provider's inventory result for a gate-open offering
+// step. It answers the question the legacy "no candidate offered" Decision reason cannot:
+// was the provider not wired at all, was its owner unavailable, was the ledger empty, did an
+// observation fail validation, was the generation stale, or was there no idle capacity?
+// Offered is the number of candidates this provider built (one DNS candidate at most, every
+// qualifying flow, one TUN candidate at most).
+type MemoryDiagnosticSupply struct {
+	Provider      string `json:"provider"`
+	Wired         bool   `json:"wired"`
+	Reason        string `json:"reason"`
+	Offered       int    `json:"offered,omitempty"`
+	Observed      int    `json:"observed,omitempty"`
+	EstimateBytes uint64 `json:"estimateBytes,omitempty"`
+	TargetBytes   uint64 `json:"targetBytes,omitempty"`
+}
+
 // MemoryDiagnosticOffer is the frozen record of one real candidate-offering step: the outer
 // preconditions, every gate evaluation attempt, how many candidates were built, and the planner
 // decision that actually resulted (including rejections/receipt/retest/late receipts).
@@ -194,6 +210,7 @@ type MemoryDiagnosticOffer struct {
 	GateContext            *MemoryDiagnosticGateContext  `json:"gateContext,omitempty"`
 	GateAttempts           []MemoryDiagnosticGateAttempt `json:"gateAttempts,omitempty"`
 	CandidatesBuilt        int                           `json:"candidatesBuilt"`
+	Supplies               []MemoryDiagnosticSupply      `json:"supplies,omitempty"`
 	Offered                bool                          `json:"offered"`
 	DecisionKind           string                        `json:"decisionKind"`
 	DecisionReason         string                        `json:"decisionReason"`

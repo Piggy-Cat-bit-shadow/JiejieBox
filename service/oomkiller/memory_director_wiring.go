@@ -99,6 +99,40 @@ const (
 	memoryDirectorFlowOwner               = "route-connection-manager"
 	memoryDirectorFlowCandidateConfidence = uint8(40)
 	memoryDirectorFlowCandidateCostRank   = 100
+
+	// memoryDirectorDNSCacheMinStepBytes is the smallest quantum one DNS candidate asks for.
+	// It reuses the timer's existing 512 KiB benefit floor. The candidate declaration is
+	// re-derived from the owner ledger after every receipt (a positive release reopens the
+	// same condition for a changed declaration), so without a quantum floor the Triggered
+	// band's half-step walked down geometrically: the v0.1.68 report shows four back-to-back
+	// actions with 2,650 -> 1,233 -> 489 -> 244 B estimates, and above the trigger a one-byte
+	// excess would ask for one byte per action. That is a real queued/executed owner call per
+	// step, not a measurement.
+	//
+	// The floor rounds the requested quantum UP instead of suppressing the candidate:
+	//   - above the trigger: quantum = max(excess, floor), capped by the ledger;
+	//   - in the band: the half-step used-target, or the floor when the half is smaller;
+	//   - when the whole ledger is at or below the floor the band asks for all of it.
+	// Rounding up keeps the cheap DNS layer first (withholding the candidate would let the
+	// planner fall through to a cost-rank-100 flow retirement), and it does not lose the bytes
+	// the old chain would have evicted: a 5,300 B band ledger is one 5,300 B action instead of
+	// four. A partial owner result still leaves its remaining estimate to the normal retry
+	// path.
+	memoryDirectorDNSCacheMinStepBytes = uint64(defaultIdleBenefitFloor)
+)
+
+// Per-provider reasons in the additive MemoryDiagnosticOffer.Supplies inventory. They only
+// describe why this poll's gate-open offering produced (or did not produce) candidates; they
+// never decide anything themselves.
+const (
+	memoryDirectorSupplyReasonOffered            = "offered"
+	memoryDirectorSupplyReasonNotWired           = "not-wired"
+	memoryDirectorSupplyReasonUnavailable        = "owner-unavailable"
+	memoryDirectorSupplyReasonEmpty              = "empty"
+	memoryDirectorSupplyReasonEstimateZero       = "estimate-zero"
+	memoryDirectorSupplyReasonInvalidObservation = "invalid-observation"
+	memoryDirectorSupplyReasonGenerationMismatch = "generation-mismatch"
+	memoryDirectorSupplyReasonNoIdleCapacity     = "no-idle-capacity"
 )
 
 // memoryDirectorFlowCandidateID encodes the owner instance and the flow's own (ID, generation)
@@ -162,30 +196,56 @@ func memoryDirectorFlowCandidate(flow adapter.FlowObservation, observationGenera
 // the owner's own UsedBytes.
 //
 //	excess = max(0, footprint - trigger)
-//	target = used - min(used, excess)   when footprint > trigger
-//	target = used/2                     in the Triggered hysteresis band (35..40 MiB)
+//	when footprint > trigger:  quantum = max(excess, floor)
+//	otherwise (Triggered band): quantum = max(ceil(used/2), floor)
+//	target = used - min(used, quantum)
 //
 // The candidate therefore asks the holder for the amount the over-trigger pressure
 // justifies, and for a bounded half step while still Triggered below the trigger. Its
 // declaration (estimate/target) follows the fresh ledger, so after a real reduction the
 // planner sees new evidence and re-decides. A stale target never counts as a release.
-func memoryDirectorDNSCacheCandidate(stats adapter.MemoryCacheStats, footprintBytes, triggerBytes, generation uint64) (MemoryDirectorCandidate, bool) {
-	if !stats.Available || stats.UsedBytes <= 0 {
-		return MemoryDirectorCandidate{}, false
+//
+// The floor is what stops the declaration re-derivation from walking the same condition
+// through ever smaller quanta (the v0.1.68 report's four DNS actions in 351 ms, or one-byte
+// steps above the trigger). It is applied to the quantum, not to a cooldown: a cache that
+// is large enough above the floor still continues immediately after a real positive receipt,
+// and a ledger at or below the floor is requested whole in one action.
+func memoryDirectorDNSCacheOffer(stats adapter.MemoryCacheStats, footprintBytes, triggerBytes, generation uint64) (MemoryDirectorCandidate, string, bool) {
+	if !stats.Available {
+		return MemoryDirectorCandidate{}, memoryDirectorSupplyReasonUnavailable, false
+	}
+	if stats.UsedBytes <= 0 {
+		return MemoryDirectorCandidate{}, memoryDirectorSupplyReasonEmpty, false
 	}
 	used := uint64(stats.UsedBytes)
-	target := used / 2
+	var target uint64
 	if footprintBytes > triggerBytes {
 		excess := footprintBytes - triggerBytes
-		if excess >= used {
+		quantum := excess
+		if quantum < memoryDirectorDNSCacheMinStepBytes {
+			quantum = memoryDirectorDNSCacheMinStepBytes
+		}
+		if quantum >= used {
 			target = 0
 		} else {
-			target = used - excess
+			target = used - quantum
+		}
+	} else {
+		target = used / 2
+		if used-target < memoryDirectorDNSCacheMinStepBytes {
+			// The geometric half-step would be below the floor. Round the quantum up to the
+			// floor (or take the whole smaller ledger) so this is one meaningful action, not
+			// a chain of decreasing micro steps.
+			if used <= memoryDirectorDNSCacheMinStepBytes {
+				target = 0
+			} else {
+				target = used - memoryDirectorDNSCacheMinStepBytes
+			}
 		}
 	}
 	estimate := used - target
 	if estimate == 0 {
-		return MemoryDirectorCandidate{}, false
+		return MemoryDirectorCandidate{}, memoryDirectorSupplyReasonEstimateZero, false
 	}
 	return MemoryDirectorCandidate{
 		ID:            memoryDirectorDNSCandidateID,
@@ -198,7 +258,12 @@ func memoryDirectorDNSCacheCandidate(stats adapter.MemoryCacheStats, footprintBy
 		CostRank:      memoryDirectorDNSCandidateCostRank,
 		SharedGroup:   memoryDirectorDNSCandidateID,
 		Available:     true,
-	}, true
+	}, memoryDirectorSupplyReasonOffered, true
+}
+
+func memoryDirectorDNSCacheCandidate(stats adapter.MemoryCacheStats, footprintBytes, triggerBytes, generation uint64) (MemoryDirectorCandidate, bool) {
+	candidate, _, ok := memoryDirectorDNSCacheOffer(stats, footprintBytes, triggerBytes, generation)
+	return candidate, ok
 }
 
 // memoryDirectorDNSReceipt maps the owner's pure receipt onto the planner's receipt.
@@ -983,28 +1048,77 @@ func (t *adaptiveTimer) memoryDirectorStepWithFlowsAndTUNLocked(sample memorySam
 				t.memoryDirectorOwnerReceiptContinuationAllowedLocked(state, triggered, now, ownerReceiptContinuation)
 		}
 	}
+	var supplies []MemoryDiagnosticSupply
 	if offerAllowed {
-		if candidate, ok := memoryDirectorDNSCacheCandidate(stats, footprint, t.limitThresholds.trigger, obs.Generation); ok {
-			candidates = append(candidates, candidate)
+		// The per-provider inventory mirrors exactly the candidate builders below; it is only
+		// retained when the optional diagnostics feed is installed. It never changes a
+		// candidate: "not-wired", "owner-unavailable", "empty", "invalid-observation",
+		// "generation-mismatch" and "no-idle-capacity" are the distinguishable supply
+		// outcomes of this gate-open step.
+		dnsSupply := MemoryDiagnosticSupply{Provider: "dns", Wired: t.memoryDirectorDNSStats != nil}
+		if dnsSupply.Wired {
+			candidate, reason, ok := memoryDirectorDNSCacheOffer(stats, footprint, t.limitThresholds.trigger, obs.Generation)
+			dnsSupply.Reason = reason
+			if ok {
+				candidates = append(candidates, candidate)
+				dnsSupply.Offered = 1
+				dnsSupply.EstimateBytes = candidate.EstimateBytes
+				dnsSupply.TargetBytes = candidate.TargetBytes
+			}
+		} else {
+			dnsSupply.Reason = memoryDirectorSupplyReasonNotWired
 		}
-		if t.memoryDirectorFlowObservations != nil {
+
+		flowSupply := MemoryDiagnosticSupply{Provider: "flow", Wired: t.memoryDirectorFlowObservations != nil}
+		if flowSupply.Wired {
+			flowSupply.Observed = len(flows)
 			for _, flow := range flows {
 				if candidate, ok := memoryDirectorFlowCandidate(flow, obs.Generation); ok {
 					candidates = append(candidates, candidate)
+					flowSupply.Offered++
 				}
 			}
+			switch {
+			case flowSupply.Observed == 0:
+				flowSupply.Reason = memoryDirectorSupplyReasonEmpty
+			case flowSupply.Offered == 0:
+				flowSupply.Reason = memoryDirectorSupplyReasonInvalidObservation
+			default:
+				flowSupply.Reason = memoryDirectorSupplyReasonOffered
+			}
+		} else {
+			flowSupply.Reason = memoryDirectorSupplyReasonNotWired
 		}
-		if t.memoryDirectorTUNObservation != nil && tunObservation.Available &&
-			t.memoryDirectorHaveTUNGeneration && tunObservation.Generation == t.memoryDirectorTUNGeneration {
+
+		tunSupply := MemoryDiagnosticSupply{Provider: "tun", Wired: t.memoryDirectorTUNObservation != nil}
+		switch {
+		case !tunSupply.Wired:
+			tunSupply.Reason = memoryDirectorSupplyReasonNotWired
+		case !tunObservation.Available:
+			tunSupply.Reason = memoryDirectorSupplyReasonUnavailable
+		case !t.memoryDirectorHaveTUNGeneration || tunObservation.Generation != t.memoryDirectorTUNGeneration:
+			tunSupply.Reason = memoryDirectorSupplyReasonGenerationMismatch
+		default:
 			if candidate, ok := memoryDirectorTUNCandidate(tunObservation, obs.Generation); ok {
 				candidates = append(candidates, candidate)
+				tunSupply.Offered = 1
+				tunSupply.EstimateBytes = candidate.EstimateBytes
+				tunSupply.TargetBytes = candidate.TargetBytes
+				tunSupply.Reason = memoryDirectorSupplyReasonOffered
+			} else {
+				tunSupply.Reason = memoryDirectorSupplyReasonNoIdleCapacity
 			}
+		}
+
+		if diagnosticOffer != nil {
+			supplies = []MemoryDiagnosticSupply{dnsSupply, flowSupply, tunSupply}
 		}
 	}
 	if diagnosticOffer != nil {
 		diagnosticOffer.Preconditions = memoryDiagnosticOfferPreconditions(known, flowReturnPending == nil, flowRetestPending == nil)
 		diagnosticOffer.CandidatesBuilt = len(candidates)
 		diagnosticOffer.Offered = offerAllowed
+		diagnosticOffer.Supplies = supplies
 	}
 	decision := t.memoryDirector.Next(obs, candidates, receipts)
 	if decision.Sequence == 0 {
