@@ -659,11 +659,11 @@ func (s *Service) startTimer() error {
 		// old pressure-closure path, which this same Advance reads.
 		timer.afterPressurePublished = func() { guard.Advance() }
 	}
-	// First real memory-director holder: the DNS in-memory cache trimmer. The capability
-	// is optional and only wired for the iOS NetworkExtension policy; a build without a
-	// DNS router (or with a router that cannot trim) leaves the callbacks nil, so the old
-	// timer behaviour is byte-for-byte unchanged. The holder call itself only happens on
-	// the reclaim executor goroutine, never here.
+	// MemoryDirector's initial holder: the DNS in-memory cache trimmer. It is optional and wired
+	// only for the iOS NetworkExtension policy; a missing DNS router or trim capability leaves
+	// these callbacks nil without disabling the separately discovered Flow and TUN providers
+	// below. When none of the holders is wired, the old timer behaviour is unchanged. Every
+	// owner call happens on the reclaim executor goroutine or its owner callback, never here.
 	if s.timerConfig.policyMode == policyModeNetworkExtension {
 		if dnsRouter := service.FromContext[adapter.DNSRouter](s.ctx); dnsRouter != nil {
 			if trimmer, isTrimmer := dnsRouter.(adapter.MemoryCacheTrimmer); isTrimmer {

@@ -136,6 +136,9 @@ const (
 	// it - and above the drop-triggered idle inference. It uses the same queue, the same
 	// reclaimLoop and the same shared claim; it is not a second executor. Its only side effect
 	// in this batch is the DNS in-memory cache trim.
+	// Its owner effects are the DNS cache trim, Flow retirement and TUN memory-owner trim; the
+	// specific candidate and receipt semantics live in memory_director_wiring.go and
+	// memory_director_tun.go. Restoring a trimmed DNS budget uses the separate kind below.
 	reclaimDirector
 	// reclaimDirectorRestore restores the DNS in-memory cache budget to its configured
 	// limit after pressure has left Triggered. It is a real executor action through the
@@ -632,12 +635,13 @@ type adaptiveTimer struct {
 	// sampleFunc overrides the process sample in tests. Nil means readMemorySample.
 	sampleFunc func() memorySample
 
-	// Sustained-high memory director wiring (JJB-IOS-MEM-02 M04/M11/M14; first real holder:
-	// DNS in-memory cache). All state fields are read and written under access. The trim /
-	// stats / restore callbacks are installed once before the timer starts
-	// (Service.startTimer, or a test fixture), so poll/executor can call the owner without a
-	// second lock; all are nil when no adapter.MemoryCacheTrimmer is mounted, and then the
-	// director never runs and the old timer behaviour is unchanged.
+	// Sustained-high MemoryDirector wiring. The DNS cache was the first holder; Flow observations
+	// and the dynamically discovered TUN owner are independent optional capabilities. All state
+	// fields are read and written under access. Callbacks are installed once before the timer
+	// starts (Service.startTimer, or a test fixture) so poll/executor can call the owner without a
+	// second lock. An absent DNS capability does not disable Flow or TUN candidates, and when no
+	// director provider is wired the existing timer behaviour is unchanged. Every disabled
+	// diagnostic capability adds no candidate and no synthetic zero resource reading.
 	memoryDirector                  MemoryDirectorPlanner
 	memoryDirectorDNSTrim           func(int64) adapter.MemoryCacheTrimReceipt
 	memoryDirectorDNSTrimGeneration func(int64, uint64, uint64) adapter.MemoryCacheTrimReceipt
