@@ -59,7 +59,7 @@ func TestOOMDiagnosticSinkReachesPowerReportEnvelope(t *testing.T) {
 		SampleInterval: time.Hour, FlushInterval: time.Hour,
 	}))
 	t.Cleanup(func() { _ = manager.Close() })
-	sink := oomMemoryDiagnosticSink{manager: manager}
+	sink := oomMemoryDiagnosticSink{manager: manager, generation: "box-fixed-generation"}
 	at := time.Now().Add(-80 * time.Millisecond)
 	sink.RecordMemoryDiagnostic(oomkiller.MemoryDiagnosticEvent{
 		Kind: oomkiller.MemoryDiagnosticEventReclaim, EventSequence: 9, At: at,
@@ -89,7 +89,7 @@ func TestOOMDiagnosticSinkReachesPowerReportEnvelope(t *testing.T) {
 	require.NotNil(t, matched, "oomkiller event missing from exported archive")
 	diag := matched["memoryDiagnostics"].(map[string]any)
 	require.Equal(t, "action-a1", diag["actionId"])
-	require.Empty(t, diag["generation"], "numeric budget generation must not impersonate the Box UUID")
+	require.Equal(t, "box-fixed-generation", diag["generation"], "the outer identity is the sink's fixed captured Box UUID")
 	require.NotEmpty(t, diag["observedAt"])
 	require.GreaterOrEqual(t, diag["freshnessMs"].(float64), float64(60))
 	payload := diag["payload"].(map[string]any)

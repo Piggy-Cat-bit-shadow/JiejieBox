@@ -27,13 +27,16 @@ func TestPressureReclaimReachesCompletedPowerReportArchive(t *testing.T) {
 	require.NoError(t, manager.Start(powerreport.Options{
 		BasePath: basePath, SampleInterval: time.Hour, FlushInterval: time.Hour,
 		FallbackInterval: time.Hour,
+		ConnectionStats: func() powerreport.ConnectionStats {
+			return powerreport.ConnectionStats{Generation: "box-generation-report", Active: 5, Closed: 1, Available: true}
+		},
 	}))
 	t.Cleanup(func() { _ = manager.Close() })
 	sink := MemoryDiagnosticFunc(func(event MemoryDiagnosticEvent) {
 		urgent := event.Kind == MemoryDiagnosticEventReclaim || event.Kind == MemoryDiagnosticEventGCRun || event.Kind == MemoryDiagnosticEventRebound
 		manager.EnqueueMemoryDiagnostic(powerreport.MemoryDiagnosticEvent{
 			Kind: "oom." + string(event.Kind), Source: "service/oomkiller",
-			ActionID: event.ActionID, ObservationSeq: event.ObservationSequence,
+			Generation: "box-generation-report", ActionID: event.ActionID, ObservationSeq: event.ObservationSequence,
 			ObservedAt: event.At, Urgent: urgent, Payload: event,
 		})
 	})
@@ -45,6 +48,12 @@ func TestPressureReclaimReachesCompletedPowerReportArchive(t *testing.T) {
 	host.observer.SetSink(manager.Recorder())
 	host.pollStable()
 	waitForReclaimActions(t, host.adaptiveTimer, host.observer, host.clock, 1)
+	// Fewer than five seconds after completion: the next high-frequency poll sees 46 MiB
+	// against the executor's 45 MiB afterBytes. No periodic timeline sample exists at this
+	// cadence (SampleInterval is one hour); the generic action-end watch still must report it.
+	host.advance(500 * time.Millisecond)
+	reboundSetUsageMiB(host, 46)
+	host.pollStable()
 	require.NoError(t, manager.Close())
 	archives, err := os.ReadDir(filepath.Join(basePath, powerreport.ReportsDirectoryName))
 	require.NoError(t, err)
@@ -58,6 +67,7 @@ func TestPressureReclaimReachesCompletedPowerReportArchive(t *testing.T) {
 	var reclaim map[string]any
 	var offer map[string]any
 	var gcRuns []map[string]any
+	var actionEndRebound map[string]any
 	for _, line := range strings.Split(string(content), "\n") {
 		if strings.TrimSpace(line) == "" {
 			continue
@@ -80,6 +90,14 @@ func TestPressureReclaimReachesCompletedPowerReportArchive(t *testing.T) {
 		if kind == "oom.gc-run" {
 			gcRuns = append(gcRuns, diag)
 		}
+		if kind == "oom.rebound" {
+			body, _ := diag["payload"].(map[string]any)
+			if body != nil && body["rebound"] != nil {
+				if rebound, ok := body["rebound"].(map[string]any); ok && rebound["source"] == "action-end" {
+					actionEndRebound = rebound
+				}
+			}
+		}
 	}
 	require.Positive(t, kinds["oom.reclaim"], "the actual crisis reclaim must reach the disk archive")
 	t.Logf("archived diagnostic kinds: %v", kinds)
@@ -87,6 +105,9 @@ func TestPressureReclaimReachesCompletedPowerReportArchive(t *testing.T) {
 	payload, ok := reclaim["payload"].(map[string]any)
 	require.True(t, ok)
 	require.Equal(t, "reclaim", payload["kind"])
+	actionID, _ := payload["actionId"].(string)
+	require.NotEmpty(t, actionID, "non-director crisis must receive one action identity")
+	require.Equal(t, actionID, reclaim["actionId"])
 	reclaimBody, ok := payload["reclaim"].(map[string]any)
 	require.True(t, ok)
 	steps, ok := reclaimBody["steps"].([]any)
@@ -108,4 +129,79 @@ func TestPressureReclaimReachesCompletedPowerReportArchive(t *testing.T) {
 	require.Contains(t, raw, `"after-reclaim"`)
 	require.Contains(t, raw, `"freshnessMs"`)
 	require.Contains(t, raw, `"t":"reclaim"`, "legacy credited reclaim event must still be present")
+	var legacyActionID string
+	var afterReclaimGen, afterActionGen string
+	for _, line := range strings.Split(raw, "\n") {
+		if strings.TrimSpace(line) == "" {
+			continue
+		}
+		var event map[string]any
+		require.NoError(t, json.Unmarshal([]byte(line), &event))
+		switch event["t"] {
+		case "reclaim":
+			legacyActionID, _ = event["actionId"].(string)
+			require.Equal(t, actionID, legacyActionID, "legacy and layered events must share the executor-assigned identity")
+		case "memory-observation":
+			diag := event["memoryDiagnostics"].(map[string]any)
+			switch diag["checkpoint"] {
+			case "after-reclaim":
+				afterReclaimGen, _ = diag["generation"].(string)
+				require.Equal(t, actionID, diag["actionId"])
+			case "after-reclaim-action":
+				afterActionGen, _ = diag["generation"].(string)
+				require.Equal(t, actionID, diag["actionId"])
+			}
+		}
+	}
+	require.Equal(t, "box-generation-report", afterReclaimGen)
+	require.Equal(t, "box-generation-report", afterActionGen)
+	for _, gc := range gcRuns {
+		require.Equal(t, actionID, gc["actionId"], "forced GC entries inside this action must carry its identity")
+	}
+	require.NotNil(t, actionEndRebound, "generic action-end rebound must be archived even without a periodic sample")
+	require.Equal(t, actionID, actionEndRebound["actionId"])
+	require.Equal(t, "first-rise", actionEndRebound["event"])
+	require.Equal(t, "executor-afterBytes", actionEndRebound["baseSource"])
+	require.EqualValues(t, 47185920, actionEndRebound["baseFootprintBytes"])
+	require.EqualValues(t, 46*1024*1024, actionEndRebound["footprintBytes"])
+}
+
+// Negative control for the generic action-end watch: only a valid sample from the same
+// generation can become a rise. A late old-generation poll closes the watch as an event but
+// never becomes a first-rise or new-max for the new generation.
+func TestGenericActionReboundWatchRejectsOldGenerationPoll(t *testing.T) {
+	observer := newMemoryDiagnosticObserver(nil)
+	timer := &adaptiveTimer{}
+	timer.diagnostics.Store(observer)
+	now := time.Unix(100, 0)
+	base := uint64(8 * 1024 * 1024)
+	timer.pendingActionRebound.Store(&MemoryDiagnosticRebound{
+		ActionID: "reclaim-crisis-i000001-000001", FootprintBytes: base, SampleAt: now.Add(-100 * time.Millisecond),
+	})
+	timer.memoryDiagnosticObserveActionReboundLocked(MemoryDirectorObs{
+		Known: true, Generation: 2, FootprintBytes: base + defaultIdleBenefitFloor,
+	}, 10, now)
+	first := lastDiagEventOfKind(t, observer.Snapshot(), MemoryDiagnosticEventRebound)
+	require.Equal(t, "first-rise", first.Rebound.Event)
+	require.Equal(t, "action-end", first.Rebound.Source)
+	require.Equal(t, "executor-afterBytes", first.Rebound.BaseSource)
+	require.Equal(t, "reclaim-crisis-i000001-000001", first.ActionID)
+	require.Equal(t, int64(defaultIdleBenefitFloor), first.Rebound.DeltaBytes)
+
+	// A stale poll from the retired generation arrives later: it closes the watch explicitly
+	// and its high footprint must not appear as rebound evidence.
+	timer.memoryDiagnosticObserveActionReboundLocked(MemoryDirectorObs{
+		Known: true, Generation: 1, FootprintBytes: base + 4*defaultIdleBenefitFloor,
+	}, 11, now.Add(time.Millisecond))
+	snapshot := observer.Snapshot()
+	rebounds := diagEventsOfKind(snapshot, MemoryDiagnosticEventRebound)
+	require.NotEmpty(t, rebounds)
+	var closedOld *MemoryDiagnosticRebound
+	for _, event := range rebounds {
+		if event.Rebound != nil && event.Rebound.Closed && event.Rebound.CloseReason == "generation-changed" {
+			closedOld = event.Rebound
+		}
+	}
+	require.NotNil(t, closedOld, "late old-generation sample must close the watch with an explicit reason")
+	require.Equal(t, uint64(11), closedOld.ObservationSequence)
 }

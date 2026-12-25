@@ -334,8 +334,11 @@ type MemoryDiagnosticReclaim struct {
 // Base is a real prior observation (the receipt-retest sample or the crisis baseline), never a
 // Load() of a newer sequence. Sequence ordering is the fence: Late/old polls cannot be a rise.
 type MemoryDiagnosticRebound struct {
-	Source                  string    `json:"source"`
-	Event                   string    `json:"event"`
+	Source string `json:"source"`
+	Event  string `json:"event"`
+	// BaseSource says what the baseline came from: a real poll sequence for director-retest,
+	// or the executor's own afterBytes at action completion for generic action tracking.
+	BaseSource              string    `json:"baseSource,omitempty"`
 	ActionID                string    `json:"actionId,omitempty"`
 	ObservationSequence     uint64    `json:"observationSeq"`
 	Generation              uint64    `json:"generation,omitempty"`

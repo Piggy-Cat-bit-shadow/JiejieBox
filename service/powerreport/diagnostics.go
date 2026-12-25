@@ -381,6 +381,15 @@ func (r *Recorder) drainQueuedDiagnosticsLocked(allowClosed bool) {
 			event.Diagnostic = record
 			r.events = append(r.events, event)
 			r.diagnosticDrained.Add(1)
+			if item.kind == "oom.reclaim" && item.actionID != "" && item.generation != "" && len(r.events) < eventCapacity {
+				// The daemon adapter stamps the fixed Box UUID on producer events. Attach a
+				// fresh actual reading to the same action identity/generation, outside any
+				// policy lock, so the end observation can be joined without borrowing the
+				// next periodic sample or the previous generation's values.
+				r.appendObservationLocked(recorded, "after-reclaim-action",
+					"powerreport.recorder.afterDiagnosticReclaim", item.generation, item.actionID,
+					item.operationID, item.observationSeq, item.urgent)
+			}
 			if item.urgent {
 				r.quickFlushRequested.Store(true)
 			}

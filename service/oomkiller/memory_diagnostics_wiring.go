@@ -17,8 +17,53 @@ func (t *adaptiveTimer) memoryDiagnosticsEnabled() bool {
 // stageMemoryDiagnostic records a frozen event in the bounded feed. Called with t.access or
 // releaseAccess held: it only takes the observer's leaf mutex and never calls the sink.
 func (t *adaptiveTimer) stageMemoryDiagnostic(event MemoryDiagnosticEvent) {
+	if event.ActionID == "" && (event.Kind == MemoryDiagnosticEventGCGate || event.Kind == MemoryDiagnosticEventGCRun) {
+		if current := t.memoryDiagnosticCurrentAction.Load(); current != nil {
+			event.ActionID, _ = current.(string)
+		}
+	}
+	if event.Kind == MemoryDiagnosticEventReclaim && event.ActionID != "" && event.Reclaim != nil &&
+		event.Reclaim.Stage != "" && event.Reclaim.Stage != "none" {
+		// Handoff to the poll's generic rebound watch without taking t.access. The text-only
+		// baseline is the executor's own afterBytes; the next valid poll compares its sample.
+		t.pendingActionRebound.Store(&MemoryDiagnosticRebound{
+			ActionID: event.ActionID, FootprintBytes: event.Reclaim.AfterBytes, SampleAt: event.Reclaim.At,
+		})
+	}
 	if observer := t.diagnostics.Load(); observer != nil {
 		observer.stage(event)
+	}
+}
+
+// newMemoryDiagnosticReclaimID allocates identity for an action that has no director ActionID
+// (ordinary idle, pressure, crisis, explicit post-close). It is allocated only when diagnostics
+// are enabled, so the default-off path keeps its original allocations and behaviour.
+func (t *adaptiveTimer) newMemoryDiagnosticReclaimID(kind string) string {
+	sequence := t.memoryDiagnosticReclaimSeq.Add(1)
+	return fmt.Sprintf("reclaim-%s-i%06d-%06d", kind, t.memoryDirectorInstanceID, sequence)
+}
+
+func (t *adaptiveTimer) reclaimDiagnosticActionID(request *reclaimRequest, kind string) string {
+	if request != nil && request.directorAction.ActionID != "" {
+		return request.directorAction.ActionID
+	}
+	return t.newMemoryDiagnosticReclaimID(kind)
+}
+
+// enterReclaimDiagnosticAction makes the identity visible to GC gate/run events staged while
+// this actual action runs. The returned function restores the caller context for nested
+// continuations (a post-close continuation may run inside a crisis pass).
+func (t *adaptiveTimer) enterReclaimDiagnosticAction(actionID string) func() {
+	if !t.memoryDiagnosticsEnabled() || actionID == "" {
+		return func() {}
+	}
+	previous := t.memoryDiagnosticCurrentAction.Swap(actionID)
+	return func() {
+		if previous == nil {
+			t.memoryDiagnosticCurrentAction.Store("")
+			return
+		}
+		t.memoryDiagnosticCurrentAction.Store(previous)
 	}
 }
 
@@ -382,6 +427,7 @@ func (t *adaptiveTimer) shouldForcePressureGC() (collect bool, runtimeReclaimabl
 // event. It is nil when diagnostics are off; all helpers are nil-safe.
 type memoryDiagnosticReclaimTrace struct {
 	variant    string
+	actionID   string
 	steps      []MemoryDiagnosticReclaimStep
 	stopReason string
 	outcome    string
@@ -414,6 +460,8 @@ func (t *adaptiveTimer) stageReclaimAttempt(kind string, trace *memoryDiagnostic
 		At:          now,
 		Kind:        kind,
 		Variant:     trace.variant,
+		ActionID:    trace.actionID,
+		Source:      "service/oomkiller",
 		Stage:       "none",
 		BeforeBytes: before.bytes,
 		Measured:    false,
@@ -423,7 +471,7 @@ func (t *adaptiveTimer) stageReclaimAttempt(kind string, trace *memoryDiagnostic
 		Steps:       trace.steps,
 		GCGate:      trace.gcGate,
 	}
-	t.stageMemoryDiagnostic(MemoryDiagnosticEvent{Kind: MemoryDiagnosticEventReclaim, At: now, Reclaim: reclaim})
+	t.stageMemoryDiagnostic(MemoryDiagnosticEvent{Kind: MemoryDiagnosticEventReclaim, At: now, ActionID: trace.actionID, Reclaim: reclaim})
 }
 
 // memoryDiagnosticReboundWatch is a read-only post-retest observer for the most recent director
@@ -432,6 +480,7 @@ func (t *adaptiveTimer) stageReclaimAttempt(kind string, trace *memoryDiagnostic
 // action cannot borrow a newer sequence.
 type memoryDiagnosticReboundWatch struct {
 	active              bool
+	source              string
 	actionID            string
 	generation          uint64
 	baseSequence        uint64
@@ -442,6 +491,8 @@ type memoryDiagnosticReboundWatch struct {
 	samplesAfterBase    uint64
 	instanceID          uint64
 	lifecycleGeneration uint64
+	lastSequence        uint64
+	lastActionAt        time.Time
 }
 
 // memoryDiagnosticObserveReboundLocked updates the watch with this poll's already-ordered
@@ -449,13 +500,25 @@ type memoryDiagnosticReboundWatch struct {
 func (t *adaptiveTimer) memoryDiagnosticObserveReboundLocked(obs MemoryDirectorObs, sequence uint64, decision MemoryDirectorDecision, now time.Time) {
 	if !t.memoryDiagnosticsEnabled() {
 		t.memoryDiagnosticReboundWatch = memoryDiagnosticReboundWatch{}
+		t.memoryDiagnosticActionReboundWatch = memoryDiagnosticReboundWatch{}
+		t.pendingActionRebound.Store(nil)
 		return
 	}
+	t.memoryDiagnosticObserveActionReboundLocked(obs, sequence, now)
 	watch := &t.memoryDiagnosticReboundWatch
 	build := func(event string, footprint uint64, closed bool, reason string) *MemoryDiagnosticRebound {
+		source := watch.source
+		if source == "" {
+			source = "director-retest"
+		}
+		baseSource := "retest-observation"
+		if source == "action-end" {
+			baseSource = "executor-afterBytes"
+		}
 		rebound := &MemoryDiagnosticRebound{
-			Source:                  "director-retest",
+			Source:                  source,
 			Event:                   event,
+			BaseSource:              baseSource,
 			ActionID:                watch.actionID,
 			ObservationSequence:     sequence,
 			Generation:              watch.generation,
@@ -544,4 +607,87 @@ func (t *adaptiveTimer) memoryDiagnosticObserveReboundLocked(obs MemoryDirectorO
 		event = "first-rise"
 	}
 	stage(build(event, obs.FootprintBytes, false, ""))
+}
+
+// memoryDiagnosticObserveActionReboundLocked follows every completed action that has an
+// ActionID, not only director receipt retests. The executor atomically hands off its own
+// afterBytes when it stages completion. The FIRST later valid poll can already be a rise above
+// that executor baseline, even when fewer than 5 seconds elapsed and no periodic timeline row
+// exists yet. The baseline is explicitly tagged executor-afterBytes; it is not presented as a
+// poll sequence. Old-generation values, unknown samples and a superseded action close the watch
+// rather than retroactively becoming evidence for the new action.
+func (t *adaptiveTimer) memoryDiagnosticObserveActionReboundLocked(obs MemoryDirectorObs, sequence uint64, now time.Time) {
+	watch := &t.memoryDiagnosticActionReboundWatch
+	stage := func(event string, footprint uint64, closed bool, reason string) {
+		rebound := &MemoryDiagnosticRebound{
+			Source: "action-end", Event: event, BaseSource: "executor-afterBytes",
+			ActionID: watch.actionID, ObservationSequence: sequence, Generation: watch.generation,
+			SampleAt: now, BaseObservationSequence: 0,
+			BaseFootprintBytes: watch.baseFootprint, FootprintBytes: footprint,
+			DeltaBytes:           int64(footprint) - int64(watch.baseFootprint),
+			FirstReboundSequence: watch.firstSequence, FirstReboundFootprint: watch.firstFootprint,
+			MaxFootprintBytes: watch.maxFootprint, SamplesAfterBase: watch.samplesAfterBase,
+			Closed: closed, CloseReason: reason,
+		}
+		if !watch.lastActionAt.IsZero() {
+			rebound.SinceCompletion = int64(now.Sub(watch.lastActionAt))
+		}
+		t.stageMemoryDiagnostic(MemoryDiagnosticEvent{
+			Kind: MemoryDiagnosticEventRebound, At: now, ActionID: watch.actionID,
+			InstanceID: t.memoryDirectorInstanceID, LifecycleGeneration: t.memoryDirectorLifecycleGeneration,
+			Generation: watch.generation, GenerationKnown: true,
+			ObservationSequence: sequence, ObservationSequenceKnown: true, Rebound: rebound,
+		})
+	}
+	closeWatch := func(reason string, footprint uint64) {
+		if !watch.active {
+			return
+		}
+		stage("closed", footprint, true, reason)
+		*watch = memoryDiagnosticReboundWatch{}
+	}
+	if watch.active && (obs.Generation != watch.generation || !obs.Known) {
+		reason := "sample-unknown"
+		if obs.Generation != watch.generation {
+			reason = "generation-changed"
+		}
+		closeWatch(reason, obs.FootprintBytes)
+	}
+	if pending := t.pendingActionRebound.Load(); pending != nil && !pending.SampleAt.After(now) &&
+		t.pendingActionRebound.CompareAndSwap(pending, nil) {
+		if watch.active && watch.actionID != pending.ActionID {
+			closeWatch("superseded-by-new-action", obs.FootprintBytes)
+		}
+		*watch = memoryDiagnosticReboundWatch{
+			active: true, source: "action-end", actionID: pending.ActionID,
+			generation: obs.Generation, baseFootprint: pending.FootprintBytes,
+			maxFootprint: pending.FootprintBytes, instanceID: t.memoryDirectorInstanceID,
+			lifecycleGeneration: t.memoryDirectorLifecycleGeneration, lastActionAt: pending.SampleAt,
+		}
+	}
+	if !watch.active || !obs.Known || sequence <= watch.lastSequence {
+		return
+	}
+	watch.lastSequence = sequence
+	watch.samplesAfterBase++
+	if obs.FootprintBytes < watch.baseFootprint+defaultIdleBenefitFloor {
+		return
+	}
+	first := watch.firstSequence == 0
+	if first {
+		watch.firstSequence = sequence
+		watch.firstFootprint = obs.FootprintBytes
+	}
+	newMax := obs.FootprintBytes > watch.maxFootprint
+	if newMax {
+		watch.maxFootprint = obs.FootprintBytes
+	}
+	if !first && !newMax {
+		return
+	}
+	event := "new-max"
+	if first {
+		event = "first-rise"
+	}
+	stage(event, obs.FootprintBytes, false, "")
 }

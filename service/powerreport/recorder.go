@@ -75,9 +75,9 @@ type Options struct {
 	// ConnectionStats is the tracker's current view, or nil when the caller has no tracker to
 	// offer. It is called from the sampling worker; it must not block.
 	ConnectionStats func() ConnectionStats
-	// AuxiliarySnapshot is optional. The existing worker calls it at most once per due memory
-	// sample, outside access. It must be bounded, immutable, side-effect free and must not block
-	// on a pressure/policy path; nil means the feature is absent, not an empty measurement.
+	// AuxiliarySnapshot is optional. When set, one dedicated sampler goroutine invokes it; the
+	// existing recording worker only waits a bounded 500 ms for a reply and wakes immediately on
+	// Close. It must return an immutable value. nil means the feature is absent, not zero.
 	AuxiliarySnapshot func() AuxiliaryMemorySnapshot
 	// ValidateAuxiliarySnapshot optionally confirms that the returned snapshot still belongs
 	// to the live instance. The worker calls it after the sampler returns and before attaching
@@ -156,13 +156,14 @@ type Recorder struct {
 	wakeConnections           uint64
 	windowRate                float64
 
-	connectionStats    func() ConnectionStats
-	lastConnGeneration string
-	lastConnClosed     uint64
-	hasConnBaseline    bool
-	reportID           string
-	processEpochID     string
-	periodicSamples    uint64
+	connectionStats     func() ConnectionStats
+	lastConnGeneration  string
+	lastConnClosed      uint64
+	hasConnBaseline     bool
+	knownIdleGeneration string
+	reportID            string
+	processEpochID      string
+	periodicSamples     uint64
 
 	burstInterval   time.Duration
 	burstDuration   time.Duration
@@ -656,7 +657,13 @@ func (r *Recorder) RecordReclaimWithIdentity(kind string, stage string, at time.
 	// Capture a fresh reading adjacent to the executor's credited before/after record. This is
 	// an observation, never a new reclaim decision, GC call or sampling-timer change. Critical
 	// completions request an early worker flush; normal ones follow the existing burst cadence.
-	r.appendObservationLocked(time.Now(), "after-reclaim", "powerreport.recorder.RecordReclaimWithIdentity", "", actionID, operationID, 0, kind == "crisis" || kind == "post-close" || actionID != "")
+	observationGeneration := ""
+	if r.connectionStats != nil {
+		if stats := r.connectionStats(); stats.Available {
+			observationGeneration = stats.Generation
+		}
+	}
+	r.appendObservationLocked(time.Now(), "after-reclaim", "powerreport.recorder.RecordReclaimWithIdentity", observationGeneration, actionID, operationID, 0, kind == "crisis" || kind == "post-close" || actionID != "")
 	r.armBurstLocked("reclaim", time.Now())
 	r.access.Unlock()
 	r.notifyWorker()
@@ -978,6 +985,12 @@ func (r *Recorder) sampleLockedWithAuxiliary(now time.Time, auxiliary *capturedA
 	}
 	row.MemoryBytes = snapshot.legacyFootprint()
 	r.attachConnectionStatsLocked(&row)
+	if row.TrackedActiveConnections != nil && *row.TrackedActiveConnections == 0 &&
+		row.ConnectionGeneration != "" && r.knownIdleGeneration != row.ConnectionGeneration {
+		r.knownIdleGeneration = row.ConnectionGeneration
+		r.appendObservationLocked(now, "first-known-idle", "powerreport.recorder.firstKnownIdle",
+			row.ConnectionGeneration, "", "", snapshot.SampleSeq, true)
+	}
 	if current.usage.valid && previous.usage.valid {
 		row.CPUUserMS = (current.usage.userTime - previous.usage.userTime) / int64(time.Millisecond)
 		row.CPUSystemMS = (current.usage.systemTime - previous.usage.systemTime) / int64(time.Millisecond)

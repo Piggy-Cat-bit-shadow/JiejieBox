@@ -440,6 +440,13 @@ type adaptiveTimer struct {
 	// memoryDiagnosticReboundWatch is the read-only post-retest rebound tracker. It is only
 	// touched under t.access and has no effect on any scheduling decision.
 	memoryDiagnosticReboundWatch memoryDiagnosticReboundWatch
+	// General action-to-next-poll rebound tracking, separate from the director receipt retest
+	// tracker above. touched under t.access; pending action completion is an atomic handoff from
+	// the executor after it releases the policy lock.
+	memoryDiagnosticActionReboundWatch memoryDiagnosticReboundWatch
+	pendingActionRebound               atomic.Pointer[MemoryDiagnosticRebound]
+	memoryDiagnosticCurrentAction      atomic.Value
+	memoryDiagnosticReclaimSeq         atomic.Uint64
 	// memoryDirectorCrisisCompletedAt is diagnostic-only completion time used for the rebound
 	// report's SinceCompletion; it does not participate in any gate.
 	memoryDirectorCrisisCompletedAt time.Time
@@ -2415,7 +2422,9 @@ func (t *adaptiveTimer) runIdleReclaimLocked(request *reclaimRequest) {
 		if request.runtimeOnly {
 			variant = "quiet"
 		}
-		trace = &memoryDiagnosticReclaimTrace{variant: variant}
+		trace = &memoryDiagnosticReclaimTrace{variant: variant, actionID: t.reclaimDiagnosticActionID(request, reclaimActionKindIdle)}
+		finishDiagnosticAction := t.enterReclaimDiagnosticAction(trace.actionID)
+		defer finishDiagnosticAction()
 	}
 	if !t.zeroIdleRequestCurrent(request) {
 		if trace != nil {
@@ -2895,7 +2904,9 @@ func (t *adaptiveTimer) runPostCloseLayersLocked(continuation *postCloseContinua
 	t.operationID = continuation.operationID
 	var trace *memoryDiagnosticReclaimTrace
 	if t.memoryDiagnosticsEnabled() {
-		trace = &memoryDiagnosticReclaimTrace{variant: "post-close"}
+		trace = &memoryDiagnosticReclaimTrace{variant: "post-close", actionID: t.newMemoryDiagnosticReclaimID(reclaimActionKindPostClose)}
+		finishDiagnosticAction := t.enterReclaimDiagnosticAction(trace.actionID)
+		defer finishDiagnosticAction()
 	}
 	started := len(continuation.layers) > 0
 	// A pass that has not touched an owner yet records nothing when it is cancelled: there is no
@@ -3142,8 +3153,23 @@ func (t *adaptiveTimer) finishLayeredReclaim(kind string, before footprintReadin
 	}
 	t.access.Unlock()
 
+	actionID := ""
+	if trace != nil {
+		actionID = trace.actionID
+	}
+	if actionID == "" && t.memoryDiagnosticsEnabled() {
+		if trace == nil {
+			trace = &memoryDiagnosticReclaimTrace{variant: kind}
+		}
+		trace.actionID = t.newMemoryDiagnosticReclaimID(kind)
+		actionID = trace.actionID
+		finishDiagnosticAction := t.enterReclaimDiagnosticAction(actionID)
+		defer finishDiagnosticAction()
+	}
 	t.reclaim.record(reclaimActionRecord{
 		Kind:                kind,
+		ActionID:            actionID,
+		Source:              "service/oomkiller",
 		Stage:               stage,
 		At:                  now,
 		BeforeBytes:         before.bytes,
@@ -3168,12 +3194,15 @@ func (t *adaptiveTimer) finishLayeredReclaim(kind string, before footprintReadin
 			variant = kind
 		}
 		t.stageMemoryDiagnostic(MemoryDiagnosticEvent{
-			Kind: MemoryDiagnosticEventReclaim,
-			At:   now,
+			Kind:     MemoryDiagnosticEventReclaim,
+			At:       now,
+			ActionID: actionID,
 			Reclaim: &MemoryDiagnosticReclaim{
 				At:                  now,
 				Kind:                kind,
 				Variant:             variant,
+				ActionID:            actionID,
+				Source:              "service/oomkiller",
 				Stage:               stage,
 				BeforeBytes:         before.bytes,
 				AfterBytes:          after.bytes,
@@ -3569,7 +3598,9 @@ func (t *adaptiveTimer) runPressureReclaim() (coverArmed bool) {
 	var trace *memoryDiagnosticReclaimTrace
 	var gateDiag *MemoryDiagnosticGCGate
 	if t.memoryDiagnosticsEnabled() {
-		trace = &memoryDiagnosticReclaimTrace{variant: "pressure"}
+		trace = &memoryDiagnosticReclaimTrace{variant: "pressure", actionID: t.newMemoryDiagnosticReclaimID(reclaimActionKindPressure)}
+		finishDiagnosticAction := t.enterReclaimDiagnosticAction(trace.actionID)
+		defer finishDiagnosticAction()
 		gateDiag = &MemoryDiagnosticGCGate{At: t.clockNow(), Trigger: "pressure", Gate: "shouldForcePressureGC"}
 		beforeLedger := t.pressureGCGateSnapshot()
 		gateDiag.PressureGateBefore = memoryDiagnosticPressureGate(beforeLedger)
@@ -3593,8 +3624,14 @@ func (t *adaptiveTimer) runPressureReclaim() (coverArmed bool) {
 		gcTrigger = ""
 		gcMode = ""
 	}
+	actionID := ""
+	if trace != nil {
+		actionID = trace.actionID
+	}
 	t.reclaim.record(reclaimActionRecord{
 		Kind:        reclaimActionKindPressure,
+		ActionID:    actionID,
+		Source:      "service/oomkiller",
 		Stage:       measuredStage(stage, before, after),
 		At:          t.clockNow(),
 		BeforeBytes: before.bytes,
@@ -3642,12 +3679,15 @@ func (t *adaptiveTimer) runPressureReclaim() (coverArmed bool) {
 			trace.stopReason = "pressure-gc-suppressed"
 		}
 		t.stageMemoryDiagnostic(MemoryDiagnosticEvent{
-			Kind: MemoryDiagnosticEventReclaim,
-			At:   t.clockNow(),
+			Kind:     MemoryDiagnosticEventReclaim,
+			At:       t.clockNow(),
+			ActionID: actionID,
 			Reclaim: &MemoryDiagnosticReclaim{
 				At:                t.clockNow(),
 				Kind:              reclaimActionKindPressure,
 				Variant:           trace.variant,
+				ActionID:          actionID,
+				Source:            "service/oomkiller",
 				Stage:             measuredStage(stage, before, after),
 				BeforeBytes:       before.bytes,
 				AfterBytes:        after.bytes,
@@ -3706,7 +3746,13 @@ func (t *adaptiveTimer) runCrisisReclaim(request *reclaimRequest) (coveredShed b
 	defer t.releaseAccess.Unlock()
 	var trace *memoryDiagnosticReclaimTrace
 	if t.memoryDiagnosticsEnabled() {
-		trace = &memoryDiagnosticReclaimTrace{variant: "crisis"}
+		trace = &memoryDiagnosticReclaimTrace{variant: "crisis", actionID: t.reclaimDiagnosticActionID(request, reclaimActionKindCrisis)}
+		finishDiagnosticAction := t.enterReclaimDiagnosticAction(trace.actionID)
+		defer finishDiagnosticAction()
+	}
+	actionID := ""
+	if trace != nil {
+		actionID = trace.actionID
 	}
 
 	current := t.readSample()
@@ -3847,6 +3893,8 @@ func (t *adaptiveTimer) runCrisisReclaim(request *reclaimRequest) (coveredShed b
 	finalStage := measuredStage(crisisStage(request), currentReading, afterReading)
 	t.reclaim.record(reclaimActionRecord{
 		Kind:                reclaimActionKindCrisis,
+		ActionID:            actionID,
+		Source:              "service/oomkiller",
 		Stage:               finalStage,
 		At:                  t.clockNow(),
 		BeforeBytes:         current.usage,
@@ -3865,12 +3913,15 @@ func (t *adaptiveTimer) runCrisisReclaim(request *reclaimRequest) (coveredShed b
 			trace.outcome = "report-only-completed"
 		}
 		t.stageMemoryDiagnostic(MemoryDiagnosticEvent{
-			Kind: MemoryDiagnosticEventReclaim,
-			At:   now,
+			Kind:     MemoryDiagnosticEventReclaim,
+			At:       now,
+			ActionID: actionID,
 			Reclaim: &MemoryDiagnosticReclaim{
 				At:                  now,
 				Kind:                reclaimActionKindCrisis,
 				Variant:             "crisis",
+				ActionID:            actionID,
+				Source:              "service/oomkiller",
 				Stage:               finalStage,
 				BeforeBytes:         current.usage,
 				AfterBytes:          after.usage,
@@ -3967,6 +4018,10 @@ func (t *adaptiveTimer) crisisCheapPhaseRevokes(request *reclaimRequest) bool {
 }
 
 func (t *adaptiveTimer) crisisCheapPhaseRevokesWithTrace(request *reclaimRequest, trace *memoryDiagnosticReclaimTrace) bool {
+	actionID := ""
+	if trace != nil {
+		actionID = trace.actionID
+	}
 	if request == nil || request.reportOnly {
 		return false
 	}
@@ -4057,6 +4112,8 @@ func (t *adaptiveTimer) crisisCheapPhaseRevokesWithTrace(request *reclaimRequest
 	stage := measuredStage(layeredStage(layers, stageSuffix), beforeReading, afterReading)
 	t.reclaim.record(reclaimActionRecord{
 		Kind:                reclaimActionKindCrisis,
+		ActionID:            actionID,
+		Source:              "service/oomkiller",
 		Stage:               stage,
 		At:                  t.clockNow(),
 		BeforeBytes:         before.usage,
@@ -4074,12 +4131,15 @@ func (t *adaptiveTimer) crisisCheapPhaseRevokesWithTrace(request *reclaimRequest
 		trace.stopReason = "network-reset-skipped"
 		now := t.clockNow()
 		t.stageMemoryDiagnostic(MemoryDiagnosticEvent{
-			Kind: MemoryDiagnosticEventReclaim,
-			At:   now,
+			Kind:     MemoryDiagnosticEventReclaim,
+			At:       now,
+			ActionID: actionID,
 			Reclaim: &MemoryDiagnosticReclaim{
 				At:                  now,
 				Kind:                reclaimActionKindCrisis,
 				Variant:             "crisis-cheap-phase",
+				ActionID:            actionID,
+				Source:              "service/oomkiller",
 				Stage:               stage,
 				BeforeBytes:         before.usage,
 				AfterBytes:          after.usage,

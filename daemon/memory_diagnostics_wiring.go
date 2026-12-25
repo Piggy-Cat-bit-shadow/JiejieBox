@@ -10,7 +10,8 @@ import (
 // connection, provider or bridge. The manager's Enqueue form is non-blocking: the producer does
 // no recorder locking or disk I/O; the existing recorder worker assigns eventId and persists.
 type oomMemoryDiagnosticSink struct {
-	manager *powerreport.Manager
+	manager    *powerreport.Manager
+	generation string // fixed captured Box/instance UUID for this service sink
 }
 
 func (s oomMemoryDiagnosticSink) RecordMemoryDiagnostic(event oomkiller.MemoryDiagnosticEvent) {
@@ -23,6 +24,7 @@ func (s oomMemoryDiagnosticSink) RecordMemoryDiagnostic(event oomkiller.MemoryDi
 	s.manager.EnqueueMemoryDiagnostic(powerreport.MemoryDiagnosticEvent{
 		Kind:           "oom." + string(event.Kind),
 		Source:         "service/oomkiller",
+		Generation:     s.generation,
 		ActionID:       event.ActionID,
 		ObservationSeq: event.ObservationSequence,
 		ObservedAt:     event.At,
