@@ -239,7 +239,7 @@ tool github.com/sagernet/sing-ffi/cmd/sing-ffi
 // expression per pattern through a weak-reference cache, instead of BEING the compiled
 // object. Build() returns the same shallow copy the standard library's Regexp.Copy
 // returns, so a caller's Longest cannot change another holder's matching.
-replace github.com/sagernet/sing => ../mem-reclaim-sing
+replace github.com/sagernet/sing => github.com/Piggy-Cat-bit-shadow/sing v0.9.7-0.20261225155007-696f5d21c77e
 
 // Adds async read/write buffer pinning (correctness: the native side retains the pointer
 // until its completion callback) and the EarlyCopyBufferGrowth capability the upload copy

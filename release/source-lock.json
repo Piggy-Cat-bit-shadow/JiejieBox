@@ -2,7 +2,7 @@
   "clients": [
     {
       "path": "clients/apple",
-      "pinned": "49e0f0e0786df97645c460586cc28d8b8015d415"
+      "pinned": "f032fefede1a20487865d263fccefcadcb013ab3"
     },
     {
       "path": "clients/android",
@@ -55,9 +55,9 @@
   "go_modules": [
     {
       "module": "github.com/sagernet/sing",
-      "pinned": "c6bc970f27b0",
+      "pinned": "696f5d21c77e",
       "target": "github.com/Piggy-Cat-bit-shadow/sing",
-      "version": "v0.9.6-0.20261222003117-c6bc970f27b0"
+      "version": "v0.9.7-0.20261225155007-696f5d21c77e"
     },
     {
       "module": "github.com/sagernet/sing-tun",
