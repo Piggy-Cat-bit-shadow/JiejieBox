@@ -122,6 +122,51 @@ def valid_power_v2_rows(rows: list[dict[str, Any]]) -> list[dict[str, Any]]:
     return valid
 
 
+def resource_snapshot_summary(snapshot: dict[str, Any]) -> dict[str, Any]:
+    data = snapshot.get("data") if isinstance(snapshot.get("data"), dict) else {}
+    summary: dict[str, Any] = {
+        "sampleSeq": snapshot.get("sampleSeq"), "provider": snapshot.get("provider"),
+        "observedAt": snapshot.get("observedAt"), "observedMonoMS": snapshot.get("observedMonoMS"),
+        "capturedToSampleMs": snapshot.get("capturedToSampleMs"),
+        "completeness": snapshot.get("completeness"), "missing": snapshot.get("missing"),
+        "dataKeys": sorted(data.keys()) if isinstance(data, dict) else [],
+    }
+    box = data.get("box") if isinstance(data, dict) else None
+    if isinstance(box, dict):
+        summary["boxKeys"] = sorted(box.keys())
+        summary["boxCapturedAt"] = box.get("CapturedAt")
+        connection = box.get("Connection") if isinstance(box.get("Connection"), dict) else {}
+        copy = connection.get("CopyBufferStats") if isinstance(connection.get("CopyBufferStats"), dict) else {}
+        disposal = connection.get("ConnectionDisposalStats") if isinstance(connection.get("ConnectionDisposalStats"), dict) else {}
+        summary["copyBuffer"] = {key: copy.get(key) for key in
+                                 ("TrackedFlows", "ActiveCopies", "AttachedCopies", "DetachedCopies",
+                                  "CompletedCopies", "InUseEstimateBytes", "PeakDetachedEstimateBytes",
+                                  "ActualCapacityObserved", "CopyOwnersObserved", "EstimateBasis") if key in copy}
+        summary["disposal"] = {key: disposal.get(key) for key in
+                               ("Pending", "Queue", "InFlight", "Condemned", "Syncing", "Admitted",
+                                "Backlog", "CloseReturnedTotal", "WorkerRunning") if key in disposal}
+        dns = box.get("DNS") if isinstance(box.get("DNS"), dict) else {}
+        summary["dns"] = {"cacheAvailable": dns.get("CacheAvailable"),
+                          "historyAvailable": dns.get("HistoryAvailable"),
+                          "cache": dns.get("Cache"), "history": dns.get("History")}
+        tun = box.get("TUN") if isinstance(box.get("TUN"), dict) else {}
+        holders = tun.get("Holders") if isinstance(tun.get("Holders"), list) else None
+        summary["tun"] = {"holdersKnown": holders is not None, "holderCount": None if holders is None else len(holders)}
+        summary["xhttpUpload"] = box.get("XHTTPUpload")
+        summary["datagramUpload"] = box.get("DatagramUpload")
+        summary["catalog"] = box.get("Catalog")
+        summary["residencyOwners"] = box.get("ResidencyOwners")
+        summary["residencyObjects"] = box.get("ResidencyObjects")
+    packet_flow = data.get("packetFlow") if isinstance(data, dict) else None
+    if isinstance(packet_flow, dict):
+        summary["packetFlow"] = {key: packet_flow.get(key) for key in
+                                 ("available", "reason", "generation", "pendingPackets", "pendingBytes",
+                                  "retainedPendingFrames", "retainedPendingBytes",
+                                  "pendingArrayCapacityFrames", "pendingArrayCapacityBytes",
+                                  "receiveBufferBytes", "inFlightReadCallbacks") if key in packet_flow}
+    return summary
+
+
 def closest_readings(rows: list[dict[str, Any]], key: str, moment: datetime) -> tuple[dict[str, Any] | None, dict[str, Any] | None]:
     before = [row for row in rows if parse_utc(row[key]) <= moment]
     after = [row for row in rows if parse_utc(row[key]) > moment]
@@ -279,6 +324,8 @@ def parse_v2(metadata: dict[str, Any], timeline: list[dict[str, Any]], events: l
         "samplingPlan": metadata.get("samplingPlan"),
         "samplingStats": metadata.get("samplingStats"),
         "first": view(readable[0]), "last": view(readable[-1]),
+        "resourceSnapshots": [resource_snapshot_summary(row["resourceSnapshot"])
+                              for row in timeline if isinstance(row.get("resourceSnapshot"), dict)],
         "operationGroups": groups,
         "checkpointEvents": [{
             "eventId": event.get("eventId"), "checkpoint": event["memoryDiagnostics"].get("checkpoint"),

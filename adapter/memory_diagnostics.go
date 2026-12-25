@@ -247,29 +247,7 @@ func CollectTUNMemoryDiagnostics(manager InboundManager) TUNMemoryDiagnostics {
 	return result
 }
 
-// PacketFlowMemorySnapshot is the host-independent value an Apple PacketFlow bridge can return.
-// The Swift side owns the queue and the bridge's synchronous snapshot can be unavailable (main
-// queue blocked, stopped, no receiver, or generation retired); Available=false carries that fact
-// instead of letting the numeric fields read as zero. PendingBytes and RetainedPendingBytes are
-// different observations (queued payload versus objects still held by the pending array), and
-// PendingArrayCapacityBytes is an array capacity, not payload. They must not be added together.
-//
-// The type is the shared neutral shape for the report contract; producing it from the real Swift
-// bridge is the platform lane's optional capability.
-type PacketFlowMemorySnapshot struct {
-	Available                 bool
-	Generation                uint64
-	PendingPackets            int
-	PendingBytes              int64
-	RetainedPendingBytes      int64
-	PendingArrayCapacityBytes int64
-	ReceiveBufferBytes        int64
-	InFlightReadCallbacks     int
-	Reason                    string
-}
-
-// PacketFlowMemorySnapshotProvider is the optional bridge capability that returns the value above
-// without waiting on an owner lock or traversing the queue on a pressure hot path.
-type PacketFlowMemorySnapshotProvider interface {
-	PacketFlowMemorySnapshot() PacketFlowMemorySnapshot
-}
+// Apple PacketFlow snapshot types live in adapter/packet_flow_memory_control.go: that is the
+// optional bridge owned by the real Swift receiver, with explicit availability/generation
+// checks and an off-lock sampling API. Keeping one definition avoids confusing a host-neutral
+// placeholder with an actual bridge reading.

@@ -1,0 +1,119 @@
+package daemon
+
+import (
+	"time"
+
+	"github.com/sagernet/sing-box/adapter"
+	"github.com/sagernet/sing-box/service/powerreport"
+	"github.com/sagernet/sing/service"
+)
+
+// packetFlowMemoryReport is the stable JSON form of the optional Swift fallback view. The
+// adapter's PacketFlowMemorySnapshot uses the same values for Go callers; this tagged form is
+// what travels in the report. When available is false only reason is meaningful; no zero-valued
+// counter is presented as a measurement.
+type packetFlowMemoryReport struct {
+	Available                  bool   `json:"available"`
+	Reason                     string `json:"reason,omitempty"`
+	Generation                 uint64 `json:"generation,omitempty"`
+	AppliedPolicyGeneration    uint64 `json:"appliedPolicyGeneration,omitempty"`
+	AppliedPolicyVersion       uint64 `json:"appliedPolicyVersion,omitempty"`
+	FreezeReads                bool   `json:"freezeReads,omitempty"`
+	MaxPendingPackets          int    `json:"maxPendingPackets,omitempty"`
+	MaxPendingBytes            int    `json:"maxPendingBytes,omitempty"`
+	PendingPackets             int    `json:"pendingPackets"`
+	PendingBytes               int64  `json:"pendingBytes"`
+	RetainedPendingFrames      int    `json:"retainedPendingFrames"`
+	RetainedPendingBytes       int64  `json:"retainedPendingBytes"`
+	PendingArrayCapacityFrames int    `json:"pendingArrayCapacityFrames"`
+	PendingArrayCapacityBytes  int64  `json:"pendingArrayCapacityBytes"`
+	ReceiveBufferBytes         int64  `json:"receiveBufferBytes"`
+	InFlightReadCallbacks      int    `json:"inFlightReadCallbacks"`
+	FrozenReadCallbacks        uint64 `json:"frozenReadCallbacks,omitempty"`
+	DroppedToCore              uint64 `json:"droppedToCore,omitempty"`
+	DroppedToSystem            uint64 `json:"droppedToSystem,omitempty"`
+	HasLastApplyResult         bool   `json:"hasLastApplyResult,omitempty"`
+}
+
+func packetFlowReportFromAdapter(snapshot adapter.PacketFlowMemorySnapshot) packetFlowMemoryReport {
+	return packetFlowMemoryReport{
+		Available: snapshot.Available, Reason: snapshot.Reason,
+		Generation:              snapshot.Generation,
+		AppliedPolicyGeneration: snapshot.AppliedPolicyGeneration,
+		AppliedPolicyVersion:    snapshot.AppliedPolicyVersion,
+		FreezeReads:             snapshot.FreezeReads,
+		MaxPendingPackets:       snapshot.MaxPendingPackets, MaxPendingBytes: snapshot.MaxPendingBytes,
+		PendingPackets: snapshot.PendingPackets, PendingBytes: int64(snapshot.PendingBytes),
+		RetainedPendingFrames:      snapshot.RetainedPendingFrames,
+		RetainedPendingBytes:       int64(snapshot.RetainedPendingBytes),
+		PendingArrayCapacityFrames: snapshot.PendingArrayCapacityFrames,
+		PendingArrayCapacityBytes:  int64(snapshot.PendingArrayCapacityBytes),
+		ReceiveBufferBytes:         int64(snapshot.ReceiveBufferBytes),
+		InFlightReadCallbacks:      snapshot.InFlightReadCallbacks,
+		FrozenReadCallbacks:        snapshot.FrozenReadCallbacks,
+		DroppedToCore:              snapshot.DroppedToCore, DroppedToSystem: snapshot.DroppedToSystem,
+		HasLastApplyResult: snapshot.HasLastApplyResult,
+	}
+}
+
+// MemoryResourceSnapshot is called by the existing Power Report sampling worker outside the
+// recorder lock. It captures the active instance once, then reads only optional, immutable
+// provider values. It never starts/closes nodes, sockets, bridges or policy operations.
+func (s *StartedService) MemoryResourceSnapshot() powerreport.AuxiliaryMemorySnapshot {
+	observed := time.Now()
+	result := powerreport.AuxiliaryMemorySnapshot{
+		Provider: "daemon.instanceResources", ObservedAt: observed,
+	}
+	if s == nil || s.ctx == nil {
+		result.Completeness = powerreport.DiagnosticUnavailable
+		result.Missing = []string{"serviceUnavailable"}
+		return result
+	}
+	s.serviceAccess.RLock()
+	instance := s.instance
+	generation := s.instanceID
+	if instance == nil || instance.ctx == nil {
+		s.serviceAccess.RUnlock()
+		result.Completeness = powerreport.DiagnosticUnavailable
+		result.Missing = []string{"instanceNotRunning"}
+		return result
+	}
+	data := map[string]any{"instanceGeneration": generation}
+	missing := make([]string, 0, 2)
+	// Box-owned reads are local scalar/ledger snapshots. Hold the service read lock only for
+	// these, never across the optional Swift queue.sync read below: a stuck platform callback
+	// must not block reload/stop waiting for serviceAccess.
+	if boxInstance := instance.Box(); boxInstance != nil {
+		data["box"] = boxInstance.MemoryResourceDiagnostics()
+	}
+	platform := service.FromContext[adapter.PlatformInterface](instance.ctx)
+	s.serviceAccess.RUnlock()
+	if provider, capable := platform.(adapter.PacketFlowMemorySnapshotProvider); capable {
+		reader := provider.PacketFlowMemorySnapshot()
+		if reader == nil {
+			data["packetFlow"] = map[string]any{"available": false, "reason": "receiverUnavailable"}
+			missing = append(missing, "packetFlow.receiverUnavailable")
+		} else {
+			snapshot := reader.ReadPacketFlowMemorySnapshot(0)
+			var report any = map[string]any{"available": false, "reason": snapshot.Reason}
+			if snapshot.Available {
+				report = packetFlowReportFromAdapter(snapshot)
+			} else {
+				missing = append(missing, "packetFlow."+snapshot.Reason)
+			}
+			data["packetFlow"] = report
+		}
+	} else {
+		// Absence of this optional Apple-only capability is normal on Windows and on stacks
+		// without a controllable fallback. It is "not applicable", not zero pending packets.
+		data["packetFlow"] = map[string]any{"available": false, "reason": "capabilityNotPresent"}
+	}
+	result.Data = data
+	if len(missing) > 0 {
+		result.Completeness = powerreport.DiagnosticPartial
+		result.Missing = missing
+	} else {
+		result.Completeness = powerreport.DiagnosticComplete
+	}
+	return result
+}

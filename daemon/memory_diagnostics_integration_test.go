@@ -2,6 +2,7 @@ package daemon
 
 import (
 	"context"
+	"encoding/json"
 	"os"
 	"path/filepath"
 	"strings"
@@ -129,6 +130,12 @@ func TestProductionStartStopPowerDiagnosticsSurviveArchive(t *testing.T) {
 			}
 			return started.ConnectionStats()
 		},
+		AuxiliarySnapshot: func() powerreport.AuxiliaryMemorySnapshot {
+			if started == nil {
+				return powerreport.AuxiliaryMemorySnapshot{Completeness: powerreport.DiagnosticUnavailable, Missing: []string{"startedServiceNotConstructed"}}
+			}
+			return started.MemoryResourceSnapshot()
+		},
 	}))
 	t.Cleanup(func() { _ = manager.Close() })
 	service.MustRegister[*powerreport.Manager](ctx, manager)
@@ -221,11 +228,39 @@ func TestProductionStartStopPowerDiagnosticsSurviveArchive(t *testing.T) {
 	timelineLines := strings.Split(strings.TrimSpace(string(rawTimeline)), "\n")
 	require.NotEmpty(t, timelineLines)
 	var sawGeneration bool
+	var sawResourceSnapshot bool
+	var sawBoxResources bool
 	for _, line := range timelineLines {
 		if strings.Contains(line, `"connectionGeneration":"`+first.instanceIdentity+`"`) {
 			sawGeneration = true
 		}
 		require.Contains(t, line, `"memoryDiagnostics":{`)
+		if strings.Contains(line, `"resourceSnapshot":{`) &&
+			strings.Contains(line, `"capabilityNotPresent"`) &&
+			strings.Contains(line, `"instanceGeneration"`) {
+			sawResourceSnapshot = true
+			// This Windows fixture has no Apple PacketFlow capability. Absence must be explicit
+			// and must not present a zero pending queue as measured.
+		}
+		var decoded struct {
+			ResourceSnapshot *struct {
+				Data map[string]json.RawMessage `json:"data"`
+			} `json:"resourceSnapshot"`
+		}
+		require.NoError(t, json.Unmarshal([]byte(line), &decoded))
+		if decoded.ResourceSnapshot != nil {
+			var boxData map[string]json.RawMessage
+			if json.Unmarshal(decoded.ResourceSnapshot.Data["box"], &boxData) == nil && boxData != nil {
+				for _, key := range []string{"Connection", "DNS", "TUN", "XHTTPUpload", "DatagramUpload", "Catalog", "ResidencyOwners", "ResidencyObjects"} {
+					require.Contains(t, boxData, key)
+				}
+				require.Contains(t, string(boxData["DatagramUpload"]), `"Capacity":2097152`)
+				require.Contains(t, string(boxData["Connection"]), `"ActualCapacityObserved":false`, "copy bytes must stay labelled estimates")
+				sawBoxResources = true
+			}
+		}
 	}
 	require.True(t, sawGeneration, "periodic timeline must carry the same live instance identity as the checkpoint")
+	require.True(t, sawResourceSnapshot, "recorder worker must attach the daemon resource snapshot to a real sample")
+	require.True(t, sawBoxResources, "the real Box owner aggregate must be read and archived")
 }
