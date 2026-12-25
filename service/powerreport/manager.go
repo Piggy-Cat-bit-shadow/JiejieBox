@@ -9,6 +9,10 @@ import (
 type Manager struct {
 	access   sync.Mutex
 	recorder atomic.Pointer[Recorder]
+	// options is the last successfully started configuration (guarded by access). A draft sealed
+	// at its budget is followed by a fresh recorder using these options, a new reportId and an
+	// explicit continuationOf link to the sealed report.
+	options Options
 }
 
 func NewManager() *Manager {
@@ -21,13 +25,50 @@ func (m *Manager) Start(options Options) error {
 	if m.recorder.Load() != nil {
 		return nil
 	}
+	return m.startLocked(options, "", 0)
+}
+
+// startLocked creates and starts a recorder. Caller holds access. The Manager is the only owner
+// of the onDraftSealed callback: a direct Recorder has no continuation policy and simply stops
+// after it archives a budget-sealed draft.
+func (m *Manager) startLocked(options Options, continuationOf string, continuationGapMS int64) error {
 	recorder := NewRecorder(options)
+	recorder.continuationOf = continuationOf
+	recorder.continuationGapMS = continuationGapMS
+	recorder.onDraftSealed = func(err error) { m.continueAfterDraftBudget(recorder, err) }
 	err := recorder.Start()
 	if err != nil {
 		return err
 	}
+	m.options = options
 	m.recorder.Store(recorder)
 	return nil
+}
+
+// continueAfterDraftBudget runs after the seal's Close has returned. If the Manager still owns
+// that sealed recorder it starts the next segment; a concurrent user Close (which swapped the
+// pointer to nil) or another Start wins and no continuation is created. A failed seal is not
+// hidden: the recorder is detached and the error is logged, so the incomplete draft is left to
+// the ordinary recovery quarantine instead of starting an endless retry loop.
+func (m *Manager) continueAfterDraftBudget(sealed *Recorder, sealErr error) {
+	m.access.Lock()
+	defer m.access.Unlock()
+	if m.recorder.Load() != sealed {
+		return
+	}
+	if sealErr != nil {
+		m.recorder.Store(nil)
+		sealed.logger.Error("power report: draft budget seal failed; recording stopped: ", sealErr)
+		return
+	}
+	options := m.options
+	// A continuation begins while the service is already running; it is not a cold start.
+	options.StartClassification = StartClassificationMidSession
+	gapMS := time.Since(sealed.closeCompletedAt).Milliseconds()
+	if err := m.startLocked(options, sealed.reportID, gapMS); err != nil {
+		m.recorder.Store(nil)
+		sealed.logger.Error("power report: start continuation segment: ", err)
+	}
 }
 
 func (m *Manager) Close() error {

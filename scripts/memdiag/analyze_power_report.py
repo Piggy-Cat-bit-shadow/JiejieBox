@@ -529,6 +529,13 @@ def parse_v2(metadata: dict[str, Any], timeline: list[dict[str, Any]], events: l
             "whether every useful reclaim event survived before an abrupt process death",
             "a first baseline equal to recorder Start; the first periodic row is already delayed and is not that checkpoint",
         ]
+    continuation_of = (metadata.get("memoryDiagnostics") or {}).get("continuationOf")
+    if continuation_of:
+        answers.append(
+            "this report is a continuation segment: continuationOf names the previous reportId; "
+            "the interval between the previous report.complete timestamp and this report-start "
+            "observedAt is unobserved; samplingStats.draftBudgetReached marks a segment sealed by the draft budget"
+        )
     return {
         "schema": "powerreport-v2-memoryV2",
         "schemaVersion": metadata.get("schemaVersion"),
@@ -737,6 +744,19 @@ def self_test() -> None:
     assert enhanced["producerDiagnostics"][1]["observationSeqNamespace"] == "oomkiller.poll"
     assert any("reclaim.steps" in item for item in enhanced["answers"])
     assert not any("stage is only the final layer" in item for item in enhanced["cannotAnswer"])
+    continuation = parse_v2(
+        {**v2, "memoryDiagnostics": {"version": 1, "reportId": "r2", "processEpoch": "p",
+                                      "continuationOf": "r1", "continuationGapMs": 7}},
+        [{"monoMS": 1, "to": "2026-01-01T00:00:01Z", "memoryBytes": 9,
+          "memoryV2": {"processStatus": "ok", "goStatus": "ok", "process": {"footprint": 9},
+                       "go": {"objects": 4, "live": 3}}}],
+        [{"eventId": 1, "t": "memory-checkpoint", "memoryDiagnostics": {
+            "version": 1, "reportId": "r2", "processEpoch": "p", "kind": "memory-checkpoint",
+            "checkpoint": "report-start", "memory": {"sampleSeq": 1}}}],
+    )
+    assert continuation["memoryDiagnosticsMetadata"]["continuationOf"] == "r1"
+    assert continuation["memoryDiagnosticsMetadata"]["continuationGapMs"] == 7
+    assert any("continuation segment" in item for item in continuation["answers"])
     # Incomplete-draft controls: only an explicit status document unlocks prefix parsing. Normal
     # archives with malformed JSON or duplicate identities must still be rejected.
     with tempfile.TemporaryDirectory() as directory:

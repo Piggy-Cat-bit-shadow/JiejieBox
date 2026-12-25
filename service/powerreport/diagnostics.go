@@ -200,6 +200,8 @@ type memoryDiagnosticsMetadata struct {
 	Version           int                `json:"version"`
 	ReportID          string             `json:"reportId"`
 	ProcessEpoch      string             `json:"processEpoch"`
+	ContinuationOf    string             `json:"continuationOf,omitempty"`
+	ContinuationGapMS *int64             `json:"continuationGapMs,omitempty"`
 	Capabilities      []string           `json:"capabilities"`
 	HeapProfileStatus *HeapProfileStatus `json:"heapProfileStatus,omitempty"`
 }
@@ -279,10 +281,17 @@ func processEpoch() string {
 }
 
 func (r *Recorder) memoryDiagnosticsMetadata() memoryDiagnosticsMetadata {
+	var continuationGapMS *int64
+	if r.continuationOf != "" {
+		gap := r.continuationGapMS
+		continuationGapMS = &gap
+	}
 	return memoryDiagnosticsMetadata{
 		Version:           MemoryDiagnosticsVersion,
 		ReportID:          r.reportID,
 		ProcessEpoch:      r.processEpochID,
+		ContinuationOf:    r.continuationOf,
+		ContinuationGapMS: continuationGapMS,
 		Capabilities:      []string{"checkpoints", "memory-observations", "producer-diagnostics", "heap-profile-status"},
 		HeapProfileStatus: sampleHeapProfileStatus(time.Now(), r.profileCallback != nil),
 	}

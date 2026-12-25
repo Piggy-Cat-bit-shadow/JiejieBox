@@ -22,7 +22,12 @@ func PowerReportOptions(startedService *daemon.StartedService) powerreport.Optio
 	// this package to hang retention on. Pruning here, once per recorder start, bounds it across
 	// restarts instead; like the OOM archive it is the total-size bound that matters, because a
 	// report embeds six pprof profiles. The draft directory is never touched.
-	pruneReports(filepath.Join(sWorkingPath, powerreport.ReportsDirectoryName), "", time.Now().UTC())
+	reportsPath := filepath.Join(sWorkingPath, powerreport.ReportsDirectoryName)
+	// Keep the newest power archive: a single long recording may exceed the soft 64 MiB
+	// directory budget after its finalization tail. The other report types keep the empty
+	// keepPath policy. Without this, the size loop could remove the only report that just came
+	// from a long recording.
+	pruneReports(reportsPath, newestReportPath(reportsPath), time.Now().UTC())
 	metadata := powerReportMetadata{
 		reportMetadata: baseReportMetadata(),
 		StartedAt:      time.Now().UTC().Format(time.RFC3339),

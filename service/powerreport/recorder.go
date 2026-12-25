@@ -44,6 +44,14 @@ const (
 
 	activityRefreshNano = int64(time.Second)
 
+	// defaultDraftBudgetBytes is the on-disk size at which one draft is sealed. The seal is
+	// decided at a flush boundary and runs the normal Close path (final flush, metadata,
+	// completion marker, archive), so a report over this threshold is never left as a draft that
+	// could grow without bound. A Manager immediately continues with a new report segment.
+	// 32 MiB leaves half of the 64 MiB power_reports retention budget for the final
+	// sample/metadata/profile/log tail of the sealed report.
+	defaultDraftBudgetBytes int64 = 32 << 20
+
 	rowCapacity   = 4096
 	eventCapacity = 8192
 	// diagnosticEventDrainLimit is the one shared "events full" threshold for the diagnostic
@@ -84,6 +92,11 @@ type Options struct {
 	// ConnectionStats is the tracker's current view, or nil when the caller has no tracker to
 	// offer. It is called from the sampling worker; it must not block.
 	ConnectionStats func() ConnectionStats
+	// DraftBudgetBytes is the on-disk size of one draft at which the worker seals the report.
+	// Zero selects the default (32 MiB). The seal is checked after a successful flush; the
+	// normal Close path archives the sealed report and Manager continues with a new segment
+	// whose metadata names the previous reportId. Tests set a small value.
+	DraftBudgetBytes int64
 	// AuxiliarySnapshot is optional. When set, one dedicated sampler goroutine invokes it; the
 	// existing recording worker only waits a bounded 500 ms for a reply and wakes immediately on
 	// Close. It must return an immutable value. nil means the feature is absent, not zero.
@@ -175,10 +188,11 @@ type Recorder struct {
 	processEpochID      string
 	periodicSamples     uint64
 
-	burstInterval   time.Duration
-	burstDuration   time.Duration
-	burstCooldown   time.Duration
-	burstMaxPerHour int
+	burstInterval    time.Duration
+	burstDuration    time.Duration
+	burstCooldown    time.Duration
+	burstMaxPerHour  int
+	draftBudgetBytes int64
 	// The fields below are guarded by access.
 	burstUntil       time.Time
 	burstCooldownAt  time.Time
@@ -200,6 +214,18 @@ type Recorder struct {
 	// burstPendingProfileStop defers an already-running profile's stop to the worker: stopping it
 	// inside armBurstLocked would block the close-all or reclaim caller on pprof's flush.
 	burstPendingProfileStop bool
+	// Draft budget and continuation state. draftBudgetSealed is set once by the worker before it
+	// starts the asynchronous Close that seals this draft; draftBytesAtSeal is rendered in
+	// samplingStats. continuationOf/continuationGapMS are set by Manager on a new recorder before
+	// Start. onDraftSealed is set by Manager before Start and called after the seal Close returns.
+	draftBudgetSealed atomic.Bool
+	draftBytesAtSeal  atomic.Int64
+	continuationOf    string
+	continuationGapMS int64
+	onDraftSealed     func(error)
+	closeDone         chan struct{}
+	closeErr          error
+	closeCompletedAt  time.Time
 	// flushAccess serialises the file writes of one flushed batch. It is never held together with
 	// access, so a slow disk cannot block a producer.
 	flushAccess sync.Mutex
@@ -280,6 +306,10 @@ func NewRecorder(options Options) *Recorder {
 	if burstMaxPerHour <= 0 {
 		burstMaxPerHour = defaultBurstMaxPerHour
 	}
+	draftBudgetBytes := options.DraftBudgetBytes
+	if draftBudgetBytes <= 0 {
+		draftBudgetBytes = defaultDraftBudgetBytes
+	}
 	startClassification := options.StartClassification
 	if startClassification != StartClassificationColdServiceStart &&
 		startClassification != StartClassificationMidSession {
@@ -301,6 +331,7 @@ func NewRecorder(options Options) *Recorder {
 		burstDuration:             burstDuration,
 		burstCooldown:             burstCooldown,
 		burstMaxPerHour:           burstMaxPerHour,
+		draftBudgetBytes:          draftBudgetBytes,
 		baseTime:                  time.Now(),
 		notify:                    make(chan struct{}, 1),
 		traffic:                   make(map[trafficKey]*TrafficCounter),
@@ -364,11 +395,24 @@ func (r *Recorder) Start() error {
 
 func (r *Recorder) Close() error {
 	r.access.Lock()
-	if !r.started || r.closed {
+	if !r.started {
 		r.access.Unlock()
 		return nil
 	}
+	if r.closed {
+		// A second Close must not report success while the first one is still writing the final
+		// batch/metadata or is sealing a draft for the budget. Wait for its result and return the
+		// same outcome instead of racing the archive on disk.
+		done := r.closeDone
+		r.access.Unlock()
+		if done == nil {
+			return nil
+		}
+		<-done
+		return r.closeErr
+	}
 	r.closed = true
+	r.closeDone = make(chan struct{})
 	// Fence all diagnostic producers before the worker stops. A producer that already holds the
 	// read gate completes its send first; nobody can report acceptance after this write gate.
 	r.diagnosticAccess.Lock()
@@ -456,10 +500,13 @@ func (r *Recorder) Close() error {
 		// The marker is on disk: the next Start archives this complete draft.
 		closeErrors = append(closeErrors, err)
 	}
-	if len(closeErrors) != 0 {
-		return errors.Join(closeErrors...)
-	}
-	return nil
+	result := errors.Join(closeErrors...)
+	r.access.Lock()
+	r.closeErr = result
+	r.closeCompletedAt = time.Now()
+	close(r.closeDone)
+	r.access.Unlock()
+	return result
 }
 
 func (r *Recorder) writeLog() {
@@ -846,6 +893,11 @@ func (r *Recorder) worker() {
 }
 
 func (r *Recorder) process() {
+	if r.draftBudgetSealed.Load() {
+		// The seal goroutine is closing this report. Do not add another sample or flush while it
+		// runs: the worker will be released by done and the existing Close path finishes the seal.
+		return
+	}
 	r.drainQueuedDiagnostics()
 	candidateNow := time.Now()
 	auxiliary := r.captureAuxiliaryIfDue(candidateNow)
@@ -893,13 +945,63 @@ func (r *Recorder) process() {
 	if flushDue {
 		if err := r.flush(now); err != nil {
 			r.logger.Error(err)
-		} else if len(r.diagnosticQueue) > 0 {
-			// Accepted items remained queued only because the event array reached its hard cap.
-			// The batch is now detached; wake the same worker for the next batch, without any
-			// new timer or goroutine.
-			r.notifyWorker()
+		} else {
+			if len(r.diagnosticQueue) > 0 {
+				// Accepted items remained queued only because the event array reached its hard
+				// cap. The batch is now detached; wake the same worker for the next batch,
+				// without any new timer or goroutine.
+				r.notifyWorker()
+			}
+			// The only place this draft grew is a completed flush. Checking here keeps the
+			// directory walk off the producer path while still bounding one draft before the
+			// next segment starts.
+			r.checkDraftBudget()
 		}
 	}
+}
+
+// draftDiskBytes is the on-disk size of the regular files of the current draft. It is consulted
+// only after a successful flush, never per event, so its directory walk stays off the producer
+// path. A missing/unreadable directory contributes zero (the following flush reports the error).
+func (r *Recorder) draftDiskBytes() int64 {
+	entries, err := os.ReadDir(r.draftPath)
+	if err != nil {
+		return 0
+	}
+	var total int64
+	for _, entry := range entries {
+		info, infoErr := entry.Info()
+		if infoErr != nil || !info.Mode().IsRegular() {
+			continue
+		}
+		total += info.Size()
+	}
+	return total
+}
+
+// checkDraftBudget seals this draft at the configured threshold by running the normal Close path
+// in a goroutine (the worker must keep running long enough for Close to join it). That archive is
+// complete only if the ordinary Close checks pass; otherwise the draft is left for the usual
+// quarantine recovery, so a failed seal never fabricates report.complete. Manager sets
+// onDraftSealed to start the next report segment with a new reportId and continuationOf.
+func (r *Recorder) checkDraftBudget() {
+	if r.draftBudgetSealed.Load() {
+		return
+	}
+	bytes := r.draftDiskBytes()
+	if bytes < r.draftBudgetBytes {
+		return
+	}
+	if !r.draftBudgetSealed.CompareAndSwap(false, true) {
+		return
+	}
+	r.draftBytesAtSeal.Store(bytes)
+	go func() {
+		err := r.Close()
+		if r.onDraftSealed != nil {
+			r.onDraftSealed(err)
+		}
+	}()
 }
 
 // drainQueuedDiagnostics runs on the existing worker before it takes access for sampling. It

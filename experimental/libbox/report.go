@@ -207,6 +207,72 @@ func pruneReports(reportsDir string, keepPath string, now time.Time) {
 	pruneReportsWithPolicy(reportsDir, keepPath, now, defaultReportRetention)
 }
 
+// newestReportPath returns the most recently modified archive directory that pruneReports would
+// consider, or "" when the directory has no live archive. PowerReportOptions uses it as keepPath:
+// the newest (and therefore also the only) power report is never removed solely because one long
+// recording exceeds the soft per-directory size budget. Fresh reports are already protected for
+// ten seconds by minAge; after that window this protects the newest archive from the size loop.
+// Other report types keep calling pruneReports with an empty keepPath and are unchanged.
+func newestReportPath(reportsDir string) string {
+	entries, err := os.ReadDir(reportsDir)
+	if err != nil {
+		return ""
+	}
+	var bestPath string
+	var bestTime time.Time
+	for _, entry := range entries {
+		if !entry.IsDir() || strings.HasSuffix(entry.Name(), reportPruneSuffix) {
+			continue
+		}
+		info, infoErr := entry.Info()
+		if infoErr != nil {
+			continue
+		}
+		if bestPath == "" || info.ModTime().After(bestTime) ||
+			(info.ModTime().Equal(bestTime) && entry.Name() > filepath.Base(bestPath)) {
+			bestPath = filepath.Join(reportsDir, entry.Name())
+			bestTime = info.ModTime()
+		}
+	}
+	return bestPath
+}
+
+// reportDirectoryNames snapshots the archive directories present before an operation that may
+// promote a draft. newReportPath compares against it to name the directory that was just created,
+// independent of its mtime: OOM promotion names the archive from the draft mtime, so the
+// just-promoted report is not necessarily the newest by mtime.
+func reportDirectoryNames(reportsDir string) map[string]struct{} {
+	names := make(map[string]struct{})
+	entries, err := os.ReadDir(reportsDir)
+	if err != nil {
+		return names
+	}
+	for _, entry := range entries {
+		if entry.IsDir() && !strings.HasSuffix(entry.Name(), reportPruneSuffix) {
+			names[entry.Name()] = struct{}{}
+		}
+	}
+	return names
+}
+
+// newReportPath returns the one archive directory that appeared after reportDirectoryNames took
+// its snapshot, or "" if no new directory was created.
+func newReportPath(reportsDir string, before map[string]struct{}) string {
+	entries, err := os.ReadDir(reportsDir)
+	if err != nil {
+		return ""
+	}
+	for _, entry := range entries {
+		if !entry.IsDir() || strings.HasSuffix(entry.Name(), reportPruneSuffix) {
+			continue
+		}
+		if _, existed := before[entry.Name()]; !existed {
+			return filepath.Join(reportsDir, entry.Name())
+		}
+	}
+	return ""
+}
+
 func pruneReportsWithPolicy(reportsDir string, keepPath string, now time.Time, policy reportRetentionPolicy) {
 	if reportsDir == "" {
 		return

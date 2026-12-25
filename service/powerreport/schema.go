@@ -45,6 +45,15 @@ type samplingStats struct {
 	// ordinary event evicted to make room for a critical fact. A non-zero value means the
 	// timeline or the event stream has a hole; the dropped eventIds are not re-used.
 	RecordsDropped uint64 `json:"recordsDropped,omitempty"`
+	// DraftBudgetBytes is the configured single-draft seal threshold. DraftBudgetReached says
+	// this report was sealed because the threshold was crossed (not because the caller closed
+	// it); DraftBytesAtSeal is the observed draft size at that decision, before the final
+	// sample/metadata/profile tail. The report content is complete up to the seal; a Manager
+	// continues in a new segment whose continuationOf names this report's reportId. Absence means
+	// the report ended for another reason (or is an older package).
+	DraftBudgetBytes   int64 `json:"draftBudgetBytes,omitempty"`
+	DraftBudgetReached bool  `json:"draftBudgetReached,omitempty"`
+	DraftBytesAtSeal   int64 `json:"draftBytesAtSeal,omitempty"`
 	// DiagnosticsDropped counts accepted-path diagnostic facts lost because the non-blocking
 	// producer queue was full or a final capacity overflow could not be written. Non-zero means
 	// the diagnostics stream has a hole.
@@ -91,6 +100,9 @@ func (r *Recorder) samplingStatsDocument() samplingStats {
 		BurstProfileCut:            r.burstProfileCut,
 		BurstTriggers:              triggers,
 		RecordsDropped:             r.recordsDropped,
+		DraftBudgetBytes:           r.draftBudgetBytes,
+		DraftBudgetReached:         r.draftBudgetSealed.Load(),
+		DraftBytesAtSeal:           r.draftBytesAtSeal.Load(),
 		DiagnosticsDropped:         queueDropped + overflowDropped,
 		DiagnosticsAccepted:        accepted,
 		DiagnosticsDrained:         drained,

@@ -279,15 +279,31 @@ func writeOOMProfile(filePath string, name string) {
 }
 
 func PromoteOOMDraft() {
+	reportsPath := filepath.Join(sWorkingPath, oomkiller.ReportsDirectoryName)
+	before := reportDirectoryNames(reportsPath)
 	oomkiller.PromoteDraft(sWorkingPath, acceptOOMDraft)
-	pruneReports(filepath.Join(sWorkingPath, oomkiller.ReportsDirectoryName), "", time.Now().UTC())
+	pruneOOMReportsAfterPromotion(reportsPath, before)
 }
 
 func PromoteOOMDraftAt(workingPath string) {
+	reportsPath := filepath.Join(workingPath, oomkiller.ReportsDirectoryName)
+	before := reportDirectoryNames(reportsPath)
 	oomkiller.PromoteDraft(workingPath, acceptOOMDraft)
 	// OOM reports carry a heap dump and six pprof profiles, so this is the archive where the
-	// size bound does the real work; the just-promoted report is the newest and survives the
-	// oldest-first deletion. The draft directory is untouched - it is live state, not an
-	// archive.
-	pruneReports(filepath.Join(workingPath, oomkiller.ReportsDirectoryName), "", time.Now().UTC())
+	// size bound does the real work. The just-promoted report is protected explicitly, not by
+	// mtime: its directory name (and mtime) comes from the draft, so another older archive can
+	// be newer by clock. The draft directory is untouched - it is live state, not an archive.
+	pruneOOMReportsAfterPromotion(reportsPath, before)
+}
+
+// pruneOOMReportsAfterPromotion passes the just-promoted archive as keepPath. It may be over the
+// soft 64 MiB directory budget on its own (retained heap dumps/profiles), and the size loop would
+// otherwise delete it after removing the older candidates. When no promotion happened the newest
+// archive is kept instead; the other report types keep their previous callers/policy.
+func pruneOOMReportsAfterPromotion(reportsPath string, before map[string]struct{}) {
+	keepPath := newReportPath(reportsPath, before)
+	if keepPath == "" {
+		keepPath = newestReportPath(reportsPath)
+	}
+	pruneReports(reportsPath, keepPath, time.Now().UTC())
 }
