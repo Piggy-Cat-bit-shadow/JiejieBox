@@ -57,7 +57,8 @@ def read_jsonl_audit(archive: zipfile.ZipFile, name: str, allow_incomplete: bool
     line/offset and discard the rest instead of failing the whole package or emitting a partial row.
     An early-stopped draft may also not have created one of the two JSONL files at all (the first
     urgent flush has events.jsonl but no timeline.jsonl yet). Only that explicitly marked
-    incomplete draft may omit a single JSONL member; normally absent/malformed members still raise.
+    incomplete draft may omit exactly one JSONL member; a draft missing both is rejected and
+    normally absent/malformed members still raise.
     Callers must label this result as a trusted prefix only, never a normal complete report.
     """
     members = [key for key in archive.namelist() if key.split("/")[-1] == name]
@@ -654,6 +655,9 @@ def inspect_archive(path: Path) -> dict[str, Any]:
             archive, "events.jsonl", allow_incomplete, allow_missing=allow_incomplete)
         missing_jsonl = [audit["file"] for audit in (timeline_audit, event_audit)
                          if audit.get("missing")]
+        if len(missing_jsonl) > 1:
+            raise ValueError("explicitly marked incomplete draft is missing both timeline.jsonl and "
+                             "events.jsonl; the single-missing-JSONL allowance does not cover an empty report")
         if not timeline and not allow_incomplete:
             raise ValueError("timeline.jsonl has no rows")
     if (any(isinstance(row.get("memoryV2"), dict) for row in timeline)
@@ -846,6 +850,15 @@ def self_test() -> None:
         assert partial["integrity"]["missingJsonl"] == ["events.jsonl"]
         assert any("events.jsonl" in gap for gap in partial["integrity"]["gaps"])
         assert any("events.jsonl" in item for item in partial["cannotAnswer"])
+        both_missing = root / "both-missing-incomplete.zip"
+        with zipfile.ZipFile(both_missing, "w") as archive:
+            archive.writestr("metadata.json", json.dumps(meta))
+            archive.writestr("report.status.json", json.dumps(status))
+        try:
+            inspect_archive(both_missing)
+            raise AssertionError("explicit draft missing both JSONL members must be rejected")
+        except ValueError:
+            pass
         # Negative controls: a JSONL member absent from a normal/unmarked archive is still fatal,
         # with or without report.complete. Only an explicit incomplete status grants this tolerance.
         normal_missing_timeline = root / "missing-timeline-normal.zip"

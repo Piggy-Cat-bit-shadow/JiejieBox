@@ -15,7 +15,7 @@ python scripts/memdiag/analyze_power_report.py --self-test --out summary.json pa
 
 **残稿与损坏的区分**：正常归档（有 `report.complete`）或没有明确残稿状态的普通包仍严格解析，JSONL 不完整、重复 `eventId`、事件顺序倒退或 `memoryDiagnostics` 的 `reportId`/`processEpoch`/`sampleSeq` 身份冲突会非零退出。只有**无 `report.complete` 且 `report.status.json` 明确 `complete=false,hasCompletionMarker=false`** 的隔离残稿才按可信前缀解析：输出 `reportState`、`reportStatus`、`integrity.explicitIncompleteDraft/trustedPrefixOnly`、逐文件 `valid/invalidLine/lastValidLine/trustedPrefixBytes/gaps`，只保留首个残缺记录之前完整的 JSONL 行（不把残缺行补全）。时间线为空但启动事件仍在时可读出事件前缀且 `validMemoryRows=0`；`answers`/`cannotAnswer` 明示不能声称完整或把缺失当零。旧 OOM/旧 Power Report 仍走各自旧规则。
 
-**早期停止的缺文件残稿**：只有无 `report.complete` 且 `report.status.json` 明确 `complete=false,hasCompletionMarker=false` 的隔离残稿，才允许缺失任一 JSONL 成员——首次紧急刷盘后可能已有启动 `events.jsonl` 而 `timeline.jsonl` 尚未创建，或只有时间线。缺失成员在 `integrity.missingJsonl` 列出、对应 audit 带 `missing=true` 和 `gaps`，`cannotAnswer` 明说其记录未知而非零；**已有的另一个 JSONL 仍按可信前缀读出**（缺时间线时 `eventRows>0`、`validMemoryRows=0`；缺事件时保留时间线前缀）。正常归档、无明确残稿状态的包，或带 `report.complete` 的包缺少任一 JSONL 仍严格非零退出；正常包损坏（半行、重复 eventId、倒退、身份冲突）也不因该规则放宽。
+**早期停止的缺文件残稿**：只有无 `report.complete` 且 `report.status.json` 明确 `complete=false,hasCompletionMarker=false` 的隔离残稿，才允许缺失其中一个（且仅一个）JSONL 成员——首次紧急刷盘后可能已有启动 `events.jsonl` 而 `timeline.jsonl` 尚未创建，或只有时间线。缺失成员在 `integrity.missingJsonl` 列出、对应 audit 带 `missing=true` 和 `gaps`，`cannotAnswer` 明说其记录未知而非零；**已有的另一个 JSONL 仍按可信前缀读出**（缺时间线时 `eventRows>0`、`validMemoryRows=0`；缺事件时保留时间线前缀）。两个 JSONL 同时缺失的“残稿”仍非零退出（单文件缺失合同，不允许空包）；正常归档、无明确残稿状态的包，或带 `report.complete` 的包缺少任一 JSONL 仍严格非零退出；正常包损坏（半行、重复 eventId、倒退、身份冲突）也不因该规则放宽。
 
 `diagnostics` 为可选加性块。没有该块的旧包照常读出已存在事实并明确不足以判断；新包无有效内存读数会以非零退出。采样计划中 `gapMS` 仅记正缺口，零省略不等于缺失。
 
