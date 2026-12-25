@@ -150,6 +150,12 @@ type MemoryDirectorObs struct {
 	// the attempt's failure/timeout/cancel suppression for a live flow that is offered again.
 	// The timer wiring sets this to !offerAllowed (or an unsampled flow provider).
 	CandidatesIncomplete bool
+	// PendingReturnSharedGroups lists the shared groups whose carrier still has an unresolved
+	// flow return: a retirement accepted by the owner whose copy owners / disposal handle
+	// have not reached a terminal completion. The timer wiring fills it from the
+	// memoryDirectorFlowReturns ledger. A carrier-generation block for such a group must not
+	// be pruned on absence/new-generation evidence: the carrier is still held.
+	PendingReturnSharedGroups []string
 }
 
 // MemoryDirectorCandidateKind names what a candidate owner offers to do. The values are a
@@ -617,6 +623,12 @@ type memoryDirectorGroupBlock struct {
 	Group      string
 	Generation uint64
 	LevelEpoch uint64
+	// CarrierOwner/CarrierGeneration identify the shared carrier generation encoded in Group
+	// for a retire-flow group ("carrier-<ownerID>-<carrierGeneration>"). Zero for non-carrier
+	// shared groups (the stable DNS/TUN exclusion groups): those are not one-shot carrier
+	// generations and are never pruned by the superseded-generation rule.
+	CarrierOwner      uint64
+	CarrierGeneration uint64
 }
 
 type memoryDirectorSettle struct {
@@ -1020,6 +1032,69 @@ func (p *MemoryDirectorPlanner) Next(obs MemoryDirectorObs, candidates []MemoryD
 			p.attempts[index] = memoryDirectorAttempt{}
 		}
 		p.attempts = kept
+	}
+
+	// Shared-group blocks are bounded by carrier identity as well, but only on positive
+	// evidence. A block created for a retire-flow shared group carries the carrier identity
+	// parsed from carrier-<ownerID>-<carrierGeneration>. When the candidate snapshot is
+	// complete:
+	//   - a sibling candidate of the same SharedGroup still offered -> live holder, keep;
+	//   - an unresolved flow return of the group (obs.PendingReturnSharedGroups) -> keep;
+	//   - otherwise a newer generation of the SAME carrier owner offered in this snapshot
+	//     proves the block's generation was superseded and exited (LazyOutbound's generation is
+	//     its monotonic build counter; an old build never becomes current again), so drop it;
+	//   - no such evidence (including a temporarily idle carrier that may be reused) -> keep.
+	// Non-carrier blocks (DNS/TUN fixed exclusion groups, opaque test groups) are never
+	// touched here: an absent stable candidate is not an exit signal.
+	// An incomplete snapshot (obs.CandidatesIncomplete) proves nothing and prunes no block.
+	if len(p.blocks) > 0 && !obs.CandidatesIncomplete {
+		kept := p.blocks[:0]
+		for index := range p.blocks {
+			block := p.blocks[index]
+			if block.CarrierOwner == 0 {
+				kept = append(kept, block)
+				continue
+			}
+			liveSibling := false
+			for candidateIndex := range candidates {
+				candidate := candidates[candidateIndex]
+				if candidate.SharedGroup == block.Group && candidate.Generation == block.Generation {
+					liveSibling = true
+					break
+				}
+			}
+			if liveSibling {
+				kept = append(kept, block)
+				continue
+			}
+			pendingReturn := false
+			for _, group := range obs.PendingReturnSharedGroups {
+				if group == block.Group {
+					pendingReturn = true
+					break
+				}
+			}
+			if pendingReturn {
+				kept = append(kept, block)
+				continue
+			}
+			superseded := false
+			for candidateIndex := range candidates {
+				ownerID, generation, ok := memoryDirectorParseCarrierSharedGroup(candidates[candidateIndex].SharedGroup)
+				if ok && ownerID == block.CarrierOwner && generation > block.CarrierGeneration {
+					superseded = true
+					break
+				}
+			}
+			if superseded {
+				continue
+			}
+			kept = append(kept, block)
+		}
+		for index := len(kept); index < len(p.blocks); index++ {
+			p.blocks[index] = memoryDirectorGroupBlock{}
+		}
+		p.blocks = kept
 	}
 
 	// Candidate eligibility: candidate + permission + fresh generation + not suppressed +
@@ -1647,6 +1722,29 @@ func (p *MemoryDirectorPlanner) recordPagesPending(action MemoryDirectorAction, 
 	attempt.Exhausted = true
 }
 
+// memoryDirectorCarrierSharedGroup is the SharedGroup value of a flow produced by one shared
+// carrier generation. The identity is the owner instance (stable for one carrier object, e.g.
+// one LazyOutbound) plus its build/generation counter: a rebuild advances the generation and
+// an old generation never becomes current again. The planner only uses the canonical encoding
+// to relate blocks and candidate groups; the semantic truth is the owner's CarrierReference.
+func memoryDirectorCarrierSharedGroup(ownerID, generation uint64) string {
+	return fmt.Sprintf("carrier-%d-%d", ownerID, generation)
+}
+
+// memoryDirectorParseCarrierSharedGroup accepts only the canonical carrier-owner-generation
+// form (the same text memoryDirectorCarrierSharedGroup produces). Other shared-group strings
+// (DNS/TUN exclusion groups, opaque test groups) report ok=false.
+func memoryDirectorParseCarrierSharedGroup(group string) (ownerID, generation uint64, ok bool) {
+	var owner, carrierGeneration uint64
+	if count, err := fmt.Sscanf(group, "carrier-%d-%d", &owner, &carrierGeneration); err != nil || count != 2 {
+		return 0, 0, false
+	}
+	if memoryDirectorCarrierSharedGroup(owner, carrierGeneration) != group {
+		return 0, 0, false
+	}
+	return owner, carrierGeneration, true
+}
+
 func (p *MemoryDirectorPlanner) blockSharedGroup(action MemoryDirectorAction) {
 	if action.SharedGroup == "" {
 		return
@@ -1656,7 +1754,14 @@ func (p *MemoryDirectorPlanner) blockSharedGroup(action MemoryDirectorAction) {
 			return
 		}
 	}
-	p.blocks = append(p.blocks, memoryDirectorGroupBlock{Group: action.SharedGroup, Generation: action.Generation, LevelEpoch: p.levelEpoch})
+	block := memoryDirectorGroupBlock{Group: action.SharedGroup, Generation: action.Generation, LevelEpoch: p.levelEpoch}
+	if action.Kind == MemoryDirectorKindRetireFlow {
+		if ownerID, generation, ok := memoryDirectorParseCarrierSharedGroup(action.SharedGroup); ok {
+			block.CarrierOwner = ownerID
+			block.CarrierGeneration = generation
+		}
+	}
+	p.blocks = append(p.blocks, block)
 }
 
 func (p *MemoryDirectorPlanner) groupIsBlocked(candidate MemoryDirectorCandidate) bool {

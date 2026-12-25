@@ -88,6 +88,11 @@ type memoryDirectorFlowReturn struct {
 	TargetFlowID        uint64               `json:"targetFlowId,omitempty"`
 	TargetGeneration    uint64               `json:"targetGeneration,omitempty"`
 	PermissionVersion   uint64               `json:"permissionVersion,omitempty"`
+	// SharedGroup is the carrier/resource group the retired flow belonged to when its
+	// retirement was accepted (carrier-<ownerID>-<generation> for a shared carrier flow).
+	// While this return is unresolved the group must keep its uncertainty block even if a
+	// newer carrier generation is observed and no sibling candidate is currently offered.
+	SharedGroup string `json:"sharedGroup,omitempty"`
 
 	AcceptedAt time.Time `json:"acceptedAt"`
 	Deadline   time.Time `json:"deadline"`
@@ -177,6 +182,7 @@ func (t *adaptiveTimer) memoryDirectorAddFlowReturnLocked(action MemoryDirectorA
 		TargetFlowID:         permit.FlowID,
 		TargetGeneration:     permit.Generation,
 		PermissionVersion:    permit.PermissionVersion,
+		SharedGroup:          action.SharedGroup,
 		AcceptedAt:           now,
 		Deadline:             now.Add(memoryDirectorFlowReturnTimeout),
 		State:                memoryDirectorFlowReturnStateReleasePending,
@@ -382,6 +388,32 @@ func (t *adaptiveTimer) memoryDirectorPendingFlowReturnRetestLocked() *memoryDir
 		}
 	}
 	return nil
+}
+
+// memoryDirectorPendingFlowReturnSharedGroupsLocked returns the distinct shared groups of
+// flow returns that are still unresolved (an accepted retirement whose copy owners or
+// disposal handle have not reached a terminal completion; a timed-out, not late-completed
+// record is still unresolved too). The planner keeps a carrier-generation block for such a
+// group: a pending hand-back still holds the carrier. Returns nil when there is none (the
+// common case), so the ordinary poll allocates nothing.
+func (t *adaptiveTimer) memoryDirectorPendingFlowReturnSharedGroupsLocked() []string {
+	var groups []string
+	for _, record := range t.memoryDirectorFlowReturns {
+		if record == nil || record.SharedGroup == "" || record.CompletedAt != nil || record.LateCompletedAt != nil {
+			continue
+		}
+		seen := false
+		for _, group := range groups {
+			if group == record.SharedGroup {
+				seen = true
+				break
+			}
+		}
+		if !seen {
+			groups = append(groups, record.SharedGroup)
+		}
+	}
+	return groups
 }
 
 // memoryDirectorWatchFlowReturn is the completion notification path that survives timer.stop():

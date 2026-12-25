@@ -168,7 +168,7 @@ func memoryDirectorFlowCandidate(flow adapter.FlowObservation, observationGenera
 	}
 	sharedGroup := ""
 	if flow.Carrier.Valid() {
-		sharedGroup = fmt.Sprintf("carrier-%d-%d", flow.Carrier.OwnerID, flow.Carrier.Generation)
+		sharedGroup = memoryDirectorCarrierSharedGroup(flow.Carrier.OwnerID, flow.Carrier.Generation)
 	}
 	return MemoryDirectorCandidate{
 		ID:            memoryDirectorFlowCandidateID(flow),
@@ -1125,6 +1125,7 @@ func (t *adaptiveTimer) memoryDirectorStepWithFlowsAndTUNLocked(sample memorySam
 	// unsampled flow provider means "not offered this poll", not "the holder exited": the
 	// planner must not prune a live flow's failure/timeout/cancel backoff from such a poll.
 	obs.CandidatesIncomplete = !offerAllowed || (t.memoryDirectorFlowObservations != nil && !flowsSampled)
+	obs.PendingReturnSharedGroups = t.memoryDirectorPendingFlowReturnSharedGroupsLocked()
 	decision := t.memoryDirector.Next(obs, candidates, receipts)
 	if decision.Sequence == 0 {
 		// Next rejected this observation before consuming any input (a backward wall clock, or
