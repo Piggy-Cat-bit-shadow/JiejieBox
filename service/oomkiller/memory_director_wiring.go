@@ -1594,6 +1594,14 @@ func (t *adaptiveTimer) runDirectorReclaim(request *reclaimRequest) {
 		t.runDirectorFlowRetire(request)
 		return
 	}
+	if action.Kind != MemoryDirectorKindDNSCacheTrim {
+		// The kind vocabulary is deliberately wider than the executors wired here today.
+		// Falling through would call the DNS cache trimmer with another kind's target: an
+		// explicit not-executed receipt keeps a future producer from becoming an accidental
+		// execution, instead of silently turning the DNS owner into a catch-all executor.
+		t.memoryDirectorNotExecuted(request, "no executor is wired for candidate kind "+string(action.Kind))
+		return
+	}
 	if t.memoryDirectorDNSTrim == nil && t.memoryDirectorDNSTrimGeneration == nil && t.memoryDirectorDNSTrimPermit == nil {
 		t.memoryDirectorNotExecuted(request, "no DNS memory-cache trimmer is wired")
 		return
