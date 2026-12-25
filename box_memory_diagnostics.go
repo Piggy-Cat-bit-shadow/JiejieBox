@@ -16,6 +16,7 @@ import (
 type BoxMemoryResourceDiagnostics struct {
 	CapturedAt       time.Time
 	Connection       adapter.ConnectionMemoryDiagnostics
+	CarrierLeases    adapter.CarrierLeaseDiagnostics
 	DNS              dns.MemoryDiagnostics
 	TUN              adapter.TUNMemoryDiagnostics
 	XHTTPUpload      XHTTPUploadBudgetStatus
@@ -46,6 +47,9 @@ func (s *Box) MemoryResourceDiagnostics() BoxMemoryResourceDiagnostics {
 	}
 	if s.connection != nil {
 		result.Connection = s.connection.ConnectionMemoryDiagnostics()
+	}
+	if s.outbound != nil {
+		result.CarrierLeases = adapter.CollectCarrierLeaseDiagnostics(s.outbound.Outbounds())
 	}
 	if s.dnsRouter != nil {
 		result.DNS = s.dnsRouter.MemoryDiagnostics()

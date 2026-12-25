@@ -187,7 +187,10 @@ def resource_snapshot_summary(snapshot: dict[str, Any]) -> dict[str, Any]:
         dns = box.get("DNS") if isinstance(box.get("DNS"), dict) else {}
         summary["dns"] = {"cacheAvailable": dns.get("CacheAvailable"),
                           "historyAvailable": dns.get("HistoryAvailable"),
-                          "cache": dns.get("Cache"), "history": dns.get("History")}
+                          "cache": dns.get("Cache"), "history": dns.get("History"),
+                          "reverseMapping": dns.get("ReverseMapping"),
+                          "cacheBytesAreEstimated": dns.get("CacheBytesAreEstimated"),
+                          "historyBytesAreEstimated": dns.get("HistoryBytesAreEstimated")}
         tun = box.get("TUN") if isinstance(box.get("TUN"), dict) else {}
         holders = tun.get("Holders") if isinstance(tun.get("Holders"), list) else None
         summary["tun"] = {"holdersKnown": holders is not None, "holderCount": None if holders is None else len(holders)}
@@ -196,6 +199,7 @@ def resource_snapshot_summary(snapshot: dict[str, Any]) -> dict[str, Any]:
         summary["catalog"] = box.get("Catalog")
         summary["residencyOwners"] = box.get("ResidencyOwners")
         summary["residencyObjects"] = box.get("ResidencyObjects")
+        summary["carrierLeases"] = box.get("CarrierLeases")
     packet_flow = data.get("packetFlow") if isinstance(data, dict) else None
     if isinstance(packet_flow, dict):
         summary["packetFlow"] = {key: packet_flow.get(key) for key in

@@ -97,6 +97,17 @@ func TestBoxNewSharesOneUploadBudgetAcrossXHTTPOutbounds(t *testing.T) {
 	if status.Snapshot.Streams != 0 || status.Snapshot.Total() != 0 {
 		t.Fatalf("a freshly assembled Box already holds traffic: %+v", status.Snapshot)
 	}
+	if !status.Queue.Observed || status.Queue.Streams != 0 || status.Queue.PendingBytes != 0 {
+		t.Fatalf("the existing shared budget must report a measured empty queue, not a missing one: %+v", status.Queue)
+	}
+	diagnostics := instance.MemoryResourceDiagnostics()
+	if !diagnostics.CarrierLeases.Available {
+		t.Fatal("a Box with an outbound manager must report that the carrier lease walk was available")
+	}
+	if diagnostics.CarrierLeases.Owners != 2 || diagnostics.CarrierLeases.Reporting != 0 || diagnostics.CarrierLeases.Unsupported != 2 {
+		t.Fatalf("ordinary vless outbounds are unsupported carrier observers, not zero-leased carriers: %+v",
+			diagnostics.CarrierLeases)
+	}
 }
 
 func TestBoxNewKeepsALoneXHTTPOutboundOnTheSharedBudget(t *testing.T) {
@@ -118,5 +129,8 @@ func TestBoxWithoutXHTTPOutboundsHasNoUploadBudget(t *testing.T) {
 	}
 	if status.Snapshot.Capacity != 0 || status.Snapshot.Total() != 0 {
 		t.Fatalf("a non-XHTTP Box created a budget: %+v", status.Snapshot)
+	}
+	if status.Queue.Observed {
+		t.Fatalf("a Box without any XHTTP client has no budget to observe: %+v", status.Queue)
 	}
 }

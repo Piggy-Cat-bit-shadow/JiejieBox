@@ -126,12 +126,31 @@ func (b *boxUploadBudget) snapshot() v2rayxhttp.UploadBudgetSnapshot {
 	return b.budget.Snapshot()
 }
 
+// queueSnapshot reports the per-stream packet-up queue aggregate of the same shared budget. It
+// reads the budget pointer under the holder lock and releases it before taking the budget's own
+// locks, so the report path never nests the holder lock with the streaming accounting.
+func (b *boxUploadBudget) queueSnapshot() v2rayxhttp.UploadQueueSnapshot {
+	if b == nil {
+		return v2rayxhttp.UploadQueueSnapshot{}
+	}
+	b.access.Lock()
+	budget := b.budget
+	b.access.Unlock()
+	if budget == nil {
+		return v2rayxhttp.UploadQueueSnapshot{}
+	}
+	return budget.QueueSnapshot()
+}
+
 // XHTTPUploadBudgetStatus is the Box-wide packet-up upload budget as diagnostics see it:
 // how many XHTTP clients asked for it (each asks once, at construction) and the shared
-// ledger's snapshot. A Box with two XHTTP outbounds reports Clients=2 and ONE snapshot.
+// ledger's snapshot. Queue is the aggregate of the packet-up stream queues that draw from that
+// same budget (each stream once). A Box with two XHTTP outbounds reports Clients=2 and ONE
+// snapshot; Queue.Observed is false when no XHTTP client constructed a budget.
 type XHTTPUploadBudgetStatus struct {
 	Clients  int
 	Snapshot v2rayxhttp.UploadBudgetSnapshot
+	Queue    v2rayxhttp.UploadQueueSnapshot
 }
 
 // XHTTPUploadBudgetStatus reports the Box's shared XHTTP upload budget. A Box that never
@@ -144,5 +163,6 @@ func (s *Box) XHTTPUploadBudgetStatus() XHTTPUploadBudgetStatus {
 	return XHTTPUploadBudgetStatus{
 		Clients:  s.uploadBudget.requestCount(),
 		Snapshot: s.uploadBudget.snapshot(),
+		Queue:    s.uploadBudget.queueSnapshot(),
 	}
 }

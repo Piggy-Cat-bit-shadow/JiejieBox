@@ -242,6 +242,7 @@ type LazyOutbound[T any] struct {
 var _ adapter.Outbound = (*LazyOutbound[struct{}])(nil)
 var _ adapter.Lifecycle = (*LazyOutbound[struct{}])(nil)
 var _ adapter.CarrierObserver = (*LazyOutbound[struct{}])(nil)
+var _ adapter.CarrierLeaseObserver = (*LazyOutbound[struct{}])(nil)
 
 var carrierIdentitySequence atomic.Uint64
 
@@ -994,6 +995,30 @@ func (lz *LazyOutbound[T]) CarrierObservations() []adapter.CarrierObservation {
 		observation.IdleFor = time.Since(time.Unix(0, lz.lastUse))
 	}
 	return []adapter.CarrierObservation{observation}
+}
+
+// CarrierLeaseObservations implements adapter.CarrierLeaseObserver. Unlike CarrierObservations,
+// which describes only a published expansion for the scheduler, this answers in every lifecycle
+// state: a building or retiring owner, and a terminal one, are not hidden. The counters are the
+// same owner fields the reclamation policy reads; nothing here builds, dials, evicts or waits.
+func (lz *LazyOutbound[T]) CarrierLeaseObservations() []adapter.CarrierLeaseObservation {
+	lz.access.Lock()
+	defer lz.access.Unlock()
+	observation := adapter.CarrierLeaseObservation{
+		Reference:      lz.carrierReferenceLocked(),
+		State:          lz.state.String(),
+		Expanded:       lz.state == LazyStateReady,
+		Dialing:        lz.dialing,
+		Leased:         int(lz.leased),
+		OpenConns:      int(lz.conns),
+		Idle:           lz.state == LazyStateReady && lz.dialing == 0 && lz.leased == 0 && lz.conns == 0,
+		EstimatedBytes: int64(lz.expansionEstimate),
+		Unit:           lz.unit.String(),
+	}
+	if lz.lastUse != 0 {
+		observation.IdleFor = time.Since(time.Unix(0, lz.lastUse))
+	}
+	return []adapter.CarrierLeaseObservation{observation}
 }
 
 // AcquireExpansionLease implements ExpansionLease: it pins the published expansion for one manager

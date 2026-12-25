@@ -178,3 +178,77 @@ func (b *UploadBudget) Snapshot() UploadBudgetSnapshot {
 	}
 	return b.pool.stats()
 }
+
+// UploadQueueSnapshot is the report-time aggregate of the packet-up streams bound to ONE shared
+// UploadBudget. It reads each stream's own queue ledger (packetUplink.stats): PendingBytes is
+// payload queued and not yet handed to a POST, InFlightBytes is payload a live POST owns (left
+// the queue but its array is still alive), RetainedCapacity/AllocatedCapacity are queue-array
+// capacities, and AbandonedBytes is accepted data no POST will ever deliver. The budget snapshot
+// answers "how many bytes are charged"; this answers "where are they in the stream queues".
+//
+// Observed is true only when a budget existed. A true snapshot with Streams=0 is a measured empty
+// budget, not a missing one. Streams counts each bound uplink once. The sums are assembled from
+// per-stream consistent snapshots taken one after another, not one transaction across streams;
+// they can move while a stream posts. PendingHighWater/InFlightHighWater are maxima over the
+// current streams, not sums of historical peaks.
+type UploadQueueSnapshot struct {
+	Observed          bool
+	Streams           int
+	PendingBytes      int
+	InFlightBytes     int
+	InFlightPosts     int
+	RetainedCapacity  int
+	AllocatedCapacity int
+	SharedHeldBytes   int
+	PendingHighWater  int
+	InFlightHighWater int
+	AcceptedBytes     uint64
+	PostedBytes       uint64
+	AbandonedBytes    uint64
+}
+
+// QueueSnapshot aggregates the live packet-up streams bound to this budget. It allocates one slice
+// of stream pointers per call, takes each stream's own queue lock and the budget's held/allocated
+// lookup, and retains nothing. It is a report-time read: no write, post or allocation path calls it.
+func (b *UploadBudget) QueueSnapshot() UploadQueueSnapshot {
+	if b == nil || b.pool == nil {
+		return UploadQueueSnapshot{}
+	}
+	return b.pool.queueSnapshot()
+}
+
+func (b *sharedUplinkBudget) queueSnapshot() UploadQueueSnapshot {
+	if b == nil {
+		return UploadQueueSnapshot{}
+	}
+	b.access.Lock()
+	uplinks := make([]*packetUplink, 0, len(b.charges))
+	for uplink := range b.charges {
+		uplinks = append(uplinks, uplink)
+	}
+	b.access.Unlock()
+	result := UploadQueueSnapshot{Observed: true}
+	for _, uplink := range uplinks {
+		if uplink == nil || uplink.budget == nil {
+			continue
+		}
+		stats := uplink.stats()
+		result.Streams++
+		result.PendingBytes += stats.PendingBytes
+		result.InFlightBytes += stats.InFlightBytes
+		result.InFlightPosts += stats.InFlightPosts
+		result.RetainedCapacity += stats.RetainedCapacity
+		result.AllocatedCapacity += stats.AllocatedCapacity
+		result.SharedHeldBytes += stats.SharedHeldBytes
+		if stats.PendingHighWater > result.PendingHighWater {
+			result.PendingHighWater = stats.PendingHighWater
+		}
+		if stats.InFlightHighWater > result.InFlightHighWater {
+			result.InFlightHighWater = stats.InFlightHighWater
+		}
+		result.AcceptedBytes += stats.AcceptedBytes
+		result.PostedBytes += stats.PostedBytes
+		result.AbandonedBytes += stats.AbandonedBytes
+	}
+	return result
+}

@@ -122,6 +122,19 @@ const (
 	ResidencyUnitHeavy
 )
 
+// String names the unit that follows the ResidencyUnit value. The report must carry what an
+// estimate counts; an unknown value is kept distinct rather than folded into "default".
+func (u ResidencyUnit) String() string {
+	switch u {
+	case ResidencyUnitDefault:
+		return "default"
+	case ResidencyUnitHeavy:
+		return "heavy"
+	default:
+		return "unknown"
+	}
+}
+
 // unitCap returns the configured count cap for a unit, and whether per-unit accounting is on at all.
 // A unit with no entry is capped by MaxExpanded, so a policy that lists only the heavy unit still holds
 // everything else to the global number.

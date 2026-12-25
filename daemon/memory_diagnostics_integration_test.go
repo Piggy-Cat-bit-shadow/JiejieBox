@@ -269,11 +269,16 @@ func TestProductionStartStopPowerDiagnosticsSurviveArchive(t *testing.T) {
 		if decoded.ResourceSnapshot != nil {
 			var boxData map[string]json.RawMessage
 			if json.Unmarshal(decoded.ResourceSnapshot.Data["box"], &boxData) == nil && boxData != nil {
-				for _, key := range []string{"Connection", "DNS", "TUN", "XHTTPUpload", "DatagramUpload", "Catalog", "ResidencyOwners", "ResidencyObjects"} {
+				for _, key := range []string{"Connection", "CarrierLeases", "DNS", "TUN", "XHTTPUpload", "DatagramUpload", "Catalog", "ResidencyOwners", "ResidencyObjects"} {
 					require.Contains(t, boxData, key)
 				}
 				require.Contains(t, string(boxData["DatagramUpload"]), `"Capacity":2097152`)
 				require.Contains(t, string(boxData["Connection"]), `"ActualCapacityObserved":false`, "copy bytes must stay labelled estimates")
+				require.Contains(t, string(boxData["CarrierLeases"]), `"Available":true`,
+					"the real Box report must walk its outbound owner set for carrier leases")
+				require.Contains(t, string(boxData["DNS"]), `"ReverseMapping"`)
+				require.Contains(t, string(boxData["DNS"]), `"CacheBytesAreEstimated"`)
+				require.Contains(t, string(boxData["XHTTPUpload"]), `"Queue"`)
 				sawBoxResources = true
 			}
 		}

@@ -310,7 +310,7 @@ func NewRouter(ctx context.Context, logFactory log.Factory, options option.DNSOp
 	})
 	router.client = router.concreteClient
 	if options.ReverseMapping {
-		router.dnsReverseMapping = common.Must1(freelru.New[netip.Addr, string](1024, maphash.NewHasher[netip.Addr]().Hash32, true))
+		router.dnsReverseMapping = common.Must1(freelru.New[netip.Addr, string](reverseMappingCapacity, maphash.NewHasher[netip.Addr]().Hash32, true))
 	}
 	return router, nil
 }

@@ -1,6 +1,7 @@
 package dns
 
 import (
+	"net/netip"
 	"sync"
 	"testing"
 	"time"
@@ -17,7 +18,11 @@ func TestRouterMemoryDiagnosticsDistinguishesUnavailableFromZero(t *testing.T) {
 
 	none := router.MemoryDiagnostics()
 	require.False(t, none.CacheAvailable)
+	require.False(t, none.CacheBytesAreEstimated)
 	require.False(t, none.HistoryAvailable)
+	require.False(t, none.HistoryBytesAreEstimated)
+	require.False(t, none.ReverseMapping.Available,
+		"ReverseMapping is not configured by this fixture; that is unavailable, not zero entries")
 	require.NotEmpty(t, none.HistoryUnavailableReason)
 	require.Zero(t, none.History.Entries, "the zero value is only a placeholder while HistoryAvailable is false")
 
@@ -29,6 +34,7 @@ func TestRouterMemoryDiagnosticsDistinguishesUnavailableFromZero(t *testing.T) {
 	}, time.Second, time.Millisecond, "enabled history must reach the snapshot")
 	history := router.MemoryDiagnostics()
 	require.True(t, history.HistoryAvailable)
+	require.True(t, history.HistoryBytesAreEstimated, "history bytes are owner accounting, not a heap measurement")
 	require.Greater(t, history.History.Bytes, 0)
 	require.GreaterOrEqual(t, history.History.Entries, 1)
 	require.Zero(t, history.HistoryUnavailableReason)
@@ -44,8 +50,34 @@ func TestRouterMemoryDiagnosticsReusesTheCacheLedger(t *testing.T) {
 
 	diagnostics := router.MemoryDiagnostics()
 	require.True(t, diagnostics.CacheAvailable)
+	require.True(t, diagnostics.CacheBytesAreEstimated)
 	require.Equal(t, before, diagnostics.Cache)
 	require.False(t, diagnostics.HistoryAvailable, "history is off in this fixture")
+	require.True(t, diagnostics.ReverseMapping.Available)
+	require.Equal(t, reverseMappingCapacity, diagnostics.ReverseMapping.Capacity)
+	require.Equal(t, router.dnsReverseMapping.Len(), diagnostics.ReverseMapping.Entries)
+}
+
+// TestRouterMemoryDiagnosticsReportsReverseMappingAsASeparateHolder pins the "DNS holders" gap:
+// the reverse address-to-name cache is a real, bounded holder outside the exact/negative byte
+// ledger. Its exact entry count must be readable without purging it or changing the cache ledger.
+func TestRouterMemoryDiagnosticsReportsReverseMappingAsASeparateHolder(t *testing.T) {
+	router := newCachePermitTestRouter(t, 4)
+	before := router.MemoryDiagnostics()
+	require.True(t, before.ReverseMapping.Available)
+	require.Equal(t, reverseMappingCapacity, before.ReverseMapping.Capacity)
+	require.Equal(t, router.dnsReverseMapping.Len(), before.ReverseMapping.Entries)
+	require.Greater(t, before.Cache.UsedBytes, int64(0))
+
+	address := netip.MustParseAddr("203.0.113.77")
+	router.dnsReverseMapping.AddWithLifetime(address, "reverse-holder.example", time.Minute)
+	after := router.MemoryDiagnostics()
+	require.Equal(t, before.ReverseMapping.Entries+1, after.ReverseMapping.Entries,
+		"the report reads the existing holder's count, including the new mapping")
+	require.Equal(t, before.Cache.UsedBytes, after.Cache.UsedBytes,
+		"the reverse mapping is not part of the byte-budgeted cache ledger")
+	require.Equal(t, before.Cache.ExactEntries, after.Cache.ExactEntries)
+	require.Equal(t, before.Cache.NegativeEntries, after.Cache.NegativeEntries)
 }
 
 // TestRouterMemoryDiagnosticsConcurrentWithCacheInitialization pins the D17/D09 read-path race:
