@@ -477,10 +477,20 @@ func TestDirectDiagnosticCannotExceedEventCapacity(t *testing.T) {
 	recorder := NewRecorder(Options{})
 	recorder.started = true
 	recorder.baseTime = time.Now()
+	// A buffer full of ordinary noise makes room by discarding exactly one ordinary record for
+	// the critical fact; the hard capacity itself is unchanged and the drop is counted.
 	recorder.events = make([]eventRecord, eventCapacity)
-	require.False(t, recorder.RecordMemoryDiagnostic(MemoryDiagnosticEvent{Kind: "review"}))
+	require.True(t, recorder.RecordMemoryDiagnostic(MemoryDiagnosticEvent{Kind: "review"}))
 	require.Len(t, recorder.events, eventCapacity)
 	require.EqualValues(t, 1, recorder.recordsDropped)
+	// When every slot already holds critical evidence, a new critical fact is refused. It can
+	// never grow the event array past eventCapacity.
+	for index := range recorder.events {
+		recorder.events[index].Type = eventTypeMemoryCheckpoint
+	}
+	require.False(t, recorder.RecordMemoryDiagnostic(MemoryDiagnosticEvent{Kind: "review"}))
+	require.Len(t, recorder.events, eventCapacity)
+	require.EqualValues(t, 2, recorder.recordsDropped)
 }
 
 // Repeated recorder starts while a platform provider is already blocked must not accumulate

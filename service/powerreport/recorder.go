@@ -187,8 +187,9 @@ type Recorder struct {
 	burstsStarted    uint64
 	burstsSuppressed uint64
 	burstSamples     uint64
-	// recordsDropped counts records discarded because the pending buffer hit its cap after a
-	// failed write. It is the report's own statement that the series has a hole.
+	// recordsDropped counts records discarded because a pending buffer hit its cap after a
+	// failed write, or because an event was refused/evicted at the 8192 hard cap. It is the
+	// report's own statement that the series has a hole.
 	recordsDropped uint64
 	// storageBroken records that a rollback failed, so the timeline may now contain a partial line.
 	// It is a one-way state for the lifetime of this recording: a later successful flush cannot

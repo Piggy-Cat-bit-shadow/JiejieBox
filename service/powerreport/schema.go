@@ -40,8 +40,10 @@ type samplingStats struct {
 	// BurstTriggers counts every trigger received, including the merged and suppressed ones, by
 	// reason.
 	BurstTriggers map[string]uint64 `json:"burstTriggers,omitempty"`
-	// RecordsDropped counts records discarded after a failed write filled the pending buffer. A
-	// non-zero value means the timeline has a hole and why.
+	// RecordsDropped counts records discarded because a pending buffer hit its cap: rows/events
+	// after a failed write, an ordinary event refused at the 8192 hard event cap, or the oldest
+	// ordinary event evicted to make room for a critical fact. A non-zero value means the
+	// timeline or the event stream has a hole; the dropped eventIds are not re-used.
 	RecordsDropped uint64 `json:"recordsDropped,omitempty"`
 	// DiagnosticsDropped counts accepted-path diagnostic facts lost because the non-blocking
 	// producer queue was full or a final capacity overflow could not be written. Non-zero means

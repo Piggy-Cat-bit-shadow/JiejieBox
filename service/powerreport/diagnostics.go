@@ -341,17 +341,51 @@ func (r *Recorder) newDiagnosticRecord(kind string, observed time.Time, recorded
 	return record
 }
 
+// isCriticalEvent reports whether an event is evidence the report exists to keep: the checkpoints
+// and observations that establish identity and memory state, the producer diagnostics that
+// explain an action, and the reclaim/close-all action records themselves. Ordinary platform
+// noise (screen, network, break, burst boundaries) must not be able to crowd these out.
+func isCriticalEvent(event eventRecord) bool {
+	switch event.Type {
+	case eventTypeMemoryDiagnostic, eventTypeMemoryCheckpoint, eventTypeMemoryObservation,
+		eventTypeReclaim, eventTypeCloseAllRequested, eventTypeCloseAllTraversal:
+		return true
+	}
+	return false
+}
+
 // appendEventLocked is the single hard-capacity gate for the event stream. It is called with
 // recorder.access held. A caller that receives false must not report success; recordsDropped
-// accounts for every refused event. This closes the path where direct diagnostics, checkpoints,
+// accounts for every discarded event. This closes the path where direct diagnostics, checkpoints,
 // burst boundaries or legacy reclaim events could grow past eventCapacity.
+//
+// At the hard cap a critical event displaces the OLDEST ordinary event rather than being
+// refused. Without this, a flood of e.g. screen or network events would fill all 8192 slots and
+// the next urgent checkpoint/action diagnostic would be lost even though it is the evidence the
+// report exists to keep. Only ordinary records can be victims; if the buffer is already entirely
+// critical, the new critical record is refused and counted like any other drop. The victim was
+// already appended, so its eventId becomes a visible hole and recordsDropped says how many holes
+// exist. A flush is requested because the batch has reached the hard cap and must be written out;
+// that keeps the memory bounded. This never runs disk I/O in the producer.
 func (r *Recorder) appendEventLocked(event eventRecord) bool {
-	if len(r.events) >= eventCapacity {
-		r.recordsDropped++
-		return false
+	if len(r.events) < eventCapacity {
+		r.events = append(r.events, event)
+		return true
 	}
-	r.events = append(r.events, event)
-	return true
+	if isCriticalEvent(event) {
+		for index := range r.events {
+			if isCriticalEvent(r.events[index]) {
+				continue
+			}
+			copy(r.events[index:], r.events[index+1:])
+			r.events[len(r.events)-1] = event
+			r.recordsDropped++
+			r.quickFlushRequested.Store(true)
+			return true
+		}
+	}
+	r.recordsDropped++
+	return false
 }
 
 // RecordMemoryDiagnostic appends one producer-side fact without touching the sampling timer,
