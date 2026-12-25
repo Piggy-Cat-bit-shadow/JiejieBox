@@ -922,10 +922,14 @@ expect_notes_fail() {
   fi
 }
 
+# This is an intentionally unreleased sentinel, not the next version. Pinning a real upcoming
+# version here made the release-contract self-test fail as soon as that version's notes were
+# drafted in the repository CHANGELOG.
+unreleased_version=999.999.999
 expect_notes_fail "history notes: an unreleased version with no section or manifest entry still fails" "no reviewed historical notes entry" \
-  --changelog "$repo_root/CHANGELOG.md" --version 0.1.69 --recovery --history-dir "$hist_dir" --tag v0.1.69 --tag-sha "$hist_sha"
-expect_notes_fail "history notes: a new candidate with no section has no fallback" "has no '## [v0.1.69]" \
-  --changelog "$repo_root/CHANGELOG.md" --version 0.1.69
+  --changelog "$repo_root/CHANGELOG.md" --version "$unreleased_version" --recovery --history-dir "$hist_dir" --tag "v$unreleased_version" --tag-sha "$hist_sha"
+expect_notes_fail "history notes: a new candidate with no section has no fallback" "has no '## [v$unreleased_version]" \
+  --changelog "$repo_root/CHANGELOG.md" --version "$unreleased_version"
 expect_notes_fail "history notes: wrong tag SHA is refused" "bind peeled commit" \
   --changelog "$hist_changelog" --version 0.1.67 --recovery --history-dir "$hist_dir" --tag v0.1.67 --tag-sha 1111111111111111111111111111111111111111
 expect_notes_fail "history notes: candidate mode may not use the historical fallback" "only accepted with --recovery" \
