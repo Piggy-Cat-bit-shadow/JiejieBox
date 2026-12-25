@@ -97,6 +97,14 @@ type Options struct {
 	// normal Close path archives the sealed report and Manager continues with a new segment
 	// whose metadata names the previous reportId. Tests set a small value.
 	DraftBudgetBytes int64
+	// OnDraftBudgetSealed is optional. Manager calls it exactly once after a budget-sealed report
+	// has been archived successfully: reportPath is the finalized archive directory (the exact
+	// just-sealed report, a safe keepPath for retention). The callback runs after Manager locks
+	// are released and never on the recording worker. It is not called when the seal Close failed
+	// or when an explicit Manager.Close won before the continuation. libbox PowerReportOptions
+	// injects the existing power archive retention policy here; the implementation may prune
+	// older archives and must not block the recorder. A panic is recovered and logged.
+	OnDraftBudgetSealed func(reportPath string)
 	// AuxiliarySnapshot is optional. When set, one dedicated sampler goroutine invokes it; the
 	// existing recording worker only waits a bounded 500 ms for a reply and wakes immediately on
 	// Close. It must return an immutable value. nil means the feature is absent, not zero.
@@ -223,6 +231,7 @@ type Recorder struct {
 	continuationOf    string
 	continuationGapMS int64
 	onDraftSealed     func(error)
+	archivePath       string
 	closeDone         chan struct{}
 	closeErr          error
 	closeCompletedAt  time.Time
@@ -486,6 +495,7 @@ func (r *Recorder) Close() error {
 	r.access.Lock()
 	storageBroken := r.storageBroken
 	r.access.Unlock()
+	archivedPath := ""
 	if flushErr != nil || metadataErr != nil || storageBroken || pendingDiagnosticsErr != nil {
 		// Archiving a recording whose tail or document could not be written would publish an
 		// incomplete report under a name that says it is complete. No completion marker means the
@@ -496,14 +506,19 @@ func (r *Recorder) Close() error {
 	} else if err := r.writeCompletionMarker(); err != nil {
 		// The draft is complete but the proof could not be written; Start will quarantine it.
 		closeErrors = append(closeErrors, E.Cause(err, "power report: write completion marker"))
-	} else if err := finalizeDraft(r.draftPath); err != nil {
+	} else if path, err := finalizeDraftPath(r.draftPath); err != nil {
 		// The marker is on disk: the next Start archives this complete draft.
 		closeErrors = append(closeErrors, err)
+	} else {
+		archivedPath = path
 	}
 	result := errors.Join(closeErrors...)
 	r.access.Lock()
 	r.closeErr = result
 	r.closeCompletedAt = time.Now()
+	if archivedPath != "" {
+		r.archivePath = archivedPath
+	}
 	close(r.closeDone)
 	r.access.Unlock()
 	return result

@@ -757,6 +757,14 @@ def self_test() -> None:
     assert continuation["memoryDiagnosticsMetadata"]["continuationOf"] == "r1"
     assert continuation["memoryDiagnosticsMetadata"]["continuationGapMs"] == 7
     assert any("continuation segment" in item for item in continuation["answers"])
+    annotate_continuation_chains([continuation])
+    assert continuation["continuationChain"]["truncated"] is True
+    assert continuation["continuationChain"]["predecessorAvailable"] is False
+    assert any("truncated" in item for item in continuation["cannotAnswer"])
+    predecessor = {"memoryDiagnosticsMetadata": {"reportId": "r1"}}
+    annotate_continuation_chains([predecessor, continuation])
+    assert continuation["continuationChain"]["truncated"] is False
+    assert continuation["continuationChain"]["predecessorAvailable"] is True
     # Incomplete-draft controls: only an explicit status document unlocks prefix parsing. Normal
     # archives with malformed JSON or duplicate identities must still be rejected.
     with tempfile.TemporaryDirectory() as directory:
@@ -814,6 +822,46 @@ def self_test() -> None:
     print("self-test PASS: missing-not-zero, legacy gain mismatch, duplicate event ids, no zero-peak erosion, explicit incomplete prefix")
 
 
+def annotate_continuation_chains(reports: list[dict[str, Any]]) -> None:
+    """Mark whether each continuation's predecessor is among the supplied reports.
+
+    Retention may prune old continuation segments while the newest report's continuationOf
+    still points at the removed reportId. A single archive cannot prove that its predecessor
+    exists; absence from the supplied set therefore means the chain is truncated (pruned or not
+    supplied), never a complete lineage.
+    """
+    by_report_id: dict[str, dict[str, Any]] = {}
+    for report in reports:
+        md = report.get("memoryDiagnosticsMetadata")
+        if isinstance(md, dict):
+            report_id = md.get("reportId")
+            if isinstance(report_id, str) and report_id:
+                by_report_id[report_id] = report
+    for report in reports:
+        md = report.get("memoryDiagnosticsMetadata")
+        if not isinstance(md, dict):
+            continue
+        continuation_of = md.get("continuationOf")
+        if not continuation_of:
+            report["continuationChain"] = {"isContinuation": False, "truncated": False}
+            continue
+        predecessor_available = continuation_of in by_report_id
+        report["continuationChain"] = {
+            "isContinuation": True,
+            "continuationOf": continuation_of,
+            "predecessorAvailable": predecessor_available,
+            "truncated": not predecessor_available,
+        }
+        if not predecessor_available:
+            cannot = report.setdefault("cannotAnswer", [])
+            if isinstance(cannot, list):
+                cannot.append(
+                    "the predecessor reportId %s named by continuationOf is not among the provided archives; "
+                    "it may have been removed by retention or merely not supplied. This continuation chain is truncated, not a complete lineage."
+                    % continuation_of
+                )
+
+
 def main() -> int:
     parser = argparse.ArgumentParser()
     parser.add_argument("archives", nargs="*", type=Path)
@@ -829,6 +877,7 @@ def main() -> int:
         except Exception as exc:
             print(f"ERROR {archive.name}: {exc}", file=sys.stderr)
             return 2
+    annotate_continuation_chains(results)
     output = json.dumps({"schema": "jjb-mem-diag-recalc-v1", "reports": results}, ensure_ascii=False, indent=2) + "\n"
     if args.out:
         args.out.parent.mkdir(parents=True, exist_ok=True)

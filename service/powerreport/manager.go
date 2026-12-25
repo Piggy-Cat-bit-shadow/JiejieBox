@@ -50,25 +50,51 @@ func (m *Manager) startLocked(options Options, continuationOf string, continuati
 // pointer to nil) or another Start wins and no continuation is created. A failed seal is not
 // hidden: the recorder is detached and the error is logged, so the incomplete draft is left to
 // the ordinary recovery quarantine instead of starting an endless retry loop.
+//
+// The optional retention callback is invoked outside Manager locks, on this seal goroutine
+// (never on the recording worker). It receives the exact archived path, which is not "newest by
+// mtime": OOM promotion names from draft mtime and rotated power segments can share a second.
+// A panic in the callback is recovered and logged so retention can never stop recording.
 func (m *Manager) continueAfterDraftBudget(sealed *Recorder, sealErr error) {
+	archivePath, retention, startErr := m.continueAfterDraftBudgetLocked(sealed, sealErr)
+	if startErr != nil {
+		sealed.logger.Error("power report: start continuation segment: ", startErr)
+	}
+	if archivePath == "" || retention == nil {
+		return
+	}
+	func() {
+		defer func() {
+			if recovered := recover(); recovered != nil {
+				sealed.logger.Error("power report: archive retention callback panic: ", recovered)
+			}
+		}()
+		retention(archivePath)
+	}()
+}
+
+func (m *Manager) continueAfterDraftBudgetLocked(sealed *Recorder, sealErr error) (string, func(string), error) {
 	m.access.Lock()
 	defer m.access.Unlock()
 	if m.recorder.Load() != sealed {
-		return
+		return "", nil, nil
 	}
 	if sealErr != nil {
 		m.recorder.Store(nil)
 		sealed.logger.Error("power report: draft budget seal failed; recording stopped: ", sealErr)
-		return
+		return "", nil, nil
 	}
 	options := m.options
 	// A continuation begins while the service is already running; it is not a cold start.
 	options.StartClassification = StartClassificationMidSession
 	gapMS := time.Since(sealed.closeCompletedAt).Milliseconds()
-	if err := m.startLocked(options, sealed.reportID, gapMS); err != nil {
+	archivePath := sealed.archivePath
+	retention := options.OnDraftBudgetSealed
+	startErr := m.startLocked(options, sealed.reportID, gapMS)
+	if startErr != nil {
 		m.recorder.Store(nil)
-		sealed.logger.Error("power report: start continuation segment: ", err)
 	}
+	return archivePath, retention, startErr
 }
 
 func (m *Manager) Close() error {

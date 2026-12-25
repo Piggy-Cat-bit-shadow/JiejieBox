@@ -175,24 +175,32 @@ func uniqueQuarantinePath(basePath string, complete bool) string {
 // received success. A failed archive now returns the error and leaves the draft where it is, so the
 // next start can discard it explicitly and an operator can recover it.
 func finalizeDraft(draftPath string) error {
+	_, err := finalizeDraftPath(draftPath)
+	return err
+}
+
+// finalizeDraftPath is finalizeDraft returning the destination it chose. The recorder records
+// that path so a budget seal can hand the exact just-sealed archive (not "newest by mtime") to
+// the optional post-seal retention callback.
+func finalizeDraftPath(draftPath string) (string, error) {
 	reportsPath := filepath.Join(filepath.Dir(draftPath), ReportsDirectoryName)
 	info, err := os.Stat(draftPath)
 	if err != nil {
-		return E.Cause(err, "power report: stat draft")
+		return "", E.Cause(err, "power report: stat draft")
 	}
 	if !info.IsDir() {
-		return E.New("power report: draft is not a directory")
+		return "", E.New("power report: draft is not a directory")
 	}
 	entries, err := os.ReadDir(draftPath)
 	if err != nil {
-		return E.Cause(err, "power report: read draft")
+		return "", E.Cause(err, "power report: read draft")
 	}
 	if len(entries) == 0 {
-		return E.New("power report: draft is empty")
+		return "", E.New("power report: draft is empty")
 	}
 	err = os.MkdirAll(reportsPath, 0o777)
 	if err != nil {
-		return E.Cause(err, "power report: create reports directory")
+		return "", E.Cause(err, "power report: create reports directory")
 	}
 	destName := info.ModTime().UTC().Format("2006-01-02T15-04-05")
 	destPath := filepath.Join(reportsPath, destName)
@@ -202,13 +210,13 @@ func finalizeDraft(draftPath string) error {
 			break
 		}
 		if i > 1000 {
-			return E.New("power report: no free archive name for ", destName)
+			return "", E.New("power report: no free archive name for ", destName)
 		}
 		destPath = filepath.Join(reportsPath, destName+"-"+strconv.Itoa(i))
 	}
 	err = os.Rename(draftPath, destPath)
 	if err != nil {
-		return E.Cause(err, "power report: archive draft")
+		return "", E.Cause(err, "power report: archive draft")
 	}
-	return nil
+	return destPath, nil
 }

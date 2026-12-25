@@ -38,6 +38,13 @@ func PowerReportOptions(startedService *daemon.StartedService) powerreport.Optio
 		Metadata:            metadata,
 		OwnerCallback:       chownReport,
 		StartClassification: startedService.PowerReportStartClassification(),
+		// Each budget-sealed power segment triggers the same power archive retention policy as
+		// the start-time call, with the exact just-sealed archive as keepPath. Manager invokes
+		// this outside its locks after the seal Close succeeded; the callback may prune older
+		// segments (count/age/size) while continuous recording keeps the directory bounded.
+		OnDraftBudgetSealed: func(reportPath string) {
+			pruneReports(reportsPath, reportPath, time.Now().UTC())
+		},
 		// The tracker view is read through the captured instance, so a reload cannot mix the
 		// counts of two boxes, and the generation travels with the numbers.
 		ConnectionStats: startedService.ConnectionStats,
