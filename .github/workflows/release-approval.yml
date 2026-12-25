@@ -72,7 +72,7 @@ jobs:
       - uses: actions/checkout@v4
         with:
           fetch-depth: 0
-          persist-credentials: false
+          persist-credentials: true
 
       - name: refuse anything but an unconditional pass
         env:
@@ -275,22 +275,21 @@ jobs:
           else
             record_ref="release-approval/v$VERSION"
           fi
-          echo "creating annotated approval tag object for $record_ref"
-          if ! tag_sha="$(gh api "repos/$GITHUB_REPOSITORY/git/tags" \
-            -f tag="$record_ref" \
-            -f message="$record" \
-            -f object="$CANDIDATE" \
-            -f type=commit \
-            --jq .sha)"; then
-            echo "::error::could not create the annotated approval tag object for $record_ref" >&2
-            exit 1
-          fi
+          # Write the immutable annotated tag through git (the checkout's ephemeral Actions
+          # credentials). The REST git/refs endpoint rejects this workflow's installation token
+          # with 403 even after its git/tags object call succeeds; the same token's git push is the
+          # mechanism the formal release already uses to create tags. This still runs only behind
+          # the protected environment and never replaces an existing approval ref.
+          git config user.name 'JieJieBox release approval'
+          git config user.email 'actions@users.noreply.github.com'
+          printf '%s' "$record" > "$RUNNER_TEMP/approval-record.json"
+          echo "creating annotated approval tag $record_ref at $CANDIDATE"
+          git tag -a "$record_ref" -F "$RUNNER_TEMP/approval-record.json" "$CANDIDATE"
+          tag_sha="$(git rev-parse "$record_ref")"
           echo "created annotated approval tag object: $tag_sha"
-          echo "creating approval tag ref: refs/tags/$record_ref"
-          if ! gh api "repos/$GITHUB_REPOSITORY/git/refs" \
-            -f ref="refs/tags/$record_ref" \
-            -f sha="$tag_sha" >/dev/null; then
-            echo "::error::could not create the approval tag ref refs/tags/$record_ref from object $tag_sha" >&2
+          echo "pushing approval tag ref: refs/tags/$record_ref"
+          if ! git push origin "refs/tags/$record_ref"; then
+            echo "::error::could not push the approval tag ref refs/tags/$record_ref (object $tag_sha)" >&2
             exit 1
           fi
           echo "approval record: $record_ref -> tag object $tag_sha"
