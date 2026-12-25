@@ -44,4 +44,86 @@ final class PacketFlowMemoryControlAdapter: Libbox.PacketFlowMemoryControlBridge
     func retirePacketFlowMemoryGeneration(_ generation: UInt64) -> Libbox.PacketFlowMemoryApplyResult {
         convert(receiver.retirePacketFlowMemoryGeneration(generation))
     }
+
+    /// Read-only snapshot of the receiver's live fallback bridge. Nothing here applies or retires
+    /// a policy. A nil receiver snapshot (no attached receiver bridge or a stopped bridge) and a
+    /// bridge from any other generation are explicit unavailable values; their numeric fields are
+    /// placeholders and must not be presented as measured zero.
+    func readPacketFlowMemorySnapshot(_ expectedBridgeGeneration: UInt64) -> Libbox.PacketFlowMemorySnapshot {
+        guard let snapshot = receiver.packetFlowMemorySnapshot() else {
+            return Self.unavailableSnapshot("bridgeUnavailable")
+        }
+        guard snapshot.generation != 0 else {
+            return Self.unavailableSnapshot("invalidGeneration")
+        }
+        if expectedBridgeGeneration != 0, snapshot.generation != expectedBridgeGeneration {
+            return Self.unavailableSnapshot("staleGeneration")
+        }
+        let lastApplyResult: Libbox.PacketFlowMemoryApplyResult
+        if let result = snapshot.lastApplyResult {
+            lastApplyResult = convert(result)
+        } else {
+            lastApplyResult = Self.noApplyResult
+        }
+        return Libbox.PacketFlowMemorySnapshot(
+            available: true,
+            reason: "",
+            generation: snapshot.generation,
+            appliedPolicyGeneration: snapshot.appliedPolicyGeneration,
+            appliedPolicyVersion: snapshot.appliedPolicyVersion,
+            freezeReads: snapshot.freezeReads,
+            maxPendingPackets: snapshot.maxPendingPackets,
+            maxPendingBytes: snapshot.maxPendingBytes,
+            pendingPackets: snapshot.pendingPackets,
+            pendingBytes: snapshot.pendingBytes,
+            retainedPendingFrames: snapshot.retainedPendingFrames,
+            retainedPendingBytes: snapshot.retainedPendingBytes,
+            pendingArrayCapacityFrames: snapshot.pendingArrayCapacityFrames,
+            pendingArrayCapacityBytes: snapshot.pendingArrayCapacityBytes,
+            receiveBufferBytes: snapshot.receiveBufferBytes,
+            inFlightReadCallbacks: snapshot.inFlightReadCallbacks,
+            frozenReadCallbacks: snapshot.frozenReadCallbacks,
+            droppedToCore: snapshot.droppedToCore,
+            droppedToSystem: snapshot.droppedToSystem,
+            hasLastApplyResult: snapshot.lastApplyResult != nil,
+            lastApplyResult: lastApplyResult
+        )
+    }
+
+    private static let noApplyResult = Libbox.PacketFlowMemoryApplyResult(
+        accepted: false,
+        applied: false,
+        reason: "",
+        policyGeneration: 0,
+        policyVersion: 0,
+        bridgeGeneration: 0,
+        appliedPolicyGeneration: 0,
+        appliedPolicyVersion: 0
+    )
+
+    private static func unavailableSnapshot(_ reason: String) -> Libbox.PacketFlowMemorySnapshot {
+        Libbox.PacketFlowMemorySnapshot(
+            available: false,
+            reason: reason,
+            generation: 0,
+            appliedPolicyGeneration: 0,
+            appliedPolicyVersion: 0,
+            freezeReads: false,
+            maxPendingPackets: 0,
+            maxPendingBytes: 0,
+            pendingPackets: 0,
+            pendingBytes: 0,
+            retainedPendingFrames: 0,
+            retainedPendingBytes: 0,
+            pendingArrayCapacityFrames: 0,
+            pendingArrayCapacityBytes: 0,
+            receiveBufferBytes: 0,
+            inFlightReadCallbacks: 0,
+            frozenReadCallbacks: 0,
+            droppedToCore: 0,
+            droppedToSystem: 0,
+            hasLastApplyResult: false,
+            lastApplyResult: noApplyResult
+        )
+    }
 }

@@ -4,6 +4,7 @@
 from __future__ import annotations
 
 import importlib.util
+import re
 import subprocess
 import sys
 import tempfile
@@ -12,6 +13,52 @@ from pathlib import Path
 
 HERE = Path(__file__).resolve().parent
 OVERLAY = HERE / "apply-apple-packet-flow-memory-overlay.py"
+REPO = HERE.parent.parent
+GO_CONTROL = REPO / "experimental" / "libbox" / "packet_flow_memory_control.go"
+
+
+def go_interface_methods(source: str, interface_name: str) -> list[str]:
+    """Method names declared in one Go interface (the generated Swift protocol mirrors them)."""
+    match = re.search(r"type " + re.escape(interface_name) + r" interface \{(.*?)\n\}", source, re.S)
+    if match is None:
+        raise SystemExit(f"cannot find Go interface {interface_name}")
+    return re.findall(r"^\s*([A-Z][A-Za-z0-9]*)\(", match.group(1), re.M)
+
+
+def go_struct_fields(source: str, struct_name: str) -> list[str]:
+    """Field names declared in one Go struct (the generated Swift struct mirrors them)."""
+    match = re.search(r"type " + re.escape(struct_name) + r" struct \{(.*?)\n\}", source, re.S)
+    if match is None:
+        raise SystemExit(f"cannot find Go struct {struct_name}")
+    fields: list[str] = []
+    for line in match.group(1).splitlines():
+        line = line.strip()
+        if not line or line.startswith("//"):
+            continue
+        fields.append(line.split()[0])
+    return fields
+
+
+def swift_name(name: str) -> str:
+    return name[:1].lower() + name[1:]
+
+
+def assert_adapter_matches_go(template: str) -> None:
+    """The manually maintained overlay must mirror every optional bridge method and snapshot field."""
+    source = GO_CONTROL.read_text(encoding="utf-8")
+    methods = go_interface_methods(source, "PacketFlowMemoryControlBridge")
+    for method in methods:
+        if f"func {swift_name(method)}(" not in template:
+            raise SystemExit(f"adapter template does not implement Go bridge method {method}")
+    if "ReadPacketFlowMemorySnapshot" not in methods:
+        raise SystemExit("the Go optional bridge no longer exposes the snapshot read")
+    fields = go_struct_fields(source, "PacketFlowMemorySnapshot")
+    for field in fields:
+        if f"{swift_name(field)}:" not in template:
+            raise SystemExit(f"adapter template does not map snapshot field {field}")
+    for reason in ("bridgeUnavailable", "staleGeneration", "invalidGeneration"):
+        if reason not in template:
+            raise SystemExit(f"adapter template does not report the explicit {reason} state")
 
 
 def load_overlay():
@@ -60,6 +107,7 @@ def main() -> int:
         if adapter.read_bytes() != template.read_bytes():
             print("overlay wrote a different adapter than the template", file=sys.stderr)
             return 1
+        assert_adapter_matches_go(template.read_text(encoding="utf-8"))
         provider = (good / "Library" / "Network" / "ExtensionProvider.swift").read_text(encoding="utf-8")
         if provider.count("private var packetFlowMemoryControlAdapter:") != 1:
             print("adapter property was not installed exactly once", file=sys.stderr)
@@ -76,6 +124,28 @@ def main() -> int:
             return 1
         if (good / "Library" / "Network" / "ExtensionProvider.swift").read_text(encoding="utf-8") != provider:
             print("second overlay run changed the provider again", file=sys.stderr)
+            return 1
+
+        # Restore the pre-overlay work tree (what checkout/clean does for the pinned Apple submodule)
+        # and apply again: the overlay is a repeatable working-tree operation, not a new baseline.
+        original_provider = (
+            "import Foundation\n\nclass ExtensionProvider {\n"
+            + load_overlay().PROPERTY_ANCHOR
+            + "}\n"
+            + "func start() {\n"
+            + load_overlay().ATTACH_ANCHOR
+            + "}\n"
+        )
+        (good / "Library" / "Network" / "ExtensionProvider.swift").write_text(original_provider, encoding="utf-8")
+        adapter.unlink()
+        restored = run(good)
+        if restored.returncode != 0:
+            print("overlay did not apply after restoring the work tree:", restored.stderr, file=sys.stderr)
+            return 1
+        if adapter.read_bytes() != template.read_bytes() or (
+            good / "Library" / "Network" / "ExtensionProvider.swift"
+        ).read_text(encoding="utf-8") != provider:
+            print("apply after restore did not reproduce the generated files", file=sys.stderr)
             return 1
 
         bad = Path(temporary) / "bad"

@@ -46,6 +46,53 @@ type PacketFlowMemoryApplyResult struct {
 	AppliedPolicyVersion    uint64
 }
 
+// PacketFlowMemorySnapshot is one optional, read-only observation of the Apple fallback's
+// pendingToCore lane. It is a measurement, never a policy receipt: reading it does not apply,
+// renew or retire any policy and must not be used to claim that a gate took effect.
+//
+// The Swift packetFlowMemorySnapshot() returns nil when there is no live fallback bridge (no
+// receiver attached, the bridge stopped, or the bridge never started). This Go value carries that
+// as Available=false with a Reason instead of a second return value: sing-ffi accepts one result
+// value and an optional error, so a (snapshot, bool) pair would not cross the generated boundary.
+// When Available is false every numeric field and LastApplyResult are zero placeholders. They are
+// NOT measurements: a consumer must check Available before using any number, and "unavailable"
+// must never be rendered as a measured zero.
+//
+// Generation is the Swift PacketFlowBridge generation that produced the snapshot. It is not the
+// owner/policy generation (that is AppliedPolicyGeneration); a caller that wants the snapshot of
+// one particular bridge passes that bridge generation as expectedBridgeGeneration.
+// LastApplyResult is the receiver's most recent apply/retire receipt. It is optional in Swift, so
+// HasLastApplyResult separates "no receipt yet" from an all-zero receipt.
+type PacketFlowMemorySnapshot struct {
+	Available bool
+	// Reason is meaningful when Available is false: receiverUnavailable (no Go bridge attached),
+	// bridgeUnavailable (the receiver has no live fallback bridge), staleGeneration,
+	// invalidGeneration or invalidSnapshot. It is empty for an available snapshot.
+	Reason string
+
+	Generation              uint64
+	AppliedPolicyGeneration uint64
+	AppliedPolicyVersion    uint64
+	FreezeReads             bool
+	MaxPendingPackets       int
+	MaxPendingBytes         int
+
+	PendingPackets             int
+	PendingBytes               int
+	RetainedPendingFrames      int
+	RetainedPendingBytes       int
+	PendingArrayCapacityFrames int
+	PendingArrayCapacityBytes  int
+	ReceiveBufferBytes         int
+	InFlightReadCallbacks      int
+	FrozenReadCallbacks        uint64
+	DroppedToCore              uint64
+	DroppedToSystem            uint64
+
+	HasLastApplyResult bool
+	LastApplyResult    PacketFlowMemoryApplyResult
+}
+
 // Reasons synthesized or recognized by this layer. Reasons returned by the Apple receiver use
 // the same raw strings as its Swift enum: applied, unchanged, retired, storedForNextBridge,
 // bridgeStopped, staleGeneration, staleVersion, invalidPolicy.
@@ -57,13 +104,28 @@ const (
 	PacketFlowMemoryReasonReceiverUnavailable = "receiverUnavailable"
 )
 
+// Reasons carried by an unavailable PacketFlowMemorySnapshot. They are strings, not the policy
+// reasons above: a snapshot can also be unavailable because the receiver has no live fallback
+// bridge, or because it belongs to a different bridge generation.
+const (
+	PacketFlowMemorySnapshotReasonReceiverUnavailable = "receiverUnavailable"
+	PacketFlowMemorySnapshotReasonBridgeUnavailable   = "bridgeUnavailable"
+	PacketFlowMemorySnapshotReasonStaleGeneration     = "staleGeneration"
+	PacketFlowMemorySnapshotReasonInvalidGeneration   = "invalidGeneration"
+	PacketFlowMemorySnapshotReasonInvalidSnapshot     = "invalidSnapshot"
+)
+
 // PacketFlowMemoryControlBridge is the optional generated-boundary counterpart of the Apple
 // receiver. It is intentionally not PlatformInterface and not the Apple-local protocol name.
-// The bound-client generated adapter should forward both methods and map the value types
-// one-to-one, including the zero-cap => nil-sentinel conversion.
+// The bound-client generated adapter should forward all three methods and map the value types
+// one-to-one, including the zero-cap => nil-sentinel conversion. ReadPacketFlowMemorySnapshot
+// is read-only and runs the receiver's serial queue synchronously, so callers must not use it
+// from a pressure hot path or while holding the power-report recorder lock; it belongs on the
+// existing sampling worker outside those locks.
 type PacketFlowMemoryControlBridge interface {
 	ApplyPacketFlowMemoryPolicy(policy PacketFlowMemoryPolicy) PacketFlowMemoryApplyResult
 	RetirePacketFlowMemoryGeneration(generation uint64) PacketFlowMemoryApplyResult
+	ReadPacketFlowMemorySnapshot(expectedBridgeGeneration uint64) PacketFlowMemorySnapshot
 }
 
 func (p PacketFlowMemoryPolicy) validPacketFlowMemoryPolicy() bool {
@@ -127,4 +189,65 @@ func (w *platformInterfaceWrapper) retirePacketFlowMemoryGeneration(generation u
 		return result
 	}
 	return bridge.RetirePacketFlowMemoryGeneration(generation)
+}
+
+func packetFlowMemorySnapshotUnavailable(reason string) PacketFlowMemorySnapshot {
+	return PacketFlowMemorySnapshot{Available: false, Reason: reason}
+}
+
+// validPacketFlowMemorySnapshot guards a claimed-available snapshot against a malformed receiver
+// reply. All counters are counts or byte sizes produced by the Swift bridge and can never be
+// negative; a zero generation cannot name a live bridge (PacketFlowBridge increments it on start).
+func validPacketFlowMemorySnapshot(snapshot PacketFlowMemorySnapshot) bool {
+	if snapshot.Generation == 0 {
+		return false
+	}
+	for _, value := range []int{
+		snapshot.MaxPendingPackets,
+		snapshot.MaxPendingBytes,
+		snapshot.PendingPackets,
+		snapshot.PendingBytes,
+		snapshot.RetainedPendingFrames,
+		snapshot.RetainedPendingBytes,
+		snapshot.PendingArrayCapacityFrames,
+		snapshot.PendingArrayCapacityBytes,
+		snapshot.ReceiveBufferBytes,
+		snapshot.InFlightReadCallbacks,
+	} {
+		if value < 0 {
+			return false
+		}
+	}
+	return true
+}
+
+// readPacketFlowMemorySnapshot returns the receiver's snapshot for expectedBridgeGeneration.
+// A zero expectedBridgeGeneration means "whatever live bridge the receiver holds"; a non-zero
+// value requires the snapshot to name that exact bridge. Missing bridges, a missing/stopped
+// receiver bridge, a stale generation and a malformed reply are all explicit Available=false
+// values (and never a fabricated measured zero). The host callback is made outside every Go lock
+// (the bridge pointer is copied first); it is synchronous with the receiver's own serial queue.
+func (w *platformInterfaceWrapper) readPacketFlowMemorySnapshot(expectedBridgeGeneration uint64) PacketFlowMemorySnapshot {
+	bridge := w.currentPacketFlowMemoryControlBridge()
+	if bridge == nil {
+		return packetFlowMemorySnapshotUnavailable(PacketFlowMemorySnapshotReasonReceiverUnavailable)
+	}
+	snapshot := bridge.ReadPacketFlowMemorySnapshot(expectedBridgeGeneration)
+	if !snapshot.Available {
+		reason := snapshot.Reason
+		if reason == "" {
+			reason = PacketFlowMemorySnapshotReasonBridgeUnavailable
+		}
+		return packetFlowMemorySnapshotUnavailable(reason)
+	}
+	if !validPacketFlowMemorySnapshot(snapshot) {
+		if snapshot.Generation == 0 {
+			return packetFlowMemorySnapshotUnavailable(PacketFlowMemorySnapshotReasonInvalidGeneration)
+		}
+		return packetFlowMemorySnapshotUnavailable(PacketFlowMemorySnapshotReasonInvalidSnapshot)
+	}
+	if expectedBridgeGeneration != 0 && snapshot.Generation != expectedBridgeGeneration {
+		return packetFlowMemorySnapshotUnavailable(PacketFlowMemorySnapshotReasonStaleGeneration)
+	}
+	return snapshot
 }

@@ -17,6 +17,11 @@ const (
 	powerEventsFileName       = "events.jsonl"
 
 	powerReportFileContentLimit = 1024 * 1024
+
+	// powerReportCompletionMarkerFileName mirrors service/powerreport's
+	// completionMarkerFileName ("report.complete"). It is a recorder completeness proof, not a
+	// profile: the UI must not show it as an unreadable extra file.
+	powerReportCompletionMarkerFileName = "report.complete"
 )
 
 // File order follows the client convention:
@@ -86,10 +91,7 @@ func (s *desktopService) ReadPowerReport(ctx context.Context, request *OOMReport
 	profileNames := make([]string, 0, len(entries))
 	for _, entry := range entries {
 		name := entry.Name()
-		if entry.IsDir() || strings.HasPrefix(name, ".") {
-			continue
-		}
-		if slices.Contains(powerReportLeadingFileOrder, name) {
+		if entry.IsDir() || !isPowerReportProfileFile(name) {
 			continue
 		}
 		profileNames = append(profileNames, name)
@@ -102,6 +104,16 @@ func (s *desktopService) ReadPowerReport(ctx context.Context, request *OOMReport
 		})
 	}
 	return &OOMReportContent{Files: files}, nil
+}
+
+// isPowerReportProfileFile says whether a regular file in an archived report is one of the
+// profile attachments the reader should list. The leading text files have their own listing, and
+// the completeness marker is recorder metadata rather than a profile.
+func isPowerReportProfileFile(name string) bool {
+	if strings.HasPrefix(name, ".") || name == powerReportCompletionMarkerFileName {
+		return false
+	}
+	return !slices.Contains(powerReportLeadingFileOrder, name)
 }
 
 func readFileTail(path string, limit int64) ([]byte, error) {

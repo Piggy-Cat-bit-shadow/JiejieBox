@@ -19,6 +19,9 @@ type packetFlowMemoryTestBridge struct {
 	applyCalls        []PacketFlowMemoryPolicy
 	retireCalls       []uint64
 	forcedResult      *PacketFlowMemoryApplyResult
+
+	snapshotResult PacketFlowMemorySnapshot
+	snapshotCalls  []uint64
 }
 
 func (b *packetFlowMemoryTestBridge) ApplyPacketFlowMemoryPolicy(policy PacketFlowMemoryPolicy) PacketFlowMemoryApplyResult {
@@ -90,6 +93,15 @@ func (b *packetFlowMemoryTestBridge) RetirePacketFlowMemoryGeneration(generation
 	result.Reason = "retired"
 	result.PolicyVersion = retiredVersion
 	return result
+}
+
+// ReadPacketFlowMemorySnapshot returns exactly the configured observation; generation/availability
+// validation lives in the Go wrapper under test, not in this stub.
+func (b *packetFlowMemoryTestBridge) ReadPacketFlowMemorySnapshot(expectedBridgeGeneration uint64) PacketFlowMemorySnapshot {
+	b.access.Lock()
+	defer b.access.Unlock()
+	b.snapshotCalls = append(b.snapshotCalls, expectedBridgeGeneration)
+	return b.snapshotResult
 }
 
 func (b *packetFlowMemoryTestBridge) appliedState() (generation, version uint64, frozen bool) {
@@ -274,6 +286,9 @@ func (p packetFlowMemoryTestPlatform) ApplyPacketFlowMemoryPolicy(policy PacketF
 }
 func (p packetFlowMemoryTestPlatform) RetirePacketFlowMemoryGeneration(generation uint64) PacketFlowMemoryApplyResult {
 	return p.bridge.RetirePacketFlowMemoryGeneration(generation)
+}
+func (p packetFlowMemoryTestPlatform) ReadPacketFlowMemorySnapshot(expectedBridgeGeneration uint64) PacketFlowMemorySnapshot {
+	return p.bridge.ReadPacketFlowMemorySnapshot(expectedBridgeGeneration)
 }
 
 func TestNewCommandServerAutoAttachesGoPacketFlowMemoryBridge(t *testing.T) {

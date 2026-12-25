@@ -52,4 +52,60 @@ func (l packetFlowMemoryControlLink) RetirePacketFlowMemoryGeneration(generation
 	}
 }
 
+// ReadPacketFlowMemorySnapshot is the read-only counterpart of the optional capability. It
+// forwards to the same explicitly attached Apple receiver and maps the Swift snapshot one-to-one.
+// It does not alter Apply/Retire state, and an unavailable snapshot keeps its explicit reason
+// instead of turning missing measurements into zero usage.
+func (l packetFlowMemoryControlLink) ReadPacketFlowMemorySnapshot(expectedBridgeGeneration uint64) adapter.PacketFlowMemorySnapshot {
+	snapshot := l.wrapper.readPacketFlowMemorySnapshot(expectedBridgeGeneration)
+	result := adapter.PacketFlowMemorySnapshot{
+		Available:                  snapshot.Available,
+		Reason:                     snapshot.Reason,
+		Generation:                 snapshot.Generation,
+		AppliedPolicyGeneration:    snapshot.AppliedPolicyGeneration,
+		AppliedPolicyVersion:       snapshot.AppliedPolicyVersion,
+		FreezeReads:                snapshot.FreezeReads,
+		MaxPendingPackets:          snapshot.MaxPendingPackets,
+		MaxPendingBytes:            snapshot.MaxPendingBytes,
+		PendingPackets:             snapshot.PendingPackets,
+		PendingBytes:               snapshot.PendingBytes,
+		RetainedPendingFrames:      snapshot.RetainedPendingFrames,
+		RetainedPendingBytes:       snapshot.RetainedPendingBytes,
+		PendingArrayCapacityFrames: snapshot.PendingArrayCapacityFrames,
+		PendingArrayCapacityBytes:  snapshot.PendingArrayCapacityBytes,
+		ReceiveBufferBytes:         snapshot.ReceiveBufferBytes,
+		InFlightReadCallbacks:      snapshot.InFlightReadCallbacks,
+		FrozenReadCallbacks:        snapshot.FrozenReadCallbacks,
+		DroppedToCore:              snapshot.DroppedToCore,
+		DroppedToSystem:            snapshot.DroppedToSystem,
+		HasLastApplyResult:         snapshot.HasLastApplyResult,
+	}
+	if snapshot.HasLastApplyResult {
+		last := snapshot.LastApplyResult
+		result.LastApplyResult = adapter.PacketFlowMemoryApplyOutcome{
+			Accepted:                last.Accepted,
+			Applied:                 last.Applied,
+			Reason:                  last.Reason,
+			PolicyGeneration:        last.PolicyGeneration,
+			PolicyVersion:           last.PolicyVersion,
+			BridgeGeneration:        last.BridgeGeneration,
+			AppliedPolicyGeneration: last.AppliedPolicyGeneration,
+			AppliedPolicyVersion:    last.AppliedPolicyVersion,
+		}
+	}
+	return result
+}
+
+// PacketFlowMemorySnapshot exposes the optional read-only capability over the same receiver that
+// provides PacketFlowMemoryControl. The provider is always present on the libbox platform wrapper
+// (like PacketFlowMemoryControlProvider); a missing attached receiver is reported by the returned
+// snapshot as Available=false / receiverUnavailable rather than by a nil capability.
+func (w *platformInterfaceWrapper) PacketFlowMemorySnapshot() adapter.PacketFlowMemorySnapshotReader {
+	if w == nil {
+		return nil
+	}
+	return packetFlowMemoryControlLink{wrapper: w}
+}
+
 var _ adapter.PacketFlowMemoryControlProvider = (*platformInterfaceWrapper)(nil)
+var _ adapter.PacketFlowMemorySnapshotProvider = (*platformInterfaceWrapper)(nil)

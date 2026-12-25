@@ -44,3 +44,59 @@ type PacketFlowMemoryControl interface {
 type PacketFlowMemoryControlProvider interface {
 	PacketFlowMemoryControl() PacketFlowMemoryControl
 }
+
+// PacketFlowMemorySnapshot is the optional read-only view of the Apple fallback's pendingToCore
+// lane at one bridge generation. It is a point-in-time measurement, not a policy receipt and not
+// permission for any action. All byte counts are logical bytes (the frames retained by the
+// Swift array), never RSS, and the array capacity is reported separately from the live backlog.
+//
+// Available=false is the only meaning of the zero-valued fields in that case: they are
+// placeholders, not measured zero. A consumer must check Available before using any number.
+// Generation is the Swift PacketFlowBridge generation; AppliedPolicyGeneration is the owner /
+// policy generation last applied to that bridge. LastApplyResult is the receiver's latest
+// apply/retire receipt and is optional (HasLastApplyResult distinguishes "no receipt yet").
+type PacketFlowMemorySnapshot struct {
+	Available bool
+	Reason    string
+
+	Generation              uint64
+	AppliedPolicyGeneration uint64
+	AppliedPolicyVersion    uint64
+	FreezeReads             bool
+	MaxPendingPackets       int
+	MaxPendingBytes         int
+
+	PendingPackets             int
+	PendingBytes               int
+	RetainedPendingFrames      int
+	RetainedPendingBytes       int
+	PendingArrayCapacityFrames int
+	PendingArrayCapacityBytes  int
+	ReceiveBufferBytes         int
+	InFlightReadCallbacks      int
+	FrozenReadCallbacks        uint64
+	DroppedToCore              uint64
+	DroppedToSystem            uint64
+
+	HasLastApplyResult bool
+	LastApplyResult    PacketFlowMemoryApplyOutcome
+}
+
+// PacketFlowMemorySnapshotReader is the scheduler-facing, read-only counterpart of
+// PacketFlowMemoryControl. ReadPacketFlowMemorySnapshot is synchronous with the Apple fallback's
+// serial queue and can block until that queue is idle: call it only from an existing sampling
+// worker, outside the power-report recorder lock and never from a pressure/policy hot path.
+// expectedBridgeGeneration == 0 reads the current live bridge; a non-zero value requires the
+// snapshot to name exactly that bridge generation (otherwise the result is explicitly unavailable).
+type PacketFlowMemorySnapshotReader interface {
+	ReadPacketFlowMemorySnapshot(expectedBridgeGeneration uint64) PacketFlowMemorySnapshot
+}
+
+// PacketFlowMemorySnapshotProvider is discovered by a sampler on the optional platform interface
+// object in its service context (the same platform interface that may implement
+// PacketFlowMemoryControlProvider). Returning nil means no snapshot capability exists. It is a
+// separate optional interface so a platform that implements only the scheduler-facing
+// PacketFlowMemoryControl contract keeps compiling and behaving as before.
+type PacketFlowMemorySnapshotProvider interface {
+	PacketFlowMemorySnapshot() PacketFlowMemorySnapshotReader
+}

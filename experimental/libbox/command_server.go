@@ -295,6 +295,20 @@ func (s *CommandServer) RetirePacketFlowMemoryGeneration(generation uint64) Pack
 	return s.platformWrapper.retirePacketFlowMemoryGeneration(generation)
 }
 
+// ReadPacketFlowMemorySnapshot reads the optional Apple fallback bridge's pendingToCore view.
+// It is read-only: it never applies or retires a policy and does not authorize an action.
+// expectedBridgeGeneration == 0 accepts the receiver's current live bridge; non-zero requires the
+// snapshot to name exactly that bridge generation. No attached receiver, no live bridge, a stale
+// generation or a malformed reply are all explicit Available=false values with a Reason, never a
+// fabricated measured zero.
+//
+// The read is synchronous with the Swift fallback's serial queue and may wait for it. Call it
+// only from the existing sampling worker, outside the recorder's access lock; never call it from
+// a pressure/policy hot path or while holding recorder.access.
+func (s *CommandServer) ReadPacketFlowMemorySnapshot(expectedBridgeGeneration uint64) PacketFlowMemorySnapshot {
+	return s.platformWrapper.readPacketFlowMemorySnapshot(expectedBridgeGeneration)
+}
+
 // SetTunFailureGenerationReporter attaches the generation-carrying tunnel-failure reporter (T03-R3).
 //
 // It is the explicit half of the same optional contract as SetTunFailureReporter, for a bound
