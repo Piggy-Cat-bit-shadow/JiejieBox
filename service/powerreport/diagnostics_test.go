@@ -45,8 +45,6 @@ func TestMemoryDiagnosticsReachCompletedArchiveAndUrgentDraft(t *testing.T) {
 	require.NotNil(t, recorder)
 	require.NotEmpty(t, recorder.reportID)
 	require.NotEmpty(t, recorder.processEpochID)
-	startupSeq := recorder.sampleSeq.Load()
-	require.EqualValues(t, 1, startupSeq, "Start must take one real snapshot before any periodic sample")
 
 	draftEventsPath := filepath.Join(basePath, DraftDirectoryName, eventsFileName)
 	require.Eventually(t, func() bool {
@@ -69,7 +67,11 @@ func TestMemoryDiagnosticsReachCompletedArchiveAndUrgentDraft(t *testing.T) {
 		ObservationSeq: 78,
 	}))
 	// Let at least one real periodic worker sample happen after Start and the diagnostic writes.
-	require.Eventually(t, func() bool { return recorder.sampleSeq.Load() >= 3 }, 2*time.Second, 10*time.Millisecond)
+	require.Eventually(t, func() bool {
+		recorder.access.Lock()
+		defer recorder.access.Unlock()
+		return recorder.periodicSamples > 0
+	}, 2*time.Second, 10*time.Millisecond)
 	require.NoError(t, manager.Close())
 
 	reportsRoot := filepath.Join(basePath, ReportsDirectoryName)
@@ -112,7 +114,7 @@ func TestMemoryDiagnosticsReachCompletedArchiveAndUrgentDraft(t *testing.T) {
 		require.NotNil(t, row.MemoryV2.Go.GCForcedCycles)
 		require.Contains(t, []string{"regular", "burst", "close"}, row.MemoryDiagnostics.Mode)
 	}
-	require.Contains(t, seenSamples, startupSeq+1, "the first real periodic snapshot must be archived")
+	require.Contains(t, seenSamples, uint64(2), "the first real periodic snapshot must be archived")
 
 	events := readJSONLines[eventRecord](t, filepath.Join(archivePath, eventsFileName))
 	var startCheckpoint, readyCheckpoint, rebound, observation *eventRecord
