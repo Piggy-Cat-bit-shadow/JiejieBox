@@ -6,6 +6,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"os"
+	"runtime"
 	"sync"
 	"sync/atomic"
 	"time"
@@ -24,6 +25,12 @@ const (
 	DiagnosticComplete    = "complete"
 	DiagnosticPartial     = "partial"
 	DiagnosticUnavailable = "unavailable"
+
+	// StartClassification is supplied by the production lifecycle owner; the recorder never
+	// infers "cold" merely because it cannot see an instance.
+	StartClassificationUnspecified      = "unspecified"
+	StartClassificationColdServiceStart = "cold-service-start"
+	StartClassificationMidSession       = "mid-session-existing-instance"
 
 	maxDiagnosticPayloadBytes = 16 * 1024
 	maxAuxiliarySnapshotBytes = 64 * 1024
@@ -165,32 +172,90 @@ type queuedMemoryDiagnostic struct {
 // processEpoch and recorded times; the producer's observed time is kept separately so delayed
 // observations cannot masquerade as fresh readings.
 type memoryDiagnosticRecord struct {
-	Version        int               `json:"version"`
-	ReportID       string            `json:"reportId"`
-	ProcessEpoch   string            `json:"processEpoch"`
-	Kind           string            `json:"kind"`
-	Checkpoint     string            `json:"checkpoint,omitempty"`
-	Source         string            `json:"source,omitempty"`
-	Generation     string            `json:"generation,omitempty"`
-	ActionID       string            `json:"actionId,omitempty"`
-	OperationID    string            `json:"operationId,omitempty"`
-	ObservationSeq uint64            `json:"observationSeq,omitempty"`
-	ObservedAt     string            `json:"observedAt"`
-	ObservedMonoMS int64             `json:"observedMonoMS"`
-	RecordedAt     string            `json:"recordedAt"`
-	RecordedMonoMS int64             `json:"recordedMonoMS"`
-	FreshnessMS    int64             `json:"freshnessMs"`
-	Completeness   string            `json:"completeness"`
-	Missing        []string          `json:"missing,omitempty"`
-	Memory         *memorySnapshotV2 `json:"memory,omitempty"`
-	Payload        json.RawMessage   `json:"payload,omitempty"`
+	Version        int    `json:"version"`
+	ReportID       string `json:"reportId"`
+	ProcessEpoch   string `json:"processEpoch"`
+	Kind           string `json:"kind"`
+	Checkpoint     string `json:"checkpoint,omitempty"`
+	Source         string `json:"source,omitempty"`
+	Generation     string `json:"generation,omitempty"`
+	ActionID       string `json:"actionId,omitempty"`
+	OperationID    string `json:"operationId,omitempty"`
+	ObservationSeq uint64 `json:"observationSeq,omitempty"`
+	// StartClassification is present on report-start: cold-service-start, mid-session-existing-instance,
+	// or unspecified when a direct caller did not supply its lifecycle context.
+	StartClassification string            `json:"startClassification,omitempty"`
+	ObservedAt          string            `json:"observedAt"`
+	ObservedMonoMS      int64             `json:"observedMonoMS"`
+	RecordedAt          string            `json:"recordedAt"`
+	RecordedMonoMS      int64             `json:"recordedMonoMS"`
+	FreshnessMS         int64             `json:"freshnessMs"`
+	Completeness        string            `json:"completeness"`
+	Missing             []string          `json:"missing,omitempty"`
+	Memory              *memorySnapshotV2 `json:"memory,omitempty"`
+	Payload             json.RawMessage   `json:"payload,omitempty"`
 }
 
 type memoryDiagnosticsMetadata struct {
-	Version      int      `json:"version"`
-	ReportID     string   `json:"reportId"`
-	ProcessEpoch string   `json:"processEpoch"`
-	Capabilities []string `json:"capabilities"`
+	Version           int                `json:"version"`
+	ReportID          string             `json:"reportId"`
+	ProcessEpoch      string             `json:"processEpoch"`
+	Capabilities      []string           `json:"capabilities"`
+	HeapProfileStatus *HeapProfileStatus `json:"heapProfileStatus,omitempty"`
+}
+
+// HeapProfileStatus states whether the process runtime is sampling the heap and whether a
+// sampled record exists at the observation. It is not a claim that an exported heap.pb file
+// exists or is usable: ProfileCallback is an opaque caller writer; the recorder only records
+// whether that writer was configured. runtime.MemProfileRate is the runtime's actual average
+// bytes-between-samples setting (0 means sampling disabled at process start), not a value
+// inferred from a file name.
+type HeapProfileStatus struct {
+	Source                          string `json:"source"`
+	SamplingWindow                  string `json:"samplingWindow"`
+	ObservedAt                      string `json:"observedAt"`
+	SamplingRateBytes               int    `json:"samplingRateBytes"`
+	SamplingEnabled                 bool   `json:"samplingEnabled"`
+	Available                       bool   `json:"available"`
+	SampleRecords                   *int   `json:"sampleRecords,omitempty"`
+	ValidSamples                    bool   `json:"validSamples"`
+	FailureReason                   string `json:"failureReason,omitempty"`
+	ExternalProfileWriterConfigured bool   `json:"externalProfileWriterConfigured"`
+}
+
+func collectHeapProfileStatus(now time.Time, rate int, externalWriter bool, query func() (int, error)) *HeapProfileStatus {
+	status := &HeapProfileStatus{
+		Source: "runtime.MemProfile", SamplingWindow: "since-process-start",
+		ObservedAt: now.UTC().Format(time.RFC3339Nano), SamplingRateBytes: rate,
+		SamplingEnabled: rate > 0, ExternalProfileWriterConfigured: externalWriter,
+	}
+	if rate <= 0 {
+		status.FailureReason = "heap sampling disabled at process start: runtime.MemProfileRate=0"
+		return status
+	}
+	records, err := query()
+	if err != nil {
+		status.FailureReason = "heap profile query failed: " + err.Error()
+		return status
+	}
+	status.Available = true
+	status.SampleRecords = &records
+	status.ValidSamples = records > 0
+	if !status.ValidSamples {
+		status.FailureReason = "heap profile returned no sampled records at this observation"
+	}
+	return status
+}
+
+func sampleHeapProfileStatus(now time.Time, externalWriter bool) *HeapProfileStatus {
+	// runtime.MemProfile with a nil slice returns the sampled-record count without copying
+	// records or starting/altering heap sampling (ok is false whenever n>0 because the supplied
+	// slice is empty; n is still the complete record count). This runs only when metadata is rendered.
+	return collectHeapProfileStatus(now, runtime.MemProfileRate, externalWriter,
+		func() (int, error) {
+			records, _ := runtime.MemProfile(nil, true)
+			return records, nil
+		})
 }
 
 var (
@@ -215,10 +280,11 @@ func processEpoch() string {
 
 func (r *Recorder) memoryDiagnosticsMetadata() memoryDiagnosticsMetadata {
 	return memoryDiagnosticsMetadata{
-		Version:      MemoryDiagnosticsVersion,
-		ReportID:     r.reportID,
-		ProcessEpoch: r.processEpochID,
-		Capabilities: []string{"checkpoints", "memory-observations", "producer-diagnostics"},
+		Version:           MemoryDiagnosticsVersion,
+		ReportID:          r.reportID,
+		ProcessEpoch:      r.processEpochID,
+		Capabilities:      []string{"checkpoints", "memory-observations", "producer-diagnostics", "heap-profile-status"},
+		HeapProfileStatus: sampleHeapProfileStatus(time.Now(), r.profileCallback != nil),
 	}
 }
 
@@ -549,6 +615,7 @@ func (r *Recorder) recordStartDiagnosticLocked(now time.Time, snapshot *memorySn
 	record := r.newDiagnosticRecord(eventTypeMemoryCheckpoint, now, now, DiagnosticComplete, nil, nil)
 	record.Checkpoint = "report-start"
 	record.Source = "powerreport.recorder.Start"
+	record.StartClassification = r.startClassification
 	record.Memory = snapshot
 	ev := r.newEvent(eventTypeMemoryCheckpoint, now)
 	ev.Diagnostic = record

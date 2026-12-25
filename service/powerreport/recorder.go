@@ -59,16 +59,21 @@ const (
 )
 
 type Options struct {
-	BasePath         string
-	Logger           logger.Logger
-	Metadata         any
-	OwnerCallback    func(path string)
-	LogCallback      func() []byte
-	ProfileCallback  func(path string)
-	GateInterval     time.Duration
-	SampleInterval   time.Duration
-	FlushInterval    time.Duration
-	FallbackInterval time.Duration
+	BasePath        string
+	Logger          logger.Logger
+	Metadata        any
+	OwnerCallback   func(path string)
+	LogCallback     func() []byte
+	ProfileCallback func(path string)
+	// StartClassification is supplied by the lifecycle owner when the recorder starts:
+	// cold-service-start (no live Box instance yet) or mid-session-existing-instance (recording
+	// enabled while a Box is already running). Empty becomes "unspecified"; the recorder never
+	// guesses cold start from a missing instance.
+	StartClassification string
+	GateInterval        time.Duration
+	SampleInterval      time.Duration
+	FlushInterval       time.Duration
+	FallbackInterval    time.Duration
 	// Burst sampling: after a low-frequency event that changes memory state, sample every
 	// BurstInterval for BurstDuration, then stay quiet for BurstCooldown. BurstMaxPerHour bounds
 	// the total. Zero values select the defaults.
@@ -90,17 +95,18 @@ type Options struct {
 }
 
 type Recorder struct {
-	draftPath        string
-	logger           logger.Logger
-	metadata         any
-	ownerCallback    func(path string)
-	logCallback      func() []byte
-	profileCallback  func(path string)
-	gateNano         int64
-	sampleNano       int64
-	flushInterval    time.Duration
-	fallbackInterval time.Duration
-	baseTime         time.Time
+	draftPath           string
+	logger              logger.Logger
+	metadata            any
+	ownerCallback       func(path string)
+	logCallback         func() []byte
+	profileCallback     func(path string)
+	startClassification string
+	gateNano            int64
+	sampleNano          int64
+	flushInterval       time.Duration
+	fallbackInterval    time.Duration
+	baseTime            time.Time
 
 	_                [64]byte
 	lastActivity     atomic.Int64
@@ -273,6 +279,11 @@ func NewRecorder(options Options) *Recorder {
 	if burstMaxPerHour <= 0 {
 		burstMaxPerHour = defaultBurstMaxPerHour
 	}
+	startClassification := options.StartClassification
+	if startClassification != StartClassificationColdServiceStart &&
+		startClassification != StartClassificationMidSession {
+		startClassification = StartClassificationUnspecified
+	}
 	return &Recorder{
 		draftPath:                 filepath.Join(options.BasePath, DraftDirectoryName),
 		logger:                    recorderLogger,
@@ -280,6 +291,7 @@ func NewRecorder(options Options) *Recorder {
 		ownerCallback:             options.OwnerCallback,
 		logCallback:               options.LogCallback,
 		profileCallback:           options.ProfileCallback,
+		startClassification:       startClassification,
 		gateNano:                  int64(gateInterval),
 		sampleNano:                int64(sampleInterval),
 		flushInterval:             flushInterval,

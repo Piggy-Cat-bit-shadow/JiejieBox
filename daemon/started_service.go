@@ -176,7 +176,7 @@ type StartedService struct {
 	// callback. The recorder worker must not acquire serviceAccess just to reject a stale
 	// auxiliary result while a reload holds the write lock.
 	diagnosticInstanceID atomic.Pointer[string]
-	startedAt  time.Time
+	startedAt            time.Time
 	// beforeInstanceStart is a test seam for the interruption window: the instance is published
 	// and the service is STARTING, but Start has not returned yet. Nil in production.
 	beforeInstanceStart func()
@@ -3092,6 +3092,20 @@ func (s *StartedService) Instance() *Instance {
 	s.serviceAccess.RLock()
 	defer s.serviceAccess.RUnlock()
 	return s.instance
+}
+
+// PowerReportStartClassification labels a recorder start from the lifecycle state observed at
+// that moment. A nil instance means the production startup paths enable recording before a Box
+// exists; a live instance means the settings path turned recording on during an existing
+// session. Direct recording callers that do not supply a classification stay "unspecified".
+func (s *StartedService) PowerReportStartClassification() string {
+	if s == nil {
+		return powerreport.StartClassificationUnspecified
+	}
+	if s.Instance() != nil {
+		return powerreport.StartClassificationMidSession
+	}
+	return powerreport.StartClassificationColdServiceStart
 }
 
 // readOutbounds builds the OutboundList shared by SubscribeOutbounds and

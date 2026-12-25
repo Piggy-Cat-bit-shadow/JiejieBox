@@ -210,6 +210,8 @@ def producer_diagnostic_view(event: dict[str, Any]) -> dict[str, Any] | None:
         "budgetGeneration": payload.get("generation"), "instanceId": payload.get("instanceId"),
         "observerDroppedPending": payload.get("observerDroppedPending"),
     }
+    if diag.get("observationSeq") is not None:
+        view["observationSeqNamespace"] = "oomkiller.poll"
     kind = diag.get("kind")
     if kind == "oom.offer":
         offer = payload.get("offer") if isinstance(payload.get("offer"), dict) else {}
@@ -425,6 +427,7 @@ def parse_v2(metadata: dict[str, Any], timeline: list[dict[str, Any]], events: l
     checkpoint_views = [{
         "eventId": event.get("eventId"), "checkpoint": event["memoryDiagnostics"].get("checkpoint"),
         "generation": event["memoryDiagnostics"].get("generation"),
+        "observationSeq": event["memoryDiagnostics"].get("observationSeq"),
         "observedMonoMS": event["memoryDiagnostics"].get("observedMonoMS"),
         "memorySampleSeq": (event["memoryDiagnostics"].get("memory") or {}).get("sampleSeq"),
         "completeness": event["memoryDiagnostics"].get("completeness"),
@@ -433,6 +436,14 @@ def parse_v2(metadata: dict[str, Any], timeline: list[dict[str, Any]], events: l
     observation_views = [{
         "eventId": event.get("eventId"), "name": event["memoryDiagnostics"].get("checkpoint"),
         "generation": event["memoryDiagnostics"].get("generation"),
+        "observationSeq": event["memoryDiagnostics"].get("observationSeq"),
+        # first-known-idle is emitted by the recorder and names the periodic recorder sample
+        # whose tracker view was empty. Other recorder observations currently carry no outer
+        # observationSeq; a non-zero caller-supplied value is labelled rather than guessed.
+        "observationSeqNamespace": (
+            None if event["memoryDiagnostics"].get("observationSeq") is None
+            else "recorder.sampleSeq" if event["memoryDiagnostics"].get("checkpoint") == "first-known-idle"
+            else "producer-supplied"),
         "operationIdPresent": bool(event["memoryDiagnostics"].get("operationId")),
         "memorySampleSeq": (event["memoryDiagnostics"].get("memory") or {}).get("sampleSeq"),
     } for event in events if isinstance(event.get("memoryDiagnostics"), dict)
@@ -570,6 +581,9 @@ def self_test() -> None:
                                     "actionId": "a", "observationSeq": 2, "generation": 1,
                                     "baseFootprintBytes": 8, "footprintBytes": 10, "deltaBytes": 2,
                                     "baseObservationSeq": 0, "closed": False}}}},
+        {"eventId": 4, "t": "memory-observation", "memoryDiagnostics": {
+            "version": 1, "kind": "memory-observation", "checkpoint": "first-known-idle",
+            "observationSeq": 8, "generation": "box", "memory": {"sampleSeq": 9}}},
     ]
     enhanced = parse_v2({**v2, "memoryDiagnostics": {"version": 1}}, rows, enhanced_events)
     assert len(enhanced["producerDiagnostics"]) == 2
@@ -577,6 +591,9 @@ def self_test() -> None:
     assert enhanced["producerDiagnostics"][1]["rebound"]["event"] == "first-rise"
     assert enhanced["diagnosticActionGroups"][0]["actionId"] == "a"
     assert enhanced["checkpointEvents"][0]["checkpoint"] == "report-start"
+    assert enhanced["observationEvents"][0]["observationSeq"] == 8
+    assert enhanced["observationEvents"][0]["observationSeqNamespace"] == "recorder.sampleSeq"
+    assert enhanced["producerDiagnostics"][1]["observationSeqNamespace"] == "oomkiller.poll"
     assert any("reclaim.steps" in item for item in enhanced["answers"])
     assert not any("stage is only the final layer" in item for item in enhanced["cannotAnswer"])
     print("self-test PASS: missing-not-zero, legacy gain mismatch, duplicate event ids, no zero-peak erosion")

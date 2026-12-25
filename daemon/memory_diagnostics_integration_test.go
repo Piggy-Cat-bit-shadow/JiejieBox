@@ -152,6 +152,7 @@ func TestProductionStartStopPowerDiagnosticsSurviveArchive(t *testing.T) {
 		GateInterval: 20 * time.Millisecond, SampleInterval: 20 * time.Millisecond,
 		BurstInterval: 10 * time.Millisecond, FlushInterval: time.Hour, FallbackInterval: time.Hour,
 		ProfileCallback:           func(string) {},
+		StartClassification:       powerreport.StartClassificationColdServiceStart,
 		ConnectionStats:           started.ConnectionStats,
 		AuxiliarySnapshot:         started.MemoryResourceSnapshot,
 		ValidateAuxiliarySnapshot: started.AuxiliarySnapshotStillCurrent,
@@ -280,4 +281,22 @@ func TestProductionStartStopPowerDiagnosticsSurviveArchive(t *testing.T) {
 	require.True(t, sawGeneration, "periodic timeline must carry the same live instance identity as the checkpoint")
 	require.True(t, sawResourceSnapshot, "recorder worker must attach the daemon resource snapshot to a real sample")
 	require.True(t, sawBoxResources, "the real Box owner aggregate must be read and archived")
+}
+
+// D03: production report start classification comes from the live lifecycle state observed at
+// that exact moment. With no instance yet (service startup) it is cold-service-start; enabling a
+// report from settings while an instance is already running is mid-session-existing-instance.
+func TestPowerReportStartClassificationUsesLiveInstanceState(t *testing.T) {
+	started := &StartedService{}
+	require.Equal(t, powerreport.StartClassificationColdServiceStart, started.PowerReportStartClassification())
+	started.serviceAccess.Lock()
+	started.instance = &Instance{instanceIdentity: "already-running"}
+	started.serviceAccess.Unlock()
+	require.Equal(t, powerreport.StartClassificationMidSession, started.PowerReportStartClassification())
+	started.serviceAccess.Lock()
+	started.instance = nil
+	started.serviceAccess.Unlock()
+	require.Equal(t, powerreport.StartClassificationColdServiceStart, started.PowerReportStartClassification())
+	var nilService *StartedService
+	require.Equal(t, powerreport.StartClassificationUnspecified, nilService.PowerReportStartClassification())
 }

@@ -28,10 +28,11 @@ func PowerReportOptions(startedService *daemon.StartedService) powerreport.Optio
 		StartedAt:      time.Now().UTC().Format(time.RFC3339),
 	}
 	return powerreport.Options{
-		BasePath:      sWorkingPath,
-		Logger:        log.StdLogger(),
-		Metadata:      metadata,
-		OwnerCallback: chownReport,
+		BasePath:            sWorkingPath,
+		Logger:              log.StdLogger(),
+		Metadata:            metadata,
+		OwnerCallback:       chownReport,
+		StartClassification: startedService.PowerReportStartClassification(),
 		// The tracker view is read through the captured instance, so a reload cannot mix the
 		// counts of two boxes, and the generation travels with the numbers.
 		ConnectionStats: startedService.ConnectionStats,

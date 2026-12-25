@@ -9,7 +9,7 @@ python scripts/memdiag/analyze_power_report.py --self-test --out summary.json pa
 
 输出为 `jjb-mem-diag-recalc-v1` JSON，包含每个包的 SHA256、行数、有效内存样本数、原始字节峰值、Go 字段、最近动作及时间线邻接点、新报告的 close-all `operationId` 组和 memory checkpoint/observation 摘要；并给 `answers` / `cannotAnswer` 边界。它不替代人工判断：旧版 `stage` 仅是最后执行层；有归属的结论要有相应所有者/许可证据，不能用 Go 类相减、估算相加或缺失填零。
 
-带新增 `memoryDiagnostics` 的报告还会输出 `memoryDiagnosticsMetadata`、`producerDiagnostics` 与 `diagnosticActionGroups`。前者只摘取冻结的 `oom.offer` / `oom.gc-gate` / `oom.gc-run` / `oom.reclaim` / `oom.rebound` 类型字段（回收逐层 `reclaim.steps`、GC 是否执行、结束/复测反弹基线、delta、关闭原因及 actionId）；`answers`/`cannotAnswer` 按实际存在的新字段动态区分，旧包仍保留旧版限制，不把“旧包读不到”误报成新包也不能读。`resourceSnapshots` 另带 `generation` 并保留 unavailable/missing 与 `ActualCapacityObserved=false` 等估计边界。
+带新增 `memoryDiagnostics` 的报告还会输出 `memoryDiagnosticsMetadata`、`producerDiagnostics` 与 `diagnosticActionGroups`。前者只摘取冻结的 `oom.offer` / `oom.gc-gate` / `oom.gc-run` / `oom.reclaim` / `oom.rebound` 类型字段（回收逐层 `reclaim.steps`、GC 是否执行、结束/复测反弹基线、delta、关闭原因及 actionId）；`answers`/`cannotAnswer` 按实际存在的新字段动态区分，旧包仍保留旧版限制，不把“旧包读不到”误报成新包也不能读。`observationEvents` 输出外层 `observationSeq` 与 `observationSeqNamespace`：`first-known-idle` 为 `recorder.sampleSeq`（指向触发周期行），`oom.*` 为 `oomkiller.poll`，两域不可互比；`memory.sampleSeq` 仍是该观察自己那份新快照的序号。`memoryDiagnosticsMetadata.heapProfileStatus` 给出运行时实际 `runtime.MemProfileRate`、是否启用/可用、查询到的 `sampleRecords`、`validSamples` 与失败理由；外部 `ProfileCallback` 已配置只代表配置，不证明 profile 文件存在/有效。`resourceSnapshots` 另带 `generation` 并保留 unavailable/missing 与 `ActualCapacityObserved=false` 等估计边界。
 
 `diagnostics` 为可选加性块。没有该块的旧包照常读出已存在事实并明确不足以判断；新包无有效内存读数会以非零退出。采样计划中 `gapMS` 仅记正缺口，零省略不等于缺失。
 
