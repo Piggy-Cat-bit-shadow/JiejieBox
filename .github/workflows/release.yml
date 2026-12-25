@@ -671,6 +671,7 @@ jobs:
           unzip -q recovery-bundle.zip -d upload
           echo "recovered staged bundle from source run $source_run artifact $ARTIFACT_ID"
           echo "source SHA: $PRODUCT_SHA"
+          echo "RELEASE_SHA=$PRODUCT_SHA" >> "$GITHUB_ENV"
 
       # Per platform: the binary, its .sha256, its BUILD-INFO, a real
       # `sha256sum -c`, the platform read out of the file's own header, and the
