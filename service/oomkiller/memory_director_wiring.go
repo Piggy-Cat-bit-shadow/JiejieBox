@@ -1120,6 +1120,11 @@ func (t *adaptiveTimer) memoryDirectorStepWithFlowsAndTUNLocked(sample memorySam
 		diagnosticOffer.Offered = offerAllowed
 		diagnosticOffer.Supplies = supplies
 	}
+	// The candidate slice is a complete inventory only when the offer gate actually ran and
+	// every provider that can yield one-shot flow candidates was sampled. A closed gate or an
+	// unsampled flow provider means "not offered this poll", not "the holder exited": the
+	// planner must not prune a live flow's failure/timeout/cancel backoff from such a poll.
+	obs.CandidatesIncomplete = !offerAllowed || (t.memoryDirectorFlowObservations != nil && !flowsSampled)
 	decision := t.memoryDirector.Next(obs, candidates, receipts)
 	if decision.Sequence == 0 {
 		// Next rejected this observation before consuming any input (a backward wall clock, or

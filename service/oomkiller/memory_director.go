@@ -141,6 +141,15 @@ type MemoryDirectorObs struct {
 	// timer (0 in pure/host fixtures that build a timer without a Service). It is separate
 	// from both InstanceID and the synthetic resource Generation.
 	LifecycleGeneration uint64
+	// CandidatesIncomplete says the candidate slice passed to Next is NOT a complete
+	// inventory of this observation's live holder candidates: candidate construction was
+	// skipped (the offer gate was closed, the observation was not taken, a flow return is
+	// pending, ...). The zero value is the pure planner contract: candidates is the whole
+	// offered snapshot for this observation. When incomplete, an absent candidate ID is
+	// "not offered this poll", never evidence that its holder exited; the planner must keep
+	// the attempt's failure/timeout/cancel suppression for a live flow that is offered again.
+	// The timer wiring sets this to !offerAllowed (or an unsampled flow provider).
+	CandidatesIncomplete bool
 }
 
 // MemoryDirectorCandidateKind names what a candidate owner offers to do. The values are a
@@ -586,6 +595,15 @@ type memoryDirectorAttempt struct {
 	// from the offered list; this keeps a long sustained Triggered epoch from accumulating one
 	// entry per retired flow (and cloning all of them on every Next call).
 	Retired bool
+	// OneShot marks a candidate identity that belongs to one specific owner object
+	// (retire-flow: route-flow:owner:flow:generation). Such IDs are never reused. When a
+	// COMPLETE candidate snapshot (obs.CandidatesIncomplete == false) no longer offers the
+	// ID, the owner no longer manages that object: a rejected/revoked/timed-out flow that
+	// has left the owner's FlowObservations snapshot will never be offered again, so its
+	// failure/cooldown attempt is dead weight. While the same flow is still offered, or the
+	// list is incomplete (gate closed/temporarily not offered), the attempt is kept so the
+	// live object's backoff, timeout/cancel and shared-group protection stay intact.
+	OneShot bool
 }
 
 type memoryDirectorEstimate struct {
@@ -978,16 +996,22 @@ func (p *MemoryDirectorPlanner) Next(obs MemoryDirectorObs, candidates []MemoryD
 		return decision
 	}
 
-	// A terminal attempt for an object that was retired is dead weight once the candidate is
-	// no longer offered: the per-object candidate ID (route-flow:owner:flow:generation) is
-	// monotonic and never reused, so its suppression state cannot be observed again. Drop it
-	// here (the candidate list is the current offered truth) so a long Triggered epoch does
-	// not accumulate one attempt per retired flow and clone all of them on every Next.
+	// Prune attempt history only on positive exit evidence, never on mere absence:
+	//   - Retired: the owner receipt reported the object retired (release-pending/pages-pending/
+	//     object-retired success); once the candidate is no longer offered it can never return.
+	//   - OneShot (retire-flow) + COMPLETE candidate snapshot: the owner's FlowObservations
+	//     enumerates every tracked, non-detached flow under its access lock and allocates
+	//     flow IDs monotonically without reuse. A flow candidate absent from a complete
+	//     gate-open snapshot has left the owner's management (it was closed/retired), so a
+	//     rejected/revoked/timed-out attempt for it can never be consulted again.
+	// When obs.CandidatesIncomplete is true the candidates that were not offered are unknown,
+	// not absent: live-object failure backoff and shared-group protection must survive.
 	if len(p.attempts) > 0 {
 		kept := p.attempts[:0]
 		for index := range p.attempts {
 			attempt := p.attempts[index]
-			if attempt.Retired && !memoryDirectorCandidateOffered(candidates, attempt.CandidateID) {
+			offered := memoryDirectorCandidateOffered(candidates, attempt.CandidateID)
+			if !offered && (attempt.Retired || (attempt.OneShot && !obs.CandidatesIncomplete)) {
 				continue
 			}
 			kept = append(kept, attempt)
@@ -1478,6 +1502,7 @@ func (p *MemoryDirectorPlanner) ensureAttempt(action MemoryDirectorAction, now t
 		LevelEpoch:    action.LevelEpoch,
 		BudgetEpoch:   action.BudgetEpoch,
 		PolicyVersion: action.PolicyVersion,
+		OneShot:       action.Kind == MemoryDirectorKindRetireFlow,
 	})
 	return &p.attempts[len(p.attempts)-1]
 }
