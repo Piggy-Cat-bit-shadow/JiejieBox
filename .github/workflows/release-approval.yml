@@ -276,15 +276,19 @@ jobs:
             record_ref="release-approval/v$VERSION"
           fi
           # Write the immutable annotated tag through git (the checkout's ephemeral Actions
-          # credentials). The REST git/refs endpoint rejects this workflow's installation token
-          # with 403 even after its git/tags object call succeeds; the same token's git push is the
-          # mechanism the formal release already uses to create tags. This still runs only behind
-          # the protected environment and never replaces an existing approval ref.
+          # credentials). The workflow token lacks the separate `workflows` permission, so GitHub
+          # refuses a new ref at a candidate commit whose workflow files differ from the current
+          # branch tip (the recovery tooling fixes did exactly that to d684). Anchor this approval
+          # record at the protected workflow revision that wrote it; the annotated tag's JSON
+          # payload is what binds the candidate, release tag, peeled SHA, lock and bundle digest.
+          # This still runs only behind the protected environment and never replaces an existing ref.
           git config user.name 'JieJieBox release approval'
           git config user.email 'actions@users.noreply.github.com'
           printf '%s' "$record" > "$RUNNER_TEMP/approval-record.json"
           echo "creating annotated approval tag $record_ref at $CANDIDATE"
-          git tag -a "$record_ref" -F "$RUNNER_TEMP/approval-record.json" "$CANDIDATE"
+          approval_object="$(git rev-parse HEAD)"
+          echo "approval record object (protected workflow revision): $approval_object"
+          git tag -a "$record_ref" -F "$RUNNER_TEMP/approval-record.json" "$approval_object"
           tag_sha="$(git rev-parse "$record_ref")"
           echo "created annotated approval tag object: $tag_sha"
           echo "pushing approval tag ref: refs/tags/$record_ref"
