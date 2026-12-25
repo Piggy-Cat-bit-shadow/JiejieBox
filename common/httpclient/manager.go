@@ -291,3 +291,21 @@ func (m *Manager) References() []string {
 	}
 	return references
 }
+
+// DNSResolverReferences reports the DNS transport tags named by the managed HTTP clients'
+// DialerOptions.DomainResolver. It is separate from References because that method's values are
+// OUTBOUND tags: appending a DNS transport to it would make the reference walk look for an outbound
+// with the resolver's name. The values come from the same managed transports References reads, so
+// they follow the manager's lifetime: a not-yet-resolved client contributes nothing, a resolved
+// client keeps its resolver referenced, and close clears both lists.
+func (m *Manager) DNSResolverReferences() []string {
+	m.access.Lock()
+	defer m.access.Unlock()
+	var references []string
+	for _, transport := range m.managedTransports {
+		if transport.domainResolver != "" {
+			references = append(references, transport.domainResolver)
+		}
+	}
+	return references
+}

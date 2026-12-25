@@ -1,7 +1,6 @@
 package adapter
 
 import (
-	"sort"
 	"time"
 )
 
@@ -73,13 +72,15 @@ type CarrierLeaseDiagnostics struct {
 }
 
 // CollectCarrierLeaseDiagnostics walks the supplied outbound owner set once and copies only the
-// scalar records the owners return. The caller invokes this only from a report snapshot with an
-// existing outbound manager; it creates no node, dial, timer or goroutine and keeps no owner
-// pointer after returning. The walk is O(outbounds), the same order as the two existing residency
-// snapshots for a report sample.
+// scalar records the owners return. Its records buffer is bounded to CarrierLeaseRecordLimit and
+// sorted by insertion, so a large reporting corpus never grows or sorts an unbounded candidate
+// slice. The caller invokes this only from a report snapshot with an existing outbound manager; it
+// creates no node, dial, timer or goroutine and keeps no owner pointer after returning. The walk is
+// O(outbounds), the same order as the two existing residency snapshots for a report sample.
 func CollectCarrierLeaseDiagnostics(owners []Outbound) CarrierLeaseDiagnostics {
 	result := CarrierLeaseDiagnostics{CapturedAt: time.Now(), Available: true}
-	records := make([]CarrierLeaseObservation, 0)
+	records := make([]CarrierLeaseObservation, 0, CarrierLeaseRecordLimit)
+	totalRecords := 0
 	for _, owner := range owners {
 		if owner == nil {
 			continue
@@ -95,29 +96,46 @@ func CollectCarrierLeaseDiagnostics(owners []Outbound) CarrierLeaseDiagnostics {
 			result.Dialing += observation.Dialing
 			result.Leased += observation.Leased
 			result.OpenConns += observation.OpenConns
-			records = append(records, observation)
+			totalRecords++
+			// Insert into the bounded sorted result instead of collecting and sorting every record
+			// first. Equal keys keep their encounter order (the previous stable sort), so the top
+			// records and the active-first ordering are unchanged.
+			index := len(records)
+			for i := range records {
+				if carrierLeaseBefore(observation, records[i]) {
+					index = i
+					break
+				}
+			}
+			if index < CarrierLeaseRecordLimit {
+				if len(records) < CarrierLeaseRecordLimit {
+					records = append(records, CarrierLeaseObservation{})
+				}
+				copy(records[index+1:], records[index:])
+				records[index] = observation
+			}
 		}
 	}
-	sort.SliceStable(records, func(left, right int) bool {
-		leftPriority := carrierLeasePriority(records[left])
-		rightPriority := carrierLeasePriority(records[right])
-		if leftPriority != rightPriority {
-			return leftPriority > rightPriority
-		}
-		if records[left].Reference.OwnerTag != records[right].Reference.OwnerTag {
-			return records[left].Reference.OwnerTag < records[right].Reference.OwnerTag
-		}
-		if records[left].Reference.OwnerID != records[right].Reference.OwnerID {
-			return records[left].Reference.OwnerID < records[right].Reference.OwnerID
-		}
-		return records[left].State < records[right].State
-	})
-	if len(records) > CarrierLeaseRecordLimit {
-		result.Omitted = len(records) - CarrierLeaseRecordLimit
-		records = records[:CarrierLeaseRecordLimit]
+	if totalRecords > len(records) {
+		result.Omitted = totalRecords - len(records)
 	}
 	result.Records = records
 	return result
+}
+
+func carrierLeaseBefore(left, right CarrierLeaseObservation) bool {
+	leftPriority := carrierLeasePriority(left)
+	rightPriority := carrierLeasePriority(right)
+	if leftPriority != rightPriority {
+		return leftPriority > rightPriority
+	}
+	if left.Reference.OwnerTag != right.Reference.OwnerTag {
+		return left.Reference.OwnerTag < right.Reference.OwnerTag
+	}
+	if left.Reference.OwnerID != right.Reference.OwnerID {
+		return left.Reference.OwnerID < right.Reference.OwnerID
+	}
+	return left.State < right.State
 }
 
 func carrierLeasePriority(observation CarrierLeaseObservation) int {

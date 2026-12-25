@@ -36,6 +36,10 @@ type ManagedTransport struct {
 	tag             string
 	detour          string
 	defaultOutbound bool
+	// domainResolver is the DNS transport tag captured from the DialerOptions this transport was
+	// actually constructed with. It is a live reference even while the transport is idle, and it
+	// must survive Reset/rebuild because every rebuilt inner transport uses the same dialer.
+	domainResolver string
 }
 
 type transportEpoch struct {

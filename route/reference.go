@@ -452,6 +452,11 @@ func (m *ReferenceManager) update() {
 	httpOutbounds, httpDNSServers := adapter.ReferencesOf(httpClientManager)
 	outboundQueue = append(outboundQueue, httpOutbounds...)
 	transportQueue = append(transportQueue, httpDNSServers...)
+	if resolverReferrer, isResolverReferrer := httpClientManager.(interface{ DNSResolverReferences() []string }); isResolverReferrer {
+		// A managed HTTP client may name a DNS transport in its DialerOptions. Keep it in the
+		// same typed queue as every other DNS edge after translating through the real transport.
+		transportQueue = append(transportQueue, resolverReferrer.DNSResolverReferences()...)
+	}
 
 	referencedTransports := make(map[string]bool)
 	referencedOutbounds := make(map[string]bool)
