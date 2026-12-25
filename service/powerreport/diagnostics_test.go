@@ -204,3 +204,57 @@ func TestDiagnosticPayloadIsBoundedAndMissingStaysExplicit(t *testing.T) {
 	require.Contains(t, diagnostic.Missing, "payloadTruncated")
 	require.True(t, strings.Contains(string(diagnostic.Payload), `"truncated":true`))
 }
+
+// Scheduler-path producers use the non-blocking queue: the existing worker drains it into the
+// same archive, and a full queue is an explicit count rather than a silent or unbounded wait.
+func TestEnqueuedDiagnosticsAreDrainedByWorkerAndOverflowIsCounted(t *testing.T) {
+	manager := NewManager()
+	require.NoError(t, manager.Start(Options{
+		BasePath: t.TempDir(), SampleInterval: time.Hour, FlushInterval: time.Hour,
+	}))
+	t.Cleanup(func() { _ = manager.Close() })
+	observed := time.Now().Add(-50 * time.Millisecond)
+	for index := range 4 {
+		require.True(t, manager.EnqueueMemoryDiagnostic(MemoryDiagnosticEvent{
+			Kind: "oom.rebound", Source: "service/oomkiller", ActionID: "action-q",
+			ObservationSeq: uint64(index + 1), ObservedAt: observed, Urgent: index == 3,
+			Payload: map[string]any{"index": index, "known": false},
+		}))
+	}
+	draftEvents := filepath.Join(manager.Recorder().draftPath, eventsFileName)
+	require.Eventually(t, func() bool {
+		content, err := os.ReadFile(draftEvents)
+		return err == nil && strings.Contains(string(content), `"kind":"oom.rebound"`)
+	}, 2*time.Second, 10*time.Millisecond)
+	require.NoError(t, manager.Close())
+	archives, err := os.ReadDir(filepath.Join(filepath.Dir(filepath.Dir(draftEvents)), ReportsDirectoryName))
+	require.NoError(t, err)
+	require.Len(t, archives, 1)
+	events := readJSONLines[eventRecord](t, filepath.Join(filepath.Dir(filepath.Dir(draftEvents)), ReportsDirectoryName, archives[0].Name(), eventsFileName))
+	count := 0
+	for _, event := range events {
+		if event.Diagnostic != nil && event.Diagnostic.Kind == "oom.rebound" {
+			count++
+			require.Equal(t, "action-q", event.Diagnostic.ActionID)
+			require.GreaterOrEqual(t, event.Diagnostic.FreshnessMS, int64(40))
+			require.Contains(t, string(event.Diagnostic.Payload), `"known":false`)
+		}
+	}
+	require.Equal(t, 4, count, "all accepted queued facts must be archived, including on Close")
+
+	// Deterministic queue overflow: no worker is started for this fixture, so the channel fills.
+	recorder := NewRecorder(Options{})
+	recorder.started = true
+	for index := range cap(recorder.diagnosticQueue) {
+		require.True(t, recorder.EnqueueMemoryDiagnostic(MemoryDiagnosticEvent{Kind: "oom.offer", Payload: index}))
+	}
+	require.False(t, recorder.EnqueueMemoryDiagnostic(MemoryDiagnosticEvent{Kind: "oom.offer"}))
+	require.EqualValues(t, 1, recorder.diagnosticDropped.Load())
+	recorder.access.Lock()
+	recorder.drainQueuedDiagnosticsLocked(false)
+	recorder.access.Unlock()
+	require.Len(t, recorder.events, cap(recorder.diagnosticQueue))
+	require.EqualValues(t, 1, recorder.samplingStatsDocument().DiagnosticsDropped)
+	recorder.diagnosticClosed.Store(true)
+	require.False(t, recorder.EnqueueMemoryDiagnostic(MemoryDiagnosticEvent{Kind: "oom.offer"}))
+}

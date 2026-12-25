@@ -8,12 +8,98 @@ import (
 	"testing"
 	"time"
 
+	"github.com/sagernet/sing-box/adapter"
+	boxservice "github.com/sagernet/sing-box/adapter/service"
 	"github.com/sagernet/sing-box/log"
+	"github.com/sagernet/sing-box/service/oomkiller"
 	"github.com/sagernet/sing-box/service/powerreport"
 	"github.com/sagernet/sing/service"
 	"github.com/stretchr/testify/require"
 	"google.golang.org/protobuf/types/known/emptypb"
 )
+
+// The real daemon registration path must enable the optional observer on the actual Box-owned
+// oomkiller.Service. A sink-only unit check would miss a forgotten EnableMemoryDiagnostics call.
+func TestRealOOMServiceGetsDiagnosticsObserverWhenRecorderActive(t *testing.T) {
+	basePath := t.TempDir()
+	ctx := libboxContext(t)
+	registry, ok := service.FromContext[adapter.ServiceRegistry](ctx).(*boxservice.Registry)
+	require.True(t, ok)
+	oomkiller.RegisterService(registry)
+	manager := powerreport.NewManager()
+	require.NoError(t, manager.Start(powerreport.Options{
+		BasePath: basePath, Logger: log.NewNOPFactory().Logger(),
+		SampleInterval: time.Hour, FlushInterval: time.Hour,
+	}))
+	t.Cleanup(func() { _ = manager.Close() })
+	service.MustRegister[*powerreport.Manager](ctx, manager)
+	started := NewStartedService(ServiceOptions{Context: ctx, OOMKillerDisabled: true})
+	t.Cleanup(func() { started.Close() })
+	require.NoError(t, started.StartOrReloadService(context.Background(), profileWithOOMService, nil))
+	instance := started.Instance()
+	require.NotNil(t, instance)
+	reclaim := service.FromContext[*oomkiller.Service](instance.ctx)
+	require.NotNil(t, reclaim)
+	observer := reclaim.MemoryDiagnostics()
+	require.NotNil(t, observer, "registerPowerReport must install the optional diagnostics observer on the real OOM service")
+	require.True(t, observer.Snapshot().Enabled)
+	require.NoError(t, started.CloseService())
+	require.NoError(t, manager.Close())
+}
+
+// The adapter is the exact seam used by Instance.registerPowerReport when an oomkiller.Service
+// is present. This proves the frozen producer event enters the real recursive envelope, queue
+// worker and archive without turning the numeric oomkiller generation into the Box UUID.
+func TestOOMDiagnosticSinkReachesPowerReportEnvelope(t *testing.T) {
+	basePath := t.TempDir()
+	manager := powerreport.NewManager()
+	require.NoError(t, manager.Start(powerreport.Options{
+		BasePath: basePath, Logger: log.NewNOPFactory().Logger(),
+		SampleInterval: time.Hour, FlushInterval: time.Hour,
+	}))
+	t.Cleanup(func() { _ = manager.Close() })
+	sink := oomMemoryDiagnosticSink{manager: manager}
+	at := time.Now().Add(-80 * time.Millisecond)
+	sink.RecordMemoryDiagnostic(oomkiller.MemoryDiagnosticEvent{
+		Kind: oomkiller.MemoryDiagnosticEventReclaim, EventSequence: 9, At: at,
+		InstanceID: 17, LifecycleGeneration: 3, Generation: 42, GenerationKnown: true,
+		ObservationSequence: 88, ObservationSequenceKnown: true, ActionID: "action-a1",
+		Reclaim: &oomkiller.MemoryDiagnosticReclaim{
+			At: at, Kind: "idle", Stage: "pools", Measured: true, Mode: "network_extension",
+			Steps: []oomkiller.MemoryDiagnosticReclaimStep{{Name: "cache", Executed: true}, {Name: "runtime", Reason: "gate-denied"}},
+		},
+	})
+	require.Eventually(t, func() bool {
+		content, err := os.ReadFile(filepath.Join(basePath, powerreport.DraftDirectoryName, "events.jsonl"))
+		return err == nil && strings.Contains(string(content), `"kind":"oom.reclaim"`)
+	}, 2*time.Second, 10*time.Millisecond)
+	require.NoError(t, manager.Close())
+	events := readPowerEvents(t, newestPowerEventsPath(t, basePath))
+	var matched map[string]any
+	for _, event := range events {
+		if event["t"] != "memory-diagnostic" {
+			continue
+		}
+		diag, _ := event["memoryDiagnostics"].(map[string]any)
+		if diag != nil && diag["kind"] == "oom.reclaim" {
+			matched = event
+		}
+	}
+	require.NotNil(t, matched, "oomkiller event missing from exported archive")
+	diag := matched["memoryDiagnostics"].(map[string]any)
+	require.Equal(t, "action-a1", diag["actionId"])
+	require.Empty(t, diag["generation"], "numeric budget generation must not impersonate the Box UUID")
+	require.NotEmpty(t, diag["observedAt"])
+	require.GreaterOrEqual(t, diag["freshnessMs"].(float64), float64(60))
+	payload := diag["payload"].(map[string]any)
+	require.Equal(t, "reclaim", payload["kind"])
+	require.EqualValues(t, 42, payload["generation"])
+	require.Equal(t, true, payload["generationKnown"])
+	steps := payload["reclaim"].(map[string]any)["steps"].([]any)
+	require.Len(t, steps, 2)
+	require.Equal(t, "cache", steps[0].(map[string]any)["name"])
+	require.Equal(t, "runtime", steps[1].(map[string]any)["name"])
+}
 
 // This drives the actual daemon entry and a real box.Box: registerPowerReport is reached from
 // newInstance after box.New, then the instance is published, started and stopped. It reads the

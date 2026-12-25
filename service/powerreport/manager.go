@@ -83,6 +83,15 @@ func (m *Manager) RecordMemoryDiagnostic(event MemoryDiagnosticEvent) bool {
 	return false
 }
 
+// EnqueueMemoryDiagnostic is the non-blocking form for scheduler/reclaim-path producers. It never
+// waits for the recorder access lock; bounded queue overflow is counted in samplingStats.
+func (m *Manager) EnqueueMemoryDiagnostic(event MemoryDiagnosticEvent) bool {
+	if recorder := m.Recorder(); recorder != nil {
+		return recorder.EnqueueMemoryDiagnostic(event)
+	}
+	return false
+}
+
 // RecordMemoryObservation takes a real-instant snapshot without changing periodic sampling.
 func (m *Manager) RecordMemoryObservation(observation MemoryObservation) bool {
 	if recorder := m.Recorder(); recorder != nil {

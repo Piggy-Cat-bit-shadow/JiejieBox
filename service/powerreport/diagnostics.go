@@ -93,6 +93,23 @@ type sampleDiagnosticRecord struct {
 	FirstPeriodic bool  `json:"firstPeriodic,omitempty"`
 }
 
+// queuedMemoryDiagnostic is the bounded, unowned handoff used by a hot-path producer such as
+// the oomkiller observer. Its payload is already encoded, so the producer only does a non-blocking
+// channel send. The existing recorder worker appends it under access and assigns eventId.
+type queuedMemoryDiagnostic struct {
+	kind           string
+	source         string
+	generation     string
+	actionID       string
+	operationID    string
+	observationSeq uint64
+	observed       time.Time
+	completeness   string
+	missing        []string
+	payload        json.RawMessage
+	urgent         bool
+}
+
 // memoryDiagnosticRecord is the common envelope for events. The recorder fills reportId,
 // processEpoch and recorded times; the producer's observed time is kept separately so delayed
 // observations cannot masquerade as fresh readings.
@@ -246,6 +263,71 @@ func (r *Recorder) RecordMemoryDiagnostic(event MemoryDiagnosticEvent) bool {
 	}
 	r.notifyWorker()
 	return true
+}
+
+// EnqueueMemoryDiagnostic is the non-blocking producer form. It encodes the small payload on
+// the caller and performs one non-blocking send to a bounded queue; the existing recorder worker
+// does all locking, sequence assignment and serialization of the event envelope. A full queue is
+// counted in samplingStats.diagnosticsDropped rather than delaying a scheduler or reclaim path.
+func (r *Recorder) EnqueueMemoryDiagnostic(event MemoryDiagnosticEvent) bool {
+	if r == nil || r.diagnosticQueue == nil || r.diagnosticClosed.Load() {
+		return false
+	}
+	now := time.Now()
+	observed := event.ObservedAt
+	if observed.IsZero() {
+		observed = now
+	}
+	missing := append([]string(nil), event.Missing...)
+	payload, payloadStatus, missing := encodeDiagnosticPayload(event.Payload, missing)
+	completeness := diagnosticCompleteness(event.Completeness, missing)
+	if payloadStatus == DiagnosticPartial && completeness == DiagnosticComplete {
+		completeness = DiagnosticPartial
+	}
+	item := queuedMemoryDiagnostic{
+		kind: event.Kind, source: event.Source, generation: event.Generation,
+		actionID: event.ActionID, operationID: event.OperationID,
+		observationSeq: event.ObservationSeq, observed: observed, completeness: completeness,
+		missing: missing, payload: payload, urgent: event.Urgent,
+	}
+	select {
+	case r.diagnosticQueue <- item:
+		r.notifyWorker()
+		return true
+	default:
+		r.diagnosticDropped.Add(1)
+		return false
+	}
+}
+
+// drainQueuedDiagnosticsLocked moves queued producer facts into this recording. Caller holds
+// access; allowClosed is used only by Close after the worker has stopped, to preserve facts that
+// were already accepted before the close began.
+func (r *Recorder) drainQueuedDiagnosticsLocked(allowClosed bool) {
+	for {
+		select {
+		case item := <-r.diagnosticQueue:
+			if !r.started || (r.closed && !allowClosed) {
+				continue
+			}
+			recorded := time.Now()
+			record := r.newDiagnosticRecord(eventTypeMemoryDiagnostic, item.observed, recorded, item.completeness, item.missing, item.payload)
+			record.Kind = item.kind
+			record.Source = item.source
+			record.Generation = item.generation
+			record.ActionID = item.actionID
+			record.OperationID = item.operationID
+			record.ObservationSeq = item.observationSeq
+			event := r.newEvent(eventTypeMemoryDiagnostic, recorded)
+			event.Diagnostic = record
+			r.events = append(r.events, event)
+			if item.urgent {
+				r.quickFlushRequested.Store(true)
+			}
+		default:
+			return
+		}
+	}
 }
 
 // RecordMemoryObservation captures a fresh memory snapshot at a real edge and stores it as an

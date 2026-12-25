@@ -425,6 +425,9 @@ func (i *Instance) registerPowerReport(ctx context.Context, reloading bool) {
 			sink = recorder
 		}
 		oomService.SetReclaimSink(sink)
+		if recorder != nil {
+			oomService.EnableMemoryDiagnostics(oomMemoryDiagnosticSink{manager: powerManager})
+		}
 	}
 	if i.pauseManager == nil {
 		return

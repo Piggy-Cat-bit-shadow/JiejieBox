@@ -107,6 +107,9 @@ type Recorder struct {
 	eventSeq            atomic.Uint64
 	sampleSeq           atomic.Uint64
 	quickFlushRequested atomic.Bool
+	diagnosticClosed    atomic.Bool
+	diagnosticDropped   atomic.Uint64
+	diagnosticQueue     chan queuedMemoryDiagnostic
 
 	trafficAccess sync.RWMutex
 	traffic       map[trafficKey]*TrafficCounter
@@ -273,6 +276,7 @@ func NewRecorder(options Options) *Recorder {
 		metricsSamples:   newMemoryMetrics(),
 		reportID:         diagnosticID("report"),
 		processEpochID:   processEpoch(),
+		diagnosticQueue:  make(chan queuedMemoryDiagnostic, 512),
 		done:             make(chan struct{}),
 		workerDone:       make(chan struct{}),
 	}
@@ -318,11 +322,13 @@ func (r *Recorder) Close() error {
 		return nil
 	}
 	r.closed = true
+	r.diagnosticClosed.Store(true)
 	r.access.Unlock()
 	close(r.done)
 	<-r.workerDone
 	now := time.Now()
 	r.access.Lock()
+	r.drainQueuedDiagnosticsLocked(true)
 	profileFile, profileTimer := r.detachProfileLocked()
 	r.consumeBreakLocked()
 	r.sampleLocked(now)
@@ -750,6 +756,7 @@ func (r *Recorder) worker() {
 }
 
 func (r *Recorder) process() {
+	r.drainQueuedDiagnostics()
 	now := time.Now()
 	r.access.Lock()
 	if !r.started || r.closed {
@@ -796,6 +803,16 @@ func (r *Recorder) process() {
 			r.logger.Error(err)
 		}
 	}
+}
+
+// drainQueuedDiagnostics runs on the existing worker before it takes access for sampling. It
+// never creates a goroutine or timer and adds no wake-ups of its own.
+func (r *Recorder) drainQueuedDiagnostics() {
+	r.access.Lock()
+	if r.started && !r.closed {
+		r.drainQueuedDiagnosticsLocked(false)
+	}
+	r.access.Unlock()
 }
 
 // stopProfileForBurst stops a profile that was already running when the burst opened. It records

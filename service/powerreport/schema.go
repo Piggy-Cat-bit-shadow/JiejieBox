@@ -43,6 +43,9 @@ type samplingStats struct {
 	// RecordsDropped counts records discarded after a failed write filled the pending buffer. A
 	// non-zero value means the timeline has a hole and why.
 	RecordsDropped uint64 `json:"recordsDropped,omitempty"`
+	// DiagnosticsDropped counts accepted-path diagnostic facts lost because the non-blocking
+	// producer queue was full. Non-zero means the diagnostics stream has a hole.
+	DiagnosticsDropped uint64 `json:"diagnosticsDropped,omitempty"`
 }
 
 func (r *Recorder) samplingPlanDocument() samplingPlan {
@@ -63,12 +66,13 @@ func (r *Recorder) samplingStatsDocument() samplingStats {
 		triggers[reason] = count
 	}
 	return samplingStats{
-		BurstsStarted:    r.burstsStarted,
-		BurstsSuppressed: r.burstsSuppressed,
-		BurstSamples:     r.burstSamples,
-		BurstProfileCut:  r.burstProfileCut,
-		BurstTriggers:    triggers,
-		RecordsDropped:   r.recordsDropped,
+		BurstsStarted:      r.burstsStarted,
+		BurstsSuppressed:   r.burstsSuppressed,
+		BurstSamples:       r.burstSamples,
+		BurstProfileCut:    r.burstProfileCut,
+		BurstTriggers:      triggers,
+		RecordsDropped:     r.recordsDropped,
+		DiagnosticsDropped: r.diagnosticDropped.Load(),
 	}
 }
 
