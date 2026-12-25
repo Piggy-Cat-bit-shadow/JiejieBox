@@ -732,11 +732,12 @@ func (t *adaptiveTimer) memoryDirectorConsumeCrisisReboundLocked(sampleUsage uin
 	}
 }
 
-// memoryDirectorCanOfferLocked is the arbitration gate between the old ordinary paths and
-// the sustained-high continuation.
+// memoryDirectorCanOfferLocked is the gate for Director-held candidates.
 //
-// The legacy drop-triggered idle keeps its place in Triggered (it is submitted before this
-// gate runs). The continuation is offered only when:
+// In NetworkExtension when the Director owns ordinary reclaim, the old drop-triggered legacy
+// idle is no longer submitted ahead of this gate; the same evidence becomes an ordinary
+// candidate evaluated by the planner. Explicit emergency/post-close submissions still precede
+// the Director step. A candidate is offered only when:
 //   - the state is sustained Triggered, not the trigger/rate edge (that edge belongs to
 //     the existing crisis pass and its 35 MiB exit line);
 //   - the single queue/executor slot is free (no pending request, no running pass) and no

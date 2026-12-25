@@ -1412,10 +1412,12 @@ func (t *adaptiveTimer) poll() {
 	if (t.postCloseRequested || len(t.postCloseLateObservations) > 0) && t.timer != nil {
 		t.timer.Reset(t.minInterval)
 	}
-	// Sustained Triggered continuation. This runs after the existing crisis/idle/post-close
-	// submissions so the legacy drop-triggered idle keeps its place, and so an explicit
-	// obligation submitted in this poll owns the single queue slot first. The step only calls
-	// the pure planner; a selected Action becomes a normal queued reclaimDirector request.
+	// Director decision. This runs after emergency/post-close obligations were given the first
+	// claim on the single queue. In Director-owned NetworkExtension mode the ordinary
+	// drop-triggered candidate is not submitted earlier by legacy code; the step calls the
+	// pure planner, and a selected Action becomes a normal queued reclaimDirector request that
+	// reuses the existing layered executor. When the Director does not own ordinary reclaim,
+	// legacy keeps its prior drop-idle path.
 	if directorConfigured {
 		t.memoryDirectorStepWithFlowsAndTUNLocked(sample, connections, state, triggered, directorStats, directorFlows, directorFlowSummary, directorTUN, observation, directorFlowsSampled, directorDNSStatsSampled, directorTUNSampled, directorDetailsSampled, directorOrdinaryOpportunity)
 	} else if t.memoryDiagnosticsEnabled() {

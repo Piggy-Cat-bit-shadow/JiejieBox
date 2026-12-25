@@ -38,7 +38,7 @@ func (t *adaptiveTimer) runDirectorOrdinaryReclaim(request *reclaimRequest) {
 			CandidateID: action.CandidateID,
 			Generation:  action.Generation,
 			Outcome:     MemoryDirectorOutcomeCancelled,
-			Reason:      "pending ordinary action or pressure state was revoked before the layered executor ran",
+			Reason:      "pending ordinary action or lifecycle/generation was revoked before the layered executor ran",
 		})
 		t.access.Unlock()
 		return
