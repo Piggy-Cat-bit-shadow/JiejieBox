@@ -49,7 +49,7 @@ die() {
 }
 
 ref_for() { printf 'refs/tags/release-approval/v%s' "$1"; }
-recovery_ref_for() { printf 'refs/tags/release-recovery-approval/v%s' "$1"; }
+recovery_ref_for() { printf 'refs/tags/release-approval/recovery-v%s' "$1"; }
 
 # read_record_ref <ref> <local-ref> <remote> <label> prints the tag message after proving that the
 # remote ref exists and that it is an annotated tag object rather than a bare commit pointer.
@@ -242,7 +242,7 @@ check() {
 #
 # A tagged recovery never consumes a candidate approval, because those records cover
 # kernel-release.yml only and were written before the tag existed. It needs its own record under
-# refs/tags/release-recovery-approval/v<version>, written by the same release-approval Environment,
+# refs/tags/release-approval/recovery-v<version>, written by the same release-approval Environment,
 # and bound to the tag, its peeled commit and the exact staged bundle digest. Historical approval
 # tags are neither read as recovery authorisations nor rewritten.
 check_recovery() {

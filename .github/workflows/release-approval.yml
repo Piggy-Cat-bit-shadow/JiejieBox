@@ -212,7 +212,7 @@ jobs:
         run: |
           set -euo pipefail
           if [ "$PURPOSE" = "recovery" ]; then
-            record_prefix="release-recovery-approval/v$VERSION"
+            record_prefix="release-approval/recovery-v$VERSION"
           else
             record_prefix="release-approval/v$VERSION"
           fi
@@ -271,7 +271,7 @@ jobs:
                  bundle_sha256: $bundle
                } else {} end)')"
           if [ "$PURPOSE" = "recovery" ]; then
-            record_ref="release-recovery-approval/v$VERSION"
+            record_ref="release-approval/recovery-v$VERSION"
           else
             record_ref="release-approval/v$VERSION"
           fi
@@ -307,7 +307,7 @@ jobs:
           # one that has to be able to release. Running the real checker here - with the record the
           # previous step just created - is the only way to know before the release window.
           if [ "$PURPOSE" = "recovery" ]; then
-            git fetch --quiet --no-tags origin "refs/tags/release-recovery-approval/v$VERSION:refs/tags/release-recovery-approval/v$VERSION"
+            git fetch --quiet --no-tags origin "refs/tags/release-approval/recovery-v$VERSION:refs/tags/release-approval/recovery-v$VERSION"
             bash scripts/ci/release-approval.sh check-recovery \
               --candidate "$CANDIDATE" \
               --version "$VERSION" \
@@ -338,7 +338,7 @@ jobs:
             if [ "$PURPOSE" = "recovery" ]; then
               echo "- purpose: recovery of existing tag \`v$VERSION\`"
               echo "- bundle sha256: \`$BUNDLE_SHA256\`"
-              echo "- record: \`refs/tags/release-recovery-approval/v$VERSION\`"
+              echo "- record: \`refs/tags/release-approval/recovery-v$VERSION\`"
             else
               echo "- purpose: candidate"
               echo "- record: \`refs/tags/release-approval/v$VERSION\`"

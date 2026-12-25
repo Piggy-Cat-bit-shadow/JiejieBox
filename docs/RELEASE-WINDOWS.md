@@ -86,7 +86,7 @@ gh workflow run apple-testflight.yml -R $repo --ref testing -f source=release -f
 - **同 run 暂时失败**：核对产物和身份仍可被新 attempt 合法消费后，只重跑失败 job；已成功的不重签名、不重建。**Apple Libbox 尚未产出时**，`apple-client.json` 和 Libbox manifest 绑 `run_attempt`；不要只重跑 Libbox 去混用 attempt。重跑整次 `kernel-release`，或使用已确认把源解析与全部 Apple 下游放在同一 attempt 的恢复入口；绝不改 identity 文件。
 - **发布步骤中断**：先重跑 `publish`，使用已验证的同一 bundle 与同一批准；共享 publisher 会补建缺失的 draft 附件，若已有附件摘要冲突或多出合同外附件立即停下调查，不覆盖、不删除。如果 bundle 已丢失或只剩正式 tag，旧 tag 的正式恢复入口是 [Release (tagged recovery)](../.github/workflows/release.yml)：它不重编译，按 tag 的固定工具核对产物合同，然后调用同一个共享 publisher，所以同样只补缺失附件、校验摘要并读回正文/标题/状态/完整附件。恢复前要求同一提交已有成功的 self-sign、desktop 等对应产物；缺时先取同 SHA 的产物。**恢复需要新的 recovery 批准，不读取旧 kernel 批准**，操作顺序见下：
   1. 用 `release.yml` 的 `dry_run=true` 对目标 tag 做只读验证（正文、最新证据、产物合同与 bundle 摘要都会校验）；从该 run 的 job summary 读取 `bundle sha256`（该次验证后的 `upload/SHA256SUMS` 的 SHA256）。
-  2. 由审核方在 `release-approval` Environment 批准后运行 `release-approval.yml`，使用 `purpose=recovery`、`version=<版本>`、`candidate_sha=<tag 剥离 SHA>`、`bundle_sha256=<上一步值>`、`verdict=pass`、`review_source`、`satelite_version`。它写的是独立的 `refs/tags/release-recovery-approval/v<version>` 附注记录，绑定 tag、剥离 SHA、`source_lock_blob` 与 `bundle_sha256`，不修改也不扩写历史 `release-approval/v<version>`；同版本已有 recovery 记录时拒绝覆盖。
+  2. 由审核方在 `release-approval` Environment 批准后运行 `release-approval.yml`，使用 `purpose=recovery`、`version=<版本>`、`candidate_sha=<tag 剥离 SHA>`、`bundle_sha256=<上一步值>`、`verdict=pass`、`review_source`、`satelite_version`。它写的是独立的 `refs/tags/release-approval/recovery-v<version>` 附注记录，绑定 tag、剥离 SHA、`source_lock_blob` 与 `bundle_sha256`，不修改也不扩写历史 `release-approval/v<version>`；同版本已有 recovery 记录时拒绝覆盖。
   3. 再派发 `release.yml` 的 `dry_run=false`。共享 publisher 在 tag/draft 写入前要求该 recovery 批准与当前 `bundle_sha256` 精确匹配，并严格读取最新 attempt 的 `Verify`/`Release contract`/`native-macos` 证据；任何同 SHA 后续失败、取消或在途都会阻断。历史 tag 拒绝移动，预发布/draft 以外的公开资产不会覆盖或删除。
   历史 tag 若 tag 树 `CHANGELOG.md` 没有自身版本节（如 `v0.1.67`），recovery 正文来自受控 `scripts/ci/historical-release-notes/manifest.json` 登记并绑定版本/tag/剥离 SHA/`body_sha256` 的历史 notes（公开 `v0.1.67` Release 正文，2026-12-24 经 GitHub API 读取）；源文件被篡改、SHA 不符、未知 tag 或候选模式冒用都会被拒绝。
   历史 `v0.1.67` 的 tag、附件与旧批准记录保持原样，不因本次改造被改写或删除。
@@ -197,7 +197,7 @@ bash scripts/ci/release-approval.sh print-required --version <x.y.z> --candidate
 
 ```powershell
 gh workflow run release-approval.yml -R $repo --ref testing -f "version=$version" -f "candidate_sha=$tagSha" -f purpose=recovery -f "bundle_sha256=$bundleSha256" -f verdict=pass -f "review_source=$reviewSource" -f "satelite_version=$sateliteVersion"
-git ls-remote --tags origin "refs/tags/release-recovery-approval/v<version>"
+git ls-remote --tags origin "refs/tags/release-approval/recovery-v<version>"
 bash scripts/ci/release-approval.sh check-recovery --candidate <sha> --version <x.y.z> --tag "v<x.y.z>" --bundle-sha256 <sha256>
 ```
 

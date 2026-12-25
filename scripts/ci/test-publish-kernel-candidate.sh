@@ -383,15 +383,15 @@ if kind == "recovery":
         "tag_sha": candidate,
         "bundle_sha256": bundle,
     })
-    ref = "release-recovery-approval/v0.1.59"
+    ref = "release-approval/recovery-v0.1.59"
 else:
     ref = "release-approval/v0.1.59"
 path = pathlib.Path(fixture) / (kind + "-record.json")
 path.write_text(json.dumps(record))
 PY
   if [ "$kind" = recovery ]; then
-    git -C "$FIXTURE" tag -a "release-recovery-approval/v0.1.59" -F "$FIXTURE/recovery-record.json"
-    git -C "$FIXTURE" push -q origin refs/tags/release-recovery-approval/v0.1.59
+    git -C "$FIXTURE" tag -a "release-approval/recovery-v0.1.59" -F "$FIXTURE/recovery-record.json"
+    git -C "$FIXTURE" push -q origin refs/tags/release-approval/recovery-v0.1.59
   else
     git -C "$FIXTURE" tag -a "release-approval/v0.1.59" -F "$FIXTURE/candidate-record.json"
     git -C "$FIXTURE" push -q origin refs/tags/release-approval/v0.1.59

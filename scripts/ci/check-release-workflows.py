@@ -2614,14 +2614,14 @@ def check_e10_shared_publisher_and_recovery():
            and "recovery" in (ains.get("purpose", {}).get("options") or [])
            and "bundle_sha256" in ains
            and 'kind: "recovery"' in approval_text
-           and "release-recovery-approval" in approval_text
+           and "release-approval/recovery-v" in approval_text
            and "check-recovery" in approval_text)
     report("E10 approval: recovery record binds tag, peeled commit, lock and bundle digest",
            "tag_sha: $candidate" in approval_text
            and "bundle_sha256: $bundle" in approval_text
            and "tag: $tag" in approval_text)
     report("E10 approval: the reader checks the recovery record under its own ref and kind",
-           "check_recovery()" in reader and "release-recovery-approval" in reader
+           "check_recovery()" in reader and "release-approval/recovery-v" in reader
            and '(.kind // "") == "recovery"' in reader and ".bundle_sha256" in reader
            and "gh api" not in reader and "evidence-state" not in reader)
 
