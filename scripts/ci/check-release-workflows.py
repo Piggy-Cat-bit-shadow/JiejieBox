@@ -1880,7 +1880,7 @@ def check_kernel_release_graph():
            str(jobs["stage"]["needs"]))
     report("kernel release: only promotion can write after staging",
            set(jobs["publish"]["needs"]) == {"freeze", "stage"}
-           and jobs["publish"].get("if") == "${{ github.event.inputs.dry_run == 'false' && github.event.inputs.rehearse_producer_plan_failure == 'false' }}"
+           and jobs["publish"].get("if") == "${{ github.event.inputs.dry_run != 'true' && github.event.inputs.rehearse_producer_plan_failure != 'true' }}"
            and workflow["permissions"]["contents"] == "read"
            and all(job.get("permissions", {}).get("contents") != "write"
                    for name, job in jobs.items() if name != "publish"),
@@ -2498,8 +2498,8 @@ def _kernel_condition(expression, *, dry_run, rehearse=False, results=None, outp
                   lambda m: "outputs[%r]" % (m.group(1) + "." + m.group(2)), text)
     text = re.sub(r"steps\.([A-Za-z0-9_]+)\.outputs\.([A-Za-z0-9_]+)",
                   lambda m: "step_outputs[%r]" % (m.group(1) + "." + m.group(2)), text)
-    text = re.sub(r"github\.event\.inputs\.dry_run\s*==\s*'false'", str(not dry_run), text)
-    text = re.sub(r"github\.event\.inputs\.rehearse_producer_plan_failure\s*==\s*'false'", str(not rehearse), text)
+    text = text.replace("github.event.inputs.dry_run", repr("true" if dry_run else "false"))
+    text = text.replace("github.event.inputs.rehearse_producer_plan_failure", repr("true" if rehearse else "false"))
     text = text.replace("inputs.dry_run", "dry_run")
     text = text.replace("inputs.rehearse_producer_plan_failure", "rehearse")
     if any(token in text for token in ("${{", "inputs.", "needs.", "steps.", "github.")):
@@ -2736,7 +2736,7 @@ def check_e10_shared_publisher_and_recovery():
     rehearsal_fallback_graph = _kernel_dry_run_plan(
         kernel_doc, dry_run=True, reuse_linux=False, rehearse=True)
     report("E10 rehearsal: publish is unreachable when the rehearsal flag is set, even outside dry-run",
-           "github.event.inputs.rehearse_producer_plan_failure == 'false'"
+           "github.event.inputs.rehearse_producer_plan_failure != 'true'"
            in str((kernel_doc.get("jobs") or {}).get("publish", {}).get("if") or "")
            and rehearsal_live_graph.get("publish") == "skipped"
            and rehearsal_fallback_graph.get("linux") == "success"

@@ -593,7 +593,7 @@ jobs:
           overwrite: true
 
   publish:
-    if: ${{ github.event.inputs.dry_run == 'false' && github.event.inputs.rehearse_producer_plan_failure == 'false' }}
+    if: ${{ github.event.inputs.dry_run != 'true' && github.event.inputs.rehearse_producer_plan_failure != 'true' }}
     needs: [freeze, stage]
     runs-on: ubuntu-latest
     permissions:
