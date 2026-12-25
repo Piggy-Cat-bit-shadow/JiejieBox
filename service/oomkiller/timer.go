@@ -802,6 +802,10 @@ type adaptiveTimer struct {
 	ordinaryEvidenceUsage         uint64
 	ordinaryEvidenceConnections   int
 	ordinaryEvidenceGoroutines    int
+	// memoryDirectorOrdinaryCostRankOverride is a test-only ordering seam (nil in production):
+	// it lets deterministic tests put the ordinary candidate above/below another eligible
+	// candidate without changing the production cost policy or thresholds.
+	memoryDirectorOrdinaryCostRankOverride *int
 	// memoryDirectorCrisis* is the crisis-rebound evidence for the current Triggered episode
 	// (JJB-TF-MEM-03/IOS-REBOUND). All fields are guarded by t.access.
 	//

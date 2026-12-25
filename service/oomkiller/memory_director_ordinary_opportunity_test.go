@@ -215,6 +215,8 @@ func TestDirectorOrdinaryPendingEvidenceDoesNotBypassLowYieldCooldown(t *testing
 	if mid.Kind == MemoryDirectorDecisionAction {
 		require.NotEqual(t, MemoryDirectorKindOrdinaryLayeredReclaim, mid.Action.Kind)
 	}
+	require.False(t, ordinaryPendingNow(timer),
+		"a fresh drop during low-yield cooldown is not retained as pending")
 	require.Equal(t, uint64(1), host.observer.snapshot(*host.clock).IdleActions)
 
 	host.advance(31 * time.Second) // cooldown elapsed, but no new drop
@@ -224,6 +226,7 @@ func TestDirectorOrdinaryPendingEvidenceDoesNotBypassLowYieldCooldown(t *testing
 		require.NotEqual(t, MemoryDirectorKindOrdinaryLayeredReclaim, final.Action.Kind,
 			"pending evidence must not revive the drop that arrived during low-yield cooldown")
 	}
+	require.False(t, ordinaryPendingNow(timer))
 	require.Equal(t, uint64(1), host.observer.snapshot(*host.clock).IdleActions,
 		"the low-yield cooldown still blocks retry without new evidence")
 }
@@ -409,4 +412,96 @@ func TestDirectorOrdinaryPendingEvidenceStressAndAllocs(t *testing.T) {
 		timer.access.Unlock()
 	})
 	require.Zero(t, allocs, "pending evidence path must not allocate")
+}
+
+// eligible-not-selected is NOT an explicit rejection: the ordinary candidate was eligible but
+// ranked behind another candidate. Its pending drop must survive, and once the synthetic rank
+// policy again prefers ordinary the next poll selects it exactly once. The first poll uses a
+// higher (worse) CostRank than the low-yield TUN owner; the second uses the production rank.
+func TestDirectorOrdinaryEligibleNotSelectedKeepsPendingEvidence(t *testing.T) {
+	host := newZeroIdleFixture(t, 45)
+	timer := host.adaptiveTimer
+	t.Cleanup(func() { timer.stop() })
+	host.conns.count.Store(5)
+	timer.access.Lock()
+	timer.lastConnections = 5
+	timer.access.Unlock()
+	control := newUnfrozenTUNGateTestControl()
+	owner := adapter.NewTUNMemoryOwnerHandle(control)
+	wireMemoryDirectorTUN(timer, owner)
+
+	entered := make(chan struct{})
+	release := make(chan struct{})
+	var enteredOnce sync.Once
+	var releaseOnce sync.Once
+	releaseNow := func() { releaseOnce.Do(func() { close(release) }) }
+	defer releaseNow()
+	timer.access.Lock()
+	timer.memoryDirectorBeforeEffectHook = func() {
+		enteredOnce.Do(func() { close(entered) })
+		<-release
+	}
+	timer.access.Unlock()
+
+	host.poll()
+	waitForReclaimActions(t, timer, host.observer, host.clock, 1)
+	host.advance(31 * time.Second)
+	highRank := 31 // worse than TUN's production CostRank 30
+	timer.access.Lock()
+	timer.memoryDirectorOrdinaryCostRankOverride = &highRank
+	timer.access.Unlock()
+	host.setUsage(44) // valid ordinary drop 45 -> 44 MiB, TUN candidate also eligible
+	host.poll()
+	first := tunMemoryDirectorReport(t, timer).LastDecision
+	require.Equal(t, MemoryDirectorDecisionAction, first.Kind, first.Reason)
+	require.Equal(t, MemoryDirectorKindTUNPoolTrim, first.Action.Kind)
+	ordinaryNotSelected := false
+	for _, rejected := range first.Rejected {
+		if rejected.CandidateID == memoryDirectorOrdinaryCandidateID {
+			require.Equal(t, "eligible-not-selected", rejected.Reason)
+			ordinaryNotSelected = true
+		}
+	}
+	require.True(t, ordinaryNotSelected, "ordinary must be listed eligible-not-selected behind TUN")
+	require.True(t, ordinaryPendingNow(timer),
+		"eligible-not-selected must keep the unconsumed ordinary evidence")
+	select {
+	case <-entered:
+	case <-time.After(5 * time.Second):
+		t.Fatal("the lower-cost TUN action never reached the before-effect hook")
+	}
+
+	// TUN completes as a real low-yield owner call (no released bytes, no post-success idle
+	// cooldown). Restore the lower/production ordinary CostRank before the next poll.
+	control.mu.Lock()
+	control.snapshot.ReadSlotBytes = 0
+	control.snapshot.HandedReadBytes = 0
+	control.snapshot.SlabsCached = 0
+	control.mu.Unlock()
+	lowRank := 0
+	timer.access.Lock()
+	timer.memoryDirectorOrdinaryCostRankOverride = &lowRank
+	timer.access.Unlock()
+	releaseNow()
+	waitMemoryDirectorTUNReceipt(t, timer)
+	host.poll()
+	second := tunMemoryDirectorReport(t, timer).LastDecision
+	require.Equal(t, MemoryDirectorDecisionAction, second.Kind, second.Reason)
+	require.Equal(t, MemoryDirectorKindOrdinaryLayeredReclaim, second.Action.Kind,
+		"after the other candidate ran, the retained ordinary evidence is selected")
+	require.Eventually(t, func() bool {
+		return host.observer.snapshot(*host.clock).IdleActions == 1 && timer.executorIdle()
+	}, 5*time.Second, time.Millisecond)
+
+	host.advance(31 * time.Second)
+	host.poll()
+	after := tunMemoryDirectorReport(t, timer).LastDecision
+	if after.Kind == MemoryDirectorDecisionAction {
+		require.NotEqual(t, MemoryDirectorKindOrdinaryLayeredReclaim, after.Action.Kind)
+	}
+	require.Equal(t, uint64(1), host.observer.snapshot(*host.clock).IdleActions,
+		"the selected ordinary action consumed the pending drop; it must not repeat")
+	timer.access.Lock()
+	timer.memoryDirectorOrdinaryCostRankOverride = nil
+	timer.access.Unlock()
 }

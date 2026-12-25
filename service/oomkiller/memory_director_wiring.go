@@ -203,14 +203,14 @@ func memoryDirectorFlowCandidate(flow adapter.FlowObservation, observationGenera
 // layered reclaim executor. It carries no byte estimate/target: the composite ladder has no
 // owner-byte ledger. Its receipt reports measured footprint progress (ProgressObserved) and
 // never supplies creditedBytes; retest remains the L4 evidence.
-func memoryDirectorOrdinaryCandidate(observationGeneration uint64) MemoryDirectorCandidate {
+func memoryDirectorOrdinaryCandidate(observationGeneration uint64, costRank int) MemoryDirectorCandidate {
 	return MemoryDirectorCandidate{
 		ID:         memoryDirectorOrdinaryCandidateID,
 		Kind:       MemoryDirectorKindOrdinaryLayeredReclaim,
 		Owner:      memoryDirectorOrdinaryOwner,
 		Generation: observationGeneration,
 		Confidence: memoryDirectorOrdinaryConfidence,
-		CostRank:   memoryDirectorOrdinaryCostRank,
+		CostRank:   costRank,
 		LastResult: "legacy drop/shrink evidence",
 		Available:  true,
 	}
@@ -1275,7 +1275,11 @@ func (t *adaptiveTimer) memoryDirectorStepWithFlowsAndTUNLocked(sample memorySam
 		}
 	}
 	if ordinaryGateAllowed {
-		candidates = append(candidates, memoryDirectorOrdinaryCandidate(obs.Generation))
+		costRank := memoryDirectorOrdinaryCostRank
+		if t.memoryDirectorOrdinaryCostRankOverride != nil {
+			costRank = *t.memoryDirectorOrdinaryCostRankOverride
+		}
+		candidates = append(candidates, memoryDirectorOrdinaryCandidate(obs.Generation, costRank))
 	}
 	var supplies []MemoryDiagnosticSupply
 	if offerAllowed {
@@ -1386,19 +1390,21 @@ func (t *adaptiveTimer) memoryDirectorStepWithFlowsAndTUNLocked(sample memorySam
 	if decision.Outcome == MemoryDirectorOutcomeTimedOut {
 		t.memoryDirectorConsumeCrisisReboundLocked(sample.usage)
 	}
-	ordinaryRejected := false
+	ordinaryExplicitlyRejected := false
 	if ordinaryOpportunity {
 		for _, rejected := range decision.Rejected {
-			if rejected.CandidateID == memoryDirectorOrdinaryCandidateID {
-				ordinaryRejected = true
+			if rejected.CandidateID == memoryDirectorOrdinaryCandidateID &&
+				rejected.Reason != "eligible-not-selected" {
+				ordinaryExplicitlyRejected = true
 				break
 			}
 		}
 	}
-	if ordinaryOpportunity && ordinaryRejected {
-		// The planner explicitly rejected ordinary (low-yield cooldown/exhausted, stale
-		// generation, shared-group etc). This is an explicit invalidation: pending evidence
-		// must never be replayed after the restriction expires.
+	if ordinaryOpportunity && ordinaryExplicitlyRejected {
+		// Only an explicit veto rejects ordinary (low-yield cooldown/exhausted, stale
+		// generation, shared-group etc). eligible-not-selected means it was eligible but a
+		// different candidate won ordering; that is equivalent to an independent candidate
+		// running first and keeps the unconsumed evidence for a later poll.
 		t.clearOrdinaryEvidenceLocked()
 	} else if t.ordinaryEvidencePending && ordinaryOpportunity {
 		// Still unconsumed (gate closed/busy/independent candidate selected). Keep it under
