@@ -214,7 +214,11 @@ func TestMemoryDirectorWiringSetsCandidateCompleteness(t *testing.T) {
 	timer.access.Lock()
 	timer.lastRelease = time.Time{}
 	timer.idleCooldownUntil = time.Time{}
+	// Armed now opens the DNS/TUN candidate gate; close it with an explicit non-director
+	// queue occupant so this case still exercises the "gate closed => no inventory" contract.
+	timer.pendingReclaim = &reclaimRequest{kind: reclaimIdle}
 	closed := timer.memoryDirectorStepLocked(memorySample{usage: 39 << 20}, 5, pressureStateArmed, false, stats)
+	timer.pendingReclaim = nil
 	timer.access.Unlock()
 	require.True(t, closed.Obs.CandidatesIncomplete,
 		"a gate-closed step did not build the flow inventory: absence proves nothing")

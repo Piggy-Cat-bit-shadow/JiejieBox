@@ -45,6 +45,9 @@ func memoryDirectorTimerState(t *testing.T, timer *adaptiveTimer) pressureState 
 func TestMemoryDirectorSkipsFlowObservationWhileArmed(t *testing.T) {
 	host := newMemoryDirectorHostFixture(t, 120)
 	timer := host.adaptiveTimer
+	// Empty the DNS ledger so the now-Armed-eligible gate can open without selecting a DNS
+	// action/receipt; this test isolates only whether Flow is enumerated in Armed.
+	host.router.TrimMemoryCache(0)
 	calls := memoryDirectorCountFlowCalls(t, timer)
 
 	// Normal -> Armed at 38 MiB (between the 30 MiB armed line and the 40 MiB trigger).

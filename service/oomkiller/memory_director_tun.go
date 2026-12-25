@@ -24,6 +24,12 @@ const (
 
 var memoryDirectorTUNPermitSequence atomic.Uint64
 
+// memoryDirectorTUNReclaimableBytes is the full logical-capacity estimate used by the existing
+// Critical path: reusable read-pool slots, handed read-buffer capacity, and cached slabs. It is
+// not RSS. The handed bytes are the pinned owner's "handed to the engine" gauge; between bursts
+// the owner releases them at its engine safe point, but the snapshot is taken from the poll
+// goroutine and can also observe them during a burst. Armed is therefore more conservative below
+// (idle-only estimate) and never carries a Critical freeze.
 func memoryDirectorTUNReclaimableBytes(snapshot adapter.TUNMemoryObservation) uint64 {
 	if !snapshot.Available || !snapshot.Snapshot.Running {
 		return 0
@@ -38,12 +44,41 @@ func memoryDirectorTUNReclaimableBytes(snapshot adapter.TUNMemoryObservation) ui
 	return uint64(max(int64(0), bytes))
 }
 
+// memoryDirectorTUNArmedReclaimableBytes is the Armed-band offer estimate: explicitly idle
+// capacity only — the reusable read-slot pool and cached (unused) slabs. HandedReadBytes is
+// deliberately excluded: the pinned owner defines it as buffers still handed to the engine, so
+// an Armed candidate must not count that as idle capacity. The owner's existing safe-point trim
+// still applies (it flushes/completes current work before releasing read buffers; it never
+// retires a flow or drops a live packet). Physical pages remain unknown either way.
+func memoryDirectorTUNArmedReclaimableBytes(snapshot adapter.TUNMemoryObservation) uint64 {
+	if !snapshot.Available || !snapshot.Snapshot.Running {
+		return 0
+	}
+	s := snapshot.Snapshot
+	bytes := max(int64(0), s.ReadSlotBytes)
+	if s.SlabsCached > 0 {
+		bytes += s.SlabsCached * memoryDirectorTUNSlabBytes
+	}
+	return uint64(max(int64(0), bytes))
+}
+
+func memoryDirectorTUNReclaimableBytesAtLevel(snapshot adapter.TUNMemoryObservation, level resourceguard.Level) uint64 {
+	if level >= resourceguard.LevelCritical {
+		return memoryDirectorTUNReclaimableBytes(snapshot)
+	}
+	return memoryDirectorTUNArmedReclaimableBytes(snapshot)
+}
+
 // memoryDirectorTUNCandidate derives the only TUN offer from the real owner observation. It is
-// offered only when the owner says Available and its logical idle capacity is positive. Flow map
-// rebuilds are opportunistic in the owner receipt, not counted here because bucket bytes are not
-// portable; mapped virtual pages and resident pages are never part of EstimateBytes.
+// offered only when the owner says Available and its permitted-level idle capacity is positive.
+// Flow map rebuilds are opportunistic in the owner receipt, not counted here because bucket
+// bytes are not portable; mapped virtual pages and resident pages are never part of EstimateBytes.
 func memoryDirectorTUNCandidate(observation adapter.TUNMemoryObservation, generation uint64) (MemoryDirectorCandidate, bool) {
-	estimate := memoryDirectorTUNReclaimableBytes(observation)
+	return memoryDirectorTUNCandidateAtLevel(observation, generation, resourceguard.LevelCritical)
+}
+
+func memoryDirectorTUNCandidateAtLevel(observation adapter.TUNMemoryObservation, generation uint64, level resourceguard.Level) (MemoryDirectorCandidate, bool) {
+	estimate := memoryDirectorTUNReclaimableBytesAtLevel(observation, level)
 	if estimate == 0 {
 		return MemoryDirectorCandidate{}, false
 	}
@@ -78,11 +113,13 @@ func (t *adaptiveTimer) memoryDirectorRefreshTUNPermitLocked(observation adapter
 	if t.memoryDirectorTUNPublishPermit == nil && t.memoryDirectorTUNRevokePermit == nil && t.memoryDirectorTUNTrimPermit == nil {
 		return
 	}
+	level := guardLevelForPressure(tun.MemoryPressure(t.pressure.Load()))
 	wants := false
 	if pending, ok := t.memoryDirector.PendingAction(); ok &&
 		memoryDirectorIsTUNTrim(MemoryDirectorAction{Kind: pending.Kind, CandidateID: pending.CandidateID}) &&
 		pending.Generation == t.currentMemoryDirectorDNSGeneration() &&
-		observation.Available && t.memoryDirectorHaveTUNGeneration && observation.Generation == t.memoryDirectorTUNGeneration {
+		observation.Available && t.memoryDirectorHaveTUNGeneration && observation.Generation == t.memoryDirectorTUNGeneration &&
+		MemoryDirectorKindPermitted(level, MemoryDirectorKindTUNPoolTrim) {
 		wants = true
 	}
 	if !wants {
@@ -104,7 +141,7 @@ func (t *adaptiveTimer) memoryDirectorRefreshTUNPermitLocked(observation adapter
 	}
 	next := adapter.TUNMemoryExecutionPermit{
 		Instance:         t.memoryDirectorInstanceID,
-		Level:            uint8(guardLevelForPressure(tun.MemoryPressure(t.pressure.Load()))),
+		Level:            uint8(level),
 		AuthorityVersion: uint64(t.memoryDirectorBudgetVersion),
 		Generation:       observation.Generation,
 	}
@@ -224,8 +261,8 @@ func (t *adaptiveTimer) runDirectorTUNTrim(request *reclaimRequest) {
 	if stopped {
 		return
 	}
-	if state != pressureStateTriggered {
-		t.memoryDirectorNotExecuted(request, "pressure state left Triggered before the TUN trim")
+	if !memoryDirectorStatePermits(state, MemoryDirectorKindTUNPoolTrim) {
+		t.memoryDirectorNotExecuted(request, "pressure state no longer permits the TUN trim")
 		return
 	}
 	if t.memoryDirectorTUNTrimPermit == nil || !request.directorTUNPermitValid {
@@ -233,10 +270,20 @@ func (t *adaptiveTimer) runDirectorTUNTrim(request *reclaimRequest) {
 		return
 	}
 	permit := request.directorTUNPermit
+	// The queued request carries the permit that was published when the action was selected.
+	// If pressure changed Triggered->Armed while it was parked, the Armed poll re-grants a new
+	// permission version with Level=Armed; this old Critical permit must never reach the owner
+	// in the Armed band (the owner's snapshot freeze is derived from permit.Level). Refuse here
+	// before the owner call so no Critical FreezeReadGrowth can be carried into Armed.
+	if permit.Level != uint8(guardLevelForPressure(state.memoryPressure())) {
+		t.memoryDirectorNotExecuted(request, "TUN permit pressure level does not match the current authority")
+		return
+	}
 
 	t.access.Lock()
 	pending, hasPending := t.memoryDirector.PendingAction()
-	stillWanted := !t.reclaimStopped && t.state == pressureStateTriggered && hasPending &&
+	stillWanted := !t.reclaimStopped && memoryDirectorStatePermits(t.state, MemoryDirectorKindTUNPoolTrim) && hasPending &&
+		permit.Level == uint8(guardLevelForPressure(t.state.memoryPressure())) &&
 		pending.ActionID == action.ActionID && pending.Generation == action.Generation
 	if stillWanted {
 		t.memoryDirectorRecordEventLocked(memoryDirectorEvent{
@@ -263,7 +310,8 @@ func (t *adaptiveTimer) runDirectorTUNTrim(request *reclaimRequest) {
 	// still the final boundary; this scheduler check cannot replace it.
 	t.access.Lock()
 	pending, hasPending = t.memoryDirector.PendingAction()
-	stillWanted = !t.reclaimStopped && t.state == pressureStateTriggered && hasPending &&
+	stillWanted = !t.reclaimStopped && memoryDirectorStatePermits(t.state, MemoryDirectorKindTUNPoolTrim) && hasPending &&
+		permit.Level == uint8(guardLevelForPressure(t.state.memoryPressure())) &&
 		pending.ActionID == action.ActionID && pending.Generation == action.Generation
 	if !stillWanted {
 		t.memoryDirectorRecordEventLocked(memoryDirectorEvent{

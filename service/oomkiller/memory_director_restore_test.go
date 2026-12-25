@@ -7,12 +7,13 @@ package oomkiller
 //
 //	45 MiB Critical edge -> existing crisis (live DNS ledger unchanged)
 //	+31s 46 MiB sustained -> planner selects DNS TrimMemoryCache -> real limit/used drop
-//	33 MiB -> real nextState => Armed (adapter/guard LevelArmed)
+//	29 MiB -> real nextState => Normal (adapter/guard LevelNormal)
 //	        -> receipt success applied, then a restore request is queued
 //	        -> RestoreMemoryCacheBudget really runs through the reclaim executor,
 //	           receipt says restored, LimitAfter == ConfiguredLimitBytes, Used is preserved
 //	refill -> new LookupFamilies stores are accepted; UsedBytes/ExactEntries increase
-//	29 MiB -> real nextState => Normal (guard LevelNormal), no second restore
+//	same 29 MiB Normal -> no second restore; Armed (30-34) is still permitted to trim, so a
+//	restore only runs once the state is back below the Armed qualification line
 //	46 MiB again -> crisis edge, then +31s sustained -> the planner again selects the DNS
 //	               trim now that the restored cache has refillable entries; real eviction.
 //
@@ -110,15 +111,15 @@ func TestMemoryDirectorWiringRestoreAfterTrimFallAndRefill(t *testing.T) {
 	t.Logf("after first Critical DNS trim: used=%d limit=%d configured=%d entries=%d",
 		afterTrim.UsedBytes, afterTrim.LimitBytes, afterTrim.ConfiguredLimitBytes, afterTrim.ExactEntries)
 
-	// ---- 33 MiB: real nextState Triggered -> Armed; receipt applied; restore queued -----
-	host.setUsage(33)
+	// ---- 29 MiB: real nextState Triggered -> Normal; receipt applied; restore queued -----
+	host.setUsage(29)
 	host.pollStable()
-	require.Equal(t, pressureStateArmed, timer.state)
+	require.Equal(t, pressureStateNormal, timer.state)
 	require.Eventually(t, func() bool {
 		guard.Advance()
-		return guard.Level() == resourceguard.LevelArmed
+		return guard.Level() == resourceguard.LevelNormal
 	}, time.Second, time.Millisecond)
-	require.Equal(t, resourceguard.LevelArmed, guardLevelForPressure(timer.state.memoryPressure()))
+	require.Equal(t, resourceguard.LevelNormal, guardLevelForPressure(timer.state.memoryPressure()))
 
 	afterFall := host.report(t)
 	require.True(t, afterFall.LastDecision.ReceiptApplied,
@@ -161,7 +162,7 @@ func TestMemoryDirectorWiringRestoreAfterTrimFallAndRefill(t *testing.T) {
 	require.Equal(t, afterTrim.UsedBytes, restored.UsedBytes)
 	require.Less(t, afterTrim.LimitBytes, restored.LimitBytes)
 
-	// No repeat restore: another poll at the same Armed/33 MiB state must not enqueue one.
+	// No repeat restore: another poll at the same Normal/29 MiB state must not enqueue one.
 	host.pollStable()
 	require.True(t, timer.executorIdle())
 	require.Equal(t, 1, memoryDirectorCountRestoreCompleted(host.report(t)))
@@ -182,16 +183,11 @@ func TestMemoryDirectorWiringRestoreAfterTrimFallAndRefill(t *testing.T) {
 
 	host.pollStable()
 	require.NotEqual(t, MemoryDirectorDecisionAction, host.report(t).LastDecision.Kind,
-		"the Armed band must not start another DNS trim just because the cache refilled")
+		"the Normal band must not start another DNS trim just because the cache refilled")
 
-	// ---- 29 MiB: real nextState Armed -> Normal; guard sees Normal; no repeated restore --
-	host.setUsage(29)
+	// Still Normal with no new drop: no repeated restore and no DNS candidate offer.
 	host.pollStable()
 	require.Equal(t, pressureStateNormal, timer.state)
-	require.Eventually(t, func() bool {
-		guard.Advance()
-		return guard.Level() == resourceguard.LevelNormal
-	}, time.Second, time.Millisecond)
 	require.Equal(t, 1, memoryDirectorCountRestoreCompleted(host.report(t)))
 	require.True(t, timer.executorIdle())
 	require.Equal(t, filled.LimitBytes, host.router.MemoryCacheStats().LimitBytes)

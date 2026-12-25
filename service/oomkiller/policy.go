@@ -63,16 +63,24 @@ const (
 	// The iOS NetworkExtension footprint ladder (JJB-IOS-IDLE-01).
 	//
 	// These are deliberately NOT derived with computeLimitThresholds any more: the user
-	// chose an explicit 23 / 30 / 40 MiB ladder while keeping the 50 MiB budget and the
-	// 40 MiB Go soft limit. Before this, the whole ladder was budget - k*margin; that tied
-	// a footprint action threshold to the Go runtime limit and could not express the new
-	// ladder without moving GOMEMLIMIT too (it would have dropped 40 -> 30).
+	// chose an explicit 23 / 30 / 40 MiB lifecycle ladder (with a separate 26 MiB ordinary
+	// evaluation line) while keeping the 50 MiB budget and the 40 MiB Go soft limit. Before
+	// this, the whole ladder was budget - k*margin; that tied a footprint action threshold
+	// to the Go runtime limit and could not express the new ladder without moving GOMEMLIMIT
+	// too (it would have dropped 40 -> 30).
+	//
+	// The ordinary drop/shrink evaluation line is separate from the lifecycle resume line.
+	// The 26 MiB line protects the normal 24-25 MiB working set from opportunistic reclaim,
+	// while the sustained-empty (10 s) zero-idle lifecycle pass and the below-resume quiet
+	// runtime pass keep the original 23 MiB exception. Quiet is deliberately still gated by
+	// the old line so it cannot consume the zero-idle episode before its 10 s deadline.
 	//
 	// The values remain an iOS NetworkExtension-only platform policy. A memory_limit
 	// profile keeps computeLimitThresholds unchanged.
-	networkExtensionResumeThreshold  = 23 * 1024 * 1024
-	networkExtensionArmedThreshold   = 30 * 1024 * 1024
-	networkExtensionTriggerThreshold = 40 * 1024 * 1024
+	networkExtensionResumeThreshold   = 23 * 1024 * 1024
+	networkExtensionOrdinaryThreshold = 26 * 1024 * 1024
+	networkExtensionArmedThreshold    = 30 * 1024 * 1024
+	networkExtensionTriggerThreshold  = 40 * 1024 * 1024
 	// networkExtensionCrisisExitThreshold is the user-chosen independent crisis
 	// exit / cheap-phase reset-revocation line. It keeps the old 5 MiB hysteresis
 	// width below the 40 MiB trigger: a Triggered state survives at 35 MiB and

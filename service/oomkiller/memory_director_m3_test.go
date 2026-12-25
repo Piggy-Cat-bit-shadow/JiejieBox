@@ -63,11 +63,12 @@ func TestMemoryDirectorWiringM3RevokedBeforeOwnerTrimDoesNotEvict(t *testing.T) 
 		t.Fatal("the director trim never reached the before-effect hook")
 	}
 
-	// While the executor is parked after its checks, a real poll drops 46 -> 33 MiB. The real
-	// nextState goes Triggered -> Armed and the planner cancels its pending action.
-	host.setUsage(33)
+	// While the executor is parked after its checks, a real poll drops 46 -> 29 MiB. The real
+	// nextState goes Triggered -> Normal, which no longer permits a DNS trim, so the planner
+	// cancels its pending action. (Armed would still permit DNS and is exercised separately.)
+	host.setUsage(29)
 	host.pollStable()
-	require.Equal(t, pressureStateArmed, timer.state)
+	require.Equal(t, pressureStateNormal, timer.state)
 	cancelled := host.report(t)
 	require.Equal(t, MemoryDirectorOutcomeCancelled, cancelled.LastDecision.Outcome,
 		"the falling poll must revoke the pending planner action")

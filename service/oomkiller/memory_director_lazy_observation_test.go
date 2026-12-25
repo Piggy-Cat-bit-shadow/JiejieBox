@@ -1,12 +1,12 @@
 package oomkiller
 
-// Cost follow-up from the authority-transfer review: the timer must not pay the detailed
-// owner snapshots on every poll before asking whether the Director can act. Armed/Warning and
-// legacy-executor-busy polls should read neither the DNS ledger nor the TUN owner; only the
-// first-poll generation baseline and a real gate/obligation path may do so.
+// Policy 169 cost contract: Armed is now an eligible band for DNS/TUN, so an OPEN Armed gate
+// may read those two owners; it still must not enumerate Flow. A closed time gate or crisis
+// cooldown still buys no owner read. Only the first-poll DNS generation baseline is read while
+// the gate is closed. Normal 26-29 MiB ordinary opportunities need no DNS/TUN full scan either
+// (covered in memory_reclaim_policy169_test.go).
 
 import (
-	"sync/atomic"
 	"testing"
 	"time"
 
@@ -14,65 +14,71 @@ import (
 	"github.com/stretchr/testify/require"
 )
 
-func TestDirectorDNSStatsAreNotReadOnArmedPolls(t *testing.T) {
+func TestDirectorArmedOpenGateSamplesDNSAndTUNButNotFlows(t *testing.T) {
 	host := newMemoryDirectorHostFixture(t, 120)
 	timer := host.adaptiveTimer
-	original := timer.memoryDirectorDNSStats
-	require.NotNil(t, original)
-	var calls atomic.Int64
-	timer.memoryDirectorDNSStats = func() adapter.MemoryCacheStats {
-		calls.Add(1)
-		return original()
-	}
+	t.Cleanup(func() { timer.stop() })
+	wireMemoryDirectorTUN(timer, adapter.NewTUNMemoryOwnerHandle(newUnfrozenTUNGateTestControl()))
+	counts := instrumentDirectorDetailScans(t, timer)
 
+	// Prime the first-poll DNS generation baseline while the release interval gate is closed.
 	timer.access.Lock()
 	timer.lastUsage = 38 << 20
+	timer.lastRelease = *host.clock
 	timer.access.Unlock()
 	host.setUsage(38)
 	host.pollStable()
 	require.Equal(t, pressureStateArmed, memoryDirectorTimerState(t, timer))
-	for index := 0; index < 4; index++ {
-		host.pollStable()
-	}
-	require.Equal(t, int64(1), calls.Load(),
-		"the only Armed DNS read is the first-poll generation baseline; Armed/Warning polls must not take the DNS ledger")
+	require.Positive(t, counts.dns.Load(), "the first poll reads the DNS generation baseline once")
+	counts.reset()
 
-	host.setUsage(45)
 	host.pollStable()
-	waitForReclaimActions(t, timer, host.observer, host.clock, 1)
-	host.advance(31 * time.Second)
-	host.setUsage(46)
+	require.Zero(t, counts.dns.Load(), "Armed time-gate closed: DNS stats must not be scanned")
+	require.Zero(t, counts.flows.Load(), "Armed: FlowObservations must not be enumerated")
+	require.Zero(t, counts.flowSummaries.Load(), "Armed: FlowSummary must not be scanned")
+	require.Zero(t, counts.tun.Load(), "Armed time-gate closed: TUN observation must not be scanned")
+
+	host.advance(2 * time.Second)
+	counts.reset()
 	host.pollStable()
-	require.Greater(t, calls.Load(), int64(1),
-		"a sustained Triggered poll with a structurally open gate samples the DNS ledger again")
+	decision := host.report(t).LastDecision
+	require.Equal(t, pressureStateArmed, memoryDirectorTimerState(t, timer))
+	require.Equal(t, MemoryDirectorDecisionAction, decision.Kind, decision.Reason)
+	require.Equal(t, MemoryDirectorKindDNSCacheTrim, decision.Action.Kind)
+	require.Positive(t, counts.dns.Load(), "an open Armed gate samples the DNS ledger for evaluation")
+	require.Positive(t, counts.tun.Load(), "an open Armed gate samples the TUN owner for evaluation")
+	require.Zero(t, counts.flows.Load(), "Armed owner-candidate evaluation never enumerates Flow")
+	require.Zero(t, counts.flowSummaries.Load(), "Armed owner-candidate evaluation never reads FlowSummary")
+	host.waitDirectorExecuted(t)
 }
 
-func TestDirectorTUNObservationIsNotReadOnArmedPolls(t *testing.T) {
-	host := newZeroIdleFixture(t, 38)
+func TestDirectorArmedClosedCrisisCooldownSkipsOwnerReads(t *testing.T) {
+	host := newMemoryDirectorHostFixture(t, 120)
 	timer := host.adaptiveTimer
-	control := newUnfrozenTUNGateTestControl()
-	owner := adapter.NewTUNMemoryOwnerHandle(control)
-	wireMemoryDirectorTUN(timer, owner)
-	original := timer.memoryDirectorTUNObservation
-	require.NotNil(t, original)
-	var calls atomic.Int64
-	timer.memoryDirectorTUNObservation = func() adapter.TUNMemoryObservation {
-		calls.Add(1)
-		return original()
-	}
-	host.poll()
-	require.Equal(t, pressureStateArmed, memoryDirectorTimerState(t, timer))
-	for index := 0; index < 4; index++ {
-		host.poll()
-	}
-	require.Zero(t, calls.Load(), "Armed polls must not lock the TUN owner for observation")
+	t.Cleanup(func() { timer.stop() })
+	wireMemoryDirectorTUN(timer, adapter.NewTUNMemoryOwnerHandle(newUnfrozenTUNGateTestControl()))
+	counts := instrumentDirectorDetailScans(t, timer)
 
-	host.setUsage(45)
-	host.poll()
-	waitForReclaimActions(t, timer, host.observer, host.clock, 1)
-	host.advance(31 * time.Second)
-	host.setUsage(46)
-	host.poll()
-	require.Greater(t, calls.Load(), int64(0),
-		"the sustained Triggered poll must sample the TUN owner when the gate can open")
+	// Prime the first-poll DNS baseline and Armed state while the time gate is closed.
+	timer.access.Lock()
+	timer.lastUsage = 38 << 20
+	timer.lastRelease = *host.clock
+	timer.access.Unlock()
+	host.setUsage(38)
+	host.pollStable()
+	require.Equal(t, pressureStateArmed, memoryDirectorTimerState(t, timer))
+	require.True(t, counts.dns.Load() > 0)
+
+	timer.access.Lock()
+	timer.lastRelease = time.Time{}
+	timer.memoryDirectorCrisisCompleted = true
+	timer.memoryDirectorCrisisBaselineValid = true
+	timer.memoryDirectorCrisisCooldownUntil = host.clock.Add(time.Minute)
+	timer.access.Unlock()
+	counts.reset()
+	host.pollStable()
+	require.Zero(t, counts.dns.Load(), "Armed crisis cooldown: DNS stats must not be scanned")
+	require.Zero(t, counts.flows.Load(), "Armed crisis cooldown: FlowObservations must not be scanned")
+	require.Zero(t, counts.flowSummaries.Load(), "Armed crisis cooldown: FlowSummary must not be scanned")
+	require.Zero(t, counts.tun.Load(), "Armed crisis cooldown: TUN observation must not be scanned")
 }

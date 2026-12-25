@@ -182,14 +182,18 @@ func TestMemoryDiagnosticsOfferSupplyNamesFlowEmptyAndTUNUnavailable(t *testing.
 }
 
 // The first v0.1.68 report's 24 "no candidate offered" decisions were all Obs.Level=armed at
-// ~39.8 MiB. Reproduce that shape through the real timer poll: the Director gate is closed by
-// the sustained-Triggered condition, not by an empty owner ledger. The legacy Decision Reason
-// intentionally stays unchanged; the diagnostics offer names the blocking condition.
-func TestMemoryDiagnosticsOfferNamesArmedGateBlockForFirstReportShape(t *testing.T) {
+// ~39.8 MiB. Policy now opens DNS/TUN admission from Armed, so the same shape must reach the
+// gate and offer the real DNS holder (and the idle-capacity TUN holder) instead of being
+// blocked by the old sustained-Triggered-only state condition. Flow remains Critical-only.
+func TestMemoryDiagnosticsOfferArmedGateNowOpensForDNSAndTUN(t *testing.T) {
 	host := newMemoryDirectorHostFixture(t, 120)
 	observer := newMemoryDiagnosticObserver(nil)
 	host.adaptiveTimer.diagnostics.Store(observer)
 	timer := host.adaptiveTimer
+	t.Cleanup(func() { timer.stop() })
+	control := newUnfrozenTUNGateTestControl()
+	owner := adapter.NewTUNMemoryOwnerHandle(control)
+	wireMemoryDirectorTUN(timer, owner)
 	timer.access.Lock()
 	timer.lastUsage = 38 << 20
 	timer.access.Unlock()
@@ -197,18 +201,26 @@ func TestMemoryDiagnosticsOfferNamesArmedGateBlockForFirstReportShape(t *testing
 	host.pollStable()
 
 	decision := host.report(t).LastDecision
-	require.Equal(t, MemoryDirectorDecisionStop, decision.Kind)
 	require.Equal(t, resourceguard.LevelArmed, decision.Obs.Level, "Obs.Level is Armed, as in the first report")
-	require.Contains(t, decision.Reason, "no candidate offered",
-		"the legacy decision text is intentionally unchanged")
+	require.Equal(t, MemoryDirectorDecisionAction, decision.Kind, decision.Reason)
+	require.Equal(t, MemoryDirectorKindDNSCacheTrim, decision.Action.Kind,
+		"DNS is the cheaper Armed-eligible holder")
 
 	offer := latestMemoryDiagnosticOffer(t, observer)
 	require.True(t, offer.ReachedGate)
-	require.False(t, offer.Offered)
-	require.Zero(t, offer.CandidatesBuilt)
+	require.True(t, offer.Offered)
+	require.GreaterOrEqual(t, offer.CandidatesBuilt, 1)
 	require.NotEmpty(t, offer.GateAttempts)
-	require.Equal(t, "state-sustained-triggered", offer.GateAttempts[0].BlockedBy)
-	blocked := diagCondition(t, offer.GateAttempts[0].Conditions, "state-sustained-triggered")
-	require.True(t, blocked.Blocked)
-	require.Contains(t, blocked.Detail, "state=armed")
+	require.True(t, offer.GateAttempts[0].Allowed)
+	stateCondition := diagCondition(t, offer.GateAttempts[0].Conditions, "state-armed-or-triggered")
+	require.True(t, stateCondition.Evaluated)
+	require.False(t, stateCondition.Blocked)
+	require.Contains(t, stateCondition.Detail, "state=armed")
+	dns := memoryDiagnosticSupplyFor(t, offer, "dns")
+	require.Equal(t, memoryDirectorSupplyReasonOffered, dns.Reason)
+	require.Equal(t, 1, dns.Offered)
+	tun := memoryDiagnosticSupplyFor(t, offer, "tun")
+	require.Equal(t, memoryDirectorSupplyReasonOffered, tun.Reason)
+	require.Equal(t, 1, tun.Offered)
+	host.waitDirectorExecuted(t)
 }

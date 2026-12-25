@@ -204,13 +204,16 @@ const (
 	// explicit candidate. It is permitted only at Critical; a receipt is still required.
 	MemoryDirectorKindNetworkReset MemoryDirectorCandidateKind = "network-reset"
 	// MemoryDirectorKindDNSCacheTrim shrinks the rebuildable in-memory DNS cache toward a
-	// byte target through adapter.MemoryCacheTrimmer.TrimMemoryCache. It is permitted only
-	// at Critical (a sustained Triggered phase); the owner still reports the real evictions.
+	// byte target through adapter.MemoryCacheTrimmer.TrimMemoryCache. It is permitted from
+	// Armed upward (Armed/Triggered); the owner still reports the real evictions. A DNS
+	// budget lowered in Armed is not restored until pressure no longer permits the trim.
 	MemoryDirectorKindDNSCacheTrim MemoryDirectorCandidateKind = "dns-memory-cache-trim"
 	// MemoryDirectorKindTUNPoolTrim is permission-gated idle read-slot/slab trim through the
 	// optional tun.TUNMemoryControl. It is a distinct stronger holder operation (engine safe
-	// boundary, scheduler permit, one-shot action), so like DNS it is permitted only at Critical;
-	// it never retires live flows or changes the legacy pool-trim permission row.
+	// boundary, scheduler permit, one-shot action). It is permitted from Armed upward, but an
+	// Armed permit only offers explicitly idle capacity and never freezes read growth; the
+	// Critical-only FreezeReadGrowth semantics stay unchanged. It never retires live flows or
+	// changes the legacy pool-trim permission row.
 	MemoryDirectorKindTUNPoolTrim MemoryDirectorCandidateKind = "tun-pool-trim"
 	// MemoryDirectorKindOrdinaryLayeredReclaim authorizes the existing legacy layered idle
 	// reclaim executor (cache → pools → runtime) from measured drop/shrink evidence. The
@@ -241,8 +244,8 @@ var memoryDirectorPermissionTable = [...]MemoryDirectorPermission{
 	{Kind: MemoryDirectorKindRetireFlow, MinimumLevel: resourceguard.LevelCritical},
 	{Kind: MemoryDirectorKindRetireCarrier, MinimumLevel: resourceguard.LevelCritical},
 	{Kind: MemoryDirectorKindNetworkReset, MinimumLevel: resourceguard.LevelCritical},
-	{Kind: MemoryDirectorKindDNSCacheTrim, MinimumLevel: resourceguard.LevelCritical},
-	{Kind: MemoryDirectorKindTUNPoolTrim, MinimumLevel: resourceguard.LevelCritical},
+	{Kind: MemoryDirectorKindDNSCacheTrim, MinimumLevel: resourceguard.LevelArmed},
+	{Kind: MemoryDirectorKindTUNPoolTrim, MinimumLevel: resourceguard.LevelArmed},
 	// Slice 2: ordinary drop/shrink evidence is the gate (the legacy idle evidence includes the
 	// resume line and its cooldowns); the level row itself imposes no extra pressure threshold.
 	{Kind: MemoryDirectorKindOrdinaryLayeredReclaim, MinimumLevel: resourceguard.LevelNormal},
@@ -271,6 +274,14 @@ func MemoryDirectorKindPermitted(level resourceguard.Level, kind MemoryDirectorC
 		return false
 	}
 	return level >= minimum
+}
+
+// memoryDirectorStatePermits maps a timer pressure state through the same production guard
+// level used by observations and asks the permission table. Executor pre-effect checks use
+// this (rather than a hard-coded Triggered comparison) so DNS/TUN admitted at Armed and
+// ordinary admitted at every band stay consistent with the single permission table.
+func memoryDirectorStatePermits(state pressureState, kind MemoryDirectorCandidateKind) bool {
+	return MemoryDirectorKindPermitted(guardLevelForPressure(state.memoryPressure()), kind)
 }
 
 // MemoryDirectorCandidate is the owner-supplied offer. Available=true means "the owner is

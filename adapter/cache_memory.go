@@ -280,7 +280,8 @@ func (g *MemoryCacheExecutionGate) Current() (MemoryCacheExecutionPermit, bool) 
 //     permit store done by the scheduler directly, not a delayed notification), otherwise the
 //     legacy owner-private currently published permit;
 //   - its PolicyGeneration/NetworkGeneration still equal the owner's current generations;
-//   - the operation fits the permit Level (trim requires Critical; restore requires below Critical).
+//   - the operation fits the permit Level (trim requires Armed or Critical; restore requires
+//     below Critical).
 //
 // If any check fails, return Executed=false with Reason=permission-revoked (or stale-generation)
 // and change NOTHING. If all checks pass the owner has started; a revocation published after that

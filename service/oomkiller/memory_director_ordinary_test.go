@@ -276,6 +276,9 @@ func TestDirectorOrdinaryPendingInArmedIsCancelledByStaleGeneration(t *testing.T
 func TestDirectorOrdinarySharedClaimBusyFailsFastThenRetries(t *testing.T) {
 	host := newMemoryDirectorHostFixture(t, 120)
 	timer := host.adaptiveTimer
+	// Empty the DNS ledger: under policy 169 Armed may also offer DNS, but this test isolates
+	// the ordinary candidate's failure backoff and retry after the shared claim is released.
+	host.router.TrimMemoryCache(0)
 	claim := &resourceguard.ReclaimClaim{}
 	releaseClaim, claimed := claim.TryClaim()
 	require.True(t, claimed)

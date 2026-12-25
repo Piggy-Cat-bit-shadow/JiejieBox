@@ -168,7 +168,7 @@ func (t *adaptiveTimer) flushMemoryDiagnostics() {
 // Conditions after the first blocker are recorded Evaluated=false, never as false-valued.
 var memoryDirectorGateConditionNames = []string{
 	"policy-network-extension",
-	"state-sustained-triggered",
+	"state-armed-or-triggered",
 	"not-trigger-edge",
 	"queue-free",
 	"no-other-reclaim-inflight",
@@ -218,14 +218,18 @@ func (t *adaptiveTimer) memoryDirectorGateEvaluateLocked(state pressureState, tr
 		condition("policy-network-extension", false, "policyMode="+t.policyMode.String())
 	}
 
-	if state != pressureStateTriggered {
+	// DNS/TUN owner candidates are permitted from Armed (>=30 MiB) upward; Flow and the
+	// other destructive kinds remain Critical-only in the permission table and are filtered by
+	// the planner/candidate construction. The ordinary gate is evaluated separately with a
+	// synthetic eligible state because its Normal-band permission is evidence-driven.
+	if state != pressureStateArmed && state != pressureStateTriggered {
 		if record {
-			condition("state-sustained-triggered", true, "state="+state.String())
+			condition("state-armed-or-triggered", true, "state="+state.String())
 		}
-		return deny(1, "state-sustained-triggered")
+		return deny(1, "state-armed-or-triggered")
 	}
 	if record {
-		condition("state-sustained-triggered", false, "state="+state.String())
+		condition("state-armed-or-triggered", false, "state="+state.String())
 	}
 
 	if triggered {

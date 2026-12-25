@@ -7,7 +7,7 @@ package oomkiller
 // atomic publish, no timer/Authority lock is taken around the owner call.
 //
 // Covered here with the real DNS Router/Client/cache and the real adaptiveTimer/queue/executor:
-//   1. restore at 33 MiB passes the timer checks, is held at the owner-call seam, pressure rises
+//   1. restore at 29 MiB (Normal) passes the timer checks, is held at the owner-call seam, pressure rises
 //      to 46/Critical (new permit published), release -> owner returns permission-revoked:
 //      limit/used/entries unchanged, no credit, receipt recorded as not executed;
 //   2. trim at 46 is held the same way, pressure falls to 33/Armed -> trim owner returns
@@ -61,7 +61,7 @@ func TestMemoryDirectorWiringM15RestoreRevokedByCriticalReturn(t *testing.T) {
 	require.Less(t, afterTrim.LimitBytes, afterTrim.ConfiguredLimitBytes)
 	require.Greater(t, afterTrim.UsedBytes, int64(0))
 
-	// ---- 33 MiB polls Armed and queues the restore; hold it at the owner-call seam -----
+	// ---- 29 MiB polls Normal and queues the restore; hold it at the owner-call seam -----
 	realRestore := timer.memoryDirectorDNSRestorePermit
 	require.NotNil(t, realRestore)
 	entered := make(chan struct{})
@@ -72,9 +72,9 @@ func TestMemoryDirectorWiringM15RestoreRevokedByCriticalReturn(t *testing.T) {
 		return realRestore(permit)
 	}
 
-	host.setUsage(33)
+	host.setUsage(29)
 	host.pollStable()
-	require.Equal(t, pressureStateArmed, timer.state)
+	require.Equal(t, pressureStateNormal, timer.state)
 	select {
 	case <-entered:
 	case <-time.After(5 * time.Second):
@@ -147,20 +147,33 @@ func TestMemoryDirectorWiringM15TrimRevokedByFallingLevel(t *testing.T) {
 	selected := host.report(t)
 	require.Equal(t, MemoryDirectorDecisionAction, selected.LastDecision.Kind)
 	firstActionID := selected.LastDecision.ActionID
+	timer.access.Lock()
+	criticalPermit := timer.memoryDirectorPermit
+	timer.access.Unlock()
+	require.Equal(t, uint8(resourceguard.LevelCritical), criticalPermit.Level)
 	select {
 	case <-entered:
 	case <-time.After(5 * time.Second):
 		t.Fatal("the director trim never reached its owner-call seam")
 	}
 
-	// ---- 46 -> 33: Triggered -> Armed; real poll publishes the new Armed permit and cancels
-	// the planner pending action while the old owner call is still suspended.
+	// ---- 46 -> 33: Triggered -> Armed; Armed still permits DNS, so the pending action is not
+	// cancelled. The real poll publishes a new Armed-level permission version; the suspended
+	// old Critical call is then refused by the owner without evicting or lowering the limit.
 	host.setUsage(33)
 	host.pollStable()
 	require.Equal(t, pressureStateArmed, timer.state)
 	falling := host.report(t)
-	require.Equal(t, MemoryDirectorOutcomeCancelled, falling.LastDecision.Outcome)
+	require.Equal(t, MemoryDirectorDecisionWait, falling.LastDecision.Kind)
 	require.Equal(t, firstActionID, falling.LastDecision.ActionID)
+	_, pending := timer.memoryDirector.PendingAction()
+	require.True(t, pending, "the Armed band still permits the pending DNS action")
+	timer.access.Lock()
+	armedPermit := timer.memoryDirectorPermit
+	timer.access.Unlock()
+	require.Equal(t, uint8(resourceguard.LevelArmed), armedPermit.Level)
+	require.Greater(t, armedPermit.PermissionVersion, criticalPermit.PermissionVersion,
+		"the falling poll re-grants with a new permission version")
 
 	close(release)
 	require.Eventually(t, timer.executorIdle, 5*time.Second, time.Millisecond)
@@ -240,9 +253,9 @@ func TestMemoryDirectorWiringM15StartedThenRevokedRecordsRealResultAndRemeasures
 	require.Greater(t, afterTrim.UsedBytes, int64(0))
 	require.Zero(t, afterTrim.ExcessReleases)
 
-	// Next poll at 33: the real trim receipt is applied/credited, the budget is re-measured and
-	// the ordinary restore path is re-authorized by a fresh Armed permit and succeeds.
-	host.setUsage(33)
+	// Next poll at 29 (Normal): the real trim receipt is applied/credited, the budget is
+	// re-measured and the restore path is re-authorized by a fresh Normal permit and succeeds.
+	host.setUsage(29)
 	host.pollStable()
 	applied := host.report(t)
 	require.True(t, applied.LastDecision.ReceiptApplied)
@@ -254,7 +267,7 @@ func TestMemoryDirectorWiringM15StartedThenRevokedRecordsRealResultAndRemeasures
 	refreshedPermit := timer.memoryDirectorPermit
 	timer.access.Unlock()
 	require.Equal(t, currentPermit.Instance, refreshedPermit.Instance)
-	require.Equal(t, uint8(resourceguard.LevelArmed), refreshedPermit.Level)
+	require.Equal(t, uint8(resourceguard.LevelNormal), refreshedPermit.Level)
 	require.Greater(t, refreshedPermit.PermissionVersion, currentPermit.PermissionVersion,
 		"the falling poll must publish a new permission version")
 
@@ -283,7 +296,7 @@ func TestMemoryDirectorWiringM15StartedThenRevokedRecordsRealResultAndRemeasures
 	require.Equal(t, afterRestore.ConfiguredLimitBytes, filled.LimitBytes)
 	host.pollStable()
 	require.NotEqual(t, MemoryDirectorDecisionAction, host.report(t).LastDecision.Kind,
-		"the Armed band must not trim a refilled cache after the permit-aware restore")
+		"the Normal band must not trim a refilled cache after the permit-aware restore")
 }
 
 // TestMemoryDirectorWiringM15DNSRestoreWaitsForGateWhenPublishNotificationDelayed is the M15
@@ -325,9 +338,9 @@ func TestMemoryDirectorWiringM15DNSRestoreWaitsForGateWhenPublishNotificationDel
 		return receipt
 	}
 
-	host.setUsage(33)
+	host.setUsage(29)
 	timer.access.Lock()
-	timer.lastUsage = 33 * 1024 * 1024
+	timer.lastUsage = 29 * 1024 * 1024
 	timer.access.Unlock()
 	host.pollStable()
 	select {

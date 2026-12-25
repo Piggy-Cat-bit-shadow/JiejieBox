@@ -1838,7 +1838,7 @@ func (t *adaptiveTimer) idleOpportunityEvidenceLocked(sample memorySample, conne
 		// "opportunity": the old drop path stays for non-zero samples only.
 		return false
 	}
-	if t.belowResume(sample) ||
+	if t.belowOrdinaryOpportunity(sample) ||
 		now.Sub(t.lastRelease) < defaultReleaseInterval ||
 		now.Before(t.idleCooldownUntil) ||
 		now.Before(t.memoryDirectorIdleCooldown) ||
@@ -1885,7 +1885,7 @@ func (t *adaptiveTimer) clearOrdinaryEvidenceLocked() {
 // low-yield/legacy idle cooldowns are here so pending never bypasses an existing backoff.
 func (t *adaptiveTimer) ordinaryEvidenceInvalidatedLocked(sample memorySample, now time.Time) bool {
 	if sample.footprintUnavailable || sample.usage == 0 || t.policyMode != policyModeNetworkExtension ||
-		t.zeroIdleActive || t.belowResume(sample) ||
+		t.zeroIdleActive || t.belowOrdinaryOpportunity(sample) ||
 		now.Sub(t.lastRelease) < defaultReleaseInterval ||
 		now.Before(t.memoryDirectorIdleCooldown) {
 		return true
@@ -4816,6 +4816,21 @@ func (t *adaptiveTimer) belowResume(sample memorySample) bool {
 	default:
 		return true
 	}
+}
+
+// belowOrdinaryOpportunity is the evaluation floor of the ordinary drop/shrink ladder.
+// Inside the iOS NetworkExtension that line is 26 MiB: the 24-25 MiB band is normal
+// working-set memory and must not be reclaimed just because a drop was observed. The
+// 23 MiB resume line remains the lifecycle line for the sustained-empty zero-idle pass and
+// the below-resume quiet runtime pass, so neither is moved by this ordinary floor (and quiet
+// still cannot consume a zero-idle episode before its 10 s deadline). Only the canonical
+// NetworkExtension ladder uses the 26 MiB ordinary line; other policies (and fixtures with a
+// custom resume threshold) keep their computed resume line unchanged.
+func (t *adaptiveTimer) belowOrdinaryOpportunity(sample memorySample) bool {
+	if t.policyMode == policyModeNetworkExtension && t.limitThresholds.resume == networkExtensionResumeThreshold {
+		return sample.usage < networkExtensionOrdinaryThreshold
+	}
+	return t.belowResume(sample)
 }
 
 func (t *adaptiveTimer) belowTrigger(sample memorySample) bool {

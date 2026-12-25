@@ -97,28 +97,34 @@ func TestRouterMemoryCachePermitContract(t *testing.T) {
 	require.Less(t, afterTrim.UsedBytes, before.UsedBytes)
 	require.Less(t, afterTrim.ExactEntries, before.ExactEntries)
 
-	// An Armed permit cannot trim (level gate), even if it is the published permit.
+	// An Armed permit can trim too: the memory-director permission table opens DNS/TUN at
+	// Armed (>=30 MiB). It still must be the current published permit and the generations must
+	// match, and it lowers the real limit/entries below the first Critical result.
 	armed := critical
 	armed.PermissionVersion = 2
 	armed.Level = uint8(resourceguard.LevelArmed)
 	armed.AuthorityVersion = 8
 	router.PublishMemoryCachePermit(armed)
-	denied = router.TrimMemoryCacheWithPermit(target/2, armed)
-	require.False(t, denied.Executed)
-	require.Equal(t, adapter.MemoryCacheTrimReasonPermissionRevoked, denied.Reason)
-	stillTrimmed := router.MemoryCacheStats()
-	require.Equal(t, target, stillTrimmed.LimitBytes)
-	require.Equal(t, afterTrim.UsedBytes, stillTrimmed.UsedBytes)
+	armedTrim := router.TrimMemoryCacheWithPermit(target/2, armed)
+	require.True(t, armedTrim.Executed)
+	require.Equal(t, adapter.MemoryCacheTrimReasonTargetReached, armedTrim.Reason)
+	require.Equal(t, target/2, armedTrim.LimitAfter)
+	require.Greater(t, armedTrim.EvictedEntries, 0)
+	afterArmedTrim := router.MemoryCacheStats()
+	require.Equal(t, target/2, afterArmedTrim.LimitBytes)
+	require.Less(t, afterArmedTrim.UsedBytes, afterTrim.UsedBytes)
+	require.Less(t, afterArmedTrim.ExactEntries, afterTrim.ExactEntries)
 
 	// Armed permits restore normally (below Critical).
 	restored := router.RestoreMemoryCacheBudgetWithPermit(armed)
 	require.True(t, restored.Executed)
 	require.Equal(t, adapter.MemoryCacheTrimReasonRestored, restored.Reason)
 	require.Equal(t, before.ConfiguredLimitBytes, restored.LimitAfter)
-	require.Equal(t, afterTrim.UsedBytes, restored.UsedAfter)
+	require.Equal(t, afterArmedTrim.UsedBytes, restored.UsedAfter)
 	afterRestore := router.MemoryCacheStats()
 	require.Equal(t, before.ConfiguredLimitBytes, afterRestore.LimitBytes)
-	require.Equal(t, afterTrim.UsedBytes, afterRestore.UsedBytes)
+	require.Equal(t, afterArmedTrim.UsedBytes, afterRestore.UsedBytes)
+	require.Equal(t, afterArmedTrim.ExactEntries, afterRestore.ExactEntries)
 
 	// A Critical permit cannot restore, even when it is current.
 	critical2 := memoryCachePermitFor(afterRestore, 11, 3, resourceguard.LevelCritical, 9)

@@ -2755,10 +2755,11 @@ func (r *Router) SetMemoryCachePermitAcceptedTestHook(hook func()) {
 
 // TrimMemoryCacheWithPermit is the memory-director trim contract: under the owner locks the
 // currently published permit must equal the carried permit, the current policy/network generations
-// must equal the permit's resource generations, and the level must be Critical. Only then does the
-// client ledger change (while the same locks are held). The permit check and the mutation are one
-// boundary: a revocation published before the check wins and changes nothing; one published after
-// the check is after the action started and the real receipt is returned.
+// must equal the permit's resource generations, and the level must be Armed or Critical (both
+// bands may trim the rebuildable cache; restore still requires below Critical). Only then does
+// the client ledger change (while the same locks are held). The permit check and the mutation
+// are one boundary: a revocation published before the check wins and changes nothing; one
+// published after the check is after the action started and the real receipt is returned.
 //
 // Lock order is the same as TrimMemoryCacheIfGeneration: policyStoreGuard -> dnsEnvironmentAccess
 // -> Client.cacheBudgetAccess. The permit itself is a lock-free atomic load, so no scheduler or
@@ -2791,7 +2792,7 @@ func (r *Router) TrimMemoryCacheWithPermit(targetBytes int64, permit adapter.Mem
 			NetworkGeneration: currentNetworkGeneration,
 		}
 	}
-	if permit.Level != uint8(resourceguard.LevelCritical) {
+	if permit.Level != uint8(resourceguard.LevelArmed) && permit.Level != uint8(resourceguard.LevelCritical) {
 		r.dnsEnvironmentAccess.Unlock()
 		return adapter.MemoryCacheTrimReceipt{
 			TargetBytes:       targetBytes,

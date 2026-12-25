@@ -10,9 +10,9 @@ package oomkiller
 //     pure: it has no owner call, no clock read and no side effect. Inputs come from the same
 //     real sample/state poll just decided on: DNS MemoryCacheStats, Flow observations when
 //     the previous published band is Critical, and the current TUN owner observation. The
-//     offer gate only opens in sustained Triggered state for the owner-byte kinds. The
-//     ordinary-layered drop/shrink kind is additionally permitted in Armed/Normal by its own
-//     permission row, using the legacy idle evidence predicate. A gate-open empty result records
+//     offer gate opens in Armed or sustained Triggered for DNS/TUN owner-byte kinds; Flow
+//     enumeration stays Triggered-only. The ordinary-layered drop/shrink kind is permitted in
+//     Armed/Normal by its own permission row, using the legacy idle evidence predicate. A gate-open empty result records
 //     per-provider diagnostic supplies (wired/offered/observed/reason) instead of making
 //     "no candidate" indistinguishable from "not sampled" or "owner unavailable".
 //   - A planner Action becomes one new reclaim request kind (reclaimDirector) queued through
@@ -30,11 +30,14 @@ package oomkiller
 //     footprint change are not actual bytes released.
 //   - Before each owner call the executor re-checks action ID/generation/permit and state.
 //     Generation fences and owner-local locks decide the final claim: stale or revoked work
-//     does not mutate a successor. DNS limits are restored after pressure leaves Triggered.
+//     does not mutate a successor. DNS limits are restored only after pressure returns to
+//     Normal (below the Armed qualification line), not on Triggered->Armed.
 //     Flow retirement records release-pending until copy owners/disposal finish and its retest
 //     is observational only. A Critical TUN trim freezes further read growth through the same
 //     directive and releases that gate only after leaving Triggered, on stop, or on retirement
 //     of its generation; it never closes an active flow or discards an already-read packet.
+//     An Armed TUN trim carries no new freeze: its permit level is Armed and the owner's
+//     existing non-Critical contract leaves FreezeReadGrowth alone.
 //     The DNS candidate rounds sub-floor band steps up to one meaningful quantum (small
 //     ledgers are taken whole) so repeated declaration changes cannot spin micro-actions.
 //
@@ -764,8 +767,9 @@ func (t *adaptiveTimer) memoryDirectorConsumeCrisisReboundLocked(sampleUsage uin
 // idle is no longer submitted ahead of this gate; the same evidence becomes an ordinary
 // candidate evaluated by the planner. Explicit emergency/post-close submissions still precede
 // the Director step. A candidate is offered only when:
-//   - the state is sustained Triggered, not the trigger/rate edge (that edge belongs to
-//     the existing crisis pass and its 35 MiB exit line);
+//   - the state is Armed or sustained Triggered, not the trigger/rate edge (that edge belongs
+//     to the existing crisis pass and its 35 MiB exit line). Flow stays Critical-only in the
+//     permission table and is constructed only when Triggered; DNS/TUN are Armed-or-above;
 //   - the single queue/executor slot is free (no pending request, no running pass) and no
 //     explicit post-close obligation is armed or pending its late-return follow-up;
 //   - the release-interval throttle has expired;
@@ -1002,19 +1006,24 @@ type memoryDirectorDetailNeed struct {
 //     cannot open, and a positive receipt may itself be the continuation exception;
 //   - the first poll needs one DNS snapshot to seed the policy/network generation and to see
 //     a limit lowered before this timer instance existed (restore obligation);
-//   - after leaving Triggered, a DNS restore or a TUN read-gate release recorded as owed asks
-//     only that owner's snapshot; a pending ordinary action still revalidates generation;
-//   - in sustained Triggered: receipts/pending actions first, then the same cheap gate
-//     (policy/state/edge/queue/in-flight/post-close/release interval/crisis cooldown). A closed
-//     time gate or cooldown buys NO detailed scan (apart from the one-time DNS baseline);
-//   - flowReturnPending withholds only Flow candidates: take DNS/TUN (independent continuation)
-//     and skip the Flow enumeration. flowRetestPending takes the detailed snapshots only when
-//     this sample can link the retest and the gate is otherwise open; an invalid/pre-return
-//     sample pauses offering and pays nothing for owner scans.
+//   - after leaving Triggered, a DNS restore (only once the state is Normal again: Armed is
+//     still eligible to trim) or a TUN read-gate release recorded as owed asks only that
+//     owner's snapshot. A pending ordinary action does NOT full-scan DNS/Flow/TUN;
+//   - in Armed: only DNS/TUN can be offered. The gate is evaluated first (same cheap gate:
+//     policy/state/queue/in-flight/post-close/release interval/crisis cooldown); an open gate
+//     samples DNS/TUN only, never Flow. A closed time gate or cooldown buys NO detailed scan
+//     (apart from the one-time DNS baseline and owed obligations). A pending owner action
+//     revalidates only its own provider snapshot;
+//   - in sustained Triggered: receipts/pending actions first, then the same cheap gate. Flow
+//     enumeration remains Triggered-only (or receipt/return-retest driven);
+//   - flowReturnPending withholds only Flow candidates in both Armed and Triggered: take
+//     DNS/TUN (independent continuation) and skip the Flow enumeration. flowRetestPending
+//     takes the detailed snapshots only when this sample can link the retest and the gate is
+//     otherwise open; an invalid/pre-return sample pauses offering and pays nothing.
 //
-// A previous Armed/Normal/Warning epoch can only enter Triggered as an EDGE on this poll, and
-// the edge belongs to the crisis pass (the gate rejects it), so skipping the detailed reads
-// here cannot lose an offer. Time-based blockers now skip BEFORE the owner reads (r4).
+// The predicted state for THIS sample is used for the branch: a Triggered->Armed poll therefore
+// does not enumerate Flow, while a first entry into Triggered remains the crisis edge (the gate
+// rejects it) and skips detailed reads. Time-based blockers skip BEFORE the owner reads (r4).
 func (t *adaptiveTimer) memoryDirectorDetailNeeds(sample memorySample, observationSequence uint64) memoryDirectorDetailNeed {
 	hasDNS := t.memoryDirectorDNSStats != nil
 	hasFlows := t.memoryDirectorFlowObservations != nil
@@ -1027,24 +1036,86 @@ func (t *adaptiveTimer) memoryDirectorDetailNeeds(sample memorySample, observati
 	all := func() memoryDirectorDetailNeed {
 		return memoryDirectorDetailNeed{dns: hasDNS, flows: hasFlows, tun: hasTUN, candidateReady: true}
 	}
-	if len(t.memoryDirectorReceipts) > 0 {
-		return all()
-	}
 	known := !sample.footprintUnavailable && sample.usage > 0
 	dns := hasDNS && !t.memoryDirectorHaveDNSGeneration
-	if t.state != pressureStateTriggered {
-		tun := false
-		if t.memoryDirectorDNSRestoreOwed && hasDNS {
+	state := t.state
+	if t.policyMode == policyModeNetworkExtension && known {
+		state = t.nextStateFrom(t.state, sample)
+	}
+	if len(t.memoryDirectorReceipts) > 0 {
+		if t.policyMode == policyModeNetworkExtension && (state != pressureStateTriggered || t.state != pressureStateTriggered) {
+			// Receipt settlement in Normal/Armed revalidates only the independent DNS/TUN
+			// owners. Flow enumeration remains Triggered-only. In Armed an accepted positive
+			// receipt may reopen DNS/TUN continuation in this same poll, so those providers
+			// are candidateReady; Normal has no owner-candidate offers (ordinary is separate).
+			return memoryDirectorDetailNeed{dns: hasDNS, tun: hasTUN, candidateReady: state == pressureStateArmed}
+		}
+		return all()
+	}
+	if state == pressureStateTriggered && t.state != pressureStateTriggered {
+		// This poll is the Triggered edge: the crisis pass owns it and the gate rejects it.
+		// Do not pay for owner detail reads because the predicted state crossed the line now.
+		return memoryDirectorDetailNeed{dns: dns}
+	}
+	if state != pressureStateTriggered {
+		// Normal/Armed. A DNS budget lowered while eligible (Armed/Triggered) is restored
+		// only after the state drops back to Normal; an Armed poll must not cancel the trim
+		// it was just allowed to perform. A TUN Critical freeze obligation still asks for
+		// its owner snapshot at Armed/Normal so leaving Triggered can release it.
+		tun := hasTUN && t.memoryDirectorTUNFreezeOwed
+		if state == pressureStateNormal && t.memoryDirectorDNSRestoreOwed {
 			dns = true
 		}
-		if t.memoryDirectorTUNFreezeOwed && hasTUN {
-			tun = true
+		if !known {
+			return memoryDirectorDetailNeed{dns: dns, tun: tun}
 		}
-		if pending, ok := t.memoryDirector.PendingAction(); ok &&
-			pending.Kind == MemoryDirectorKindOrdinaryLayeredReclaim {
-			return all()
+		if pending, ok := t.memoryDirector.PendingAction(); ok {
+			// Pending ordinary needs no owner snapshot: the layered executor re-reads the
+			// real resources itself. Other eligible kinds only validate their own provider;
+			// Flow is not enumerated below Triggered.
+			switch pending.Kind {
+			case MemoryDirectorKindDNSCacheTrim:
+				return memoryDirectorDetailNeed{dns: hasDNS, tun: tun}
+			case MemoryDirectorKindTUNPoolTrim:
+				return memoryDirectorDetailNeed{dns: dns, tun: hasTUN}
+			case MemoryDirectorKindOrdinaryLayeredReclaim:
+				// Keep DNS generation revalidation for the pending ordinary action (a stale
+				// owner generation must still cancel it); do not full-scan Flow/TUN here.
+				return memoryDirectorDetailNeed{dns: hasDNS, tun: tun}
+			default:
+				return memoryDirectorDetailNeed{dns: hasDNS, tun: hasTUN}
+			}
 		}
-		return memoryDirectorDetailNeed{dns: dns, tun: tun}
+		retestPending := t.memoryDirectorPendingFlowReturnRetestLocked()
+		if retestPending != nil {
+			linkable := false
+			for _, record := range t.memoryDirectorFlowReturns {
+				if record == nil || record.Retest != nil || record.NextDecision != nil {
+					continue
+				}
+				if record.CompletedAt == nil && record.TimedOutAt == nil {
+					continue
+				}
+				if observationSequence > record.TerminalObservationSequence {
+					linkable = true
+					break
+				}
+			}
+			if !linkable {
+				return memoryDirectorDetailNeed{dns: dns, tun: tun}
+			}
+		}
+		if state != pressureStateArmed {
+			return memoryDirectorDetailNeed{dns: dns, tun: tun}
+		}
+		now := t.clockNow()
+		if !t.memoryDirectorGateEvaluateLocked(state, false, now, false, nil) {
+			return memoryDirectorDetailNeed{dns: dns, tun: tun}
+		}
+		// The Armed gate can only offer DNS/TUN owner candidates (Flow stays Critical-only).
+		// A pending flow return still withholds only Flow; it does not block these independent
+		// holders and must not cause a Flow enumeration in this band.
+		return memoryDirectorDetailNeed{dns: hasDNS, tun: hasTUN, candidateReady: true}
 	}
 	if !known {
 		return memoryDirectorDetailNeed{dns: dns}
@@ -1340,7 +1411,7 @@ func (t *adaptiveTimer) memoryDirectorStepWithFlowsAndTUNLocked(sample memorySam
 		case !t.memoryDirectorHaveTUNGeneration || tunObservation.Generation != t.memoryDirectorTUNGeneration:
 			tunSupply.Reason = memoryDirectorSupplyReasonGenerationMismatch
 		default:
-			if candidate, ok := memoryDirectorTUNCandidate(tunObservation, obs.Generation); ok {
+			if candidate, ok := memoryDirectorTUNCandidateAtLevel(tunObservation, obs.Generation, obs.Level); ok {
 				candidates = append(candidates, candidate)
 				tunSupply.Offered = 1
 				tunSupply.EstimateBytes = candidate.EstimateBytes
@@ -1618,13 +1689,15 @@ func (t *adaptiveTimer) memoryDirectorStepWithFlowsAndTUNLocked(sample memorySam
 	return decision
 }
 
-// memoryDirectorMaybeRestoreLocked schedules the restore action when pressure has left
-// Triggered and the owner's ledger still shows a lowered effective limit.
+// memoryDirectorMaybeRestoreLocked schedules the restore action when pressure is Normal again
+// (<30 MiB) and the owner's ledger still shows a lowered effective limit. Armed is still a
+// permitted DNS trim band, so leaving Triggered for Armed must not immediately restore the
+// budget and cancel the trim that band was allowed to perform.
 //
 // It is deliberately NOT a poll-lock owner call. It queues reclaimDirectorRestore through
 // the existing executor path; the actual RestoreMemoryCacheBudget call and its receipt are
 // recorded by runDirectorRestore. The conditions make the restore:
-//   - only when a valid sample moved the state out of Triggered (Armed or Normal);
+//   - only when a valid sample moved the state to Normal (DNS trimming is Armed/Triggered);
 //   - only when the owner reports ConfiguredLimitBytes > LimitBytes;
 //   - only when the single queue/executor slot is free and no explicit obligation is armed
 //     (so a pending trim can never be followed by restore-then-trim, and a queued trim is
@@ -1636,7 +1709,7 @@ func (t *adaptiveTimer) memoryDirectorMaybeRestoreLocked(state pressureState, kn
 	if (t.memoryDirectorDNSRestore == nil && t.memoryDirectorDNSRestorePermit == nil) || t.policyMode != policyModeNetworkExtension {
 		return
 	}
-	if !known || state == pressureStateTriggered {
+	if !known || state != pressureStateNormal {
 		return
 	}
 	if !stats.Available || stats.ConfiguredLimitBytes <= 0 || stats.LimitBytes >= stats.ConfiguredLimitBytes {
@@ -1661,7 +1734,7 @@ func (t *adaptiveTimer) memoryDirectorMaybeRestoreLocked(state pressureState, kn
 	t.memoryDirectorRecordEventLocked(memoryDirectorEvent{
 		At:     now,
 		Event:  "restore-queued",
-		Reason: fmt.Sprintf("pressure left Triggered: state=%s limit=%d configured=%d used=%d", state, stats.LimitBytes, stats.ConfiguredLimitBytes, stats.UsedBytes),
+		Reason: fmt.Sprintf("pressure returned to Normal: state=%s limit=%d configured=%d used=%d", state, stats.LimitBytes, stats.ConfiguredLimitBytes, stats.UsedBytes),
 	})
 }
 
@@ -1697,8 +1770,8 @@ func (t *adaptiveTimer) memoryDirectorRestoreNotExecuted(reason string) {
 
 // runDirectorRestore calls the owner's RestoreMemoryCacheBudget on the single reclaim
 // executor goroutine (releaseAccess held, t.access released for the owner call) and
-// records the complete receipt. It refuses to run if pressure already returned to
-// Triggered or the owner no longer reports a lowered limit.
+// records the complete receipt. It refuses to run if pressure is Armed/Triggered again (DNS
+// trimming is still permitted there) or the owner no longer reports a lowered limit.
 func (t *adaptiveTimer) runDirectorRestore(request *reclaimRequest) {
 	t.releaseAccess.Lock()
 	defer t.releaseAccess.Unlock()
@@ -1713,12 +1786,12 @@ func (t *adaptiveTimer) runDirectorRestore(request *reclaimRequest) {
 	if stopped || (restore == nil && restorePermit == nil) {
 		return
 	}
-	if state == pressureStateTriggered {
+	if state != pressureStateNormal {
 		t.access.Lock()
 		t.memoryDirectorRecordEventLocked(memoryDirectorEvent{
 			At:     t.clockNow(),
 			Event:  "restore-skipped",
-			Reason: "pressure state returned to Triggered before restore",
+			Reason: fmt.Sprintf("pressure state is still eligible for DNS trim before restore: state=%s", state),
 		})
 		t.access.Unlock()
 		return
@@ -1749,12 +1822,12 @@ func (t *adaptiveTimer) runDirectorRestore(request *reclaimRequest) {
 	// This is only the timer half: the actual execution boundary is the permit comparison the
 	// owner makes inside the cache-budget critical section (RestoreMemoryCacheBudgetWithPermit).
 	t.access.Lock()
-	stillAllowed := !t.reclaimStopped && t.state != pressureStateTriggered
+	stillAllowed := !t.reclaimStopped && t.state == pressureStateNormal
 	if !stillAllowed {
 		t.memoryDirectorRecordEventLocked(memoryDirectorEvent{
 			At:     t.clockNow(),
 			Event:  "restore-skipped",
-			Reason: "pressure state returned to Triggered before the owner call",
+			Reason: fmt.Sprintf("pressure state is still eligible for DNS trim before the owner call: state=%s", t.state),
 		})
 	}
 	t.access.Unlock()
@@ -1878,12 +1951,10 @@ func (t *adaptiveTimer) runDirectorReclaim(request *reclaimRequest) {
 	if stopped {
 		return
 	}
-	// The ordinary layered candidate is legal in Armed/Normal as well (it represents the
-	// legacy drop/shrink idle ladder whose evidence predicate already includes the resume
-	// line and cooldowns). Every other Director owner action still requires sustained
-	// Triggered authority.
-	if state != pressureStateTriggered && action.Kind != MemoryDirectorKindOrdinaryLayeredReclaim {
-		t.memoryDirectorNotExecuted(request, "pressure state left Triggered before the side effect")
+	// Execution authority is the one permission table again: DNS/TUN are legal in Armed and
+	// Triggered, ordinary in every band, and Flow/other destructive kinds stay Triggered-only.
+	if !memoryDirectorStatePermits(state, action.Kind) {
+		t.memoryDirectorNotExecuted(request, "pressure state no longer permits this action before the side effect")
 		return
 	}
 	if memoryDirectorIsTUNTrim(action) {
@@ -1946,7 +2017,7 @@ func (t *adaptiveTimer) runDirectorReclaim(request *reclaimRequest) {
 	// itself is moved into the owner's lock by the generation-aware trimmer below.
 	t.access.Lock()
 	pending, hasPending := t.memoryDirector.PendingAction()
-	stillWanted := !t.reclaimStopped && t.state == pressureStateTriggered && hasPending &&
+	stillWanted := !t.reclaimStopped && memoryDirectorStatePermits(t.state, action.Kind) && hasPending &&
 		pending.ActionID == action.ActionID && pending.Generation == action.Generation
 	if !stillWanted {
 		t.memoryDirectorRecordEventLocked(memoryDirectorEvent{

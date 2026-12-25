@@ -8,6 +8,7 @@ import (
 	"time"
 
 	"github.com/sagernet/sing-box/adapter"
+	"github.com/sagernet/sing-box/common/resourceguard"
 	"github.com/sagernet/sing-tun"
 	singlogger "github.com/sagernet/sing/common/logger"
 	singservice "github.com/sagernet/sing/service"
@@ -430,13 +431,15 @@ func TestTUNMemoryDirectorBindingInvalidatesOldOwnerGeneration(t *testing.T) {
 }
 
 // TestMemoryDirectorTUNRevokedBeforeOwnerCallDoesNotExecute parks the selected TUN action at the
-// owner-call seam. Pressure falls before it reaches the owner; the scheduler's revoke invalidates
-// the one-shot permit, so the real owner handle refuses without sending a trim directive. The
-// action is completed as not-executed, never as a release.
+// owner-call seam. Pressure falls Triggered->Armed before it reaches the owner; Armed still
+// permits a TUN trim, so the pending action is NOT cancelled but the scheduler re-grants a new
+// Armed-level permission version (never reusing the Critical permit). The real owner refuses the
+// old Critical permit without sending a trim directive or setting FreezeReadGrowth. The action is
+// completed as not-executed, never as a release.
 func TestMemoryDirectorTUNRevokedBeforeOwnerCallDoesNotExecute(t *testing.T) {
 	host := newZeroIdleFixture(t, 45)
 	timer := host.adaptiveTimer
-	control := newMemoryDirectorTUNTestControl()
+	control := newUnfrozenTUNGateTestControl()
 	owner := adapter.NewTUNMemoryOwnerHandle(control)
 	wireMemoryDirectorTUN(timer, owner)
 	publishInsideBoundary := false
@@ -483,6 +486,10 @@ func TestMemoryDirectorTUNRevokedBeforeOwnerCallDoesNotExecute(t *testing.T) {
 	require.Equal(t, MemoryDirectorDecisionAction, selected.LastDecision.Kind)
 	require.Equal(t, MemoryDirectorKindTUNPoolTrim, selected.LastDecision.Action.Kind)
 	actionID := selected.LastDecision.ActionID
+	timer.access.Lock()
+	criticalPermit := timer.memoryDirectorTUNPermit
+	timer.access.Unlock()
+	require.Equal(t, uint8(resourceguard.LevelCritical), criticalPermit.Level)
 	select {
 	case <-entered:
 	case <-time.After(5 * time.Second):
@@ -491,17 +498,28 @@ func TestMemoryDirectorTUNRevokedBeforeOwnerCallDoesNotExecute(t *testing.T) {
 
 	host.setUsage(33)
 	host.poll()
-	require.True(t, revokeInsideBoundary,
-		"the TUN revocation must be visible atomically before t.access is released")
 	require.Equal(t, pressureStateArmed, timer.state)
 	falling := tunMemoryDirectorReport(t, timer)
-	require.Equal(t, MemoryDirectorOutcomeCancelled, falling.LastDecision.Outcome)
+	require.Equal(t, MemoryDirectorDecisionWait, falling.LastDecision.Kind,
+		"Armed still permits TUN, so the pending action awaits its old permit's receipt")
+	require.Equal(t, actionID, falling.LastDecision.PendingActionID)
 	_, pending := timer.memoryDirector.PendingAction()
-	require.False(t, pending)
+	require.True(t, pending)
+	require.False(t, revokeInsideBoundary, "Armed re-grant must not be mistaken for a revocation")
+	timer.access.Lock()
+	armedPermit := timer.memoryDirectorTUNPermit
+	timer.access.Unlock()
+	require.Equal(t, uint8(resourceguard.LevelArmed), armedPermit.Level,
+		"the falling poll must publish a fresh Armed-level permit")
+	require.Greater(t, armedPermit.PermissionVersion, criticalPermit.PermissionVersion,
+		"re-grant gets a new permission version; the old Critical permit is invalid")
 	close(release)
 	require.Eventually(t, timer.executorIdle, 5*time.Second, time.Millisecond)
-	require.Empty(t, control.recordedDirectives(), "a revoked-before-owner trim must not reach the engine")
+	require.Empty(t, control.recordedDirectives(),
+		"the old Critical permit is refused by the owner after the Armed re-grant; no trim or freeze directive")
 	require.Equal(t, initial, owner.TUNMemoryObservation().Snapshot)
+	require.False(t, owner.TUNMemoryObservation().Snapshot.FreezeReadGrowth,
+		"Armed must not inherit the Critical permit's FreezeReadGrowth")
 	require.Zero(t, timer.memoryDirector.CreditedBytes())
 	completed := false
 	report := tunMemoryDirectorReport(t, timer)

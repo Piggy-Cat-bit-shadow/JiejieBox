@@ -29,7 +29,8 @@ type memoryDirectorGateCase struct {
 
 func memoryDirectorGateAllocationCases(now time.Time) []memoryDirectorGateCase {
 	return []memoryDirectorGateCase{
-		{name: "normal-armed", state: pressureStateArmed},
+		{name: "armed-allowed", state: pressureStateArmed, want: true},
+		{name: "normal-blocked", state: pressureStateNormal},
 		{name: "policy-limit", state: pressureStateTriggered, prepare: func(timer *adaptiveTimer) {
 			timer.policyMode = policyModeMemoryLimit
 		}},
@@ -151,7 +152,7 @@ func TestMemoryDirectorGateDiagnosticsOnKeepsConditionTextAndOrder(t *testing.T)
 		{name: "policy-block", state: pressureStateTriggered, prepare: func(timer *adaptiveTimer) {
 			timer.policyMode = policyModeMemoryLimit
 		}, detail: "policyMode=memory_limit"},
-		{name: "state-armed", state: pressureStateArmed, detail: "state=armed"},
+		{name: "state-normal", state: pressureStateNormal, detail: "state=normal"},
 		{name: "trigger-edge", state: pressureStateTriggered, triggered: true, detail: "triggered=true (this poll is the Triggered edge; the crisis pass owns it)"},
 		{name: "queue-busy", state: pressureStateTriggered, prepare: func(timer *adaptiveTimer) {
 			timer.pendingReclaim = &reclaimRequest{}
