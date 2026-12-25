@@ -126,6 +126,7 @@ def resource_snapshot_summary(snapshot: dict[str, Any]) -> dict[str, Any]:
     data = snapshot.get("data") if isinstance(snapshot.get("data"), dict) else {}
     summary: dict[str, Any] = {
         "sampleSeq": snapshot.get("sampleSeq"), "provider": snapshot.get("provider"),
+        "generation": snapshot.get("generation"),
         "observedAt": snapshot.get("observedAt"), "observedMonoMS": snapshot.get("observedMonoMS"),
         "capturedToSampleMs": snapshot.get("capturedToSampleMs"),
         "completeness": snapshot.get("completeness"), "missing": snapshot.get("missing"),
@@ -185,6 +186,115 @@ def base_timing(rows: list[dict[str, Any]], key: str) -> dict[str, Any]:
         "nondecreasing": all(a <= b for a, b in zip(times, times[1:])) if len(times) > 1 else None,
         "equalAdjacentTimestamps": sum(a == b for a, b in zip(times, times[1:])),
     }
+
+
+def diagnostic_conditions(values: Any) -> list[dict[str, Any]]:
+    if not isinstance(values, list):
+        return []
+    return [{key: item.get(key) for key in ("name", "evaluated", "blocked", "detail") if key in item}
+            for item in values if isinstance(item, dict)]
+
+
+def producer_diagnostic_view(event: dict[str, Any]) -> dict[str, Any] | None:
+    """Whitelist the frozen oom.* payload. Never pass unknown/free-form fields through."""
+    diag = event.get("memoryDiagnostics")
+    if not isinstance(diag, dict) or not str(diag.get("kind", "")).startswith("oom."):
+        return None
+    payload = diag.get("payload") if isinstance(diag.get("payload"), dict) else {}
+    view: dict[str, Any] = {
+        "eventId": event.get("eventId"), "kind": diag.get("kind"),
+        "actionId": diag.get("actionId"), "observationSeq": diag.get("observationSeq"),
+        "generation": diag.get("generation"), "observedAt": diag.get("observedAt"),
+        "recordedAt": diag.get("recordedAt"), "freshnessMs": diag.get("freshnessMs"),
+        "completeness": diag.get("completeness"), "missing": diag.get("missing"),
+        "budgetGeneration": payload.get("generation"), "instanceId": payload.get("instanceId"),
+        "observerDroppedPending": payload.get("observerDroppedPending"),
+    }
+    kind = diag.get("kind")
+    if kind == "oom.offer":
+        offer = payload.get("offer") if isinstance(payload.get("offer"), dict) else {}
+        keys = ("observationSequence", "generation", "known", "footprintBytes", "connections",
+                "policyMode", "state", "triggered", "reachedGate", "candidatesBuilt", "offered",
+                "decisionKind", "decisionReason", "decisionSequence", "actionId", "outcome",
+                "receiptApplied", "creditedBytes", "remainingEstimateBytes", "pendingActionId",
+                "waitUntil", "deadlineSignal", "ignoredReceipts", "ignoredReason")
+        value = {key: offer.get(key) for key in keys if key in offer}
+        value["preconditions"] = diagnostic_conditions(offer.get("preconditions"))
+        value["gateAttempts"] = []
+        for attempt in offer.get("gateAttempts") or []:
+            if not isinstance(attempt, dict):
+                continue
+            gate_view = {key: attempt.get(key) for key in
+                         ("allowReceiptContinuation", "allowed", "blockedBy", "cooldownExceptionChecked",
+                          "sameCrisisCooldown", "crisisRebound", "receiptContinuation") if key in attempt}
+            gate_view["conditions"] = diagnostic_conditions(attempt.get("conditions"))
+            value["gateAttempts"].append(gate_view)
+        value["rejected"] = [item for item in offer.get("rejected") or [] if isinstance(item, dict)]
+        for key in ("retest", "lateReceipts"):
+            if key in offer:
+                value[key] = offer[key]
+        view["offer"] = value
+    elif kind == "oom.gc-gate":
+        gate = payload.get("gcGate") if isinstance(payload.get("gcGate"), dict) else {}
+        keys = ("trigger", "gate", "shouldRun", "reason", "sampleKnown", "sampleUsageBytes",
+                "atArmed", "armedCheckEvaluated", "reclaimableEvaluated", "reclaimableKnown",
+                "reclaimableBytes", "benefitFloorBytes", "limited", "consumedBytes",
+                "missingRetryPendingBefore", "missingRetryUsedThisCall", "missingRetryLimit",
+                "noYieldBefore", "noYieldLimit", "pressureGateBefore", "pressureGateAfter")
+        value = {key: gate.get(key) for key in keys if key in gate}
+        value["conditions"] = diagnostic_conditions(gate.get("conditions"))
+        view["gcGate"] = value
+    elif kind == "oom.gc-run":
+        run = payload.get("gcRun") if isinstance(payload.get("gcRun"), dict) else {}
+        keys = ("trigger", "mode", "executed", "runtimeBefore", "runtimeAfter",
+                "automaticGCCyclesDelta", "forcedGCCyclesDelta", "totalGCCyclesDelta",
+                "pressureGateBefore", "pressureGateAfter")
+        view["gcRun"] = {key: run.get(key) for key in keys if key in run}
+    elif kind == "oom.reclaim":
+        reclaim = payload.get("reclaim") if isinstance(payload.get("reclaim"), dict) else {}
+        keys = ("kind", "variant", "stage", "beforeBytes", "afterBytes", "gainBytes", "measured",
+                "lowYield", "belowBenefitFloor", "cacheEntriesRemoved", "cacheEntriesKnown", "mode",
+                "actionId", "source", "gcTrigger", "gcMode", "outcome", "stopReason")
+        value = {key: reclaim.get(key) for key in keys if key in reclaim}
+        value["steps"] = [
+            {key: step.get(key) for key in
+             ("name", "executed", "outcome", "reason", "beforeBytes", "afterBytes", "measured",
+              "cacheEntriesRemoved", "cacheEntriesKnown") if key in step}
+            for step in reclaim.get("steps") or [] if isinstance(step, dict)
+        ]
+        for key in ("gcGate", "gcRun"):
+            if key in reclaim:
+                value[key] = reclaim[key]
+        view["reclaim"] = value
+    elif kind == "oom.rebound":
+        rebound = payload.get("rebound") if isinstance(payload.get("rebound"), dict) else {}
+        keys = ("source", "event", "baseSource", "actionId", "observationSeq", "generation",
+                "sampleAt", "baseObservationSeq", "baseFootprintBytes", "footprintBytes",
+                "deltaBytes", "completedSeq", "sinceCompletionNs", "firstReboundSeq",
+                "firstReboundFootprintBytes", "maxFootprintBytes", "samplesAfterBase",
+                "closed", "closeReason")
+        view["rebound"] = {key: rebound.get(key) for key in keys if key in rebound}
+    return view
+
+
+def diagnostic_action_groups(views: list[dict[str, Any]]) -> list[dict[str, Any]]:
+    grouped: dict[str, list[dict[str, Any]]] = {}
+    for view in views:
+        action_id = view.get("actionId")
+        if not action_id and isinstance(view.get("rebound"), dict):
+            action_id = view["rebound"].get("actionId")
+        if action_id:
+            grouped.setdefault(action_id, []).append(view)
+    groups = []
+    for action_id, members in grouped.items():
+        groups.append({
+            "actionId": action_id, "eventIds": [item.get("eventId") for item in members],
+            "kinds": [item.get("kind") for item in members],
+            "outerGenerations": sorted({item.get("generation") for item in members if item.get("generation")}),
+            "observationSequences": sorted({item.get("observationSeq") for item in members
+                                             if isinstance(item.get("observationSeq"), int)}),
+        })
+    return groups
 
 
 def parse_legacy(metadata: dict[str, Any], timeline: list[dict[str, Any]], events: list[dict[str, Any]]) -> dict[str, Any]:
@@ -310,6 +420,61 @@ def parse_v2(metadata: dict[str, Any], timeline: list[dict[str, Any]], events: l
                 "notActionEndReading": True,
             },
         })
+    producer_views = [value for event in events
+                      if (value := producer_diagnostic_view(event)) is not None]
+    checkpoint_views = [{
+        "eventId": event.get("eventId"), "checkpoint": event["memoryDiagnostics"].get("checkpoint"),
+        "generation": event["memoryDiagnostics"].get("generation"),
+        "observedMonoMS": event["memoryDiagnostics"].get("observedMonoMS"),
+        "memorySampleSeq": (event["memoryDiagnostics"].get("memory") or {}).get("sampleSeq"),
+        "completeness": event["memoryDiagnostics"].get("completeness"),
+    } for event in events if isinstance(event.get("memoryDiagnostics"), dict)
+        and event["memoryDiagnostics"].get("kind") == "memory-checkpoint"]
+    observation_views = [{
+        "eventId": event.get("eventId"), "name": event["memoryDiagnostics"].get("checkpoint"),
+        "generation": event["memoryDiagnostics"].get("generation"),
+        "operationIdPresent": bool(event["memoryDiagnostics"].get("operationId")),
+        "memorySampleSeq": (event["memoryDiagnostics"].get("memory") or {}).get("sampleSeq"),
+    } for event in events if isinstance(event.get("memoryDiagnostics"), dict)
+        and event["memoryDiagnostics"].get("kind") == "memory-observation"]
+    resource_views = [resource_snapshot_summary(row["resourceSnapshot"])
+                      for row in timeline if isinstance(row.get("resourceSnapshot"), dict)]
+    enhanced = bool(checkpoint_views or observation_views or producer_views or resource_views
+                    or metadata.get("memoryDiagnostics"))
+    answers = [
+        "exact byte readings, sample start/monotonic offsets, Go status and classes, process footprint",
+        "close-all request/traversal/reclaim correlation by operationId and eventId",
+        "tracked connection count when key is present; missing stays missing",
+        "sampling plan/statistics and intentional burst windows",
+    ]
+    cannot_answer = [
+        "whether a missing connection count means zero; absent key is not evidence",
+        "whether every useful reclaim event survived before an abrupt process death",
+    ]
+    if enhanced:
+        if checkpoint_views or observation_views:
+            answers.append("startup, first-known-idle, service-ready, close-all and closure checkpoints with recorded identity")
+        if producer_views:
+            answers.append("per-kind oom.* offer/gate/GC/reclaim/rebound evidence, including actual reclaim.steps and closed reasons")
+        if any(item.get("kind") == "oom.rebound" for item in producer_views):
+            answers.append("measured rebound source, frozen base, observation sequence and delta; absent/closed results are not rises")
+        if resource_views:
+            answers.append("owner-ledger snapshots and explicit unavailable/estimated fields when provider data is present")
+        cannot_answer.extend([
+            "causal attribution is not proof: new fields correlate action, sequence and readings but simultaneous owners require their own evidence",
+            "actual buffer capacity, pool retention, kernel splice or protocol queues unless their explicit observed flags are true and values are present",
+            "an empty/skipped/closed diagnostic record does not mean an action succeeded or a nonzero byte delta occurred",
+        ])
+        if any((item.get("reclaim") or {}).get("stage", "").endswith("(unmeasured)") for item in producer_views):
+            cannot_answer.append("an unmeasured stage reports execution/outcome but not a measured delta; never read its bytes as a gain")
+    else:
+        cannot_answer = [
+            "per-layer execution; legacy reclaim.stage is only the final layer",
+            "causal attribution of a footprint rise to an owner without resource checkpoint/rebound records",
+            "whether a missing connection count means zero; absent key is not evidence",
+            "whether every useful reclaim event survived before an abrupt process death",
+            "a first baseline equal to recorder Start; the first periodic row is already delayed and is not that checkpoint",
+        ]
     return {
         "schema": "powerreport-v2-memoryV2",
         "schemaVersion": metadata.get("schemaVersion"),
@@ -330,40 +495,18 @@ def parse_v2(metadata: dict[str, Any], timeline: list[dict[str, Any]], events: l
         "samplingPlan": metadata.get("samplingPlan"),
         "samplingStats": metadata.get("samplingStats"),
         "first": view(readable[0]), "last": view(readable[-1]),
-        "resourceSnapshots": [resource_snapshot_summary(row["resourceSnapshot"])
-                              for row in timeline if isinstance(row.get("resourceSnapshot"), dict)],
+        "memoryDiagnosticsMetadata": metadata.get("memoryDiagnostics"),
+        "producerDiagnostics": producer_views,
+        "diagnosticActionGroups": diagnostic_action_groups(producer_views),
+        "resourceSnapshots": resource_views,
         "operationGroups": groups,
-        "checkpointEvents": [{
-            "eventId": event.get("eventId"), "checkpoint": event["memoryDiagnostics"].get("checkpoint"),
-            "generation": event["memoryDiagnostics"].get("generation"),
-            "observedMonoMS": event["memoryDiagnostics"].get("observedMonoMS"),
-            "memorySampleSeq": (event["memoryDiagnostics"].get("memory") or {}).get("sampleSeq"),
-            "completeness": event["memoryDiagnostics"].get("completeness"),
-        } for event in events if isinstance(event.get("memoryDiagnostics"), dict)
-            and event["memoryDiagnostics"].get("kind") == "memory-checkpoint"],
-        "observationEvents": [{
-            "eventId": event.get("eventId"), "name": event["memoryDiagnostics"].get("checkpoint"),
-            "generation": event["memoryDiagnostics"].get("generation"),
-            "operationIdPresent": bool(event["memoryDiagnostics"].get("operationId")),
-            "memorySampleSeq": (event["memoryDiagnostics"].get("memory") or {}).get("sampleSeq"),
-        } for event in events if isinstance(event.get("memoryDiagnostics"), dict)
-            and event["memoryDiagnostics"].get("kind") == "memory-observation"],
+        "checkpointEvents": checkpoint_views,
+        "observationEvents": observation_views,
         "producerDiagnosticKinds": diagnosticKinds,
         "postClosePresent": any(e.get("kind") == "post-close" for e in events),
         "crisisTableCovered": False,
-        "answers": [
-            "exact byte readings, sample start/monotonic offsets, Go status and classes, process footprint",
-            "close-all request/traversal/reclaim correlation by operationId and eventId",
-            "tracked connection count when key is present; missing stays missing",
-            "sampling plan/statistics and intentional burst windows",
-        ],
-        "cannotAnswer": [
-            "per-layer execution; legacy reclaim.stage is only the final layer",
-            "causal attribution of a footprint rise to an owner without resource checkpoint/rebound records",
-            "whether a missing connection count means zero; absent key is not evidence",
-            "whether every useful reclaim event survived before an abrupt process death",
-            "a first baseline equal to recorder Start; the first periodic row is already delayed and is not that checkpoint",
-        ],
+        "answers": answers,
+        "cannotAnswer": cannot_answer,
     }
 
 
@@ -412,6 +555,30 @@ def self_test() -> None:
     parsed = parse_v2(v2, rows, events)
     assert parsed["duplicateEventIds"] == 1, "duplicate event IDs must be reported"
     assert parsed["operationGroups"][0]["members"][0]["eventId"] == 1
+    enhanced_events = [
+        {"eventId": 1, "t": "memory-checkpoint", "memoryDiagnostics": {
+            "version": 1, "kind": "memory-checkpoint", "checkpoint": "report-start", "generation": "box"}},
+        {"eventId": 2, "t": "memory-diagnostic", "memoryDiagnostics": {
+            "version": 1, "kind": "oom.reclaim", "actionId": "a", "generation": "box",
+            "payload": {"reclaim": {"actionId": "a", "stage": "cache", "beforeBytes": 10,
+                                     "afterBytes": 8, "measured": True, "steps": [
+                                         {"name": "cache", "executed": True, "outcome": "ran",
+                                          "beforeBytes": 10, "afterBytes": 8, "measured": True}]}}}},
+        {"eventId": 3, "t": "memory-diagnostic", "memoryDiagnostics": {
+            "version": 1, "kind": "oom.rebound", "actionId": "a", "generation": "box", "observationSeq": 2,
+            "payload": {"rebound": {"source": "action-end", "event": "first-rise", "baseSource": "executor-afterBytes",
+                                    "actionId": "a", "observationSeq": 2, "generation": 1,
+                                    "baseFootprintBytes": 8, "footprintBytes": 10, "deltaBytes": 2,
+                                    "baseObservationSeq": 0, "closed": False}}}},
+    ]
+    enhanced = parse_v2({**v2, "memoryDiagnostics": {"version": 1}}, rows, enhanced_events)
+    assert len(enhanced["producerDiagnostics"]) == 2
+    assert enhanced["producerDiagnostics"][0]["reclaim"]["steps"][0]["name"] == "cache"
+    assert enhanced["producerDiagnostics"][1]["rebound"]["event"] == "first-rise"
+    assert enhanced["diagnosticActionGroups"][0]["actionId"] == "a"
+    assert enhanced["checkpointEvents"][0]["checkpoint"] == "report-start"
+    assert any("reclaim.steps" in item for item in enhanced["answers"])
+    assert not any("stage is only the final layer" in item for item in enhanced["cannotAnswer"])
     print("self-test PASS: missing-not-zero, legacy gain mismatch, duplicate event ids, no zero-peak erosion")
 
 
