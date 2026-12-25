@@ -528,17 +528,22 @@ type adaptiveTimer struct {
 	// releaseAccess. Polls only observe and queue; the worker performs. Crisis outranks pressure,
 	// pressure outranks idle, and a more urgent pending request replaces a less urgent one so a
 	// burst of notifications cannot build a queue of stale resets.
-	reclaimWake      chan struct{}
-	reclaimStop      chan struct{}
-	reclaimExited    chan struct{}
-	reclaimStarted   bool
-	reclaimStopped   bool
-	reclaimStopOnce  sync.Once
-	pendingReclaim   *reclaimRequest
-	inFlightReclaim  reclaimKind
-	idleInFlight     bool
-	pressureInFlight bool
-	crisisInFlight   bool
+	reclaimWake     chan struct{}
+	reclaimStop     chan struct{}
+	reclaimExited   chan struct{}
+	reclaimStarted  bool
+	reclaimStopped  bool
+	reclaimStopOnce sync.Once
+	pendingReclaim  *reclaimRequest
+	inFlightReclaim reclaimKind
+	// inFlightDirectorOrdinary marks the current reclaimDirector action as the ordinary
+	// layered candidate itself. It is set/cleared under t.access with inFlightReclaim so the
+	// pending-evidence predicate can distinguish own ordinary busy (must not retain/record the
+	// action's own release as a new drop) from an independent DNS/TUN/Flow Director action.
+	inFlightDirectorOrdinary bool
+	idleInFlight             bool
+	pressureInFlight         bool
+	crisisInFlight           bool
 
 	// postCloseRequested is the explicit close-all intent: one flag, not a queue. Repeated clicks,
 	// a busy executor, a running pass and the ordinary idle cooldown all merge into the same
@@ -1907,11 +1912,20 @@ func (t *adaptiveTimer) ordinaryEvidenceInvalidatedLocked(sample memorySample, n
 		t.postCloseRequested || t.postCloseResume != nil || len(t.postCloseLateObservations) > 0 {
 		return true
 	}
-	if pending := t.pendingReclaim; pending != nil && pending.kind != reclaimDirector {
-		return true
+	if pending := t.pendingReclaim; pending != nil {
+		// A queued DNS/TUN/Flow Director action may retain independent ordinary evidence;
+		// the ordinary Director action itself owns the upcoming release and must not create
+		// a second ordinary pass for the same drop.
+		if pending.kind != reclaimDirector || pending.directorAction.Kind == MemoryDirectorKindOrdinaryLayeredReclaim {
+			return true
+		}
 	}
-	if t.inFlightReclaim != reclaimNone && t.inFlightReclaim != reclaimDirector {
-		return true
+	if t.inFlightReclaim != reclaimNone {
+		// Independent DNS/TUN/Flow Director busy is allowed to retain drop evidence; any
+		// other action, and an in-flight ordinary Director action itself, invalidates it.
+		if t.inFlightReclaim != reclaimDirector || t.inFlightDirectorOrdinary {
+			return true
+		}
 	}
 	return false
 }
@@ -2387,6 +2401,8 @@ func (t *adaptiveTimer) reclaimLoop(wake <-chan struct{}, stopChannel <-chan str
 		}
 		t.pendingReclaim = nil
 		t.inFlightReclaim = request.kind
+		t.inFlightDirectorOrdinary = request.kind == reclaimDirector &&
+			request.directorAction.Kind == MemoryDirectorKindOrdinaryLayeredReclaim
 		if request.kind == reclaimPostClose {
 			t.postCloseInFlight = true
 			t.postCloseLastPassAt = t.clockNow()
@@ -2567,6 +2583,7 @@ func (t *adaptiveTimer) armPostCloseFollowUpLocked(operationID string) bool {
 // Trim + GC immediately after the crisis pass already did both.
 func (t *adaptiveTimer) finishReclaimLocked(kind reclaimKind) {
 	t.inFlightReclaim = reclaimNone
+	t.inFlightDirectorOrdinary = false
 	switch kind {
 	case reclaimIdle:
 		t.idleInFlight = false

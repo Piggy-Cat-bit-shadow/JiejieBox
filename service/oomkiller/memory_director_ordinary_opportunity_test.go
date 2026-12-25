@@ -505,3 +505,129 @@ func TestDirectorOrdinaryEligibleNotSelectedKeepsPendingEvidence(t *testing.T) {
 	timer.memoryDirectorOrdinaryCostRankOverride = nil
 	timer.access.Unlock()
 }
+
+// The ordinary Director action itself owns its own footprint release. While that action is
+// queued/in flight, a poll that sees its L1 output (41 -> 40 MiB) must not record fresh/pending
+// ordinary evidence: the busy semantics are the original legacy ones. After the PROGRESS receipt
+// (no idle cooldown) the same usage/no-new-drop poll must not launch a second ordinary pass.
+// Only a genuinely new drop after completion can offer ordinary again.
+func TestDirectorOrdinaryOwnInFlightDropDoesNotRequeuePending(t *testing.T) {
+	host := newMemoryDirectorHostFixture(t, 120)
+	timer := host.adaptiveTimer
+	t.Cleanup(func() { timer.stop() })
+	enterTriggeredAndWaitCrisis(t, host)
+
+	entered := make(chan struct{})
+	release := make(chan struct{})
+	var enteredOnce sync.Once
+	var releaseOnce sync.Once
+	releaseNow := func() { releaseOnce.Do(func() { close(release) }) }
+	defer releaseNow()
+	originalTrimCaches := timer.trimCaches
+	timer.trimCaches = func(ctx context.Context) int {
+		host.setUsage(40) // this ordinary action's own L1 release, >= floor
+		enteredOnce.Do(func() { close(entered) })
+		<-release
+		return originalTrimCaches(ctx)
+	}
+	host.setUsage(41)
+	host.pollStable()
+	first := host.report(t).LastDecision
+	require.Equal(t, MemoryDirectorDecisionAction, first.Kind, first.Reason)
+	require.Equal(t, MemoryDirectorKindOrdinaryLayeredReclaim, first.Action.Kind)
+	select {
+	case <-entered:
+	case <-time.After(5 * time.Second):
+		t.Fatal("ordinary Director action never entered its first cache layer")
+	}
+
+	// Poll while the same ordinary Director action is in flight, after the 1s release interval.
+	host.advance(2 * time.Second)
+	host.pollStable()
+	during := host.report(t).LastDecision
+	if during.Kind == MemoryDirectorDecisionAction {
+		require.NotEqual(t, MemoryDirectorKindOrdinaryLayeredReclaim, during.Action.Kind)
+	}
+	require.False(t, ordinaryPendingNow(timer),
+		"an in-flight ordinary action's own drop must not be recorded/retained as pending evidence")
+	require.Zero(t, host.observer.snapshot(*host.clock).IdleActions)
+
+	releaseNow()
+	require.Eventually(t, timer.executorIdle, 5*time.Second, time.Millisecond)
+	firstOutcome := ""
+	for _, event := range host.report(t).Events {
+		if event.ActionID == first.Action.ActionID && event.Event == "completed" {
+			firstOutcome = string(event.Outcome)
+		}
+	}
+	require.Equal(t, string(MemoryDirectorOutcomeProgress), firstOutcome,
+		"precondition: first action is a real progress with no idle cooldown")
+	require.False(t, ordinaryPendingNow(timer))
+	// Isolate the ordinary path from an independent DNS trim for the remainder of this test:
+	// a real DNS trim that releases bytes legitimately installs its own
+	// memoryDirectorIdleCooldown, which would also gate the fresh ordinary drop below. Keep the
+	// stats reader and a non-nil no-op trimmer (so the Director remains configured and its
+	// report is published, but any independent DNS action releases nothing); test-only setup.
+	timer.access.Lock()
+	timer.memoryDirectorDNSTrimGeneration = nil
+	timer.memoryDirectorDNSTrimPermit = nil
+	timer.memoryDirectorDNSRestore = nil
+	timer.memoryDirectorDNSTrim = func(int64) adapter.MemoryCacheTrimReceipt {
+		return adapter.MemoryCacheTrimReceipt{}
+	}
+	timer.access.Unlock()
+
+	// Same usage as the action's own release, no fresh drop: must not select ordinary again.
+	host.pollStable()
+	require.Eventually(t, timer.executorIdle, 5*time.Second, time.Millisecond)
+	require.Equal(t, uint64(1), host.observer.snapshot(*host.clock).IdleActions,
+		"the own drop must not re-arm a second ordinary pass")
+	require.False(t, ordinaryPendingNow(timer))
+
+	// A genuinely new external drop after completion can still offer ordinary once.
+	host.advance(2 * time.Second)
+	host.setUsage(39)
+	host.pollStable()
+	next := host.report(t).LastDecision
+	require.Equal(t, MemoryDirectorDecisionAction, next.Kind, next.Reason)
+	require.Equal(t, MemoryDirectorKindOrdinaryLayeredReclaim, next.Action.Kind,
+		"a fresh drop after completion remains offerable")
+	require.Eventually(t, func() bool {
+		return host.observer.snapshot(*host.clock).IdleActions == 2 && timer.executorIdle()
+	}, 5*time.Second, time.Millisecond)
+}
+
+// The queued side of the same boundary: a reclaimDirector request whose selected action is
+// ordinary is the ordinary action itself (not an independent Director candidate). The evidence
+// predicate must invalidate pending ordinary evidence while that request waits for the single
+// executor; a queued independent Director action keeps the previous retain behavior.
+func TestDirectorOrdinaryEvidenceRejectsOwnQueuedDirectorAction(t *testing.T) {
+	host := newMemoryDirectorHostFixture(t, 120)
+	timer := host.adaptiveTimer
+	t.Cleanup(func() { timer.stop() })
+	sample := memorySample{usage: 28 << 20}
+	timer.access.Lock()
+	now := timer.clockNow()
+	withoutPending := timer.ordinaryEvidenceInvalidatedLocked(sample, now)
+	timer.pendingReclaim = &reclaimRequest{
+		kind: reclaimDirector,
+		directorAction: MemoryDirectorAction{
+			Kind: MemoryDirectorKindOrdinaryLayeredReclaim,
+		},
+	}
+	ownQueued := timer.ordinaryEvidenceInvalidatedLocked(sample, now)
+	timer.pendingReclaim = &reclaimRequest{
+		kind: reclaimDirector,
+		directorAction: MemoryDirectorAction{
+			Kind: MemoryDirectorKindDNSCacheTrim,
+		},
+	}
+	independentQueued := timer.ordinaryEvidenceInvalidatedLocked(sample, now)
+	timer.pendingReclaim = nil
+	timer.access.Unlock()
+	require.False(t, withoutPending, "precondition: no other gate is closing the predicate")
+	require.True(t, ownQueued,
+		"an own queued ordinary Director action must invalidate ordinary evidence")
+	require.False(t, independentQueued,
+		"a queued independent DNS Director action must keep ordinary evidence")
+}
