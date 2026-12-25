@@ -516,7 +516,20 @@ jobs:
           echo "source     : $SOURCE"
           echo "peeled SHA : $peeled"
           echo "tree       : $(git rev-parse HEAD^{tree})"
-          test -z "$(git status --porcelain)" || { echo "FAIL: working tree is dirty" >&2; exit 1; }
+          # actions/checkout cleans the superproject but its recursive submodule update can leave
+          # untracked build residue inside nested repositories on a persistent self-hosted Mac.
+          # Remove only untracked files there, logging what is removed; tracked content has already
+          # been reset by the checkout and any remaining tracked dirt still fails closed below.
+          if [ -n "$(git status --porcelain)" ]; then
+            echo "checkout residue before nested submodule clean:"
+            git status --porcelain | sed -n '1,40p'
+            git submodule foreach --recursive git clean -ffdx
+          fi
+          test -z "$(git status --porcelain)" || {
+            echo "FAIL: working tree is dirty after cleaning untracked submodule residue:" >&2
+            git status --porcelain | sed -n '1,80p' >&2
+            exit 1
+          }
           if [ "$SOURCE" = "candidate" ]; then
             echo "trusted revision: $GITHUB_SHA"
             echo "candidate kernel: $KERNEL_SHA"
