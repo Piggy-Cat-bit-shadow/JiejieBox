@@ -1,0 +1,598 @@
+package oomkiller
+
+// JJB-MEM-DIAG-04 / A1 / gate-lane: additive, read-only memory diagnostics.
+//
+// # What this is
+//
+// A bounded event feed built at the REAL decision points (candidate gate, GC admission gates,
+// forced GC entry, layered reclaim executor, director decision/receipt/retest). It is an
+// observer only: it owns no policy, starts no goroutine, adds no timer/poll, never calls an owner
+// or a quota-consuming gate a second time, and changes none of the existing policy fields. The
+// legacy reclaimActionRecord / MemoryDirectorDecision shapes and semantics stay exactly as they
+// were; this feed is optional and is OFF unless a MemoryDiagnosticObserver is installed.
+//
+// # Wiring contract (for the report integrator)
+//
+//   - Service.EnableMemoryDiagnostics(sink) installs the observer for this Service and any timer
+//     started afterwards. sink may be nil to only keep the bounded in-process snapshot.
+//     Service.MemoryDiagnostics() returns the installed observer.
+//   - The observer records a frozen copy under a small leaf mutex while the producer holds its
+//     scheduler lock. The sink is called only by flushMemoryDiagnostics AFTER the scheduler lock
+//     is released (poll after t.access.Unlock, reclaim executor after releaseAccess.Unlock).
+//   - MemoryDiagnosticSink.RecordMemoryDiagnostic MUST be non-blocking: append to the caller's
+//     own bounded queue; never call back into oomkiller, never block on I/O. The callback runs on
+//     the timer poll goroutine / reclaim executor goroutine before its lifecycle barrier is done.
+//   - Snapshot returns copies of the last 64 events (oldest first). No owner is called.
+//
+// Nothing in this file is a new scheduling decision or a second read of a one-shot gate.
+
+import (
+	"runtime/metrics"
+	"sync"
+	"time"
+)
+
+const (
+	// memoryDiagnosticRingSize bounds the snapshot kept per observer (same order of magnitude as
+	// the existing reclaim ring; the report integrator can copy only the new tail).
+	memoryDiagnosticRingSize = 64
+	// memoryDiagnosticPendingSize bounds events waiting for post-unlock sink delivery. A sink that
+	// stops draining loses events (counted in DroppedPending) rather than growing memory.
+	memoryDiagnosticPendingSize = 128
+)
+
+// MemoryDiagnosticEventKind names where an event was produced. It is the machine key.
+type MemoryDiagnosticEventKind string
+
+const (
+	MemoryDiagnosticEventOffer   MemoryDiagnosticEventKind = "offer"
+	MemoryDiagnosticEventGCGate  MemoryDiagnosticEventKind = "gc-gate"
+	MemoryDiagnosticEventGCRun   MemoryDiagnosticEventKind = "gc-run"
+	MemoryDiagnosticEventReclaim MemoryDiagnosticEventKind = "reclaim"
+	MemoryDiagnosticEventRebound MemoryDiagnosticEventKind = "rebound"
+)
+
+// MemoryDiagnosticSink receives frozen diagnostic events. See the file header for the contract:
+// it is invoked outside every scheduler lock, on the producer goroutine, and MUST be non-blocking.
+type MemoryDiagnosticSink interface {
+	RecordMemoryDiagnostic(event MemoryDiagnosticEvent)
+}
+
+// MemoryDiagnosticFunc adapts a function to MemoryDiagnosticSink.
+type MemoryDiagnosticFunc func(event MemoryDiagnosticEvent)
+
+func (f MemoryDiagnosticFunc) RecordMemoryDiagnostic(event MemoryDiagnosticEvent) { f(event) }
+
+// MemoryDiagnosticEvent is the envelope placed in the bounded ring. Exactly one payload is set.
+type MemoryDiagnosticEvent struct {
+	Kind                     MemoryDiagnosticEventKind `json:"kind"`
+	EventSequence            uint64                    `json:"eventSeq"`
+	At                       time.Time                 `json:"at"`
+	InstanceID               uint64                    `json:"instanceId,omitempty"`
+	LifecycleGeneration      uint64                    `json:"lifecycleGeneration,omitempty"`
+	Generation               uint64                    `json:"generation,omitempty"`
+	GenerationKnown          bool                      `json:"generationKnown,omitempty"`
+	ObservationSequence      uint64                    `json:"observationSeq,omitempty"`
+	ObservationSequenceKnown bool                      `json:"observationSeqKnown,omitempty"`
+	ActionID                 string                    `json:"actionId,omitempty"`
+	Offer                    *MemoryDiagnosticOffer    `json:"offer,omitempty"`
+	GCGate                   *MemoryDiagnosticGCGate   `json:"gcGate,omitempty"`
+	GCRun                    *MemoryDiagnosticGCRun    `json:"gcRun,omitempty"`
+	Reclaim                  *MemoryDiagnosticReclaim  `json:"reclaim,omitempty"`
+	Rebound                  *MemoryDiagnosticRebound  `json:"rebound,omitempty"`
+}
+
+// MemoryDiagnosticCondition is one predicate of a real decision, recorded in evaluation order.
+// Evaluated=false means the decision short-circuited before reaching this predicate (its value
+// is UNKNOWN and must not be read as false). Blocked=true means this predicate hit and stopped
+// the gate. Detail is human-readable context with the actual frozen numbers.
+type MemoryDiagnosticCondition struct {
+	Name      string `json:"name"`
+	Evaluated bool   `json:"evaluated"`
+	Blocked   bool   `json:"blocked,omitempty"`
+	Detail    string `json:"detail,omitempty"`
+}
+
+// MemoryDiagnosticGateContext freezes the policy-side context around the actual gate call.
+type MemoryDiagnosticGateContext struct {
+	PolicyMode                string    `json:"policyMode"`
+	State                     string    `json:"state"`
+	Triggered                 bool      `json:"triggered"`
+	LastRelease               time.Time `json:"lastRelease"`
+	ReleaseElapsed            int64     `json:"releaseElapsedNs"`
+	ReleaseInterval           int64     `json:"releaseIntervalNs"`
+	IdleCooldownUntil         time.Time `json:"idleCooldownUntil"`
+	IdleCooldownRemaining     int64     `json:"idleCooldownRemainingNs"`
+	CrisisCompleted           bool      `json:"crisisCompleted"`
+	CrisisBaselineValid       bool      `json:"crisisBaselineValid"`
+	CrisisRebound             bool      `json:"crisisRebound"`
+	CrisisBaselineBytes       uint64    `json:"crisisBaselineBytes,omitempty"`
+	CrisisLastBytes           uint64    `json:"crisisLastBytes,omitempty"`
+	CrisisCompletedSequence   uint64    `json:"crisisCompletedSeq,omitempty"`
+	CrisisCooldownUntil       time.Time `json:"crisisCooldownUntil"`
+	SameCrisisCooldown        bool      `json:"sameCrisisCooldown"`
+	PendingReclaim            bool      `json:"pendingReclaim"`
+	InFlightReclaim           string    `json:"inFlightReclaim"`
+	CrisisInFlight            bool      `json:"crisisInFlight"`
+	PressureInFlight          bool      `json:"pressureInFlight"`
+	IdleInFlight              bool      `json:"idleInFlight"`
+	PostCloseInFlight         bool      `json:"postCloseInFlight"`
+	PostCloseRequested        bool      `json:"postCloseRequested"`
+	PostCloseResume           bool      `json:"postCloseResume"`
+	PostCloseLateObservations int       `json:"postCloseLateObservations"`
+	OwnerReceiptContinuation  bool      `json:"ownerReceiptContinuation"`
+}
+
+// MemoryDiagnosticGateAttempt is one real evaluation of the candidate-offer gate. The existing
+// code may call the gate twice per poll (ordinary, then the matchable-owner-receipt exception);
+// each call is recorded with its own allowReceiptContinuation input and its own result.
+type MemoryDiagnosticGateAttempt struct {
+	AllowReceiptContinuation bool                        `json:"allowReceiptContinuation"`
+	Allowed                  bool                        `json:"allowed"`
+	BlockedBy                string                      `json:"blockedBy,omitempty"`
+	Conditions               []MemoryDiagnosticCondition `json:"conditions"`
+	CooldownExceptionChecked bool                        `json:"cooldownExceptionChecked"`
+	SameCrisisCooldown       bool                        `json:"sameCrisisCooldown"`
+	CrisisRebound            bool                        `json:"crisisRebound"`
+	ReceiptContinuation      bool                        `json:"receiptContinuation"`
+}
+
+// MemoryDiagnosticRejected is one candidate the pure planner actually rejected.
+type MemoryDiagnosticRejected struct {
+	CandidateID   string    `json:"candidateId"`
+	Kind          string    `json:"kind"`
+	Owner         string    `json:"owner,omitempty"`
+	Generation    uint64    `json:"generation,omitempty"`
+	EstimateBytes uint64    `json:"estimateBytes,omitempty"`
+	TargetBytes   uint64    `json:"targetBytes,omitempty"`
+	Available     bool      `json:"available"`
+	Reason        string    `json:"reason"`
+	CooldownUntil time.Time `json:"cooldownUntil"`
+}
+
+// MemoryDiagnosticRetest links a receipt to the exact observation sequence that re-measured it.
+type MemoryDiagnosticRetest struct {
+	ActionID             string    `json:"actionId"`
+	ObservationSequence  uint64    `json:"observationSeq"`
+	ObservedAt           time.Time `json:"observedAt"`
+	FootprintBytes       uint64    `json:"footprintBytes"`
+	BeforeFootprintBytes uint64    `json:"beforeFootprintBytes"`
+	DeltaBytes           int64     `json:"deltaBytes"`
+	Known                bool      `json:"known"`
+}
+
+// MemoryDiagnosticLateReceipt preserves a receipt that arrived at/after the pending deadline.
+// It never credits and never became a retest.
+type MemoryDiagnosticLateReceipt struct {
+	ActionID            string    `json:"actionId"`
+	CandidateID         string    `json:"candidateId,omitempty"`
+	Generation          uint64    `json:"generation,omitempty"`
+	Executed            bool      `json:"executed"`
+	RequestedBytes      uint64    `json:"requestedBytes,omitempty"`
+	ActualReleasedBytes uint64    `json:"actualReleasedBytes,omitempty"`
+	WaitKind            string    `json:"waitKind,omitempty"`
+	ReceivedAt          time.Time `json:"receivedAt"`
+}
+
+// MemoryDiagnosticOffer is the frozen record of one real candidate-offering step: the outer
+// preconditions, every gate evaluation attempt, how many candidates were built, and the planner
+// decision that actually resulted (including rejections/receipt/retest/late receipts).
+type MemoryDiagnosticOffer struct {
+	At                     time.Time                     `json:"at"`
+	ObservationSequence    uint64                        `json:"observationSeq"`
+	Generation             uint64                        `json:"generation"`
+	InstanceID             uint64                        `json:"instanceId,omitempty"`
+	LifecycleGeneration    uint64                        `json:"lifecycleGeneration,omitempty"`
+	Known                  bool                          `json:"known"`
+	FootprintBytes         uint64                        `json:"footprintBytes"`
+	Connections            int                           `json:"connections"`
+	PolicyMode             string                        `json:"policyMode"`
+	State                  string                        `json:"state"`
+	Triggered              bool                          `json:"triggered"`
+	Preconditions          []MemoryDiagnosticCondition   `json:"preconditions"`
+	ReachedGate            bool                          `json:"reachedGate"`
+	GateContext            *MemoryDiagnosticGateContext  `json:"gateContext,omitempty"`
+	GateAttempts           []MemoryDiagnosticGateAttempt `json:"gateAttempts,omitempty"`
+	CandidatesBuilt        int                           `json:"candidatesBuilt"`
+	Offered                bool                          `json:"offered"`
+	DecisionKind           string                        `json:"decisionKind"`
+	DecisionReason         string                        `json:"decisionReason"`
+	DecisionSequence       uint64                        `json:"decisionSeq"`
+	ActionID               string                        `json:"actionId,omitempty"`
+	DedupKey               string                        `json:"dedupKey,omitempty"`
+	Outcome                string                        `json:"outcome,omitempty"`
+	ReceiptApplied         bool                          `json:"receiptApplied"`
+	CreditedBytes          uint64                        `json:"creditedBytes"`
+	RemainingEstimateBytes uint64                        `json:"remainingEstimateBytes,omitempty"`
+	PendingActionID        string                        `json:"pendingActionId,omitempty"`
+	WaitUntil              time.Time                     `json:"waitUntil"`
+	DeadlineSignal         string                        `json:"deadlineSignal,omitempty"`
+	IgnoredReceipts        int                           `json:"ignoredReceipts,omitempty"`
+	IgnoredReason          string                        `json:"ignoredReason,omitempty"`
+	Rejected               []MemoryDiagnosticRejected    `json:"rejected,omitempty"`
+	Retest                 *MemoryDiagnosticRetest       `json:"retest,omitempty"`
+	LateReceipts           []MemoryDiagnosticLateReceipt `json:"lateReceipts,omitempty"`
+}
+
+// MemoryDiagnosticPressureGate is the frozen pressure-GC quota/no-yield ledger.
+type MemoryDiagnosticPressureGate struct {
+	NoYield              uint8  `json:"noYield"`
+	NoYieldLimit         uint8  `json:"noYieldLimit"`
+	Level                string `json:"level"`
+	WatermarkBytes       uint64 `json:"watermarkBytes,omitempty"`
+	MissingRetryUsed     uint8  `json:"missingRetryUsed"`
+	MissingRetryLimit    uint8  `json:"missingRetryLimit"`
+	MissingRetryPending  bool   `json:"missingRetryPending"`
+	RuntimeConsumedBytes uint64 `json:"runtimeConsumedBytes,omitempty"`
+	Limited              bool   `json:"limited"`
+}
+
+// MemoryDiagnosticGCGate is one real evaluation of an actual GC admission gate
+// (shouldFreeOSMemory or shouldForcePressureGC). The values are those the gate itself read at
+// this call; it is never evaluated again to build this record.
+type MemoryDiagnosticGCGate struct {
+	At                        time.Time                     `json:"at"`
+	Trigger                   string                        `json:"trigger,omitempty"`
+	Gate                      string                        `json:"gate"`
+	ShouldRun                 bool                          `json:"shouldRun"`
+	Reason                    string                        `json:"reason"`
+	Conditions                []MemoryDiagnosticCondition   `json:"conditions,omitempty"`
+	SampleKnown               bool                          `json:"sampleKnown"`
+	SampleUsageBytes          uint64                        `json:"sampleUsageBytes,omitempty"`
+	AtArmed                   bool                          `json:"atArmed"`
+	ArmedCheckEvaluated       bool                          `json:"armedCheckEvaluated"`
+	ReclaimableEvaluated      bool                          `json:"reclaimableEvaluated"`
+	ReclaimableKnown          bool                          `json:"reclaimableKnown"`
+	ReclaimableBytes          uint64                        `json:"reclaimableBytes,omitempty"`
+	BenefitFloorBytes         uint64                        `json:"benefitFloorBytes,omitempty"`
+	Limited                   bool                          `json:"limited,omitempty"`
+	ConsumedBytes             uint64                        `json:"consumedBytes,omitempty"`
+	MissingRetryPendingBefore bool                          `json:"missingRetryPendingBefore,omitempty"`
+	MissingRetryUsedThisCall  bool                          `json:"missingRetryUsedThisCall,omitempty"`
+	MissingRetryLimit         uint8                         `json:"missingRetryLimit,omitempty"`
+	NoYieldBefore             uint8                         `json:"noYieldBefore,omitempty"`
+	NoYieldLimit              uint8                         `json:"noYieldLimit,omitempty"`
+	PressureGateBefore        *MemoryDiagnosticPressureGate `json:"pressureGateBefore,omitempty"`
+	PressureGateAfter         *MemoryDiagnosticPressureGate `json:"pressureGateAfter,omitempty"`
+}
+
+// MemoryDiagnosticRuntimeSample is one legal runtime/metrics.Read taken around a GC entry. All
+// fields are meaningful only when Known is true; a failed type check is NOT reported as zeros
+// being real readings (Known=false, callers must not subtract them).
+type MemoryDiagnosticRuntimeSample struct {
+	Known           bool   `json:"known"`
+	AutomaticCycles uint64 `json:"automaticGCCycles,omitempty"`
+	ForcedCycles    uint64 `json:"forcedGCCycles,omitempty"`
+	TotalCycles     uint64 `json:"totalGCCycles,omitempty"`
+	HeapAllocsBytes uint64 `json:"heapAllocsBytes,omitempty"`
+	HeapFreesBytes  uint64 `json:"heapFreesBytes,omitempty"`
+	HeapLiveBytes   uint64 `json:"heapLiveBytes,omitempty"`
+	HeapObjects     uint64 `json:"heapObjects,omitempty"`
+}
+
+// MemoryDiagnosticGCRun is emitted around a real forced GC entry. Trigger names the executor
+// branch; Mode is "forced". RuntimeBefore/After are one metrics.Read each at the actual entry.
+type MemoryDiagnosticGCRun struct {
+	At                 time.Time                      `json:"at"`
+	Trigger            string                         `json:"trigger"`
+	Mode               string                         `json:"mode"`
+	Executed           bool                           `json:"executed"`
+	RuntimeBefore      *MemoryDiagnosticRuntimeSample `json:"runtimeBefore,omitempty"`
+	RuntimeAfter       *MemoryDiagnosticRuntimeSample `json:"runtimeAfter,omitempty"`
+	AutomaticDelta     uint64                         `json:"automaticGCCyclesDelta,omitempty"`
+	ForcedDelta        uint64                         `json:"forcedGCCyclesDelta,omitempty"`
+	TotalDelta         uint64                         `json:"totalGCCyclesDelta,omitempty"`
+	PressureGateBefore *MemoryDiagnosticPressureGate  `json:"pressureGateBefore,omitempty"`
+	PressureGateAfter  *MemoryDiagnosticPressureGate  `json:"pressureGateAfter,omitempty"`
+}
+
+// MemoryDiagnosticReclaimStep is one layer actually reached by a reclaim pass. Executed=false
+// means the layer was considered/skipped for Reason (e.g. no capability, gate denied, stopped).
+type MemoryDiagnosticReclaimStep struct {
+	Name                string `json:"name"`
+	Executed            bool   `json:"executed"`
+	Outcome             string `json:"outcome,omitempty"`
+	Reason              string `json:"reason,omitempty"`
+	BeforeBytes         uint64 `json:"beforeBytes,omitempty"`
+	AfterBytes          uint64 `json:"afterBytes,omitempty"`
+	Measured            bool   `json:"measured,omitempty"`
+	CacheEntriesRemoved int    `json:"cacheEntriesRemoved,omitempty"`
+	CacheEntriesKnown   bool   `json:"cacheEntriesKnown,omitempty"`
+}
+
+// MemoryDiagnosticReclaim is the additive, per-layer record for one real reclaim action (or a
+// real refused/skipped attempt that legacy records do not store at all). Stage and the legacy
+// byte fields mirror the old record; Steps is what the old "last stage only" record could not say.
+type MemoryDiagnosticReclaim struct {
+	At                  time.Time                     `json:"at"`
+	Kind                string                        `json:"kind"`
+	Variant             string                        `json:"variant,omitempty"`
+	Stage               string                        `json:"stage"`
+	BeforeBytes         uint64                        `json:"beforeBytes"`
+	AfterBytes          uint64                        `json:"afterBytes"`
+	GainBytes           uint64                        `json:"gainBytes"`
+	Measured            bool                          `json:"measured"`
+	LowYield            bool                          `json:"lowYield"`
+	BelowBenefitFloor   bool                          `json:"belowBenefitFloor,omitempty"`
+	CooldownUntil       time.Time                     `json:"cooldownUntil"`
+	CacheEntriesRemoved int                           `json:"cacheEntriesRemoved"`
+	CacheEntriesKnown   bool                          `json:"cacheEntriesKnown"`
+	Mode                string                        `json:"mode"`
+	OperationID         string                        `json:"operationId,omitempty"`
+	ActionID            string                        `json:"actionId,omitempty"`
+	Source              string                        `json:"source,omitempty"`
+	GCTrigger           string                        `json:"gcTrigger,omitempty"`
+	GCMode              string                        `json:"gcMode,omitempty"`
+	Outcome             string                        `json:"outcome,omitempty"`
+	StopReason          string                        `json:"stopReason,omitempty"`
+	Steps               []MemoryDiagnosticReclaimStep `json:"steps,omitempty"`
+	GCGate              *MemoryDiagnosticGCGate       `json:"gcGate,omitempty"`
+	GCRun               *MemoryDiagnosticGCRun        `json:"gcRun,omitempty"`
+}
+
+// MemoryDiagnosticRebound is one observed post-action rise (or the closing summary of a watch).
+// Base is a real prior observation (the receipt-retest sample or the crisis baseline), never a
+// Load() of a newer sequence. Sequence ordering is the fence: Late/old polls cannot be a rise.
+type MemoryDiagnosticRebound struct {
+	Source                  string    `json:"source"`
+	Event                   string    `json:"event"`
+	ActionID                string    `json:"actionId,omitempty"`
+	ObservationSequence     uint64    `json:"observationSeq"`
+	Generation              uint64    `json:"generation,omitempty"`
+	SampleAt                time.Time `json:"sampleAt"`
+	BaseObservationSequence uint64    `json:"baseObservationSeq"`
+	BaseFootprintBytes      uint64    `json:"baseFootprintBytes"`
+	FootprintBytes          uint64    `json:"footprintBytes"`
+	DeltaBytes              int64     `json:"deltaBytes"`
+	CompletedSequence       uint64    `json:"completedSeq,omitempty"`
+	SinceCompletion         int64     `json:"sinceCompletionNs,omitempty"`
+	FirstReboundSequence    uint64    `json:"firstReboundSeq,omitempty"`
+	FirstReboundFootprint   uint64    `json:"firstReboundFootprintBytes,omitempty"`
+	MaxFootprintBytes       uint64    `json:"maxFootprintBytes,omitempty"`
+	SamplesAfterBase        uint64    `json:"samplesAfterBase,omitempty"`
+	Closed                  bool      `json:"closed,omitempty"`
+	CloseReason             string    `json:"closeReason,omitempty"`
+}
+
+// MemoryDiagnosticSnapshot is the consistent point-in-time copy of the bounded feed.
+type MemoryDiagnosticSnapshot struct {
+	Enabled        bool                    `json:"enabled"`
+	Events         uint64                  `json:"events"`
+	RingCapacity   int                     `json:"ringCapacity"`
+	DroppedPending uint64                  `json:"droppedPending,omitempty"`
+	EventSequence  uint64                  `json:"eventSeq"`
+	Recent         []MemoryDiagnosticEvent `json:"recent"`
+}
+
+// MemoryDiagnosticObserver is the optional bounded feed. The zero value is not enabled; use
+// Service.EnableMemoryDiagnostics or newMemoryDiagnosticObserver. It is safe for concurrent use.
+type MemoryDiagnosticObserver struct {
+	access sync.Mutex
+	sink   MemoryDiagnosticSink
+
+	ring     [memoryDiagnosticRingSize]MemoryDiagnosticEvent
+	ringNext int
+	ringLen  int
+	events   uint64
+	eventSeq uint64
+
+	pending        []MemoryDiagnosticEvent
+	droppedPending uint64
+}
+
+func newMemoryDiagnosticObserver(sink MemoryDiagnosticSink) *MemoryDiagnosticObserver {
+	return &MemoryDiagnosticObserver{sink: sink}
+}
+
+// SetSink installs or replaces the optional forwarder. Pending undelivered events are dropped
+// (counted) so a stopped sink cannot retain memory.
+func (o *MemoryDiagnosticObserver) SetSink(sink MemoryDiagnosticSink) {
+	if o == nil {
+		return
+	}
+	o.access.Lock()
+	if o.sink != sink {
+		o.droppedPending += uint64(len(o.pending))
+		o.pending = nil
+	}
+	o.sink = sink
+	o.access.Unlock()
+}
+
+// stage freezes one event into the ring and queues it for the post-unlock sink flush. It never
+// calls the sink. It is safe to call while holding t.access / releaseAccess: only this leaf
+// mutex is taken and no owner or I/O is touched.
+func (o *MemoryDiagnosticObserver) stage(event MemoryDiagnosticEvent) {
+	if o == nil {
+		return
+	}
+	o.access.Lock()
+	o.eventSeq++
+	event.EventSequence = o.eventSeq
+	o.events++
+	o.ring[o.ringNext] = event
+	o.ringNext = (o.ringNext + 1) % memoryDiagnosticRingSize
+	if o.ringLen < memoryDiagnosticRingSize {
+		o.ringLen++
+	}
+	if o.sink != nil {
+		if len(o.pending) < memoryDiagnosticPendingSize {
+			o.pending = append(o.pending, event)
+		} else {
+			o.droppedPending++
+		}
+	}
+	o.access.Unlock()
+}
+
+// flush delivers events staged since the last flush. It must be called outside scheduler locks.
+// The sink is called without the observer mutex held and must be non-blocking by contract.
+func (o *MemoryDiagnosticObserver) flush() {
+	if o == nil {
+		return
+	}
+	o.access.Lock()
+	if len(o.pending) == 0 || o.sink == nil {
+		o.access.Unlock()
+		return
+	}
+	batch := o.pending
+	o.pending = nil
+	sink := o.sink
+	o.access.Unlock()
+	for _, event := range batch {
+		sink.RecordMemoryDiagnostic(event)
+	}
+}
+
+// Snapshot returns the last bounded events oldest-first. The slices are copies owned by caller.
+func (o *MemoryDiagnosticObserver) Snapshot() MemoryDiagnosticSnapshot {
+	if o == nil {
+		return MemoryDiagnosticSnapshot{}
+	}
+	o.access.Lock()
+	defer o.access.Unlock()
+	snapshot := MemoryDiagnosticSnapshot{
+		Enabled:        true,
+		Events:         o.events,
+		RingCapacity:   memoryDiagnosticRingSize,
+		DroppedPending: o.droppedPending,
+		EventSequence:  o.eventSeq,
+	}
+	snapshot.Recent = make([]MemoryDiagnosticEvent, 0, o.ringLen)
+	start := o.ringNext - o.ringLen
+	if start < 0 {
+		start += memoryDiagnosticRingSize
+	}
+	for index := 0; index < o.ringLen; index++ {
+		event := o.ring[(start+index)%memoryDiagnosticRingSize]
+		event = copyMemoryDiagnosticEvent(event)
+		snapshot.Recent = append(snapshot.Recent, event)
+	}
+	return snapshot
+}
+
+// copyMemoryDiagnosticEvent deep-copies the slices so a caller cannot mutate the ring.
+func copyMemoryDiagnosticEvent(event MemoryDiagnosticEvent) MemoryDiagnosticEvent {
+	if event.Offer != nil {
+		offer := *event.Offer
+		offer.Preconditions = append([]MemoryDiagnosticCondition(nil), offer.Preconditions...)
+		offer.Rejected = append([]MemoryDiagnosticRejected(nil), offer.Rejected...)
+		offer.LateReceipts = append([]MemoryDiagnosticLateReceipt(nil), offer.LateReceipts...)
+		if offer.GateContext != nil {
+			context := *offer.GateContext
+			offer.GateContext = &context
+		}
+		if len(offer.GateAttempts) > 0 {
+			attempts := make([]MemoryDiagnosticGateAttempt, len(offer.GateAttempts))
+			for index := range offer.GateAttempts {
+				attempts[index] = offer.GateAttempts[index]
+				attempts[index].Conditions = append([]MemoryDiagnosticCondition(nil), offer.GateAttempts[index].Conditions...)
+			}
+			offer.GateAttempts = attempts
+		}
+		if offer.Retest != nil {
+			retest := *offer.Retest
+			offer.Retest = &retest
+		}
+		event.Offer = &offer
+	}
+	if event.GCGate != nil {
+		gate := *event.GCGate
+		gate.Conditions = append([]MemoryDiagnosticCondition(nil), gate.Conditions...)
+		if gate.PressureGateBefore != nil {
+			copy := *gate.PressureGateBefore
+			gate.PressureGateBefore = &copy
+		}
+		if gate.PressureGateAfter != nil {
+			copy := *gate.PressureGateAfter
+			gate.PressureGateAfter = &copy
+		}
+		event.GCGate = &gate
+	}
+	if event.GCRun != nil {
+		run := *event.GCRun
+		if run.RuntimeBefore != nil {
+			copy := *run.RuntimeBefore
+			run.RuntimeBefore = &copy
+		}
+		if run.RuntimeAfter != nil {
+			copy := *run.RuntimeAfter
+			run.RuntimeAfter = &copy
+		}
+		if run.PressureGateBefore != nil {
+			copy := *run.PressureGateBefore
+			run.PressureGateBefore = &copy
+		}
+		if run.PressureGateAfter != nil {
+			copy := *run.PressureGateAfter
+			run.PressureGateAfter = &copy
+		}
+		event.GCRun = &run
+	}
+	if event.Reclaim != nil {
+		reclaim := *event.Reclaim
+		reclaim.Steps = append([]MemoryDiagnosticReclaimStep(nil), reclaim.Steps...)
+		if reclaim.GCGate != nil {
+			copy := *reclaim.GCGate
+			reclaim.GCGate = &copy
+		}
+		if reclaim.GCRun != nil {
+			copy := *reclaim.GCRun
+			reclaim.GCRun = &copy
+		}
+		event.Reclaim = &reclaim
+	}
+	if event.Rebound != nil {
+		rebound := *event.Rebound
+		event.Rebound = &rebound
+	}
+	return event
+}
+
+// readMemoryDiagnosticRuntime is the one legal runtime/metrics.Read used at the GC entry and
+// exit when diagnostics are enabled. It is never called for policy: Known=false means at least
+// one metric kind was not the expected uint64 and none of the numbers may be treated as readings.
+func readMemoryDiagnosticRuntime() MemoryDiagnosticRuntimeSample {
+	samples := []metrics.Sample{
+		{Name: "/gc/cycles/automatic:gc-cycles"},
+		{Name: "/gc/cycles/forced:gc-cycles"},
+		{Name: "/gc/cycles/total:gc-cycles"},
+		{Name: "/gc/heap/allocs:bytes"},
+		{Name: "/gc/heap/frees:bytes"},
+		{Name: "/gc/heap/live:bytes"},
+		{Name: "/gc/heap/objects:objects"},
+	}
+	metrics.Read(samples)
+	for index := range samples {
+		if samples[index].Value.Kind() != metrics.KindUint64 {
+			return MemoryDiagnosticRuntimeSample{}
+		}
+	}
+	return MemoryDiagnosticRuntimeSample{
+		Known:           true,
+		AutomaticCycles: samples[0].Value.Uint64(),
+		ForcedCycles:    samples[1].Value.Uint64(),
+		TotalCycles:     samples[2].Value.Uint64(),
+		HeapAllocsBytes: samples[3].Value.Uint64(),
+		HeapFreesBytes:  samples[4].Value.Uint64(),
+		HeapLiveBytes:   samples[5].Value.Uint64(),
+		HeapObjects:     samples[6].Value.Uint64(),
+	}
+}
+
+// memoryDiagnosticPressureGate converts the private ledger snapshot without reading policy
+// state again. The caller supplies the frozen pressureGCGate snapshot it already took.
+func memoryDiagnosticPressureGate(gate pressureGCGate) *MemoryDiagnosticPressureGate {
+	return &MemoryDiagnosticPressureGate{
+		NoYield:              gate.noYield,
+		NoYieldLimit:         pressureGCMaxNoYield,
+		Level:                gate.level.String(),
+		WatermarkBytes:       gate.watermark,
+		MissingRetryUsed:     gate.missingRetryUsed,
+		MissingRetryLimit:    pressureGCMaxMissingRetry,
+		MissingRetryPending:  gate.missingPending,
+		RuntimeConsumedBytes: gate.runtimeConsumed,
+		Limited:              gate.noYield >= pressureGCMaxNoYield,
+	}
+}

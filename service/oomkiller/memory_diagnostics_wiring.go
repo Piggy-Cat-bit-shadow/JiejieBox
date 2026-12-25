@@ -1,0 +1,547 @@
+package oomkiller
+
+// Additive wiring helpers for the read-only memory diagnostics. The actual call sites live in
+// timer.go / memory_director_wiring.go; nothing here makes a scheduling decision.
+
+import (
+	"fmt"
+	"time"
+
+	"github.com/sagernet/sing-box/common/resourceguard"
+)
+
+func (t *adaptiveTimer) memoryDiagnosticsEnabled() bool {
+	return t.diagnostics.Load() != nil
+}
+
+// stageMemoryDiagnostic records a frozen event in the bounded feed. Called with t.access or
+// releaseAccess held: it only takes the observer's leaf mutex and never calls the sink.
+func (t *adaptiveTimer) stageMemoryDiagnostic(event MemoryDiagnosticEvent) {
+	if observer := t.diagnostics.Load(); observer != nil {
+		observer.stage(event)
+	}
+}
+
+// flushMemoryDiagnostics delivers staged events to the optional sink. Callers MUST have released
+// t.access/releaseAccess first (poll after unlock, executor after the releaseAccess.Unlock).
+func (t *adaptiveTimer) flushMemoryDiagnostics() {
+	if observer := t.diagnostics.Load(); observer != nil {
+		observer.flush()
+	}
+}
+
+// memoryDirectorGateConditionNames is the evaluation order of the real candidate-offer gate.
+// Conditions after the first blocker are recorded Evaluated=false, never as false-valued.
+var memoryDirectorGateConditionNames = []string{
+	"policy-network-extension",
+	"state-sustained-triggered",
+	"not-trigger-edge",
+	"queue-free",
+	"no-other-reclaim-inflight",
+	"no-post-close-obligation",
+	"release-interval-elapsed",
+	"idle-cooldown-elapsed-or-exception",
+}
+
+// memoryDirectorGateEvaluateLocked is the ONE implementation of the candidate-offer gate. It is
+// the same predicate chain as the historical boolean gate, in the same order and with the same
+// short circuit; attempt != nil only adds frozen observations of the steps actually evaluated.
+// The gate itself is never called twice to build a record.
+func (t *adaptiveTimer) memoryDirectorGateEvaluateLocked(state pressureState, triggered bool, now time.Time, allowReceiptContinuation bool, attempt *MemoryDiagnosticGateAttempt) bool {
+	record := attempt != nil
+	if record {
+		*attempt = MemoryDiagnosticGateAttempt{AllowReceiptContinuation: allowReceiptContinuation}
+	}
+	condition := func(name string, blocked bool, detail string) {
+		if !record {
+			return
+		}
+		attempt.Conditions = append(attempt.Conditions, MemoryDiagnosticCondition{
+			Name: name, Evaluated: true, Blocked: blocked, Detail: detail,
+		})
+	}
+	deny := func(index int, name string) bool {
+		if record {
+			attempt.BlockedBy = name
+			for _, later := range memoryDirectorGateConditionNames[index+1:] {
+				attempt.Conditions = append(attempt.Conditions, MemoryDiagnosticCondition{Name: later, Evaluated: false})
+			}
+		}
+		return false
+	}
+
+	if t.policyMode != policyModeNetworkExtension {
+		condition("policy-network-extension", true, "policyMode="+t.policyMode.String())
+		return deny(0, "policy-network-extension")
+	}
+	condition("policy-network-extension", false, "policyMode="+t.policyMode.String())
+
+	if state != pressureStateTriggered {
+		condition("state-sustained-triggered", true, "state="+state.String())
+		return deny(1, "state-sustained-triggered")
+	}
+	condition("state-sustained-triggered", false, "state="+state.String())
+
+	if triggered {
+		condition("not-trigger-edge", true, "triggered=true (this poll is the Triggered edge; the crisis pass owns it)")
+		return deny(2, "not-trigger-edge")
+	}
+	condition("not-trigger-edge", false, "triggered=false")
+
+	if t.pendingReclaim != nil || t.inFlightReclaim != reclaimNone {
+		condition("queue-free", true, fmt.Sprintf("pendingReclaim=%t inFlightReclaim=%s", t.pendingReclaim != nil, reclaimKindName(t.inFlightReclaim)))
+		return deny(3, "queue-free")
+	}
+	condition("queue-free", false, fmt.Sprintf("pendingReclaim=false inFlightReclaim=%s", reclaimKindName(t.inFlightReclaim)))
+
+	if t.crisisInFlight || t.pressureInFlight || t.idleInFlight || t.postCloseInFlight {
+		condition("no-other-reclaim-inflight", true, fmt.Sprintf("crisis=%t pressure=%t idle=%t postClose=%t",
+			t.crisisInFlight, t.pressureInFlight, t.idleInFlight, t.postCloseInFlight))
+		return deny(4, "no-other-reclaim-inflight")
+	}
+	condition("no-other-reclaim-inflight", false, "crisis=false pressure=false idle=false postClose=false")
+
+	if t.postCloseRequested || t.postCloseResume != nil || len(t.postCloseLateObservations) > 0 {
+		condition("no-post-close-obligation", true, fmt.Sprintf("requested=%t resume=%t lateObservations=%d",
+			t.postCloseRequested, t.postCloseResume != nil, len(t.postCloseLateObservations)))
+		return deny(5, "no-post-close-obligation")
+	}
+	condition("no-post-close-obligation", false, "requested=false resume=false lateObservations=0")
+
+	elapsed := now.Sub(t.lastRelease)
+	if elapsed < defaultReleaseInterval {
+		condition("release-interval-elapsed", true, fmt.Sprintf("elapsed=%s required=%s", elapsed, defaultReleaseInterval))
+		return deny(6, "release-interval-elapsed")
+	}
+	condition("release-interval-elapsed", false, fmt.Sprintf("elapsed=%s required=%s", elapsed, defaultReleaseInterval))
+
+	if now.Before(t.idleCooldownUntil) {
+		sameCrisisCooldown := t.memoryDirectorCrisisCompleted && t.memoryDirectorCrisisBaselineValid &&
+			t.idleCooldownUntil.Equal(t.memoryDirectorCrisisCooldownUntil)
+		rebound := sameCrisisCooldown && t.memoryDirectorCrisisRebound
+		receiptContinuation := sameCrisisCooldown && allowReceiptContinuation
+		if record {
+			attempt.CooldownExceptionChecked = true
+			attempt.SameCrisisCooldown = sameCrisisCooldown
+			attempt.CrisisRebound = rebound
+			attempt.ReceiptContinuation = receiptContinuation
+		}
+		detail := fmt.Sprintf("cooldownUntil=%s remaining=%s sameCrisisCooldown=%t crisisRebound=%t allowReceiptContinuation=%t receiptContinuation=%t",
+			t.idleCooldownUntil.UTC().Format(time.RFC3339Nano), t.idleCooldownUntil.Sub(now),
+			sameCrisisCooldown, rebound, allowReceiptContinuation, receiptContinuation)
+		if !rebound && !receiptContinuation {
+			condition("idle-cooldown-elapsed-or-exception", true, detail)
+			return deny(7, "idle-cooldown-elapsed-or-exception")
+		}
+		condition("idle-cooldown-elapsed-or-exception", false, detail)
+	} else {
+		condition("idle-cooldown-elapsed-or-exception", false, fmt.Sprintf("cooldownUntil=%s remaining=%s (cooldown elapsed; exception not evaluated)",
+			t.idleCooldownUntil.UTC().Format(time.RFC3339Nano), t.idleCooldownUntil.Sub(now)))
+	}
+
+	if record {
+		attempt.Allowed = true
+	}
+	return true
+}
+
+// memoryDiagnosticGateContextLocked freezes the policy context around the real gate. It only
+// reads fields; it never calls the gate predicate again.
+func (t *adaptiveTimer) memoryDiagnosticGateContextLocked(now time.Time, triggered bool, ownerReceiptContinuation bool) *MemoryDiagnosticGateContext {
+	return &MemoryDiagnosticGateContext{
+		PolicyMode:                t.policyMode.String(),
+		State:                     t.state.String(),
+		Triggered:                 triggered,
+		LastRelease:               t.lastRelease,
+		ReleaseElapsed:            int64(now.Sub(t.lastRelease)),
+		ReleaseInterval:           int64(defaultReleaseInterval),
+		IdleCooldownUntil:         t.idleCooldownUntil,
+		IdleCooldownRemaining:     int64(t.idleCooldownUntil.Sub(now)),
+		CrisisCompleted:           t.memoryDirectorCrisisCompleted,
+		CrisisBaselineValid:       t.memoryDirectorCrisisBaselineValid,
+		CrisisRebound:             t.memoryDirectorCrisisRebound,
+		CrisisBaselineBytes:       t.memoryDirectorCrisisBaselineUsage,
+		CrisisLastBytes:           t.memoryDirectorCrisisLastUsage,
+		CrisisCompletedSequence:   t.memoryDirectorCrisisCompletedSeq,
+		CrisisCooldownUntil:       t.memoryDirectorCrisisCooldownUntil,
+		SameCrisisCooldown:        t.memoryDirectorCrisisCompleted && t.memoryDirectorCrisisBaselineValid && t.idleCooldownUntil.Equal(t.memoryDirectorCrisisCooldownUntil),
+		PendingReclaim:            t.pendingReclaim != nil,
+		InFlightReclaim:           reclaimKindName(t.inFlightReclaim),
+		CrisisInFlight:            t.crisisInFlight,
+		PressureInFlight:          t.pressureInFlight,
+		IdleInFlight:              t.idleInFlight,
+		PostCloseInFlight:         t.postCloseInFlight,
+		PostCloseRequested:        t.postCloseRequested,
+		PostCloseResume:           t.postCloseResume != nil,
+		PostCloseLateObservations: len(t.postCloseLateObservations),
+		OwnerReceiptContinuation:  ownerReceiptContinuation,
+	}
+}
+
+// memoryDiagnosticOfferPreconditions is the ordered record of the outer candidate-offer
+// preconditions. It takes the already-evaluated booleans (not a second gate evaluation).
+func memoryDiagnosticOfferPreconditions(known bool, flowReturnClear bool, flowRetestClear bool) []MemoryDiagnosticCondition {
+	out := make([]MemoryDiagnosticCondition, 0, 3)
+	out = append(out, MemoryDiagnosticCondition{
+		Name: "sample-known", Evaluated: true, Blocked: !known,
+		Detail: fmt.Sprintf("known=%t", known),
+	})
+	if !known {
+		out = append(out,
+			MemoryDiagnosticCondition{Name: "flow-return-pending", Evaluated: false},
+			MemoryDiagnosticCondition{Name: "flow-retest-pending", Evaluated: false},
+		)
+		return out
+	}
+	out = append(out, MemoryDiagnosticCondition{
+		Name: "flow-return-pending", Evaluated: true, Blocked: !flowReturnClear,
+		Detail: fmt.Sprintf("flowReturnPendingClear=%t", flowReturnClear),
+	})
+	if !flowReturnClear {
+		out = append(out, MemoryDiagnosticCondition{Name: "flow-retest-pending", Evaluated: false})
+		return out
+	}
+	out = append(out, MemoryDiagnosticCondition{
+		Name: "flow-retest-pending", Evaluated: true, Blocked: !flowRetestClear,
+		Detail: fmt.Sprintf("flowRetestPendingClear=%t", flowRetestClear),
+	})
+	return out
+}
+
+// evaluateFreeOSMemoryGate is the ONE implementation of shouldFreeOSMemory. It keeps the exact
+// order (armed check first; the runtime read and its optional test seam are not reached when
+// armed) and the exact value used for the run decision. gate is nil unless diagnostics are on.
+func (t *adaptiveTimer) evaluateFreeOSMemoryGate(sample memorySample, trigger string) (bool, *MemoryDiagnosticGCGate) {
+	if !t.memoryDiagnosticsEnabled() {
+		if t.atOrAboveArmed(sample) {
+			return true, nil
+		}
+		reclaimable := readRuntimeReclaimableBytes()
+		if t.runtimeReclaimable != nil {
+			reclaimable = t.runtimeReclaimable()
+		}
+		return reclaimable >= defaultIdleBenefitFloor, nil
+	}
+	gate := &MemoryDiagnosticGCGate{
+		At:                t.clockNow(),
+		Trigger:           trigger,
+		Gate:              "shouldFreeOSMemory",
+		SampleKnown:       !sample.footprintUnavailable,
+		SampleUsageBytes:  sample.usage,
+		BenefitFloorBytes: defaultIdleBenefitFloor,
+	}
+	if t.atOrAboveArmed(sample) {
+		gate.ArmedCheckEvaluated = true
+		gate.AtArmed = true
+		gate.Conditions = append(gate.Conditions,
+			MemoryDiagnosticCondition{Name: "at-or-above-armed", Evaluated: true, Detail: "armed=true"},
+			MemoryDiagnosticCondition{Name: "runtime-reclaimable", Evaluated: false, Detail: "short-circuited: armed path does not read free spans"},
+		)
+		gate.ShouldRun = true
+		gate.Reason = "at-or-above-armed"
+		t.stageMemoryDiagnostic(MemoryDiagnosticEvent{Kind: MemoryDiagnosticEventGCGate, At: gate.At, GCGate: gate})
+		return true, gate
+	}
+	gate.ArmedCheckEvaluated = true
+	gate.AtArmed = false
+	gate.Conditions = append(gate.Conditions, MemoryDiagnosticCondition{Name: "at-or-above-armed", Evaluated: true, Detail: "armed=false"})
+	reclaimable := readRuntimeReclaimableBytes()
+	if t.runtimeReclaimable != nil {
+		reclaimable = t.runtimeReclaimable()
+	}
+	gate.ReclaimableEvaluated = true
+	gate.ReclaimableKnown = true
+	gate.ReclaimableBytes = reclaimable
+	allowed := reclaimable >= defaultIdleBenefitFloor
+	gate.ShouldRun = allowed
+	if allowed {
+		gate.Reason = "runtime-reclaimable-at-or-above-floor"
+		gate.Conditions = append(gate.Conditions, MemoryDiagnosticCondition{Name: "runtime-reclaimable", Evaluated: true, Detail: fmt.Sprintf("read=%d floor=%d", reclaimable, defaultIdleBenefitFloor)})
+	} else {
+		gate.Reason = "below-armed-and-runtime-reclaimable-below-floor"
+		gate.Conditions = append(gate.Conditions, MemoryDiagnosticCondition{Name: "runtime-reclaimable", Evaluated: true, Blocked: true, Detail: fmt.Sprintf("read=%d floor=%d", reclaimable, defaultIdleBenefitFloor)})
+	}
+	t.stageMemoryDiagnostic(MemoryDiagnosticEvent{Kind: MemoryDiagnosticEventGCGate, At: gate.At, GCGate: gate})
+	return allowed, gate
+}
+
+// shouldFreeOSMemory keeps its historical signature; production call sites use
+// evaluateFreeOSMemoryGate with their trigger name so the GC gate event can name its source.
+func (t *adaptiveTimer) shouldFreeOSMemory(sample memorySample) bool {
+	return t.shouldFreeOSMemoryFor(sample, "")
+}
+
+func (t *adaptiveTimer) shouldFreeOSMemoryFor(sample memorySample, trigger string) bool {
+	allowed, _ := t.evaluateFreeOSMemoryGate(sample, trigger)
+	return allowed
+}
+
+// shouldForcePressureGCObserved is the ONE implementation of shouldForcePressureGC. When gate is
+// non-nil it records the values the gate itself read in this call (including the missing-retry
+// branch that mutates the ledger); the gate is never invoked again for the record.
+func (t *adaptiveTimer) shouldForcePressureGCObserved(gate *MemoryDiagnosticGCGate) (collect bool, runtimeReclaimable uint64) {
+	runtimeReclaimable = t.runtimeReclaimableNow()
+	t.access.Lock()
+	limited := t.pressureGCNoYield >= pressureGCMaxNoYield
+	consumed := t.pressureGCRuntimeConsumed
+	retryPending := t.pressureGCMissingRetryPending
+	if gate != nil {
+		gate.BenefitFloorBytes = defaultIdleBenefitFloor
+		gate.SampleKnown = true
+		gate.ReclaimableEvaluated = true
+		gate.ReclaimableKnown = true
+		gate.ReclaimableBytes = runtimeReclaimable
+		gate.Limited = limited
+		gate.ConsumedBytes = consumed
+		gate.MissingRetryPendingBefore = retryPending
+		gate.MissingRetryLimit = pressureGCMaxMissingRetry
+		gate.NoYieldBefore = t.pressureGCNoYield
+		gate.NoYieldLimit = pressureGCMaxNoYield
+	}
+	if limited && retryPending {
+		t.pressureGCMissingRetryPending = false
+		t.pressureGCMissingRetryUsed++
+		t.access.Unlock()
+		if gate != nil {
+			gate.ShouldRun = true
+			gate.Reason = "missing-retry"
+			gate.MissingRetryUsedThisCall = true
+			gate.Conditions = append(gate.Conditions,
+				MemoryDiagnosticCondition{Name: "no-yield-limit-reached", Evaluated: true, Detail: "strikes at limit"},
+				MemoryDiagnosticCondition{Name: "missing-retry-pending", Evaluated: true, Detail: "bounded missing-evidence retry consumed"},
+				MemoryDiagnosticCondition{Name: "runtime-reclaimable-at-floor", Evaluated: false},
+				MemoryDiagnosticCondition{Name: "runtime-reclaimable-above-consumed", Evaluated: false},
+			)
+		}
+		return true, runtimeReclaimable
+	}
+	t.access.Unlock()
+	if !limited {
+		if gate != nil {
+			gate.ShouldRun = true
+			gate.Reason = "first-emergency"
+			gate.Conditions = append(gate.Conditions,
+				MemoryDiagnosticCondition{Name: "no-yield-limit-reached", Evaluated: true, Detail: "below no-yield limit: first emergency allowed"},
+				MemoryDiagnosticCondition{Name: "missing-retry-pending", Evaluated: false},
+				MemoryDiagnosticCondition{Name: "runtime-reclaimable-at-floor", Evaluated: false},
+				MemoryDiagnosticCondition{Name: "runtime-reclaimable-above-consumed", Evaluated: false},
+			)
+		}
+		return true, runtimeReclaimable
+	}
+	if gate != nil {
+		gate.Conditions = append(gate.Conditions,
+			MemoryDiagnosticCondition{Name: "no-yield-limit-reached", Evaluated: true, Detail: "strikes at limit"},
+			MemoryDiagnosticCondition{Name: "missing-retry-pending", Evaluated: true, Detail: fmt.Sprintf("pending=%t", retryPending)},
+		)
+	}
+	if runtimeReclaimable < defaultIdleBenefitFloor {
+		if gate != nil {
+			gate.ShouldRun = false
+			gate.Reason = "runtime-reclaimable-below-floor"
+			gate.Conditions = append(gate.Conditions,
+				MemoryDiagnosticCondition{Name: "runtime-reclaimable-at-floor", Evaluated: true, Blocked: true, Detail: fmt.Sprintf("read=%d floor=%d", runtimeReclaimable, defaultIdleBenefitFloor)},
+				MemoryDiagnosticCondition{Name: "runtime-reclaimable-above-consumed", Evaluated: false},
+			)
+		}
+		return false, runtimeReclaimable
+	}
+	// The gate records this branch separately from the < floor branch, although the historical
+	// bool returned the same false: at floor but no new bytes above the consumed high-water.
+	if gate != nil {
+		gate.Conditions = append(gate.Conditions, MemoryDiagnosticCondition{Name: "runtime-reclaimable-at-floor", Evaluated: true, Detail: fmt.Sprintf("read=%d floor=%d", runtimeReclaimable, defaultIdleBenefitFloor)})
+	}
+	if runtimeReclaimable < consumed {
+		if gate != nil {
+			gate.ShouldRun = false
+			gate.Reason = "runtime-reclaimable-below-consumed"
+			gate.Conditions = append(gate.Conditions, MemoryDiagnosticCondition{Name: "runtime-reclaimable-above-consumed", Evaluated: true, Blocked: true, Detail: fmt.Sprintf("read=%d consumed=%d", runtimeReclaimable, consumed)})
+		}
+		return false, runtimeReclaimable
+	}
+	allowed := runtimeReclaimable-consumed >= defaultIdleBenefitFloor
+	if gate != nil {
+		gate.ShouldRun = allowed
+		if allowed {
+			gate.Reason = "new-reclaimable-pages"
+			gate.Conditions = append(gate.Conditions, MemoryDiagnosticCondition{Name: "runtime-reclaimable-above-consumed", Evaluated: true, Detail: fmt.Sprintf("read=%d consumed=%d delta=%d floor=%d", runtimeReclaimable, consumed, runtimeReclaimable-consumed, defaultIdleBenefitFloor)})
+		} else {
+			gate.Reason = "new-reclaimable-below-floor"
+			gate.Conditions = append(gate.Conditions, MemoryDiagnosticCondition{Name: "runtime-reclaimable-above-consumed", Evaluated: true, Blocked: true, Detail: fmt.Sprintf("read=%d consumed=%d delta=%d floor=%d", runtimeReclaimable, consumed, runtimeReclaimable-consumed, defaultIdleBenefitFloor)})
+		}
+	}
+	return allowed, runtimeReclaimable
+}
+
+// shouldForcePressureGC keeps its historical signature for existing callers/tests.
+func (t *adaptiveTimer) shouldForcePressureGC() (collect bool, runtimeReclaimable uint64) {
+	return t.shouldForcePressureGCObserved(nil)
+}
+
+// memoryDiagnosticReclaimTrace collects the actual steps of ONE reclaim action for the additive
+// event. It is nil when diagnostics are off; all helpers are nil-safe.
+type memoryDiagnosticReclaimTrace struct {
+	variant    string
+	steps      []MemoryDiagnosticReclaimStep
+	stopReason string
+	outcome    string
+	gcGate     *MemoryDiagnosticGCGate
+}
+
+func (trace *memoryDiagnosticReclaimTrace) add(step MemoryDiagnosticReclaimStep) {
+	if trace == nil {
+		return
+	}
+	trace.steps = append(trace.steps, step)
+}
+
+func (trace *memoryDiagnosticReclaimTrace) gateReason() string {
+	if trace == nil || trace.gcGate == nil {
+		return ""
+	}
+	return trace.gcGate.Reason
+}
+
+// stageReclaimAttempt records a real attempt that the legacy reclaim observer does not store at
+// all (for example a quiet runtime gate denial that abandons its zero-idle episode). It is only
+// emitted when diagnostics were enabled for this pass (trace != nil).
+func (t *adaptiveTimer) stageReclaimAttempt(kind string, trace *memoryDiagnosticReclaimTrace, before footprintReading) {
+	if trace == nil || !t.memoryDiagnosticsEnabled() {
+		return
+	}
+	now := t.clockNow()
+	reclaim := &MemoryDiagnosticReclaim{
+		At:          now,
+		Kind:        kind,
+		Variant:     trace.variant,
+		Stage:       "none",
+		BeforeBytes: before.bytes,
+		Measured:    false,
+		Mode:        t.policyMode.String(),
+		Outcome:     trace.outcome,
+		StopReason:  trace.stopReason,
+		Steps:       trace.steps,
+		GCGate:      trace.gcGate,
+	}
+	t.stageMemoryDiagnostic(MemoryDiagnosticEvent{Kind: MemoryDiagnosticEventReclaim, At: now, Reclaim: reclaim})
+}
+
+// memoryDiagnosticReboundWatch is a read-only post-retest observer for the most recent director
+// action. It never feeds a decision: it only compares later samples to the exact observation
+// sequence that carried the receipt retest, so an older poll, a late receipt or a same-millisecond
+// action cannot borrow a newer sequence.
+type memoryDiagnosticReboundWatch struct {
+	active              bool
+	actionID            string
+	generation          uint64
+	baseSequence        uint64
+	baseFootprint       uint64
+	firstSequence       uint64
+	firstFootprint      uint64
+	maxFootprint        uint64
+	samplesAfterBase    uint64
+	instanceID          uint64
+	lifecycleGeneration uint64
+}
+
+// memoryDiagnosticObserveReboundLocked updates the watch with this poll's already-ordered
+// observation. It is called under t.access after Next returned the final decision.
+func (t *adaptiveTimer) memoryDiagnosticObserveReboundLocked(obs MemoryDirectorObs, sequence uint64, decision MemoryDirectorDecision, now time.Time) {
+	if !t.memoryDiagnosticsEnabled() {
+		t.memoryDiagnosticReboundWatch = memoryDiagnosticReboundWatch{}
+		return
+	}
+	watch := &t.memoryDiagnosticReboundWatch
+	build := func(event string, footprint uint64, closed bool, reason string) *MemoryDiagnosticRebound {
+		rebound := &MemoryDiagnosticRebound{
+			Source:                  "director-retest",
+			Event:                   event,
+			ActionID:                watch.actionID,
+			ObservationSequence:     sequence,
+			Generation:              watch.generation,
+			SampleAt:                now,
+			BaseObservationSequence: watch.baseSequence,
+			BaseFootprintBytes:      watch.baseFootprint,
+			FootprintBytes:          footprint,
+			DeltaBytes:              int64(footprint) - int64(watch.baseFootprint),
+			FirstReboundSequence:    watch.firstSequence,
+			FirstReboundFootprint:   watch.firstFootprint,
+			MaxFootprintBytes:       watch.maxFootprint,
+			SamplesAfterBase:        watch.samplesAfterBase,
+			Closed:                  closed,
+			CloseReason:             reason,
+		}
+		return rebound
+	}
+	stage := func(rebound *MemoryDiagnosticRebound) {
+		t.stageMemoryDiagnostic(MemoryDiagnosticEvent{
+			Kind:                     MemoryDiagnosticEventRebound,
+			At:                       now,
+			InstanceID:               watch.instanceID,
+			LifecycleGeneration:      watch.lifecycleGeneration,
+			Generation:               watch.generation,
+			GenerationKnown:          true,
+			ObservationSequence:      sequence,
+			ObservationSequenceKnown: true,
+			ActionID:                 watch.actionID,
+			Rebound:                  rebound,
+		})
+	}
+	closeWatch := func(reason string, footprint uint64) {
+		if !watch.active {
+			return
+		}
+		stage(build("closed", footprint, true, reason))
+		*watch = memoryDiagnosticReboundWatch{}
+	}
+
+	if watch.active && (obs.Generation != watch.generation || !obs.Known || obs.Level == resourceguard.LevelNormal) {
+		reason := "sample-unknown"
+		if obs.Generation != watch.generation {
+			reason = "generation-changed"
+		} else if obs.Known && obs.Level == resourceguard.LevelNormal {
+			reason = "level-normal"
+		}
+		closeWatch(reason, obs.FootprintBytes)
+	}
+	if decision.ReceiptApplied && decision.Retest != nil && decision.Retest.Known && obs.Known && obs.Level != resourceguard.LevelNormal {
+		if watch.active && watch.actionID != decision.Retest.ActionID {
+			closeWatch("new-receipt", obs.FootprintBytes)
+		}
+		*watch = memoryDiagnosticReboundWatch{
+			active:              true,
+			actionID:            decision.Retest.ActionID,
+			generation:          obs.Generation,
+			baseSequence:        sequence,
+			baseFootprint:       obs.FootprintBytes,
+			maxFootprint:        obs.FootprintBytes,
+			instanceID:          obs.InstanceID,
+			lifecycleGeneration: obs.LifecycleGeneration,
+		}
+		return
+	}
+	if !watch.active || sequence <= watch.baseSequence || !obs.Known {
+		return
+	}
+	watch.samplesAfterBase++
+	if obs.FootprintBytes < watch.baseFootprint+defaultIdleBenefitFloor {
+		return
+	}
+	first := watch.firstSequence == 0
+	if first {
+		watch.firstSequence = sequence
+		watch.firstFootprint = obs.FootprintBytes
+	}
+	newMax := obs.FootprintBytes > watch.maxFootprint
+	if newMax {
+		watch.maxFootprint = obs.FootprintBytes
+	}
+	if !first && !newMax {
+		return
+	}
+	event := "new-max"
+	if first {
+		event = "first-rise"
+	}
+	stage(build(event, obs.FootprintBytes, false, ""))
+}

@@ -2,6 +2,7 @@ package oomkiller
 
 import (
 	"context"
+	"fmt"
 	"runtime"
 	runtimeDebug "runtime/debug"
 	"runtime/metrics"
@@ -433,6 +434,15 @@ type adaptiveTimer struct {
 	// reclaim is the observation sink for completed actions. It is nil in fixtures that do not
 	// care, and nil-safe on the recording side, so no production path branches on it.
 	reclaim *reclaimObserver
+	// diagnostics is the optional additive read-only event feed (memory_diagnostics.go). It is
+	// nil unless a MemoryDiagnosticObserver is installed; nil keeps every old path cost-free.
+	diagnostics atomic.Pointer[MemoryDiagnosticObserver]
+	// memoryDiagnosticReboundWatch is the read-only post-retest rebound tracker. It is only
+	// touched under t.access and has no effect on any scheduling decision.
+	memoryDiagnosticReboundWatch memoryDiagnosticReboundWatch
+	// memoryDirectorCrisisCompletedAt is diagnostic-only completion time used for the rebound
+	// report's SinceCompletion; it does not participate in any gate.
+	memoryDirectorCrisisCompletedAt time.Time
 	// reclaimClaim is the shared resourceguard claim between this executor and the guard's
 	// synchronous shed hooks. It is set by Service.startTimer (and ensured by Service's explicit
 	// close-all request entry for manually wired fixtures); nil keeps old/no-guard behaviour.
@@ -1363,6 +1373,9 @@ func (t *adaptiveTimer) poll() {
 	directorReclaimRecords := t.memoryDirectorPendingReclaimRecords
 	t.memoryDirectorPendingReclaimRecords = nil
 	t.access.Unlock()
+	// Diagnostics delivery runs here, after t.access is released and before the poll's lifecycle
+	// barrier is Done, so a stop cannot return while an old timer is still inside the sink.
+	t.flushMemoryDiagnostics()
 	defer t.pressureCallbacks.Done()
 	t.deliverMemoryDirectorTUNCancel()
 	for _, record := range directorReclaimRecords {
@@ -1563,15 +1576,16 @@ func (t *adaptiveTimer) submitPostCloseLocked(sample memorySample, connections i
 func (t *adaptiveTimer) releaseIdleMemory(sample memorySample, connections int) {
 	goroutines := runtime.NumGoroutine()
 	t.releaseAccess.Lock()
-	defer t.releaseAccess.Unlock()
 
 	t.access.Lock()
 	if t.timer == nil || t.reclaimStopped {
 		t.access.Unlock()
+		t.releaseAccess.Unlock()
 		return
 	}
 	if !t.idleOpportunityLocked(sample, connections, goroutines) {
 		t.access.Unlock()
+		t.releaseAccess.Unlock()
 		return
 	}
 	t.idleInFlight = true
@@ -1579,13 +1593,17 @@ func (t *adaptiveTimer) releaseIdleMemory(sample memorySample, connections int) 
 	// waiting between "I will trim" and the count that lets it wait.
 	t.pressureCallbacks.Add(1)
 	t.access.Unlock()
-	defer t.pressureCallbacks.Done()
 
 	t.runIdleReclaimLocked(&reclaimRequest{kind: reclaimIdle, sample: sample, connections: connections})
 
 	t.access.Lock()
 	t.idleInFlight = false
 	t.access.Unlock()
+	t.releaseAccess.Unlock()
+	// Sink delivery is outside releaseAccess/t.access and inside the pressureCallbacks barrier, so
+	// a stopped timer cannot still invoke the sink after stop() returned.
+	t.flushMemoryDiagnostics()
+	t.pressureCallbacks.Done()
 }
 
 // idleOpportunityLocked records the baselines of this sample and answers whether an idle release is
@@ -2255,6 +2273,7 @@ func (t *adaptiveTimer) finishReclaimLocked(kind reclaimKind) {
 		// Only an observation with a strictly larger sequence is post-completion evidence.
 		t.memoryDirectorCrisisCompletedSeq = t.observationSeq.Load()
 		t.memoryDirectorCrisisCooldownUntil = t.idleCooldownUntil
+		t.memoryDirectorCrisisCompletedAt = now
 	case reclaimDirector:
 		// The director owns its own receipt/cooldown accounting; nothing in the legacy
 		// in-flight flags belongs to it. inFlightReclaim was cleared at the top.
@@ -2287,6 +2306,9 @@ func (t *adaptiveTimer) claimReclaimPass(kind reclaimKind) (func(), bool) {
 }
 
 func (t *adaptiveTimer) runReclaim(request *reclaimRequest) {
+	// Diagnostic sink delivery happens after the executor released releaseAccess (each run* path
+	// unlocks its own function) and before this worker returns, hence before stop() joins it.
+	defer t.flushMemoryDiagnostics()
 	if request.kind == reclaimCrisis && t.beforeCrisisClaimHook != nil {
 		t.beforeCrisisClaimHook()
 	}
@@ -2384,7 +2406,23 @@ func (t *adaptiveTimer) runIdleReclaimLocked(request *reclaimRequest) {
 	// A request that was granted when the count was zero must not act on a process that
 	// has since received new business. Re-read the live count/activity/busy state before
 	// the first layer (and again at every layer boundary below).
+	var trace *memoryDiagnosticReclaimTrace
+	if t.memoryDiagnosticsEnabled() {
+		variant := "idle"
+		if request.thorough {
+			variant = "thorough"
+		}
+		if request.runtimeOnly {
+			variant = "quiet"
+		}
+		trace = &memoryDiagnosticReclaimTrace{variant: variant}
+	}
 	if !t.zeroIdleRequestCurrent(request) {
+		if trace != nil {
+			trace.outcome = "activity-resumed"
+			trace.stopReason = "activity-resumed-before-first-layer"
+			t.stageReclaimAttempt(reclaimActionKindIdle, trace, footprintReading{})
+		}
 		t.abandonZeroIdleRequest(request)
 		return
 	}
@@ -2402,24 +2440,70 @@ func (t *adaptiveTimer) runIdleReclaimLocked(request *reclaimRequest) {
 	// The quiet phase: below the resume line, the runtime layer is the only one that owns the
 	// retention being chased. See quietOpportunityLocked.
 	if request.runtimeOnly {
-		if t.shouldFreeOSMemory(request.sample) {
+		allowed, gate := t.evaluateFreeOSMemoryGate(request.sample, "quiet")
+		if trace != nil {
+			trace.gcGate = gate
+		}
+		if allowed {
 			if !t.zeroIdleRequestCurrent(request) {
+				if trace != nil {
+					trace.add(MemoryDiagnosticReclaimStep{
+						Name: reclaimLayerRuntime, Executed: false, Outcome: "activity-resumed",
+						Reason: gate.Reason, BeforeBytes: before.bytes, Measured: before.measured,
+					})
+					trace.outcome = "activity-resumed"
+					t.stageReclaimAttempt(reclaimActionKindIdle, trace, before)
+				}
 				t.abandonZeroIdleRequest(request)
 				return
 			}
-			t.freeOSMemoryNow()
+			t.freeOSMemoryNowFor("quiet")
 			layers = append(layers, reclaimLayerRuntime)
+			if trace != nil {
+				after := t.readFootprint()
+				trace.add(MemoryDiagnosticReclaimStep{
+					Name: reclaimLayerRuntime, Executed: true, Outcome: "ran",
+					Reason: gate.Reason, BeforeBytes: before.bytes, AfterBytes: after.bytes,
+					Measured: before.measured && after.measured,
+				})
+				trace.outcome = "completed"
+				t.finishLayeredReclaim(reclaimActionKindIdle, before, after, layeredStage(layers, " (quiet)"), cacheEntries, trace)
+				return
+			}
 		} else if !request.zeroIdleEpisode.IsZero() {
 			// The runtime gate was true when this quiet pass was submitted but the live
 			// reclaimable figure (or the measured footprint) declined by execution time.
 			// No layer ran: return the episode's one-shot so crossing 23 MiB can still
 			// reach L1/L2, and leave lastRelease stamped so the quiet retry stays rate
 			// limited. Recording an empty action would claim a release that never ran.
+			if trace != nil {
+				trace.add(MemoryDiagnosticReclaimStep{
+					Name: reclaimLayerRuntime, Executed: false, Outcome: "gate-denied",
+					Reason: gate.Reason, BeforeBytes: before.bytes, Measured: before.measured,
+				})
+				trace.outcome = "gate-denied"
+				trace.stopReason = "quiet-gate-denied-abandoned-episode"
+				t.stageReclaimAttempt(reclaimActionKindIdle, trace, before)
+			}
 			t.abandonZeroIdleRequest(request)
 			return
+		} else if trace != nil {
+			trace.add(MemoryDiagnosticReclaimStep{
+				Name: reclaimLayerRuntime, Executed: false, Outcome: "gate-denied",
+				Reason: gate.Reason, BeforeBytes: before.bytes, Measured: before.measured,
+			})
 		}
 		after := t.readFootprint()
-		t.finishLayeredReclaim(reclaimActionKindIdle, before, after, layeredStage(layers, " (quiet)"), cacheEntries)
+		if trace != nil {
+			if !allowed {
+				trace.outcome = "gate-denied"
+				trace.stopReason = "quiet-gate-denied"
+				trace.gcGate = gate
+			}
+			t.finishLayeredReclaim(reclaimActionKindIdle, before, after, layeredStage(layers, " (quiet)"), cacheEntries, trace)
+		} else {
+			t.finishLayeredReclaim(reclaimActionKindIdle, before, after, layeredStage(layers, " (quiet)"), cacheEntries)
+		}
 		return
 	}
 
@@ -2428,16 +2512,35 @@ func (t *adaptiveTimer) runIdleReclaimLocked(request *reclaimRequest) {
 		cacheEntries = t.trimCaches(ctx)
 		layers = append(layers, reclaimLayerCache)
 		afterCache := t.readFootprint()
+		if trace != nil {
+			trace.add(MemoryDiagnosticReclaimStep{
+				Name: reclaimLayerCache, Executed: true, Outcome: "ran",
+				BeforeBytes: before.bytes, AfterBytes: afterCache.bytes,
+				Measured:            before.measured && afterCache.measured,
+				CacheEntriesRemoved: cacheEntries, CacheEntriesKnown: cacheEntries >= 0,
+			})
+		}
 		// droppedBytes reports zero for an unmeasured side, so a failed reading can never be
 		// mistaken for the floor being reached: the ladder continues to L2/L3 instead of ending on
 		// a gain nobody measured. The thorough pass never ends here: a cache trim that pays still
 		// leaves the idle pools to ask and the runtime decision is made after they answered.
 		if !request.thorough {
 			if gain := droppedBytes(before, afterCache); gain >= defaultIdleBenefitFloor {
-				t.finishLayeredReclaim(reclaimActionKindIdle, before, afterCache, layeredStage(layers, ""), cacheEntries)
+				if trace != nil {
+					trace.stopReason = "floor-reached-after-cache"
+					trace.outcome = "completed"
+					t.finishLayeredReclaim(reclaimActionKindIdle, before, afterCache, layeredStage(layers, ""), cacheEntries, trace)
+				} else {
+					t.finishLayeredReclaim(reclaimActionKindIdle, before, afterCache, layeredStage(layers, ""), cacheEntries)
+				}
 				return
 			}
 		}
+	} else if trace != nil {
+		trace.add(MemoryDiagnosticReclaimStep{
+			Name: reclaimLayerCache, Executed: false, Outcome: "no-capability",
+			Reason: "trimCaches is nil", BeforeBytes: before.bytes, Measured: before.measured,
+		})
 	}
 
 	if request.thorough && !t.zeroIdleRequestCurrent(request) {
@@ -2445,7 +2548,13 @@ func (t *adaptiveTimer) runIdleReclaimLocked(request *reclaimRequest) {
 		// touch pools or force a collection for the now-stale empty episode; give its
 		// latch back so the new episode keeps its own chance.
 		afterCache := t.readFootprint()
-		t.finishLayeredReclaim(reclaimActionKindIdle, before, afterCache, layeredStage(layers, " (activity resumed)"), cacheEntries)
+		if trace != nil {
+			trace.stopReason = "activity-resumed-after-cache"
+			trace.outcome = "activity-resumed"
+			t.finishLayeredReclaim(reclaimActionKindIdle, before, afterCache, layeredStage(layers, " (activity resumed)"), cacheEntries, trace)
+		} else {
+			t.finishLayeredReclaim(reclaimActionKindIdle, before, afterCache, layeredStage(layers, " (activity resumed)"), cacheEntries)
+		}
 		t.abandonZeroIdleRequest(request)
 		return
 	}
@@ -2455,7 +2564,11 @@ func (t *adaptiveTimer) runIdleReclaimLocked(request *reclaimRequest) {
 	// here loses nothing and lets the destructive pass take the executor immediately.
 	if t.crisisQueued() {
 		afterCache := t.readFootprint()
-		t.finishLayeredReclaim(reclaimActionKindIdle, before, afterCache, layeredStage(layers, " (crisis pending)"), cacheEntries)
+		if trace != nil {
+			trace.stopReason = "crisis-pending-after-cache"
+			trace.add(MemoryDiagnosticReclaimStep{Name: "boundary", Executed: false, Outcome: "crisis-pending"})
+		}
+		t.finishLayeredReclaim(reclaimActionKindIdle, before, afterCache, layeredStage(layers, " (crisis pending)"), cacheEntries, trace)
 		// The queued crisis decides whether it consumes this episode: a full destructive
 		// reset does, but a report-only or a cheap-phase-revoked crisis does not cover
 		// L2 and must not leave the thorough request's latch spent with no pass to show.
@@ -2466,27 +2579,58 @@ func (t *adaptiveTimer) runIdleReclaimLocked(request *reclaimRequest) {
 	// L2: idle pools. On the ordinary path this may cost a handshake, so it only runs when the
 	// cheap layer did not already reach the benefit floor. The thorough pass always asks it (and
 	// uses the history-free, walk-level-budget-capable executor when the manager provides one).
+	poolsRan := false
 	if t.trimMemory != nil {
 		t.trimMemory(ctx)
 		layers = append(layers, reclaimLayerPools)
+		poolsRan = true
 	} else if t.trimIdlePools != nil {
 		t.trimIdlePools(ctx)
 		layers = append(layers, reclaimLayerPools)
+		poolsRan = true
 	} else if t.network != nil {
 		t.network.TrimMemory(ctx)
 		layers = append(layers, reclaimLayerPools)
+		poolsRan = true
 	}
 	afterPools := t.readFootprint()
+	if trace != nil {
+		step := MemoryDiagnosticReclaimStep{
+			Name: reclaimLayerPools, Executed: poolsRan, BeforeBytes: before.bytes,
+			AfterBytes: afterPools.bytes, Measured: before.measured && afterPools.measured,
+		}
+		if poolsRan {
+			step.Outcome = "ran"
+		} else {
+			step.Outcome = "no-capability"
+			step.Reason = "no trimMemory/trimIdlePools/network capability"
+			step.AfterBytes = 0
+			step.Measured = false
+		}
+		trace.add(step)
+	}
 	if !request.thorough {
 		if gain := droppedBytes(before, afterPools); gain >= defaultIdleBenefitFloor {
-			t.finishLayeredReclaim(reclaimActionKindIdle, before, afterPools, layeredStage(layers, ""), cacheEntries)
+			if trace != nil {
+				trace.stopReason = "floor-reached-after-pools"
+				trace.outcome = "completed"
+				t.finishLayeredReclaim(reclaimActionKindIdle, before, afterPools, layeredStage(layers, ""), cacheEntries, trace)
+			} else {
+				t.finishLayeredReclaim(reclaimActionKindIdle, before, afterPools, layeredStage(layers, ""), cacheEntries)
+			}
 			return
 		}
 	}
 
 	if request.thorough && !t.zeroIdleRequestCurrent(request) {
 		afterPools = t.readFootprint()
-		t.finishLayeredReclaim(reclaimActionKindIdle, before, afterPools, layeredStage(layers, " (activity resumed)"), cacheEntries)
+		if trace != nil {
+			trace.stopReason = "activity-resumed-after-pools"
+			trace.outcome = "activity-resumed"
+			t.finishLayeredReclaim(reclaimActionKindIdle, before, afterPools, layeredStage(layers, " (activity resumed)"), cacheEntries, trace)
+		} else {
+			t.finishLayeredReclaim(reclaimActionKindIdle, before, afterPools, layeredStage(layers, " (activity resumed)"), cacheEntries)
+		}
 		t.abandonZeroIdleRequest(request)
 		return
 	}
@@ -2495,14 +2639,24 @@ func (t *adaptiveTimer) runIdleReclaimLocked(request *reclaimRequest) {
 	// pass will do the runtime work itself.
 	if t.crisisQueued() {
 		afterPools = t.readFootprint()
-		t.finishLayeredReclaim(reclaimActionKindIdle, before, afterPools, layeredStage(layers, " (crisis pending)"), cacheEntries)
+		if trace != nil {
+			trace.stopReason = "crisis-pending-after-pools"
+			trace.add(MemoryDiagnosticReclaimStep{Name: "boundary", Executed: false, Outcome: "crisis-pending"})
+		}
+		t.finishLayeredReclaim(reclaimActionKindIdle, before, afterPools, layeredStage(layers, " (crisis pending)"), cacheEntries, trace)
 		t.abandonZeroIdleRequest(request)
 		return
 	}
 
 	if request.thorough && !t.zeroIdleRequestCurrent(request) {
 		afterPools = t.readFootprint()
-		t.finishLayeredReclaim(reclaimActionKindIdle, before, afterPools, layeredStage(layers, " (activity resumed)"), cacheEntries)
+		if trace != nil {
+			trace.stopReason = "activity-resumed-after-pools"
+			trace.outcome = "activity-resumed"
+			t.finishLayeredReclaim(reclaimActionKindIdle, before, afterPools, layeredStage(layers, " (activity resumed)"), cacheEntries, trace)
+		} else {
+			t.finishLayeredReclaim(reclaimActionKindIdle, before, afterPools, layeredStage(layers, " (activity resumed)"), cacheEntries)
+		}
 		t.abandonZeroIdleRequest(request)
 		return
 	}
@@ -2519,22 +2673,56 @@ func (t *adaptiveTimer) runIdleReclaimLocked(request *reclaimRequest) {
 	if request.thorough {
 		gateSample = memorySample{usage: afterPools.bytes, footprintUnavailable: !afterPools.measured}
 	}
-	if t.shouldFreeOSMemory(gateSample) {
+	gateAllowed, gate := t.evaluateFreeOSMemoryGate(gateSample, "idle")
+	if trace != nil {
+		trace.gcGate = gate
+	}
+	if gateAllowed {
 		if !t.zeroIdleRequestCurrent(request) {
 			// shouldFreeOSMemory reads the runtime's reclaimable figure (and can take
 			// time). New business may have arrived during that L3 decision: do not run
 			// the forced collection. Keep the L1/L2 that actually ran as one partial
 			// action and give the episode's latch back.
 			after := t.readFootprint()
-			t.finishLayeredReclaim(reclaimActionKindIdle, before, after, layeredStage(layers, " (activity resumed)"), cacheEntries)
+			if trace != nil {
+				trace.add(MemoryDiagnosticReclaimStep{
+					Name: reclaimLayerRuntime, Executed: false, Outcome: "activity-resumed",
+					Reason: gate.Reason, BeforeBytes: before.bytes, Measured: before.measured,
+				})
+				trace.stopReason = "activity-resumed-after-runtime-gate"
+				trace.outcome = "activity-resumed"
+				t.finishLayeredReclaim(reclaimActionKindIdle, before, after, layeredStage(layers, " (activity resumed)"), cacheEntries, trace)
+			} else {
+				t.finishLayeredReclaim(reclaimActionKindIdle, before, after, layeredStage(layers, " (activity resumed)"), cacheEntries)
+			}
 			t.abandonZeroIdleRequest(request)
 			return
 		}
-		t.freeOSMemoryNow()
+		t.freeOSMemoryNowFor("idle")
 		layers = append(layers, reclaimLayerRuntime)
 	}
 	after := t.readFootprint()
-	t.finishLayeredReclaim(reclaimActionKindIdle, before, after, layeredStage(layers, ""), cacheEntries)
+	if trace != nil {
+		if gateAllowed {
+			trace.add(MemoryDiagnosticReclaimStep{
+				Name: reclaimLayerRuntime, Executed: true, Outcome: "ran",
+				Reason: gate.Reason, BeforeBytes: before.bytes, AfterBytes: after.bytes,
+				Measured: before.measured && after.measured,
+			})
+			trace.outcome = "completed"
+		} else {
+			trace.add(MemoryDiagnosticReclaimStep{
+				Name: reclaimLayerRuntime, Executed: false, Outcome: "gate-denied",
+				Reason: gate.Reason, BeforeBytes: before.bytes, AfterBytes: after.bytes,
+				Measured: before.measured && after.measured,
+			})
+			trace.stopReason = "runtime-gate-denied"
+			trace.outcome = "gate-denied"
+		}
+		t.finishLayeredReclaim(reclaimActionKindIdle, before, after, layeredStage(layers, ""), cacheEntries, trace)
+	} else {
+		t.finishLayeredReclaim(reclaimActionKindIdle, before, after, layeredStage(layers, ""), cacheEntries)
+	}
 }
 
 // runPostCloseReclaim is the EXPLICIT pass the daemon requests after the user closed every
@@ -2705,6 +2893,10 @@ func (t *adaptiveTimer) runPostCloseLayersLocked(continuation *postCloseContinua
 	// The continuation owns the identity: a pass resumed after a crisis must still name the
 	// operation that asked for it, not the operation that preempted it.
 	t.operationID = continuation.operationID
+	var trace *memoryDiagnosticReclaimTrace
+	if t.memoryDiagnosticsEnabled() {
+		trace = &memoryDiagnosticReclaimTrace{variant: "post-close"}
+	}
 	started := len(continuation.layers) > 0
 	// A pass that has not touched an owner yet records nothing when it is cancelled: there is no
 	// measured action, and the old contract also returned silently here.
@@ -2726,23 +2918,60 @@ func (t *adaptiveTimer) runPostCloseLayersLocked(continuation *postCloseContinua
 					suffix = " (crisis pending)"
 				}
 			}
-			t.finishLayeredReclaim(reclaimActionKindPostClose, continuation.before, after, layeredStage(continuation.layers, suffix), continuation.cacheEntries)
+			if trace != nil {
+				if suffix == " (stopped)" {
+					trace.stopReason = "stopped"
+					trace.outcome = "stopped"
+				} else {
+					trace.stopReason = "crisis-pending"
+					trace.outcome = "crisis-pending"
+				}
+				trace.add(MemoryDiagnosticReclaimStep{Name: "boundary", Executed: false, Outcome: trace.stopReason})
+				t.finishLayeredReclaim(reclaimActionKindPostClose, continuation.before, after, layeredStage(continuation.layers, suffix), continuation.cacheEntries, trace)
+			} else {
+				t.finishLayeredReclaim(reclaimActionKindPostClose, continuation.before, after, layeredStage(continuation.layers, suffix), continuation.cacheEntries)
+			}
 			return
 		}
 		if !started && t.postClosePreempted() {
 			// Nothing ran, so nothing can be recorded; the whole pass is owed to the crisis.
 			t.holdPostCloseContinuation(continuation)
+			if trace != nil {
+				trace.outcome = "preempted-before-start"
+				trace.stopReason = "crisis-pending"
+				t.stageReclaimAttempt(reclaimActionKindPostClose, trace, continuation.before)
+			}
 			return
 		}
 		started = true
 		switch continuation.next {
 		case postCloseLayerCache:
 			if t.trimCaches != nil {
+				var stepBefore footprintReading
+				if trace != nil {
+					stepBefore = t.readFootprint()
+				}
 				continuation.cacheEntries = t.trimCaches(ctx)
 				continuation.layers = append(continuation.layers, reclaimLayerCache)
+				if trace != nil {
+					stepAfter := t.readFootprint()
+					trace.add(MemoryDiagnosticReclaimStep{
+						Name: reclaimLayerCache, Executed: true, Outcome: "ran",
+						BeforeBytes: stepBefore.bytes, AfterBytes: stepAfter.bytes,
+						Measured:            stepBefore.measured && stepAfter.measured,
+						CacheEntriesRemoved: continuation.cacheEntries,
+						CacheEntriesKnown:   continuation.cacheEntries >= 0,
+					})
+				}
+			} else if trace != nil {
+				trace.add(MemoryDiagnosticReclaimStep{Name: reclaimLayerCache, Executed: false, Outcome: "no-capability", Reason: "trimCaches is nil"})
 			}
 			continuation.next = postCloseLayerPools
 		case postCloseLayerPools:
+			var stepBefore footprintReading
+			if trace != nil {
+				stepBefore = t.readFootprint()
+			}
 			if t.trimMemory != nil {
 				t.trimMemory(ctx)
 				continuation.layers = append(continuation.layers, reclaimLayerPools)
@@ -2750,22 +2979,53 @@ func (t *adaptiveTimer) runPostCloseLayersLocked(continuation *postCloseContinua
 				t.network.TrimMemory(ctx)
 				continuation.layers = append(continuation.layers, reclaimLayerPools)
 			}
+			if trace != nil {
+				ran := len(continuation.layers) > 0 && continuation.layers[len(continuation.layers)-1] == reclaimLayerPools
+				step := MemoryDiagnosticReclaimStep{Name: reclaimLayerPools, Executed: ran, BeforeBytes: stepBefore.bytes}
+				if ran {
+					stepAfter := t.readFootprint()
+					step.Outcome = "ran"
+					step.AfterBytes = stepAfter.bytes
+					step.Measured = stepBefore.measured && stepAfter.measured
+				} else {
+					step.Outcome = "no-capability"
+					step.Reason = "no trimMemory/network capability"
+				}
+				trace.add(step)
+			}
 			continuation.next = postCloseLayerRuntime
 		case postCloseLayerRuntime:
 			// This is the actual reclaim boundary: owners already returned BEFORE this GC are
 			// covered by it (including a runtime layer reached after crisis took over).
+			var stepBefore footprintReading
+			if trace != nil {
+				stepBefore = t.readFootprint()
+			}
 			for _, party := range continuation.copyBatches {
 				if party != nil && !party.covered && party.batch != nil && party.batch.Remaining() == 0 {
 					party.covered = true
 				}
 			}
-			t.freeOSMemoryNow()
+			t.freeOSMemoryNowFor("post-close")
 			continuation.layers = append(continuation.layers, reclaimLayerRuntime)
+			if trace != nil {
+				stepAfter := t.readFootprint()
+				trace.add(MemoryDiagnosticReclaimStep{
+					Name: reclaimLayerRuntime, Executed: true, Outcome: "ran",
+					BeforeBytes: stepBefore.bytes, AfterBytes: stepAfter.bytes,
+					Measured: stepBefore.measured && stepAfter.measured,
+				})
+			}
 			continuation.next = postCloseLayerDone
 		}
 	}
 	after := t.readFootprint()
-	t.finishLayeredReclaim(reclaimActionKindPostClose, continuation.before, after, layeredStage(continuation.layers, ""), continuation.cacheEntries)
+	if trace != nil {
+		trace.outcome = "completed"
+		t.finishLayeredReclaim(reclaimActionKindPostClose, continuation.before, after, layeredStage(continuation.layers, ""), continuation.cacheEntries, trace)
+	} else {
+		t.finishLayeredReclaim(reclaimActionKindPostClose, continuation.before, after, layeredStage(continuation.layers, ""), continuation.cacheEntries)
+	}
 	t.observePostCloseDrainCompletion(continuation.copyBatches)
 }
 
@@ -2842,7 +3102,11 @@ func (t *adaptiveTimer) recordOperationID(kind string) string {
 	return t.operationID
 }
 
-func (t *adaptiveTimer) finishLayeredReclaim(kind string, before footprintReading, after footprintReading, stage string, cacheEntries int) {
+func (t *adaptiveTimer) finishLayeredReclaim(kind string, before footprintReading, after footprintReading, stage string, cacheEntries int, traces ...*memoryDiagnosticReclaimTrace) {
+	var trace *memoryDiagnosticReclaimTrace
+	if len(traces) > 0 {
+		trace = traces[0]
+	}
 	measured := before.measured && after.measured
 	gain := droppedBytes(before, after)
 	lowYield := false
@@ -2894,6 +3158,43 @@ func (t *adaptiveTimer) finishLayeredReclaim(kind string, before footprintReadin
 		GCTrigger:           gcTrigger,
 		GCMode:              gcMode,
 	})
+
+	if t.memoryDiagnosticsEnabled() {
+		if trace == nil {
+			trace = &memoryDiagnosticReclaimTrace{}
+		}
+		variant := trace.variant
+		if variant == "" {
+			variant = kind
+		}
+		t.stageMemoryDiagnostic(MemoryDiagnosticEvent{
+			Kind: MemoryDiagnosticEventReclaim,
+			At:   now,
+			Reclaim: &MemoryDiagnosticReclaim{
+				At:                  now,
+				Kind:                kind,
+				Variant:             variant,
+				Stage:               stage,
+				BeforeBytes:         before.bytes,
+				AfterBytes:          after.bytes,
+				GainBytes:           gain,
+				Measured:            measured,
+				LowYield:            lowYield,
+				BelowBenefitFloor:   measured && gain < defaultIdleBenefitFloor,
+				CooldownUntil:       cooldownUntil,
+				CacheEntriesRemoved: cacheEntries,
+				CacheEntriesKnown:   cacheEntries >= 0,
+				Mode:                t.policyMode.String(),
+				OperationID:         t.recordOperationID(kind),
+				GCTrigger:           gcTrigger,
+				GCMode:              gcMode,
+				Outcome:             trace.outcome,
+				StopReason:          trace.stopReason,
+				Steps:               trace.steps,
+				GCGate:              trace.gcGate,
+			},
+		})
+	}
 
 	if kind == reclaimActionKindPostClose {
 		// Logged at Info, not Trace: this is a user action and it is rate-limited, so it is both
@@ -2970,12 +3271,56 @@ func (t *adaptiveTimer) notePostCloseCoverageBeforeGC() {
 }
 
 func (t *adaptiveTimer) freeOSMemoryNow() {
+	t.freeOSMemoryNowFor("")
+}
+
+// freeOSMemoryNowFor is the actual forced-GC entry. With diagnostics off it is byte-for-byte the
+// old call sequence. With diagnostics on it takes ONE additional runtime/metrics.Read before and
+// after the collection (never a second collection) and freezes the pressure ledger around it.
+// The event is staged with only the observer leaf mutex and delivered after releaseAccess unlock.
+func (t *adaptiveTimer) freeOSMemoryNowFor(trigger string) {
+	if !t.memoryDiagnosticsEnabled() {
+		t.notePostCloseCoverageBeforeGC()
+		if t.freeOSMemory != nil {
+			t.freeOSMemory()
+			return
+		}
+		runtimeDebug.FreeOSMemory()
+		return
+	}
+	at := t.clockNow()
+	runtimeBefore := readMemoryDiagnosticRuntime()
+	gateBefore := t.pressureGCGateSnapshot()
 	t.notePostCloseCoverageBeforeGC()
 	if t.freeOSMemory != nil {
 		t.freeOSMemory()
-		return
+	} else {
+		runtimeDebug.FreeOSMemory()
 	}
-	runtimeDebug.FreeOSMemory()
+	runtimeAfter := readMemoryDiagnosticRuntime()
+	gateAfter := t.pressureGCGateSnapshot()
+	run := &MemoryDiagnosticGCRun{
+		At:                 at,
+		Trigger:            trigger,
+		Mode:               "forced",
+		Executed:           true,
+		RuntimeBefore:      &runtimeBefore,
+		RuntimeAfter:       &runtimeAfter,
+		PressureGateBefore: memoryDiagnosticPressureGate(gateBefore),
+		PressureGateAfter:  memoryDiagnosticPressureGate(gateAfter),
+	}
+	if runtimeBefore.Known && runtimeAfter.Known {
+		if runtimeAfter.AutomaticCycles >= runtimeBefore.AutomaticCycles {
+			run.AutomaticDelta = runtimeAfter.AutomaticCycles - runtimeBefore.AutomaticCycles
+		}
+		if runtimeAfter.ForcedCycles >= runtimeBefore.ForcedCycles {
+			run.ForcedDelta = runtimeAfter.ForcedCycles - runtimeBefore.ForcedCycles
+		}
+		if runtimeAfter.TotalCycles >= runtimeBefore.TotalCycles {
+			run.TotalDelta = runtimeAfter.TotalCycles - runtimeBefore.TotalCycles
+		}
+	}
+	t.stageMemoryDiagnostic(MemoryDiagnosticEvent{Kind: MemoryDiagnosticEventGCRun, At: at, GCRun: run})
 }
 
 // clearPressureGCGateLocked gives the pressure-forced GC path a fresh emergency response. It is
@@ -3047,26 +3392,9 @@ func (t *adaptiveTimer) runtimeReclaimableNow() uint64 {
 // ledger belongs to the recorded pre-publication measured band, not to that admission toggle.
 // Everything else that can reopen the
 // gate is recorded in notePressureGCObservationLocked / the explicit GC paths.
-func (t *adaptiveTimer) shouldForcePressureGC() (collect bool, runtimeReclaimable uint64) {
-	runtimeReclaimable = t.runtimeReclaimableNow()
-	t.access.Lock()
-	limited := t.pressureGCNoYield >= pressureGCMaxNoYield
-	consumed := t.pressureGCRuntimeConsumed
-	if limited && t.pressureGCMissingRetryPending {
-		t.pressureGCMissingRetryPending = false
-		t.pressureGCMissingRetryUsed++
-		t.access.Unlock()
-		return true, runtimeReclaimable
-	}
-	t.access.Unlock()
-	if !limited {
-		return true, runtimeReclaimable
-	}
-	if runtimeReclaimable < defaultIdleBenefitFloor || runtimeReclaimable < consumed {
-		return false, runtimeReclaimable
-	}
-	return runtimeReclaimable-consumed >= defaultIdleBenefitFloor, runtimeReclaimable
-}
+// The implementation is shouldForcePressureGCObserved in memory_diagnostics_wiring.go: the real
+// gate and its optional frozen trace share one predicate chain, so the diagnostic cannot become
+// a second evaluation of a quota-consuming gate.
 
 // notePressureGCObservationLocked is the complete poll-side reopen rule for a suppressed
 // pressure-GC gate. The GC measurement band is independent of admission state:
@@ -3238,10 +3566,23 @@ func (t *adaptiveTimer) notePressureReclaimOutcome(prior pressureGCGate, runtime
 func (t *adaptiveTimer) runPressureReclaim() (coverArmed bool) {
 	t.releaseAccess.Lock()
 	defer t.releaseAccess.Unlock()
-	collect, runtimeReclaimable := t.shouldForcePressureGC()
+	var trace *memoryDiagnosticReclaimTrace
+	var gateDiag *MemoryDiagnosticGCGate
+	if t.memoryDiagnosticsEnabled() {
+		trace = &memoryDiagnosticReclaimTrace{variant: "pressure"}
+		gateDiag = &MemoryDiagnosticGCGate{At: t.clockNow(), Trigger: "pressure", Gate: "shouldForcePressureGC"}
+		beforeLedger := t.pressureGCGateSnapshot()
+		gateDiag.PressureGateBefore = memoryDiagnosticPressureGate(beforeLedger)
+	}
+	collect, runtimeReclaimable := t.shouldForcePressureGCObserved(gateDiag)
 	priorGate := t.pressureGCGateSnapshot()
+	if gateDiag != nil {
+		gateDiag.PressureGateAfter = memoryDiagnosticPressureGate(priorGate)
+		trace.gcGate = gateDiag
+		t.stageMemoryDiagnostic(MemoryDiagnosticEvent{Kind: MemoryDiagnosticEventGCGate, At: gateDiag.At, GCGate: gateDiag})
+	}
 	before := t.readFootprint()
-	coverArmed = t.releaseMemoryCollecting(collect)
+	coverArmed = t.releaseMemoryCollecting(collect, "pressure")
 	after := t.readFootprint()
 	t.notePressureReclaimOutcome(priorGate, runtimeReclaimable, before, after, collect)
 	stage := "cache+gc"
@@ -3263,6 +3604,66 @@ func (t *adaptiveTimer) runPressureReclaim() (coverArmed bool) {
 		GCTrigger:   gcTrigger,
 		GCMode:      gcMode,
 	})
+	if trace != nil {
+		trace.add(MemoryDiagnosticReclaimStep{
+			Name: "pressure-gate", Executed: collect, Outcome: map[bool]string{true: "allowed", false: "suppressed"}[collect],
+			Reason: gateDiag.Reason, BeforeBytes: before.bytes, Measured: before.measured,
+		})
+		cacheFlushed := t.cacheFile != nil
+		cacheStep := MemoryDiagnosticReclaimStep{Name: "cache-file-flush", Executed: cacheFlushed, BeforeBytes: before.bytes}
+		if cacheFlushed {
+			cacheStep.Outcome = "ran"
+		} else {
+			cacheStep.Outcome = "no-capability"
+			cacheStep.Reason = "cacheFile is nil"
+		}
+		trace.add(cacheStep)
+		runtimeStep := MemoryDiagnosticReclaimStep{Name: reclaimLayerRuntime, Executed: collect, BeforeBytes: before.bytes}
+		if collect {
+			runtimeStep.Outcome = "ran"
+			runtimeStep.AfterBytes = after.bytes
+			runtimeStep.Measured = before.measured && after.measured
+		} else {
+			runtimeStep.Outcome = "gate-denied"
+			runtimeStep.Reason = gateDiag.Reason
+			runtimeStep.AfterBytes = after.bytes
+			runtimeStep.Measured = before.measured && after.measured
+		}
+		trace.add(runtimeStep)
+		measured := before.measured && after.measured
+		if measured && droppedBytes(before, after) < defaultIdleBenefitFloor {
+			trace.outcome = "low-yield"
+		} else if measured {
+			trace.outcome = "completed"
+		} else {
+			trace.outcome = "unmeasured"
+		}
+		if !collect {
+			trace.stopReason = "pressure-gc-suppressed"
+		}
+		t.stageMemoryDiagnostic(MemoryDiagnosticEvent{
+			Kind: MemoryDiagnosticEventReclaim,
+			At:   t.clockNow(),
+			Reclaim: &MemoryDiagnosticReclaim{
+				At:                t.clockNow(),
+				Kind:              reclaimActionKindPressure,
+				Variant:           trace.variant,
+				Stage:             measuredStage(stage, before, after),
+				BeforeBytes:       before.bytes,
+				AfterBytes:        after.bytes,
+				GainBytes:         droppedBytes(before, after),
+				Measured:          measured,
+				BelowBenefitFloor: measured && droppedBytes(before, after) < defaultIdleBenefitFloor,
+				Mode:              t.policyMode.String(),
+				GCTrigger:         gcTrigger,
+				GCMode:            gcMode,
+				Outcome:           trace.outcome,
+				StopReason:        trace.stopReason,
+				Steps:             trace.steps,
+				GCGate:            trace.gcGate,
+			},
+		})
+	}
 	return coverArmed
 }
 
@@ -3303,15 +3704,38 @@ func (t *adaptiveTimer) runPressureReclaim() (coverArmed bool) {
 func (t *adaptiveTimer) runCrisisReclaim(request *reclaimRequest) (coveredShed bool) {
 	t.releaseAccess.Lock()
 	defer t.releaseAccess.Unlock()
+	var trace *memoryDiagnosticReclaimTrace
+	if t.memoryDiagnosticsEnabled() {
+		trace = &memoryDiagnosticReclaimTrace{variant: "crisis"}
+	}
 
 	current := t.readSample()
 	currentReading := sampleReading(current)
 	t.logCrisisRecheck("entry", current)
+	if trace != nil {
+		entryOutcome := "reset-owed"
+		if request.reportOnly {
+			entryOutcome = "report-only"
+		} else if !currentReading.measured {
+			entryOutcome = "unmeasured-keeps-reset"
+		} else if !t.atOrAboveCrisisExit(current) {
+			entryOutcome = "below-crisis-exit-line"
+		}
+		trace.add(MemoryDiagnosticReclaimStep{
+			Name: "entry-recheck", Executed: false, Outcome: entryOutcome,
+			BeforeBytes: current.usage, AfterBytes: current.usage, Measured: currentReading.measured,
+		})
+	}
 	if !request.reportOnly && currentReading.measured && !t.atOrAboveCrisisExit(current) {
 		t.logger.Trace("crisis reset skipped, footprint fell below the crisis exit line: ",
 			byteformats.FormatMemoryBytes(current.usage), t.logDetails(current))
 		// The revocation cancels the reset and nothing else. The layers the explicit pass handed
 		// over are still owed, and this is the executor slot they were waiting for.
+		if trace != nil {
+			trace.outcome = "revoked-below-crisis-exit-line"
+			trace.stopReason = "entry-recheck-revoked"
+			t.stageReclaimAttempt(reclaimActionKindCrisis, trace, currentReading)
+		}
 		t.resumePostCloseContinuationLocked()
 		return false
 	}
@@ -3345,8 +3769,19 @@ func (t *adaptiveTimer) runCrisisReclaim(request *reclaimRequest) (coveredShed b
 		// pass or hide whose record owns it. With no continuation, this pass owns the cheap layer.
 		if t.trimCaches != nil && owed == nil {
 			cacheEntries = t.trimCaches(context.Background())
+			if trace != nil {
+				cacheAfter := t.readFootprint()
+				trace.add(MemoryDiagnosticReclaimStep{
+					Name: reclaimLayerCache, Executed: true, Outcome: "ran",
+					BeforeBytes: currentReading.bytes, AfterBytes: cacheAfter.bytes,
+					Measured:            currentReading.measured && cacheAfter.measured,
+					CacheEntriesRemoved: cacheEntries, CacheEntriesKnown: cacheEntries >= 0,
+				})
+			}
+		} else if trace != nil {
+			trace.add(MemoryDiagnosticReclaimStep{Name: reclaimLayerCache, Executed: false, Outcome: "skipped", Reason: "owned by post-close continuation or trimCaches is nil"})
 		}
-	} else if t.crisisCheapPhaseRevokes(request) {
+	} else if t.crisisCheapPhaseRevokesWithTrace(request, trace) {
 		// The layers that own no socket returned the process under the armed line on their
 		// own. The reset is not owed: it exists to end live paths, and there is nothing left
 		// to earn that cost. See crisisCheapPhaseRevokes.
@@ -3375,12 +3810,17 @@ func (t *adaptiveTimer) runCrisisReclaim(request *reclaimRequest) (coveredShed b
 	} else {
 		t.logCrisisDecision(request, current, ", resetting network")
 		t.releaseNetworkMemory(context.Background())
+		trace.add(MemoryDiagnosticReclaimStep{Name: "network-reset", Executed: true, Outcome: "ran", BeforeBytes: current.usage, Measured: currentReading.measured})
 		// The aggressive network reset calls NetworkManager.trimIdleOwners, the same
 		// CloseIdleConnections path as the production shed hooks. This is the coverage the
 		// Guard's one-edge crisis cover promises; report-only and revoked paths return false.
 		coveredShed = true
 	}
-	t.releaseMemoryCollecting(owed == nil)
+	trace.add(MemoryDiagnosticReclaimStep{
+		Name: "release-memory-collect", Executed: true, BeforeBytes: current.usage,
+		Measured: currentReading.measured, Reason: fmt.Sprintf("collectGC=%t", owed == nil),
+	})
+	t.releaseMemoryCollecting(owed == nil, "crisis-reset")
 	// The destructive reset really ran: ReleaseMemory retired the reusable pools,
 	// releaseMemoryCollecting flushed the cache and forced the collection (or a post-close
 	// continuation will). A crisis therefore covers the whole ladder for the empty
@@ -3404,9 +3844,10 @@ func (t *adaptiveTimer) runCrisisReclaim(request *reclaimRequest) (coveredShed b
 		crisisGC = "crisis"
 		crisisGCMode = "forced"
 	}
+	finalStage := measuredStage(crisisStage(request), currentReading, afterReading)
 	t.reclaim.record(reclaimActionRecord{
 		Kind:                reclaimActionKindCrisis,
-		Stage:               measuredStage(crisisStage(request), currentReading, afterReading),
+		Stage:               finalStage,
 		At:                  t.clockNow(),
 		BeforeBytes:         current.usage,
 		AfterBytes:          after.usage,
@@ -3417,6 +3858,35 @@ func (t *adaptiveTimer) runCrisisReclaim(request *reclaimRequest) (coveredShed b
 		GCTrigger:           crisisGC,
 		GCMode:              crisisGCMode,
 	})
+	if trace != nil && t.memoryDiagnosticsEnabled() {
+		now := t.clockNow()
+		trace.outcome = "crisis-completed"
+		if request.reportOnly {
+			trace.outcome = "report-only-completed"
+		}
+		t.stageMemoryDiagnostic(MemoryDiagnosticEvent{
+			Kind: MemoryDiagnosticEventReclaim,
+			At:   now,
+			Reclaim: &MemoryDiagnosticReclaim{
+				At:                  now,
+				Kind:                reclaimActionKindCrisis,
+				Variant:             "crisis",
+				Stage:               finalStage,
+				BeforeBytes:         current.usage,
+				AfterBytes:          after.usage,
+				GainBytes:           droppedBytes(currentReading, afterReading),
+				Measured:            currentReading.measured && afterReading.measured,
+				CacheEntriesRemoved: cacheEntries,
+				CacheEntriesKnown:   cacheEntries >= 0,
+				Mode:                t.policyMode.String(),
+				GCTrigger:           crisisGC,
+				GCMode:              crisisGCMode,
+				Outcome:             trace.outcome,
+				StopReason:          trace.stopReason,
+				Steps:               trace.steps,
+			},
+		})
+	}
 	if t.recorder != nil {
 		t.recorder.recordReset(request.reason, current, after, request.connections, request.reportOnly)
 		t.recorder.snapshot(SnapshotReasonReset, current, t.belowTrigger(after), false)
@@ -3493,12 +3963,17 @@ func (t *adaptiveTimer) logCrisisDecision(request *reclaimRequest, current memor
 // extra collection would be charged for no decision), and it touches no owner directly:
 // the L1 capability is the same one the idle and post-close ladders use.
 func (t *adaptiveTimer) crisisCheapPhaseRevokes(request *reclaimRequest) bool {
+	return t.crisisCheapPhaseRevokesWithTrace(request, nil)
+}
+
+func (t *adaptiveTimer) crisisCheapPhaseRevokesWithTrace(request *reclaimRequest, trace *memoryDiagnosticReclaimTrace) bool {
 	if request == nil || request.reportOnly {
 		return false
 	}
 	if t.trimCaches == nil {
 		// Nothing cheap to run: a collection alone would not tell us anything the reset's
 		// own collection does not.
+		trace.add(MemoryDiagnosticReclaimStep{Name: "cheap-phase", Executed: false, Outcome: "skipped", Reason: "trimCaches is nil"})
 		return false
 	}
 	if t.memoryLimit == 0 {
@@ -3507,6 +3982,7 @@ func (t *adaptiveTimer) crisisCheapPhaseRevokes(request *reclaimRequest) bool {
 		// has no such calibrated ceiling - the reading is the operating system's spare
 		// memory, not this process's distance from a limit - so the cheap phase would be
 		// guessing how much room there is. That mode keeps the reset-first order.
+		trace.add(MemoryDiagnosticReclaimStep{Name: "cheap-phase", Executed: false, Outcome: "skipped", Reason: "memoryLimit is 0"})
 		return false
 	}
 	before := t.readSample()
@@ -3514,18 +3990,36 @@ func (t *adaptiveTimer) crisisCheapPhaseRevokes(request *reclaimRequest) bool {
 	// Past the budget there is nothing to learn: the line that ends the process has been
 	// crossed, and the destructive pass is owed regardless of what a trim would return.
 	if before.usage >= t.memoryLimit {
+		trace.add(MemoryDiagnosticReclaimStep{Name: "cheap-phase", Executed: false, Outcome: "skipped", Reason: "usage at or above memoryLimit"})
 		return false
 	}
 	layers := make([]string, 0, 2)
 	cacheEntries := t.trimCaches(context.Background())
 	layers = append(layers, reclaimLayerCache)
+	cacheAfterReading := beforeReading
+	if trace != nil {
+		cacheAfterReading = t.readFootprint()
+		trace.add(MemoryDiagnosticReclaimStep{
+			Name: reclaimLayerCache, Executed: true, Outcome: "ran",
+			BeforeBytes: beforeReading.bytes, AfterBytes: cacheAfterReading.bytes,
+			Measured:            beforeReading.measured && cacheAfterReading.measured,
+			CacheEntriesRemoved: cacheEntries, CacheEntriesKnown: cacheEntries >= 0,
+		})
+	}
 	// The collection is what lets the re-measurement see the references the cache walk just
 	// dropped; without it an L1 trim is invisible to the footprint for as long as the runtime
 	// keeps the spans.
-	t.freeOSMemoryNow()
+	t.freeOSMemoryNowFor("crisis-cheap-phase")
 	layers = append(layers, reclaimLayerRuntime)
 	after := t.readSample()
 	afterReading := sampleReading(after)
+	if trace != nil {
+		trace.add(MemoryDiagnosticReclaimStep{
+			Name: reclaimLayerRuntime, Executed: true, Outcome: "ran",
+			BeforeBytes: cacheAfterReading.bytes, AfterBytes: afterReading.bytes,
+			Measured: cacheAfterReading.measured && afterReading.measured,
+		})
+	}
 	t.logCrisisRecheck("collection", after)
 	settled := false
 	if afterReading.measured && t.atOrAboveCrisisExit(after) && after.usage < t.memoryLimit {
@@ -3540,9 +4034,13 @@ func (t *adaptiveTimer) crisisCheapPhaseRevokes(request *reclaimRequest) bool {
 			afterReading = sampleReading(after)
 			settled = true
 			t.logCrisisRecheck("settled", after)
+			if trace != nil {
+				trace.add(MemoryDiagnosticReclaimStep{Name: "settle-resample", Executed: true, Outcome: "resampled", AfterBytes: after.usage, Measured: afterReading.measured})
+			}
 		}
 	}
 	if !afterReading.measured || t.atOrAboveCrisisExit(after) {
+		trace.add(MemoryDiagnosticReclaimStep{Name: "reset-decision", Executed: false, Outcome: "not-revoked", Reason: "still at/above crisis exit or unmeasured"})
 		t.logger.Trace("crisis cheap phase: not enough to revoke the reset (stage=",
 			layeredStage(layers, ""), ", settled=", settled, "), before ",
 			byteformats.FormatMemoryBytes(before.usage), " -> after ",
@@ -3556,9 +4054,10 @@ func (t *adaptiveTimer) crisisCheapPhaseRevokes(request *reclaimRequest) bool {
 		// the platform ledger catching up.
 		stageSuffix = " (reset skipped, settled)"
 	}
+	stage := measuredStage(layeredStage(layers, stageSuffix), beforeReading, afterReading)
 	t.reclaim.record(reclaimActionRecord{
 		Kind:                reclaimActionKindCrisis,
-		Stage:               measuredStage(layeredStage(layers, stageSuffix), beforeReading, afterReading),
+		Stage:               stage,
 		At:                  t.clockNow(),
 		BeforeBytes:         before.usage,
 		AfterBytes:          after.usage,
@@ -3569,6 +4068,34 @@ func (t *adaptiveTimer) crisisCheapPhaseRevokes(request *reclaimRequest) bool {
 		GCTrigger:           "crisis",
 		GCMode:              "forced",
 	})
+	if trace != nil && t.memoryDiagnosticsEnabled() {
+		trace.add(MemoryDiagnosticReclaimStep{Name: "network-reset", Executed: false, Outcome: "reset-skipped", Reason: "cheap phase revoked the reset"})
+		trace.outcome = "crisis-revoked-by-cheap-phase"
+		trace.stopReason = "network-reset-skipped"
+		now := t.clockNow()
+		t.stageMemoryDiagnostic(MemoryDiagnosticEvent{
+			Kind: MemoryDiagnosticEventReclaim,
+			At:   now,
+			Reclaim: &MemoryDiagnosticReclaim{
+				At:                  now,
+				Kind:                reclaimActionKindCrisis,
+				Variant:             "crisis-cheap-phase",
+				Stage:               stage,
+				BeforeBytes:         before.usage,
+				AfterBytes:          after.usage,
+				GainBytes:           droppedBytes(beforeReading, afterReading),
+				Measured:            beforeReading.measured && afterReading.measured,
+				CacheEntriesRemoved: cacheEntries,
+				CacheEntriesKnown:   cacheEntries >= 0,
+				Mode:                t.policyMode.String(),
+				GCTrigger:           "crisis",
+				GCMode:              "forced",
+				Outcome:             trace.outcome,
+				StopReason:          trace.stopReason,
+				Steps:               trace.steps,
+			},
+		})
+	}
 	t.logger.Warn("memory crisis resolved by the non-destructive layers, network reset skipped (",
 		crisisReasonName(request), "), usage: ",
 		byteformats.FormatMemoryBytes(before.usage), " -> ", byteformats.FormatMemoryBytes(after.usage))
@@ -3762,17 +4289,8 @@ func (t *adaptiveTimer) crisisQueued() bool {
 	return t.crisisInFlight || t.reclaimStopped
 }
 
-// shouldFreeOSMemory decides whether the runtime layer is justified.
-func (t *adaptiveTimer) shouldFreeOSMemory(sample memorySample) bool {
-	if t.atOrAboveArmed(sample) {
-		return true
-	}
-	reclaimable := readRuntimeReclaimableBytes()
-	if t.runtimeReclaimable != nil {
-		reclaimable = t.runtimeReclaimable()
-	}
-	return reclaimable >= defaultIdleBenefitFloor
-}
+// shouldFreeOSMemory decides whether the runtime layer is justified. Its implementation is
+// evaluateFreeOSMemoryGate in memory_diagnostics_wiring.go (one predicate chain, optional trace).
 
 func (t *adaptiveTimer) atOrAboveArmed(sample memorySample) bool {
 	switch t.policyMode {
@@ -3874,7 +4392,7 @@ func (t *adaptiveTimer) belowTrigger(sample memorySample) bool {
 }
 
 func (t *adaptiveTimer) releaseMemory() {
-	t.releaseMemoryCollecting(true)
+	t.releaseMemoryCollecting(true, "release")
 }
 
 // publishReclaimCriticalPressure is the timer's single Critical-pressure write path for the
@@ -3993,7 +4511,7 @@ func (t *adaptiveTimer) publishReclaimCriticalPressure() (coverArmed bool) {
 // references the walk is about to release, and collecting again afterwards would charge one
 // diagnostic action two full GCs. The completion's runtime layer is then the single collection,
 // after L2. Every other caller still collects here, exactly once.
-func (t *adaptiveTimer) releaseMemoryCollecting(collect bool) (coverArmed bool) {
+func (t *adaptiveTimer) releaseMemoryCollecting(collect bool, diagnosticTrigger string) (coverArmed bool) {
 	// The hook runs BEFORE the destructive work, so a test can hold a callback inside the
 	// in-flight barrier and observe whether stop() waits for it. Placed after the work it would
 	// only prove the work had already happened.
@@ -4010,7 +4528,7 @@ func (t *adaptiveTimer) releaseMemoryCollecting(collect bool) (coverArmed bool) 
 	coverArmed = t.publishReclaimCriticalPressure()
 	badCleanup()
 	if collect {
-		t.freeOSMemoryNow()
+		t.freeOSMemoryNowFor(diagnosticTrigger)
 	}
 	return coverArmed
 }

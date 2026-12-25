@@ -684,32 +684,9 @@ func (t *adaptiveTimer) memoryDirectorOwnerReceiptContinuationAllowedLocked(stat
 }
 
 func (t *adaptiveTimer) memoryDirectorCanOfferWithReceiptContinuationLocked(state pressureState, triggered bool, now time.Time, allowReceiptContinuation bool) bool {
-	if t.policyMode != policyModeNetworkExtension {
-		return false
-	}
-	if state != pressureStateTriggered || triggered {
-		return false
-	}
-	if t.pendingReclaim != nil || t.inFlightReclaim != reclaimNone {
-		return false
-	}
-	if t.crisisInFlight || t.pressureInFlight || t.idleInFlight || t.postCloseInFlight ||
-		t.postCloseRequested || t.postCloseResume != nil || len(t.postCloseLateObservations) > 0 {
-		return false
-	}
-	if now.Sub(t.lastRelease) < defaultReleaseInterval {
-		return false
-	}
-	if now.Before(t.idleCooldownUntil) {
-		sameCrisisCooldown := t.memoryDirectorCrisisCompleted && t.memoryDirectorCrisisBaselineValid &&
-			t.idleCooldownUntil.Equal(t.memoryDirectorCrisisCooldownUntil)
-		rebound := sameCrisisCooldown && t.memoryDirectorCrisisRebound
-		receiptContinuation := sameCrisisCooldown && allowReceiptContinuation
-		if !rebound && !receiptContinuation {
-			return false
-		}
-	}
-	return true
+	// The single implementation of the predicate chain lives in memory_diagnostics_wiring.go so
+	// the real decision and the optional trace cannot drift. nil attempt = no trace, no allocation.
+	return t.memoryDirectorGateEvaluateLocked(state, triggered, now, allowReceiptContinuation, nil)
 }
 
 // memoryDirectorReceiptIsAppliedOwnerLocked reports whether Next is about to accept this
@@ -891,7 +868,9 @@ func (t *adaptiveTimer) memoryDirectorStepWithFlowsLocked(sample memorySample, c
 func (t *adaptiveTimer) memoryDirectorStepWithFlowsAndTUNLocked(sample memorySample, connections int, state pressureState, triggered bool, stats adapter.MemoryCacheStats, flows []adapter.FlowObservation, flowSummary adapter.FlowReclaimSummary, tunObservation adapter.TUNMemoryObservation, observationSequence uint64) MemoryDirectorDecision {
 	now := t.clockNow()
 	t.memoryDirectorEnsureInstanceLocked()
+	crisisReboundWasLatched := t.memoryDirectorCrisisRebound
 	t.memoryDirectorObserveCrisisReboundLocked(sample, state, observationSequence)
+	crisisReboundArmedNow := !crisisReboundWasLatched && t.memoryDirectorCrisisRebound
 	t.memoryDirectorRefreshFlowReturnsLocked(now, observationSequence)
 	flowReturnPending := t.memoryDirectorPendingFlowReturnLocked()
 	if !t.memoryDirectorHaveDNSGeneration || stats.PolicyGeneration != t.memoryDirectorDNSPolicyGeneration || stats.NetworkGeneration != t.memoryDirectorDNSNetworkGeneration {
@@ -968,10 +947,43 @@ func (t *adaptiveTimer) memoryDirectorStepWithFlowsAndTUNLocked(sample memorySam
 		// construction, and anchor the baseline/last usage to this poll's sample.
 		t.memoryDirectorConsumeCrisisReboundLocked(sample.usage)
 	}
+	var diagnosticOffer *MemoryDiagnosticOffer
+	if t.memoryDiagnosticsEnabled() {
+		diagnosticOffer = &MemoryDiagnosticOffer{
+			At:                  now,
+			ObservationSequence: observationSequence,
+			Generation:          obs.Generation,
+			InstanceID:          obs.InstanceID,
+			LifecycleGeneration: obs.LifecycleGeneration,
+			Known:               known,
+			FootprintBytes:      obs.FootprintBytes,
+			Connections:         connections,
+			PolicyMode:          t.policyMode.String(),
+			State:               state.String(),
+			Triggered:           triggered,
+		}
+	}
 	var candidates []MemoryDirectorCandidate
-	if known && flowReturnPending == nil && flowRetestPending == nil &&
-		(t.memoryDirectorCanOfferLocked(state, triggered, now) ||
-			t.memoryDirectorOwnerReceiptContinuationAllowedLocked(state, triggered, now, ownerReceiptContinuation)) {
+	offerAllowed := false
+	if known && flowReturnPending == nil && flowRetestPending == nil {
+		if diagnosticOffer != nil {
+			diagnosticOffer.ReachedGate = true
+			diagnosticOffer.GateContext = t.memoryDiagnosticGateContextLocked(now, triggered, ownerReceiptContinuation)
+			var attempt MemoryDiagnosticGateAttempt
+			offerAllowed = t.memoryDirectorGateEvaluateLocked(state, triggered, now, false, &attempt)
+			diagnosticOffer.GateAttempts = append(diagnosticOffer.GateAttempts, attempt)
+			if !offerAllowed {
+				var continuationAttempt MemoryDiagnosticGateAttempt
+				offerAllowed = t.memoryDirectorGateEvaluateLocked(state, triggered, now, ownerReceiptContinuation, &continuationAttempt)
+				diagnosticOffer.GateAttempts = append(diagnosticOffer.GateAttempts, continuationAttempt)
+			}
+		} else {
+			// The historical boolean gate, unchanged, when diagnostics are off.
+			offerAllowed = t.memoryDirectorCanOfferLocked(state, triggered, now) ||
+				t.memoryDirectorOwnerReceiptContinuationAllowedLocked(state, triggered, now, ownerReceiptContinuation)
+		}
+	}
+	if offerAllowed {
 		if candidate, ok := memoryDirectorDNSCacheCandidate(stats, footprint, t.limitThresholds.trigger, t.memoryDirectorDNSGeneration); ok {
 			candidates = append(candidates, candidate)
 		}
@@ -988,6 +1000,11 @@ func (t *adaptiveTimer) memoryDirectorStepWithFlowsAndTUNLocked(sample memorySam
 				candidates = append(candidates, candidate)
 			}
 		}
+	}
+	if diagnosticOffer != nil {
+		diagnosticOffer.Preconditions = memoryDiagnosticOfferPreconditions(known, flowReturnPending == nil, flowRetestPending == nil)
+		diagnosticOffer.CandidatesBuilt = len(candidates)
+		diagnosticOffer.Offered = offerAllowed
 	}
 	decision := t.memoryDirector.Next(obs, candidates, receipts)
 	if decision.Sequence == 0 {
@@ -1087,6 +1104,101 @@ func (t *adaptiveTimer) memoryDirectorStepWithFlowsAndTUNLocked(sample memorySam
 		}
 	}
 	t.memoryDirectorMaybeRestoreLocked(state, known, stats, now)
+	if diagnosticOffer != nil {
+		diagnosticOffer.DecisionKind = decision.Kind.String()
+		diagnosticOffer.DecisionReason = decision.Reason
+		diagnosticOffer.DecisionSequence = decision.Sequence
+		diagnosticOffer.ActionID = decision.ActionID
+		diagnosticOffer.DedupKey = decision.DedupKey
+		diagnosticOffer.Outcome = string(decision.Outcome)
+		diagnosticOffer.ReceiptApplied = decision.ReceiptApplied
+		diagnosticOffer.CreditedBytes = decision.CreditedBytes
+		diagnosticOffer.RemainingEstimateBytes = decision.RemainingEstimateBytes
+		diagnosticOffer.PendingActionID = decision.PendingActionID
+		diagnosticOffer.WaitUntil = decision.WaitUntil
+		diagnosticOffer.DeadlineSignal = string(decision.DeadlineSignal)
+		diagnosticOffer.IgnoredReceipts = decision.IgnoredReceipts
+		diagnosticOffer.IgnoredReason = decision.IgnoredReason
+		for _, rejected := range decision.Rejected {
+			diagnosticOffer.Rejected = append(diagnosticOffer.Rejected, MemoryDiagnosticRejected{
+				CandidateID:   rejected.CandidateID,
+				Kind:          string(rejected.Kind),
+				Owner:         rejected.Owner,
+				Generation:    rejected.Generation,
+				EstimateBytes: rejected.EstimateBytes,
+				TargetBytes:   rejected.TargetBytes,
+				Available:     rejected.Available,
+				Reason:        rejected.Reason,
+				CooldownUntil: rejected.CooldownUntil,
+			})
+		}
+		if decision.Retest != nil {
+			diagnosticOffer.Retest = &MemoryDiagnosticRetest{
+				ActionID:             decision.Retest.ActionID,
+				ObservationSequence:  observationSequence,
+				ObservedAt:           decision.Retest.ObservedAt,
+				FootprintBytes:       decision.Retest.FootprintBytes,
+				BeforeFootprintBytes: decision.Retest.BeforeFootprintBytes,
+				DeltaBytes:           decision.Retest.DeltaBytes,
+				Known:                decision.Retest.Known,
+			}
+		}
+		for _, late := range decision.LateReceipts {
+			diagnosticOffer.LateReceipts = append(diagnosticOffer.LateReceipts, MemoryDiagnosticLateReceipt{
+				ActionID:            late.ActionID,
+				CandidateID:         late.CandidateID,
+				Generation:          late.Generation,
+				Executed:            late.Executed,
+				RequestedBytes:      late.RequestedBytes,
+				ActualReleasedBytes: late.ActualReleasedBytes,
+				WaitKind:            string(late.WaitKind),
+				ReceivedAt:          late.ReceivedAt,
+			})
+		}
+		t.stageMemoryDiagnostic(MemoryDiagnosticEvent{
+			Kind:                     MemoryDiagnosticEventOffer,
+			At:                       now,
+			InstanceID:               obs.InstanceID,
+			LifecycleGeneration:      obs.LifecycleGeneration,
+			Generation:               obs.Generation,
+			GenerationKnown:          true,
+			ObservationSequence:      observationSequence,
+			ObservationSequenceKnown: true,
+			ActionID:                 decision.ActionID,
+			Offer:                    diagnosticOffer,
+		})
+	}
+	// The crisis-rebound latch is set at its actual decision point (above). Record the first
+	// sample that armed it, with the completed observation-sequence fence and the baseline.
+	if crisisReboundArmedNow {
+		rebound := &MemoryDiagnosticRebound{
+			Source:                  "crisis-latch",
+			Event:                   "first-rise",
+			ObservationSequence:     observationSequence,
+			Generation:              obs.Generation,
+			SampleAt:                now,
+			BaseObservationSequence: t.memoryDirectorCrisisCompletedSeq,
+			BaseFootprintBytes:      t.memoryDirectorCrisisBaselineUsage,
+			FootprintBytes:          sample.usage,
+			DeltaBytes:              int64(sample.usage) - int64(t.memoryDirectorCrisisBaselineUsage),
+			CompletedSequence:       t.memoryDirectorCrisisCompletedSeq,
+		}
+		if !t.memoryDirectorCrisisCompletedAt.IsZero() {
+			rebound.SinceCompletion = int64(now.Sub(t.memoryDirectorCrisisCompletedAt))
+		}
+		t.stageMemoryDiagnostic(MemoryDiagnosticEvent{
+			Kind:                     MemoryDiagnosticEventRebound,
+			At:                       now,
+			InstanceID:               t.memoryDirectorInstanceID,
+			LifecycleGeneration:      t.memoryDirectorLifecycleGeneration,
+			Generation:               obs.Generation,
+			GenerationKnown:          true,
+			ObservationSequence:      observationSequence,
+			ObservationSequenceKnown: true,
+			Rebound:                  rebound,
+		})
+	}
+	t.memoryDiagnosticObserveReboundLocked(obs, observationSequence, decision, now)
 	return decision
 }
 

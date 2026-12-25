@@ -62,6 +62,28 @@ type Service struct {
 	// reclaim observes what the memory-reclaim executor actually did. It owns no policy and cannot
 	// start a pass; it is the bounded record the report reads. See reclaim_observation.go.
 	reclaim *reclaimObserver
+	// diagnostics is the optional additive memory-diagnostics feed. It is nil until
+	// EnableMemoryDiagnostics installs one; nil means every old path stays cost-free.
+	diagnostics atomic.Pointer[MemoryDiagnosticObserver]
+}
+
+// EnableMemoryDiagnostics installs (or replaces) the optional read-only diagnostics feed for this
+// Service and its current/new timer. sink may be nil to keep only the bounded in-process
+// snapshot; see MemoryDiagnosticSink for the non-blocking callback contract. It schedules no work
+// and changes no policy. Call it before Start for a deterministic enable.
+func (s *Service) EnableMemoryDiagnostics(sink MemoryDiagnosticSink) *MemoryDiagnosticObserver {
+	observer := newMemoryDiagnosticObserver(sink)
+	s.diagnostics.Store(observer)
+	if timer := s.adaptiveTimer.Load(); timer != nil {
+		timer.diagnostics.Store(observer)
+	}
+	return observer
+}
+
+// MemoryDiagnostics returns the observer installed by EnableMemoryDiagnostics, or nil. A nil
+// observer is the default (off) state; it can be distinguished from an enabled empty snapshot.
+func (s *Service) MemoryDiagnostics() *MemoryDiagnosticObserver {
+	return s.diagnostics.Load()
 }
 
 var serviceLifecycleGenerationSeq atomic.Uint64
@@ -539,6 +561,9 @@ func (s *Service) startTimer() error {
 	}
 	timer := newAdaptiveTimer(s.logger, s.network, s.connections, service.FromContext[adapter.CacheFile](s.ctx), s.recorder, &s.pressure, s.timerConfig)
 	timer.memoryDirectorLifecycleGeneration = s.lifecycleGeneration
+	if observer := s.diagnostics.Load(); observer != nil {
+		timer.diagnostics.Store(observer)
+	}
 	// The observer and shared reclaim claim are attached before the timer is started: start() may
 	// schedule a poll immediately, and the guard's shed hooks must already race the same claim.
 	timer.reclaimClaim.Store(s.guard.ReclaimClaim())
