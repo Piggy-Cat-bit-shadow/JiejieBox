@@ -3414,10 +3414,10 @@
       "repo": "Piggy-Cat-bit-shadow/sing-box-for-apple",
       "branch": "main",
       "tip": "3cd7d43744cac3affe1aee56b28d920786535daa",
-      "pin": "3cd7d43744cac3affe1aee56b28d920786535daa",
-      "relation": "identical",
+      "pin": "e16ed4ed5a48959af049e1724661a5d66a0bb896",
+      "relation": "ahead",
       "policy": "update",
-      "observed_at": "2026-12-23",
+      "observed_at": "2026-12-25",
       "note": "2026-12-23 JJB-IOS-MEM-02 M09: Apple main tip 890634cc2142 (optional PacketFlow memory control + retained counters + reload order); Windows hostcheck/parse pass, Xcode/device M18."
     },
     {
