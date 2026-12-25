@@ -124,9 +124,10 @@ func TestProductionStartStopPowerDiagnosticsSurviveArchive(t *testing.T) {
 		BasePath: basePath, Logger: log.NewNOPFactory().Logger(),
 		GateInterval: 20 * time.Millisecond, SampleInterval: 20 * time.Millisecond,
 		BurstInterval: 10 * time.Millisecond, FlushInterval: time.Hour, FallbackInterval: time.Hour,
-		ProfileCallback:   func(string) {},
-		ConnectionStats:   started.ConnectionStats,
-		AuxiliarySnapshot: started.MemoryResourceSnapshot,
+		ProfileCallback:           func(string) {},
+		ConnectionStats:           started.ConnectionStats,
+		AuxiliarySnapshot:         started.MemoryResourceSnapshot,
+		ValidateAuxiliarySnapshot: started.AuxiliarySnapshotStillCurrent,
 	}))
 	t.Cleanup(func() { _ = manager.Close() })
 	service.MustRegister[*powerreport.Manager](ctx, manager)

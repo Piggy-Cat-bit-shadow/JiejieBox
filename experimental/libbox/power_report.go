@@ -35,9 +35,10 @@ func PowerReportOptions(startedService *daemon.StartedService) powerreport.Optio
 		// The tracker view is read through the captured instance, so a reload cannot mix the
 		// counts of two boxes, and the generation travels with the numbers.
 		ConnectionStats: startedService.ConnectionStats,
-		// Optional auxiliary owner/platform view is sampled by the recorder's existing worker
-		// before taking access; absence on a platform is explicit in its JSON, never zero-filled.
-		AuxiliarySnapshot: startedService.MemoryResourceSnapshot,
+		// Optional owner/platform view is read by the recorder's one optional sampler goroutine,
+		// with a bounded worker wait and a post-read generation check. Absence is explicit.
+		AuxiliarySnapshot:         startedService.MemoryResourceSnapshot,
+		ValidateAuxiliarySnapshot: startedService.AuxiliarySnapshotStillCurrent,
 		LogCallback: func() []byte {
 			return formatLogEntries(startedService.SavedLog())
 		},

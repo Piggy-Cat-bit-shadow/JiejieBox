@@ -44,8 +44,17 @@ type samplingStats struct {
 	// non-zero value means the timeline has a hole and why.
 	RecordsDropped uint64 `json:"recordsDropped,omitempty"`
 	// DiagnosticsDropped counts accepted-path diagnostic facts lost because the non-blocking
-	// producer queue was full. Non-zero means the diagnostics stream has a hole.
+	// producer queue was full or a final capacity overflow could not be written. Non-zero means
+	// the diagnostics stream has a hole.
 	DiagnosticsDropped uint64 `json:"diagnosticsDropped,omitempty"`
+	// DiagnosticsAccepted counts events that entered the producer queue; DiagnosticsDrained
+	// counts those appended to the event stream. At a completed Close, Accepted = Drained +
+	// OverflowDropped (Pending is zero); otherwise Pending makes the end-to-end gap explicit.
+	DiagnosticsAccepted        uint64 `json:"diagnosticsAccepted,omitempty"`
+	DiagnosticsDrained         uint64 `json:"diagnosticsDrained,omitempty"`
+	DiagnosticsQueueDropped    uint64 `json:"diagnosticsQueueDropped,omitempty"`
+	DiagnosticsOverflowDropped uint64 `json:"diagnosticsOverflowDropped,omitempty"`
+	DiagnosticsPending         uint64 `json:"diagnosticsPending,omitempty"`
 }
 
 func (r *Recorder) samplingPlanDocument() samplingPlan {
@@ -65,14 +74,27 @@ func (r *Recorder) samplingStatsDocument() samplingStats {
 	for reason, count := range r.burstTriggers {
 		triggers[reason] = count
 	}
+	queueDropped := r.diagnosticQueueDropped.Load()
+	overflowDropped := r.diagnosticOverflowDropped.Load()
+	accepted := r.diagnosticAccepted.Load()
+	drained := r.diagnosticDrained.Load()
+	var pending uint64
+	if accepted > drained+overflowDropped {
+		pending = accepted - drained - overflowDropped
+	}
 	return samplingStats{
-		BurstsStarted:      r.burstsStarted,
-		BurstsSuppressed:   r.burstsSuppressed,
-		BurstSamples:       r.burstSamples,
-		BurstProfileCut:    r.burstProfileCut,
-		BurstTriggers:      triggers,
-		RecordsDropped:     r.recordsDropped,
-		DiagnosticsDropped: r.diagnosticDropped.Load(),
+		BurstsStarted:              r.burstsStarted,
+		BurstsSuppressed:           r.burstsSuppressed,
+		BurstSamples:               r.burstSamples,
+		BurstProfileCut:            r.burstProfileCut,
+		BurstTriggers:              triggers,
+		RecordsDropped:             r.recordsDropped,
+		DiagnosticsDropped:         queueDropped + overflowDropped,
+		DiagnosticsAccepted:        accepted,
+		DiagnosticsDrained:         drained,
+		DiagnosticsQueueDropped:    queueDropped,
+		DiagnosticsOverflowDropped: overflowDropped,
+		DiagnosticsPending:         pending,
 	}
 }
 

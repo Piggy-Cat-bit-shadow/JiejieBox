@@ -5,6 +5,7 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
+	"sync"
 	"sync/atomic"
 	"testing"
 	"time"
@@ -256,7 +257,7 @@ func TestEnqueuedDiagnosticsAreDrainedByWorkerAndOverflowIsCounted(t *testing.T)
 	recorder.access.Unlock()
 	require.Len(t, recorder.events, cap(recorder.diagnosticQueue))
 	require.EqualValues(t, 1, recorder.samplingStatsDocument().DiagnosticsDropped)
-	recorder.diagnosticClosed.Store(true)
+	recorder.diagnosticClosed = true
 	require.False(t, recorder.EnqueueMemoryDiagnostic(MemoryDiagnosticEvent{Kind: "oom.offer"}))
 }
 
@@ -309,4 +310,215 @@ func TestAuxiliarySnapshotIsReadOutsideRecorderLockByWorker(t *testing.T) {
 	}
 	require.GreaterOrEqual(t, checked, 1)
 	require.True(t, lockWasFree.Load(), "Swift-compatible provider callback must run outside recorder.access")
+}
+
+// D18-return negative control 1: a platform queue.sync that never returns must not keep
+// Recorder.Close from finalizing the archive. The worker is woken by done and the optional
+// sampler is deliberately not joined; accepted urgent facts still reach the archive.
+func TestBlockedAuxiliaryProviderCannotBlockClose(t *testing.T) {
+	entered := make(chan struct{})
+	release := make(chan struct{})
+	var enteredOnce sync.Once
+	basePath := t.TempDir()
+	manager := NewManager()
+	require.NoError(t, manager.Start(Options{
+		BasePath: basePath, SampleInterval: 20 * time.Millisecond,
+		FallbackInterval: 20 * time.Millisecond, FlushInterval: time.Hour,
+		AuxiliarySnapshot: func() AuxiliaryMemorySnapshot {
+			enteredOnce.Do(func() { close(entered) })
+			<-release // simulates an indefinitely blocked platform queue.sync
+			return AuxiliaryMemorySnapshot{
+				Provider: "blockedBridge", Generation: "old", ObservedAt: time.Now(),
+				Data: map[string]any{"lateStaleData": true},
+			}
+		},
+	}))
+	select {
+	case <-entered:
+	case <-time.After(3 * time.Second):
+		t.Fatal("auxiliary provider was never entered")
+	}
+	require.True(t, manager.EnqueueMemoryDiagnostic(MemoryDiagnosticEvent{
+		Kind: "urgent-before-close", Urgent: true, Payload: map[string]any{"marker": "keep-me"},
+	}))
+	recorder := manager.Recorder()
+	draftEvents := filepath.Join(recorder.draftPath, eventsFileName)
+	draftTimeline := filepath.Join(recorder.draftPath, timelineFileName)
+	require.Eventually(t, func() bool {
+		events, err := os.ReadFile(draftEvents)
+		if err != nil || !strings.Contains(string(events), "urgent-before-close") {
+			return false
+		}
+		timeline, err := os.ReadFile(draftTimeline)
+		return err == nil && strings.Contains(string(timeline), "snapshotProviderTimeout")
+	}, 3*time.Second, 10*time.Millisecond)
+	started := time.Now()
+	closeResult := make(chan error, 1)
+	go func() { closeResult <- manager.Close() }()
+	var closeErr error
+	select {
+	case closeErr = <-closeResult:
+	case <-time.After(2 * time.Second):
+		t.Fatal("Recorder.Close blocked on a platform provider that never returned")
+	}
+	require.NoError(t, closeErr)
+	require.Less(t, time.Since(started), time.Second, "close must not wait for the blocked auxiliary sampler")
+	close(release) // release the test goroutine only after archive completion was observed
+	archives, err := os.ReadDir(filepath.Join(basePath, ReportsDirectoryName))
+	require.NoError(t, err)
+	require.Len(t, archives, 1)
+	archivePath := filepath.Join(basePath, ReportsDirectoryName, archives[0].Name())
+	rawEvents, err := os.ReadFile(filepath.Join(archivePath, eventsFileName))
+	require.NoError(t, err)
+	require.Contains(t, string(rawEvents), "urgent-before-close")
+	rawTimeline, err := os.ReadFile(filepath.Join(archivePath, timelineFileName))
+	require.NoError(t, err)
+	require.NotContains(t, string(rawTimeline), "lateStaleData", "late provider data must never enter the archive")
+}
+
+func TestAuxiliaryResultFromReplacedGenerationIsRejected(t *testing.T) {
+	var current atomic.Value
+	current.Store("gen-old")
+	entered := make(chan struct{})
+	release := make(chan struct{})
+	var first atomic.Bool
+	basePath := t.TempDir()
+	manager := NewManager()
+	require.NoError(t, manager.Start(Options{
+		BasePath: basePath, SampleInterval: 20 * time.Millisecond,
+		FallbackInterval: 20 * time.Millisecond, FlushInterval: time.Hour,
+		AuxiliarySnapshot: func() AuxiliaryMemorySnapshot {
+			generation := current.Load().(string)
+			if first.CompareAndSwap(false, true) {
+				close(entered)
+				<-release
+			}
+			return AuxiliaryMemorySnapshot{
+				Provider: "generationBridge", Generation: generation, ObservedAt: time.Now(),
+				Data: map[string]any{"generation": generation, "marker": "data-" + generation},
+			}
+		},
+		ValidateAuxiliarySnapshot: func(snapshot AuxiliaryMemorySnapshot) bool {
+			return snapshot.Generation == current.Load().(string)
+		},
+	}))
+	t.Cleanup(func() { _ = manager.Close() })
+	select {
+	case <-entered:
+	case <-time.After(3 * time.Second):
+		t.Fatal("auxiliary provider was never entered")
+	}
+	// Simulate a reload publishing a new Box generation while the old bridge read is in flight.
+	current.Store("gen-new")
+	close(release)
+	require.True(t, manager.EnqueueMemoryDiagnostic(MemoryDiagnosticEvent{
+		Kind: "urgent-after-reload", Urgent: true, Payload: map[string]any{"marker": "flush"},
+	}))
+	recorder := manager.Recorder()
+	draftEvents := filepath.Join(recorder.draftPath, eventsFileName)
+	draftTimeline := filepath.Join(recorder.draftPath, timelineFileName)
+	require.Eventually(t, func() bool {
+		events, err := os.ReadFile(draftEvents)
+		if err != nil || !strings.Contains(string(events), "urgent-after-reload") {
+			return false
+		}
+		timeline, err := os.ReadFile(draftTimeline)
+		return err == nil && strings.Contains(string(timeline), "providerStaleGeneration")
+	}, 3*time.Second, 10*time.Millisecond)
+	raw, err := os.ReadFile(draftTimeline)
+	require.NoError(t, err)
+	require.NotContains(t, string(raw), "data-gen-old", "old generation values must be rejected even with valid JSON")
+}
+
+func TestQueuedDiagnosticsRespectEventCapacityAndAccountEveryAcceptedFact(t *testing.T) {
+	recorder := NewRecorder(Options{})
+	recorder.started = true
+	recorder.events = make([]eventRecord, eventCapacity-1)
+	for index := range 3 {
+		require.True(t, recorder.EnqueueMemoryDiagnostic(MemoryDiagnosticEvent{
+			Kind: "oom.offer", Payload: map[string]any{"index": index},
+		}))
+	}
+	recorder.access.Lock()
+	recorder.drainQueuedDiagnosticsLocked(false)
+	require.Len(t, recorder.events, eventCapacity, "draining must never exceed the hard event capacity")
+	require.Len(t, recorder.diagnosticQueue, 2, "accepted items beyond the cap stay queued until a flush")
+	stats := recorder.samplingStatsDocument()
+	require.EqualValues(t, 3, stats.DiagnosticsAccepted)
+	require.EqualValues(t, 1, stats.DiagnosticsDrained)
+	require.EqualValues(t, 2, stats.DiagnosticsPending)
+	require.Zero(t, stats.DiagnosticsDropped)
+	// If a final flush cannot succeed, the close path accounts leftovers as explicit overflow.
+	recorder.dropQueuedDiagnosticsLocked()
+	recorder.access.Unlock()
+	stats = recorder.samplingStatsDocument()
+	require.EqualValues(t, 2, stats.DiagnosticsOverflowDropped)
+	require.EqualValues(t, 2, stats.DiagnosticsDropped)
+	require.Zero(t, stats.DiagnosticsPending)
+	require.Equal(t, stats.DiagnosticsAccepted, stats.DiagnosticsDrained+stats.DiagnosticsOverflowDropped)
+}
+
+func TestConcurrentDiagnosticEnqueueAndCloseHasNoUnacceptedLoss(t *testing.T) {
+	basePath := t.TempDir()
+	manager := NewManager()
+	require.NoError(t, manager.Start(Options{
+		BasePath: basePath, SampleInterval: time.Hour, FlushInterval: time.Hour, FallbackInterval: time.Hour,
+	}))
+	var accepted atomic.Uint64
+	var firstAccepted atomic.Bool
+	acceptedReady := make(chan struct{})
+	start := make(chan struct{})
+	var producers sync.WaitGroup
+	for producer := range 24 {
+		producers.Add(1)
+		go func(producer int) {
+			defer producers.Done()
+			<-start
+			for sequence := range 300 {
+				if manager.EnqueueMemoryDiagnostic(MemoryDiagnosticEvent{
+					Kind: "oom.offer", Payload: map[string]any{"producer": producer, "sequence": sequence},
+				}) {
+					accepted.Add(1)
+					if firstAccepted.CompareAndSwap(false, true) {
+						close(acceptedReady)
+					}
+				}
+			}
+		}(producer)
+	}
+	close(start)
+	select {
+	case <-acceptedReady:
+	case <-time.After(3 * time.Second):
+		t.Fatal("no diagnostic producer was accepted before close")
+	}
+	closeResult := make(chan error, 1)
+	go func() { closeResult <- manager.Close() }()
+	producers.Wait()
+	require.NoError(t, <-closeResult)
+	archives, err := os.ReadDir(filepath.Join(basePath, ReportsDirectoryName))
+	require.NoError(t, err)
+	require.Len(t, archives, 1)
+	archivePath := filepath.Join(basePath, ReportsDirectoryName, archives[0].Name())
+	metadataRaw, err := os.ReadFile(filepath.Join(archivePath, metadataFileName))
+	require.NoError(t, err)
+	var metadata struct {
+		SamplingStats samplingStats `json:"samplingStats"`
+	}
+	require.NoError(t, json.Unmarshal(metadataRaw, &metadata))
+	stats := metadata.SamplingStats
+	require.Equal(t, accepted.Load(), stats.DiagnosticsAccepted, "only successful Enqueue calls are accepted")
+	require.Zero(t, stats.DiagnosticsPending, "a completed archive cannot leave accepted diagnostics pending")
+	require.Equal(t, stats.DiagnosticsAccepted, stats.DiagnosticsDrained+stats.DiagnosticsOverflowDropped,
+		"accepted, drained and accepted-but-lost must reconcile exactly; queue-full refusals were never accepted")
+	require.GreaterOrEqual(t, stats.DiagnosticsQueueDropped, uint64(0))
+	events := readJSONLines[eventRecord](t, filepath.Join(archivePath, eventsFileName))
+	var archived uint64
+	for _, event := range events {
+		if event.Diagnostic != nil && strings.HasPrefix(event.Diagnostic.Kind, "oom.") {
+			archived++
+		}
+	}
+	require.Equal(t, stats.DiagnosticsDrained, archived, "every drained diagnostic must exist in the exported event file")
+	require.Greater(t, stats.DiagnosticsAccepted, uint64(0))
 }

@@ -26,6 +26,7 @@ const (
 
 	maxDiagnosticPayloadBytes = 16 * 1024
 	maxAuxiliarySnapshotBytes = 64 * 1024
+	auxiliarySnapshotWait     = 500 * time.Millisecond
 )
 
 // MemoryCheckpoint is a named, real-instant sample. The recorder captures memory itself so a
@@ -79,13 +80,14 @@ type MemoryObservation struct {
 }
 
 // AuxiliaryMemorySnapshot is a bounded, immutable read from an optional resource provider
-// (for example the Apple PacketFlow pending lane or per-owner ledgers). The recorder calls the
-// provider only from its existing sampling worker before taking recorder.access, so a Swift
-// queue.sync read cannot block a pressure callback or recorder producers. Data must be a small
-// JSON value with no live pointers. Available=false / Completeness=unavailable is recorded, not
-// mistaken for measured zero.
+// (for example the Apple PacketFlow pending lane or per-owner ledgers). A dedicated sampler
+// goroutine runs the possibly blocking provider; the existing recording worker waits only a
+// bounded time and never performs the provider call under recorder.access. Generation is the
+// captured instance identity; ValidateAuxiliarySnapshot rejects a late result if it changed.
+// Available=false / Completeness=unavailable is recorded, not mistaken for measured zero.
 type AuxiliaryMemorySnapshot struct {
 	Provider     string
+	Generation   string
 	ObservedAt   time.Time
 	Completeness string
 	Missing      []string
@@ -94,6 +96,7 @@ type AuxiliaryMemorySnapshot struct {
 
 type capturedAuxiliarySnapshot struct {
 	provider     string
+	generation   string
 	observed     time.Time
 	completeness string
 	missing      []string
@@ -109,6 +112,7 @@ type resourceSnapshotRecord struct {
 	ProcessEpoch       string          `json:"processEpoch"`
 	SampleSeq          uint64          `json:"sampleSeq"`
 	Provider           string          `json:"provider"`
+	Generation         string          `json:"generation,omitempty"`
 	ObservedAt         string          `json:"observedAt"`
 	ObservedMonoMS     int64           `json:"observedMonoMS"`
 	CapturedToSampleMS int64           `json:"capturedToSampleMs"`
@@ -310,7 +314,7 @@ func (r *Recorder) RecordMemoryDiagnostic(event MemoryDiagnosticEvent) bool {
 // does all locking, sequence assignment and serialization of the event envelope. A full queue is
 // counted in samplingStats.diagnosticsDropped rather than delaying a scheduler or reclaim path.
 func (r *Recorder) EnqueueMemoryDiagnostic(event MemoryDiagnosticEvent) bool {
-	if r == nil || r.diagnosticQueue == nil || r.diagnosticClosed.Load() {
+	if r == nil || r.diagnosticQueue == nil {
 		return false
 	}
 	now := time.Now()
@@ -330,11 +334,21 @@ func (r *Recorder) EnqueueMemoryDiagnostic(event MemoryDiagnosticEvent) bool {
 		observationSeq: event.ObservationSeq, observed: observed, completeness: completeness,
 		missing: missing, payload: payload, urgent: event.Urgent,
 	}
+	// The read gate closes only during Close and is otherwise uncontended. It closes the
+	// check-then-send race: once Close takes the write side, every earlier send has completed;
+	// a producer that already passed the check cannot report success after final drain.
+	r.diagnosticAccess.RLock()
+	defer r.diagnosticAccess.RUnlock()
+	if r.diagnosticClosed {
+		return false
+	}
 	select {
 	case r.diagnosticQueue <- item:
+		r.diagnosticAccepted.Add(1)
 		r.notifyWorker()
 		return true
 	default:
+		r.diagnosticQueueDropped.Add(1)
 		r.diagnosticDropped.Add(1)
 		return false
 	}
@@ -344,7 +358,12 @@ func (r *Recorder) EnqueueMemoryDiagnostic(event MemoryDiagnosticEvent) bool {
 // access; allowClosed is used only by Close after the worker has stopped, to preserve facts that
 // were already accepted before the close began.
 func (r *Recorder) drainQueuedDiagnosticsLocked(allowClosed bool) {
-	for {
+	if r.diagnosticQueue == nil {
+		return
+	}
+	// Append at most to the existing hard event capacity. If full, leave later accepted items
+	// in the bounded queue; worker flushes this full batch and wakes again to drain the rest.
+	for len(r.events) < eventCapacity {
 		select {
 		case item := <-r.diagnosticQueue:
 			if !r.started || (r.closed && !allowClosed) {
@@ -361,9 +380,28 @@ func (r *Recorder) drainQueuedDiagnosticsLocked(allowClosed bool) {
 			event := r.newEvent(eventTypeMemoryDiagnostic, recorded)
 			event.Diagnostic = record
 			r.events = append(r.events, event)
+			r.diagnosticDrained.Add(1)
 			if item.urgent {
 				r.quickFlushRequested.Store(true)
 			}
+		default:
+			return
+		}
+	}
+}
+
+// dropQueuedDiagnosticsLocked is used only after a final pre-close flush failed. It accounts
+// for every accepted-but-not-yet-appended fact as lost, so accepted=drained+dropped+pending
+// remains exact even when the report cannot be completed.
+func (r *Recorder) dropQueuedDiagnosticsLocked() {
+	if r.diagnosticQueue == nil {
+		return
+	}
+	for {
+		select {
+		case <-r.diagnosticQueue:
+			r.diagnosticOverflowDropped.Add(1)
+			r.diagnosticDropped.Add(1)
 		default:
 			return
 		}
@@ -469,11 +507,57 @@ func (r *Recorder) recordStartDiagnosticLocked(now time.Time, snapshot *memorySn
 	r.quickFlushRequested.Store(true)
 }
 
-// captureAuxiliaryIfDue runs only on the existing worker. The due decision takes the recorder
-// lock briefly, then the possibly blocking platform callback runs completely outside it. The
-// worker is single-threaded, so no second capture can overtake this sample.
+// runAuxiliarySnapshotSampler is the only caller of the optional provider. It is started only
+// when a provider exists, owns no timer/poll and references only the callback and two channels,
+// never the Recorder or a Box. A provider blocked in a platform queue.sync therefore cannot
+// hold the recording worker, its locks, or a retired instance captured by the recorder.
+func runAuxiliarySnapshotSampler(requests <-chan chan AuxiliaryMemorySnapshot, done <-chan struct{}, provider func() AuxiliaryMemorySnapshot) {
+	for {
+		// Prefer shutdown after a blocked provider finally returns: do not start another call.
+		select {
+		case <-done:
+			return
+		default:
+		}
+		select {
+		case reply := <-requests:
+			observation := callAuxiliarySnapshotProvider(provider)
+			select {
+			case reply <- observation:
+			case <-done:
+				return
+			}
+		case <-done:
+			return
+		}
+	}
+}
+
+func callAuxiliarySnapshotProvider(provider func() AuxiliaryMemorySnapshot) (observation AuxiliaryMemorySnapshot) {
+	defer func() {
+		if recover() != nil {
+			observation = AuxiliaryMemorySnapshot{
+				Provider: "auxiliarySampler", ObservedAt: time.Now(),
+				Completeness: DiagnosticUnavailable, Missing: []string{"providerPanic"},
+			}
+		}
+	}()
+	return provider()
+}
+
+func unavailableAuxiliaryObservation(missing string) *capturedAuxiliarySnapshot {
+	return &capturedAuxiliarySnapshot{
+		provider: "auxiliarySampler", observed: time.Now(),
+		completeness: DiagnosticUnavailable, missing: []string{missing},
+	}
+}
+
+// captureAuxiliaryIfDue runs on the recording worker, but never calls the potentially blocking
+// provider itself. It hands a one-shot reply channel to the optional sampler and waits with a
+// hard timeout that also wakes on recorder shutdown. A slow provider can delay this sample by at
+// most auxiliarySnapshotWait; Recorder.Close closes done and does not await the sampler.
 func (r *Recorder) captureAuxiliaryIfDue(now time.Time) *capturedAuxiliarySnapshot {
-	if r == nil || r.auxiliarySnapshot == nil {
+	if r == nil || r.auxRequests == nil {
 		return nil
 	}
 	r.access.Lock()
@@ -490,24 +574,36 @@ func (r *Recorder) captureAuxiliaryIfDue(now time.Time) *capturedAuxiliarySnapsh
 	if !due {
 		return nil
 	}
-	return r.encodeAuxiliarySnapshot()
+	reply := make(chan AuxiliaryMemorySnapshot, 1)
+	select {
+	case r.auxRequests <- reply:
+	default:
+		return unavailableAuxiliaryObservation("snapshotProviderBusy")
+	}
+	timer := time.NewTimer(auxiliarySnapshotWait)
+	defer timer.Stop()
+	select {
+	case observation := <-reply:
+		if observation.Completeness != DiagnosticUnavailable && r.validateAuxiliarySnapshot != nil &&
+			!r.validateAuxiliarySnapshot(observation) {
+			return unavailableAuxiliaryObservation("providerStaleGeneration")
+		}
+		return encodeAuxiliaryObservation(observation)
+	case <-r.done:
+		return nil
+	case <-timer.C:
+		return unavailableAuxiliaryObservation("snapshotProviderTimeout")
+	}
 }
 
-func (r *Recorder) encodeAuxiliarySnapshot() (captured *capturedAuxiliarySnapshot) {
-	observed := time.Now()
-	captured = &capturedAuxiliarySnapshot{observed: observed, completeness: DiagnosticComplete}
-	defer func() {
-		if recover() != nil {
-			captured = &capturedAuxiliarySnapshot{
-				observed: observed, completeness: DiagnosticUnavailable,
-				missing: []string{"providerPanic"},
-			}
-		}
-	}()
-	observation := r.auxiliarySnapshot()
-	captured.provider = observation.Provider
-	if !observation.ObservedAt.IsZero() {
-		captured.observed = observation.ObservedAt
+func encodeAuxiliaryObservation(observation AuxiliaryMemorySnapshot) *capturedAuxiliarySnapshot {
+	observed := observation.ObservedAt
+	if observed.IsZero() {
+		observed = time.Now()
+	}
+	captured := &capturedAuxiliarySnapshot{
+		provider: observation.Provider, generation: observation.Generation,
+		observed: observed, completeness: DiagnosticComplete,
 	}
 	captured.missing = append([]string(nil), observation.Missing...)
 	captured.completeness = diagnosticCompleteness(observation.Completeness, captured.missing)
@@ -544,6 +640,7 @@ func (r *Recorder) resourceSnapshotRecord(sampleSeq uint64, sampleTime time.Time
 		ProcessEpoch:       r.processEpochID,
 		SampleSeq:          sampleSeq,
 		Provider:           captured.provider,
+		Generation:         captured.generation,
 		ObservedAt:         captured.observed.UTC().Format(time.RFC3339Nano),
 		ObservedMonoMS:     int64(captured.observed.Sub(r.baseTime) / time.Millisecond),
 		CapturedToSampleMS: sampleTime.Sub(captured.observed).Milliseconds(),

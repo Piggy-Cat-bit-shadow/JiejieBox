@@ -88,6 +88,10 @@ func (s *StartedService) MemoryResourceSnapshot() powerreport.AuxiliaryMemorySna
 	}
 	platform := service.FromContext[adapter.PlatformInterface](instance.ctx)
 	s.serviceAccess.RUnlock()
+	// Drop the local Box/Instance pointer before the optional platform read. A provider blocked
+	// in a platform queue must not keep the retired instance alive or mix its Box account with
+	// a bridge belonging to a replacement. The final check below uses only opaque UUID equality.
+	instance = nil
 	if provider, capable := platform.(adapter.PacketFlowMemorySnapshotProvider); capable {
 		reader := provider.PacketFlowMemorySnapshot()
 		if reader == nil {
@@ -108,6 +112,16 @@ func (s *StartedService) MemoryResourceSnapshot() powerreport.AuxiliaryMemorySna
 		// without a controllable fallback. It is "not applicable", not zero pending packets.
 		data["packetFlow"] = map[string]any{"available": false, "reason": "capabilityNotPresent"}
 	}
+	result.ObservedAt = time.Now()
+	result.Generation = generation
+	s.serviceAccess.RLock()
+	stillCurrent := s.instance != nil && s.instanceID == generation
+	s.serviceAccess.RUnlock()
+	if !stillCurrent {
+		result.Completeness = powerreport.DiagnosticUnavailable
+		result.Missing = []string{"instanceChangedDuringRead"}
+		return result
+	}
 	result.Data = data
 	if len(missing) > 0 {
 		result.Completeness = powerreport.DiagnosticPartial
@@ -116,4 +130,16 @@ func (s *StartedService) MemoryResourceSnapshot() powerreport.AuxiliaryMemorySna
 		result.Completeness = powerreport.DiagnosticComplete
 	}
 	return result
+}
+
+// AuxiliarySnapshotStillCurrent is the recorder worker's post-read identity check. A snapshot
+// produced for a retired instance (reload or stop during a slow bridge read) must not be
+// attached to the next instance's sample.
+func (s *StartedService) AuxiliarySnapshotStillCurrent(snapshot powerreport.AuxiliaryMemorySnapshot) bool {
+	if s == nil || snapshot.Generation == "" {
+		return false
+	}
+	s.serviceAccess.RLock()
+	defer s.serviceAccess.RUnlock()
+	return s.instance != nil && s.instanceID == snapshot.Generation
 }

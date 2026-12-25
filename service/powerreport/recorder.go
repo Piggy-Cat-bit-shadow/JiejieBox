@@ -79,6 +79,10 @@ type Options struct {
 	// sample, outside access. It must be bounded, immutable, side-effect free and must not block
 	// on a pressure/policy path; nil means the feature is absent, not an empty measurement.
 	AuxiliarySnapshot func() AuxiliaryMemorySnapshot
+	// ValidateAuxiliarySnapshot optionally confirms that the returned snapshot still belongs
+	// to the live instance. The worker calls it after the sampler returns and before attaching
+	// data; a false result records an explicit stale gap, never the old values.
+	ValidateAuxiliarySnapshot func(AuxiliaryMemorySnapshot) bool
 }
 
 type Recorder struct {
@@ -105,15 +109,20 @@ type Recorder struct {
 	pendingBreak atomic.Pointer[breakRecord]
 	notify       chan struct{}
 
-	dnsQueries          atomic.Uint64
-	connectionsOpened   atomic.Uint64
-	networkPathUpdates  atomic.Uint64
-	eventSeq            atomic.Uint64
-	sampleSeq           atomic.Uint64
-	quickFlushRequested atomic.Bool
-	diagnosticClosed    atomic.Bool
-	diagnosticDropped   atomic.Uint64
-	diagnosticQueue     chan queuedMemoryDiagnostic
+	dnsQueries                atomic.Uint64
+	connectionsOpened         atomic.Uint64
+	networkPathUpdates        atomic.Uint64
+	eventSeq                  atomic.Uint64
+	sampleSeq                 atomic.Uint64
+	quickFlushRequested       atomic.Bool
+	diagnosticAccess          sync.RWMutex
+	diagnosticClosed          bool // guarded by diagnosticAccess
+	diagnosticDropped         atomic.Uint64
+	diagnosticQueueDropped    atomic.Uint64
+	diagnosticOverflowDropped atomic.Uint64
+	diagnosticAccepted        atomic.Uint64
+	diagnosticDrained         atomic.Uint64
+	diagnosticQueue           chan queuedMemoryDiagnostic
 
 	trafficAccess sync.RWMutex
 	traffic       map[trafficKey]*TrafficCounter
@@ -121,29 +130,31 @@ type Recorder struct {
 	dnsAccess  sync.Mutex
 	dnsDomains map[string]uint64
 
-	access            sync.Mutex
-	networkType       string
-	networkPath       string
-	rows              []timelineRow
-	events            []eventRecord
-	previous          previousSample
-	lastFlushAt       time.Time
-	started           bool
-	closed            bool
-	metricsSamples    []metrics.Sample
-	auxiliarySnapshot func() AuxiliaryMemorySnapshot
-	lastDeviceState   deviceState
-	deviceStateValid  bool
-	profiles          []profileEntry
-	lastProfileAt     time.Time
-	profileFile       *os.File
-	profileTimer      *time.Timer
-	awake             bool
-	wakeAt            time.Time
-	wakeUsage         systemUsage
-	wakeDNSQueries    uint64
-	wakeConnections   uint64
-	windowRate        float64
+	access                    sync.Mutex
+	networkType               string
+	networkPath               string
+	rows                      []timelineRow
+	events                    []eventRecord
+	previous                  previousSample
+	lastFlushAt               time.Time
+	started                   bool
+	closed                    bool
+	metricsSamples            []metrics.Sample
+	auxiliarySnapshot         func() AuxiliaryMemorySnapshot
+	validateAuxiliarySnapshot func(AuxiliaryMemorySnapshot) bool
+	auxRequests               chan chan AuxiliaryMemorySnapshot
+	lastDeviceState           deviceState
+	deviceStateValid          bool
+	profiles                  []profileEntry
+	lastProfileAt             time.Time
+	profileFile               *os.File
+	profileTimer              *time.Timer
+	awake                     bool
+	wakeAt                    time.Time
+	wakeUsage                 systemUsage
+	wakeDNSQueries            uint64
+	wakeConnections           uint64
+	windowRate                float64
 
 	connectionStats    func() ConnectionStats
 	lastConnGeneration string
@@ -258,33 +269,40 @@ func NewRecorder(options Options) *Recorder {
 		burstMaxPerHour = defaultBurstMaxPerHour
 	}
 	return &Recorder{
-		draftPath:         filepath.Join(options.BasePath, DraftDirectoryName),
-		logger:            recorderLogger,
-		metadata:          options.Metadata,
-		ownerCallback:     options.OwnerCallback,
-		logCallback:       options.LogCallback,
-		profileCallback:   options.ProfileCallback,
-		gateNano:          int64(gateInterval),
-		sampleNano:        int64(sampleInterval),
-		flushInterval:     flushInterval,
-		fallbackInterval:  fallbackInterval,
-		burstInterval:     burstInterval,
-		burstDuration:     burstDuration,
-		burstCooldown:     burstCooldown,
-		burstMaxPerHour:   burstMaxPerHour,
-		baseTime:          time.Now(),
-		notify:            make(chan struct{}, 1),
-		traffic:           make(map[trafficKey]*TrafficCounter),
-		dnsDomains:        make(map[string]uint64),
-		connectionStats:   options.ConnectionStats,
-		auxiliarySnapshot: options.AuxiliarySnapshot,
-		burstTriggers:     make(map[string]uint64),
-		metricsSamples:    newMemoryMetrics(),
-		reportID:          diagnosticID("report"),
-		processEpochID:    processEpoch(),
-		diagnosticQueue:   make(chan queuedMemoryDiagnostic, 512),
-		done:              make(chan struct{}),
-		workerDone:        make(chan struct{}),
+		draftPath:                 filepath.Join(options.BasePath, DraftDirectoryName),
+		logger:                    recorderLogger,
+		metadata:                  options.Metadata,
+		ownerCallback:             options.OwnerCallback,
+		logCallback:               options.LogCallback,
+		profileCallback:           options.ProfileCallback,
+		gateNano:                  int64(gateInterval),
+		sampleNano:                int64(sampleInterval),
+		flushInterval:             flushInterval,
+		fallbackInterval:          fallbackInterval,
+		burstInterval:             burstInterval,
+		burstDuration:             burstDuration,
+		burstCooldown:             burstCooldown,
+		burstMaxPerHour:           burstMaxPerHour,
+		baseTime:                  time.Now(),
+		notify:                    make(chan struct{}, 1),
+		traffic:                   make(map[trafficKey]*TrafficCounter),
+		dnsDomains:                make(map[string]uint64),
+		connectionStats:           options.ConnectionStats,
+		auxiliarySnapshot:         options.AuxiliarySnapshot,
+		validateAuxiliarySnapshot: options.ValidateAuxiliarySnapshot,
+		auxRequests: func() chan chan AuxiliaryMemorySnapshot {
+			if options.AuxiliarySnapshot != nil {
+				return make(chan chan AuxiliaryMemorySnapshot, 1)
+			}
+			return nil
+		}(),
+		burstTriggers:   make(map[string]uint64),
+		metricsSamples:  newMemoryMetrics(),
+		reportID:        diagnosticID("report"),
+		processEpochID:  processEpoch(),
+		diagnosticQueue: make(chan queuedMemoryDiagnostic, 512),
+		done:            make(chan struct{}),
+		workerDone:      make(chan struct{}),
 	}
 }
 
@@ -316,6 +334,11 @@ func (r *Recorder) Start() error {
 	r.recordStartDiagnosticLocked(now, snapshot)
 	r.beginWakeWindowLocked(now)
 	r.updateDeviceStateLocked(now)
+	if r.auxiliarySnapshot != nil {
+		// One sampler only when the optional provider is configured. It is not waited on during
+		// Close: a blocked platform queue.sync must not prevent final flush/archive.
+		go runAuxiliarySnapshotSampler(r.auxRequests, r.done, r.auxiliarySnapshot)
+	}
 	go r.worker()
 	r.notifyWorker()
 	return nil
@@ -328,13 +351,34 @@ func (r *Recorder) Close() error {
 		return nil
 	}
 	r.closed = true
-	r.diagnosticClosed.Store(true)
+	// Fence all diagnostic producers before the worker stops. A producer that already holds the
+	// read gate completes its send first; nobody can report acceptance after this write gate.
+	r.diagnosticAccess.Lock()
+	r.diagnosticClosed = true
+	r.diagnosticAccess.Unlock()
 	r.access.Unlock()
 	close(r.done)
 	<-r.workerDone
 	now := time.Now()
 	r.access.Lock()
-	r.drainQueuedDiagnosticsLocked(true)
+	var preFlushErr error
+	for {
+		r.drainQueuedDiagnosticsLocked(true)
+		if len(r.diagnosticQueue) == 0 || len(r.events) < eventCapacity {
+			break
+		}
+		// The event array is hard-capped at eventCapacity. Flush this batch outside access,
+		// then return to drain accepted items that were left in the queue by the cap.
+		r.access.Unlock()
+		err := r.flush(now)
+		r.access.Lock()
+		if err != nil {
+			preFlushErr = err
+			r.dropQueuedDiagnosticsLocked()
+			break
+		}
+	}
+	now = time.Now()
 	profileFile, profileTimer := r.detachProfileLocked()
 	r.consumeBreakLocked()
 	r.sampleLocked(now)
@@ -346,6 +390,9 @@ func (r *Recorder) Close() error {
 	// The final flush runs outside access for the same reason every other one does: a Close is not
 	// allowed to make a producer wait on the disk.
 	flushErr := r.flush(now)
+	if preFlushErr != nil {
+		closeErrors = append(closeErrors, preFlushErr)
+	}
 	if flushErr != nil {
 		closeErrors = append(closeErrors, flushErr)
 	}
@@ -809,6 +856,11 @@ func (r *Recorder) process() {
 	if flushDue {
 		if err := r.flush(now); err != nil {
 			r.logger.Error(err)
+		} else if len(r.diagnosticQueue) > 0 {
+			// Accepted items remained queued only because the event array reached its hard cap.
+			// The batch is now detached; wake the same worker for the next batch, without any
+			// new timer or goroutine.
+			r.notifyWorker()
 		}
 	}
 }
