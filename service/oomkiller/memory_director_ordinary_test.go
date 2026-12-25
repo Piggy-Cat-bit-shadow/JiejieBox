@@ -131,6 +131,21 @@ func TestDirectorOrdinaryLowYieldIsBounded(t *testing.T) {
 	require.True(t, exhausted, "the ordinary candidate must be absent from selection as low-yield-exhausted")
 	require.Equal(t, uint64(2), host.observer.snapshot(*host.clock).IdleActions,
 		"no third ordinary layered pass ran after exhaustion")
+	timer.access.Lock()
+	pendingAfterRejection := timer.ordinaryEvidencePending
+	timer.access.Unlock()
+	require.False(t, pendingAfterRejection,
+		"a planner low-yield-exhausted rejection explicitly invalidates pending evidence")
+	// A later poll with no new drop must not re-offer the rejected candidate (which would
+	// bypass the exhausted latch merely because the evidence was retained).
+	host.advance(31 * time.Second)
+	host.pollStable()
+	afterExhaustion := host.report(t).LastDecision
+	for _, rejected := range afterExhaustion.Rejected {
+		require.NotEqual(t, memoryDirectorOrdinaryCandidateID, rejected.CandidateID,
+			"consumed/rejected pending evidence must not be reoffered without a fresh drop")
+	}
+	require.Equal(t, uint64(2), host.observer.snapshot(*host.clock).IdleActions)
 }
 
 // Slice 2: the same legacy drop/shrink evidence is handed to the Director in Armed and Normal,

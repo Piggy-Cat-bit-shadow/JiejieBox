@@ -1174,6 +1174,16 @@ func (t *adaptiveTimer) memoryDirectorStepWithFlowsAndTUNLocked(sample memorySam
 		InstanceID:          t.memoryDirectorInstanceID,
 		LifecycleGeneration: t.memoryDirectorLifecycleGeneration,
 	}
+	// Pending ordinary evidence is tied to the observation identity it was admitted under.
+	// Fresh evidence from this poll is the current sample (metadata is written below); carried
+	// evidence must still match the generation/policy/budget THIS step will hand the planner.
+	if t.ordinaryEvidencePending && !t.ordinaryEvidenceThisPoll &&
+		(t.ordinaryEvidenceGeneration != obs.Generation ||
+			t.ordinaryEvidencePolicyVersion != uint64(obs.PolicyVersion) ||
+			t.ordinaryEvidenceBudgetEpoch != obs.BudgetEpoch) {
+		t.clearOrdinaryEvidenceLocked()
+		ordinaryOpportunity = false
+	}
 	// Link a valid post-terminal retest using THIS poll sample's sequence before candidate
 	// construction. A terminal record waiting for that sample keeps candidates paused; the same
 	// sample that links Retest is allowed to re-open candidate offering.
@@ -1376,6 +1386,28 @@ func (t *adaptiveTimer) memoryDirectorStepWithFlowsAndTUNLocked(sample memorySam
 	if decision.Outcome == MemoryDirectorOutcomeTimedOut {
 		t.memoryDirectorConsumeCrisisReboundLocked(sample.usage)
 	}
+	ordinaryRejected := false
+	if ordinaryOpportunity {
+		for _, rejected := range decision.Rejected {
+			if rejected.CandidateID == memoryDirectorOrdinaryCandidateID {
+				ordinaryRejected = true
+				break
+			}
+		}
+	}
+	if ordinaryOpportunity && ordinaryRejected {
+		// The planner explicitly rejected ordinary (low-yield cooldown/exhausted, stale
+		// generation, shared-group etc). This is an explicit invalidation: pending evidence
+		// must never be replayed after the restriction expires.
+		t.clearOrdinaryEvidenceLocked()
+	} else if t.ordinaryEvidencePending && ordinaryOpportunity {
+		// Still unconsumed (gate closed/busy/independent candidate selected). Keep it under
+		// this accepted observation's identity for the next poll; selection below clears it.
+		t.ordinaryEvidenceGeneration = obs.Generation
+		t.ordinaryEvidencePolicyVersion = uint64(obs.PolicyVersion)
+		t.ordinaryEvidenceBudgetEpoch = obs.BudgetEpoch
+		t.ordinaryEvidenceThisPoll = false
+	}
 	if gateAllowed && !detailsSampled && state == pressureStateTriggered && decision.Kind == MemoryDirectorDecisionStop {
 		// Do not pass a skipped detailed observation off as "no candidate was offered": the gate
 		// was not evaluated this poll (executor/queue busy, cooldown or another gate condition).
@@ -1415,9 +1447,10 @@ func (t *adaptiveTimer) memoryDirectorStepWithFlowsAndTUNLocked(sample memorySam
 
 	if decision.Kind == MemoryDirectorDecisionAction {
 		if decision.Action.Kind == MemoryDirectorKindOrdinaryLayeredReclaim {
-			// The Director has just consumed the drop/shrink opportunity (the evidence baselines
-			// advanced before the gate). Stamp the legacy lastRelease now, after the gate, so the
-			// release-interval throttle still spaces this action from the next one.
+			// The Director has just consumed the pending/fresh drop evidence. Stamp the legacy
+			// lastRelease now, after the gate, so the release-interval throttle still spaces
+			// this action from the next one and the same drop can never be selected twice.
+			t.clearOrdinaryEvidenceLocked()
 			t.lastRelease = now
 		}
 		request := &reclaimRequest{

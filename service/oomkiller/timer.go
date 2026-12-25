@@ -783,6 +783,25 @@ type adaptiveTimer struct {
 	memoryDirectorDNSNetworkGeneration uint64
 	memoryDirectorBudgetVersion        resourceguard.BudgetVersion
 	memoryDirectorIdleCooldown         time.Time
+	// ordinaryEvidence* is the Director-owned drop/shrink evidence retained when the
+	// observation baselines (lastUsage/lastGoroutines/lastConnections) were already advanced
+	// but the ordinary candidate could not be selected yet (gate closed, executor busy, or an
+	// independent Director candidate ran first). It is separate from those observation
+	// baselines so one drop is never re-detected by the baseline comparison, while a still
+	// unconsumed opportunity can be offered once the existing gate/planner limits allow it.
+	// Generation/policy/budget identify what the evidence was observed under; mismatch or
+	// explicit invalidation (ordinary selection, planner rejection, crisis/pressure/post-close,
+	// zeroIdle/quiet, stop, cooldown/resume invalidity) clears it. This is tiny state on the
+	// existing timer, not a new manager/queue.
+	ordinaryEvidencePending       bool
+	ordinaryEvidenceThisPoll      bool
+	ordinaryEvidenceGeneration    uint64
+	ordinaryEvidencePolicyVersion uint64
+	ordinaryEvidenceBudgetEpoch   uint64
+	ordinaryEvidenceObservedAt    time.Time
+	ordinaryEvidenceUsage         uint64
+	ordinaryEvidenceConnections   int
+	ordinaryEvidenceGoroutines    int
 	// memoryDirectorCrisis* is the crisis-rebound evidence for the current Triggered episode
 	// (JJB-TF-MEM-03/IOS-REBOUND). All fields are guarded by t.access.
 	//
@@ -1070,6 +1089,7 @@ func (t *adaptiveTimer) stop() timerState {
 		t.timer = nil
 	}
 	t.reclaimStopped = true
+	t.clearOrdinaryEvidenceLocked()
 	// Stop is terminal for this timer/instance: the crisis-rebound latch must not survive as
 	// reusable evidence in a late poll or be mistaken for a live grant by diagnostics. A
 	// reload gets a new timer with zero-valued director state.
@@ -1397,6 +1417,9 @@ func (t *adaptiveTimer) poll() {
 	}
 	crisisSubmitted := false
 	if crisisDue {
+		// A crisis owns this sample/episode; an older ordinary drop evidence must not be
+		// replayed after the destructive pass (or after a report-only/revoked crisis).
+		t.clearOrdinaryEvidenceLocked()
 		crisisSubmitted = t.submitCrisisLocked(sample, connections, rateTriggered)
 		if crisisSubmitted && crisisShedCoverArmed && t.pendingReclaim != nil {
 			t.pendingReclaim.authorityShedCover = true
@@ -1415,16 +1438,17 @@ func (t *adaptiveTimer) poll() {
 		var opportunity bool
 		if directorOwnsOrdinary {
 			// Director owns the drop/shrink ordinary decision in every NE band. Keep the
-			// legacy evidence predicate (resume line, release interval, cooldowns, busy
-			// flags), but do not stamp lastRelease yet: that would close the Director gate's
-			// interval check in this same poll.
-			opportunity = t.idleOpportunityEvidenceLocked(sample, connections, goroutines)
+			// observation baselines advancing as legacy did, but retain an unconsumed valid
+			// drop as pending Director evidence while the common gate/busy/other-candidate
+			// path defers it; do not stamp lastRelease here (the gate needs its own check).
+			opportunity = t.directorOrdinaryOpportunityLocked(sample, connections, goroutines)
 		} else {
 			opportunity = t.idleOpportunityLocked(sample, connections, goroutines)
 		}
 		if t.submitPostCloseLocked(sample, connections) {
 			opportunity = false
 			zeroDue = false
+			t.clearOrdinaryEvidenceLocked()
 		}
 		if opportunity {
 			if directorOwnsOrdinary {
@@ -1628,6 +1652,7 @@ func (t *adaptiveTimer) requestPostCloseReclaimForOperationWithCopyBatch(operati
 	if t.policyMode != policyModeNetworkExtension {
 		return false
 	}
+	t.clearOrdinaryEvidenceLocked()
 	now := t.clockNow()
 	if t.postCloseRequested || t.postCloseInFlight {
 		// One intent, and the pass this click has to be measured after cannot start before a fresh
@@ -1673,6 +1698,7 @@ func (t *adaptiveTimer) submitPostCloseLocked(sample memorySample, connections i
 	if !t.postCloseRequested || t.reclaimStopped {
 		return false
 	}
+	t.clearOrdinaryEvidenceLocked()
 	now := t.clockNow()
 	if now.Before(t.postCloseEligibleAt) {
 		return false
@@ -1800,12 +1826,7 @@ func (t *adaptiveTimer) idleOpportunityLocked(sample memorySample, connections i
 // close that gate's release-interval check in the very poll it just opened. Legacy callers still
 // use idleOpportunityLocked above and keep the original stamp.
 func (t *adaptiveTimer) idleOpportunityEvidenceLocked(sample memorySample, connections int, goroutines int) bool {
-	shrank := hasMeaningfulDrop(t.lastGoroutines, goroutines) || hasMeaningfulDrop(t.lastConnections, connections)
-	dropped := t.lastUsage > sample.usage && t.lastUsage-sample.usage >= defaultIdleBenefitFloor
-	t.lastGoroutines = goroutines
-	t.lastConnections = connections
-	t.lastUsage = sample.usage
-
+	shrank, dropped := t.recordIdleEvidenceBaselineLocked(sample, connections, goroutines)
 	now := t.clockNow()
 	if t.policyMode == policyModeNetworkExtension && t.zeroIdleActive {
 		// The sustained-empty episode owns this sample. In particular, a footprint drop
@@ -1822,6 +1843,120 @@ func (t *adaptiveTimer) idleOpportunityEvidenceLocked(sample memorySample, conne
 	}
 	if t.idleInFlight || t.pressureInFlight || t.crisisInFlight ||
 		t.pendingReclaim != nil || t.inFlightReclaim != reclaimNone {
+		return false
+	}
+	return true
+}
+
+// recordIdleEvidenceBaselineLocked advances the per-sample observation baselines and
+// reports the raw drop/shrink evidence relative to the previous sample. Both the legacy
+// predicate and the Director-owned pending-evidence path use this one read of the baselines,
+// so pending evidence never makes one drop detectable twice.
+func (t *adaptiveTimer) recordIdleEvidenceBaselineLocked(sample memorySample, connections int, goroutines int) (shrank bool, dropped bool) {
+	shrank = hasMeaningfulDrop(t.lastGoroutines, goroutines) || hasMeaningfulDrop(t.lastConnections, connections)
+	dropped = t.lastUsage > sample.usage && t.lastUsage-sample.usage >= defaultIdleBenefitFloor
+	t.lastGoroutines = goroutines
+	t.lastConnections = connections
+	t.lastUsage = sample.usage
+	return shrank, dropped
+}
+
+func (t *adaptiveTimer) clearOrdinaryEvidenceLocked() {
+	t.ordinaryEvidencePending = false
+	t.ordinaryEvidenceThisPoll = false
+	t.ordinaryEvidenceGeneration = 0
+	t.ordinaryEvidencePolicyVersion = 0
+	t.ordinaryEvidenceBudgetEpoch = 0
+	t.ordinaryEvidenceObservedAt = time.Time{}
+	t.ordinaryEvidenceUsage = 0
+	t.ordinaryEvidenceConnections = 0
+	t.ordinaryEvidenceGoroutines = 0
+}
+
+// ordinaryEvidenceInvalidatedLocked lists the conditions that make a previously observed
+// drop/shrink ineligible or owned by an explicit/legacy pass. Busy with an independent
+// Director action and the time/crisis-cooldown gate are intentionally NOT here: those retain
+// the evidence for the next poll where the common gate opens. Release interval is here because
+// a drop sampled right after a release is the just-run action's own effect (duplicate guard);
+// low-yield/legacy idle cooldowns are here so pending never bypasses an existing backoff.
+func (t *adaptiveTimer) ordinaryEvidenceInvalidatedLocked(sample memorySample, now time.Time) bool {
+	if sample.footprintUnavailable || sample.usage == 0 || t.policyMode != policyModeNetworkExtension ||
+		t.zeroIdleActive || t.belowResume(sample) ||
+		now.Sub(t.lastRelease) < defaultReleaseInterval ||
+		now.Before(t.memoryDirectorIdleCooldown) {
+		return true
+	}
+	if now.Before(t.idleCooldownUntil) {
+		// The crisis pass sets both idleCooldownUntil and the Director's own crisis cooldown
+		// to the same deadline. A fresh drop observed during that cooldown may be retained;
+		// the unchanged Director gate still enforces the cooldown (with its rebound exception).
+		// Every other idleCooldownUntil source (ordinary/quiet/legacy low yield) keeps
+		// invalidating the pending evidence so it can never bypass that backoff.
+		crisisPair := now.Before(t.memoryDirectorCrisisCooldownUntil) &&
+			t.memoryDirectorCrisisCompleted && t.memoryDirectorCrisisBaselineValid &&
+			t.idleCooldownUntil.Equal(t.memoryDirectorCrisisCooldownUntil)
+		if !crisisPair {
+			return true
+		}
+	}
+	if t.crisisInFlight || t.pressureInFlight || t.postCloseInFlight || t.idleInFlight ||
+		t.postCloseRequested || t.postCloseResume != nil || len(t.postCloseLateObservations) > 0 {
+		return true
+	}
+	if pending := t.pendingReclaim; pending != nil && pending.kind != reclaimDirector {
+		return true
+	}
+	if t.inFlightReclaim != reclaimNone && t.inFlightReclaim != reclaimDirector {
+		return true
+	}
+	return false
+}
+
+// directorOrdinaryOpportunityLocked is poll()'s Director-owned variant of the legacy
+// evidence predicate. It always advances the observation baselines (same helper as legacy)
+// but keeps the raw acceptably-valid drop/shrink as pending evidence when the Director gate or
+// an independent Director action prevents selection. The ordinary candidate still has to
+// pass the unchanged common gate, permission, cooldown/exhausted and receipts logic in step.
+func (t *adaptiveTimer) directorOrdinaryOpportunityLocked(sample memorySample, connections int, goroutines int) bool {
+	t.ordinaryEvidenceThisPoll = false
+	shrank, dropped := t.recordIdleEvidenceBaselineLocked(sample, connections, goroutines)
+	now := t.clockNow()
+	if t.ordinaryEvidenceInvalidatedLocked(sample, now) {
+		t.clearOrdinaryEvidenceLocked()
+		return false
+	}
+	if shrank || dropped {
+		// A fresh drop replaces an older pending one; it is observed under the current
+		// generation/policy/budget identity. step() writes the final obs identity after any
+		// detailed owner generation advance and clears it again if the action is selected.
+		t.ordinaryEvidencePending = true
+		t.ordinaryEvidenceThisPoll = true
+		t.ordinaryEvidenceGeneration = t.currentMemoryDirectorDNSGeneration()
+		t.ordinaryEvidencePolicyVersion = memoryDirectorWiringPolicyVersion
+		t.ordinaryEvidenceBudgetEpoch = uint64(t.memoryDirectorBudgetVersion)
+		t.ordinaryEvidenceObservedAt = now
+		t.ordinaryEvidenceUsage = sample.usage
+		t.ordinaryEvidenceConnections = connections
+		t.ordinaryEvidenceGoroutines = goroutines
+		return true
+	}
+	if !t.ordinaryEvidencePending {
+		return false
+	}
+	if t.ordinaryEvidenceGeneration != t.currentMemoryDirectorDNSGeneration() ||
+		t.ordinaryEvidencePolicyVersion != memoryDirectorWiringPolicyVersion ||
+		t.ordinaryEvidenceBudgetEpoch != uint64(t.memoryDirectorBudgetVersion) {
+		t.clearOrdinaryEvidenceLocked()
+		return false
+	}
+	// A carried opportunity is invalidated by a meaningful rebound in any of the three
+	// dimensions after the drop (same benefit/shrink floors as the evidence predicate). A
+	// genuinely new drop in this poll was handled above and replaces it; this branch only
+	// rejects stale carried evidence whose conditions materially reversed.
+	if (t.ordinaryEvidenceUsage > 0 && sample.usage >= t.ordinaryEvidenceUsage+defaultIdleBenefitFloor) ||
+		hasMeaningfulRise(t.ordinaryEvidenceConnections, connections) ||
+		hasMeaningfulRise(t.ordinaryEvidenceGoroutines, goroutines) {
+		t.clearOrdinaryEvidenceLocked()
 		return false
 	}
 	return true
@@ -2056,6 +2191,7 @@ func (t *adaptiveTimer) submitQuietLocked(sample memorySample, connections int) 
 // urgent is already pending or running: a system-wide signal that repeats while this process is
 // already flushing the same cache and forcing the same GC does not need a second execution.
 func (t *adaptiveTimer) submitPressureLocked() bool {
+	t.clearOrdinaryEvidenceLocked()
 	if t.reclaimStopped || t.crisisInFlight || t.pressureInFlight {
 		return false
 	}
@@ -2069,6 +2205,7 @@ func (t *adaptiveTimer) submitPressureLocked() bool {
 // in-flight one. It never queues a second crisis: the state machine is already Triggered and the
 // reset in hand covers the state that would justify another.
 func (t *adaptiveTimer) submitCrisisLocked(sample memorySample, connections int, rateTriggered bool) bool {
+	t.clearOrdinaryEvidenceLocked()
 	if t.reclaimStopped || t.crisisInFlight {
 		return false
 	}
