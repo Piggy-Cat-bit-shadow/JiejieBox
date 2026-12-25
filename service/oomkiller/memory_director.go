@@ -350,7 +350,16 @@ type MemoryDirectorReceipt struct {
 	// consumes the pending slot but spends no low-yield attempt/cooldown (the executor itself
 	// also recorded lowYield=false, cooldown zero). False for all other receipt kinds.
 	FootprintUnmeasured bool
-	WaitKind            MemoryDirectorWaitKind
+	// NoLayerObserved marks an executed ordinary-layered request whose shared executor summary
+	// shows that NO layer ran (stage "none", including a runtime-gate denial or a crisis
+	// takeover before any layer). Process footprint readings and the gate-denial reason remain
+	// available for audit, but a natural footprint drop is not reclaim progress: applying this
+	// receipt neither increments nor clears LowYields/Failures/cooldown/exhausted.
+	NoLayerObserved bool
+	// NoLayerReason is the executor's admission/gate rejection reason for a no-layer pass
+	// (e.g. below-armed-and-runtime-reclaimable-below-floor), when the shared trace recorded it.
+	NoLayerReason string
+	WaitKind      MemoryDirectorWaitKind
 	// TUNReceipt is the complete owner receipt for a TUN idle-capacity action (logical read
 	// slots/handed buffers/cached slabs; PagesReturnedKnown stays false). Nil for other kinds.
 	TUNReceipt *adapter.TUNMemoryTrimReceipt
@@ -396,8 +405,12 @@ const (
 	// MemoryDirectorOutcomeUnmeasured is an executed ordinary layered receipt with a missing
 	// side in the executor's footprint pair. It spends no low-yield quota or cooldown.
 	MemoryDirectorOutcomeUnmeasured MemoryDirectorOutcome = "unmeasured"
-	MemoryDirectorOutcomeTimedOut   MemoryDirectorOutcome = "timed-out"
-	MemoryDirectorOutcomeCancelled  MemoryDirectorOutcome = "cancelled"
+	// MemoryDirectorOutcomeNoLayer is an executed ordinary layered request whose executor ran
+	// no layer. Natural process-memory change during the admission check is not progress and
+	// must not clear or spend the low-yield/failure backoff.
+	MemoryDirectorOutcomeNoLayer   MemoryDirectorOutcome = "no-layer"
+	MemoryDirectorOutcomeTimedOut  MemoryDirectorOutcome = "timed-out"
+	MemoryDirectorOutcomeCancelled MemoryDirectorOutcome = "cancelled"
 )
 
 // MemoryDirectorSignal names the event that should bring the director back. For Wait it is
@@ -1577,6 +1590,12 @@ func (p *MemoryDirectorPlanner) applyReceipt(receipt MemoryDirectorReceipt, obse
 		}
 		p.recordProgress(action, now, MemoryDirectorOutcomePartial, remaining, receipt.ObjectRetired)
 		return true, MemoryDirectorOutcomePartial, remaining, ""
+	case receipt.NoLayerObserved:
+		// Actual execution fact comes first: no layer ran, so even a process-memory drop
+		// observed across the admission check is not reclaim progress. Leave all retry/backoff
+		// counters and deadlines exactly as they were (neither spend nor clear them).
+		p.recordNoLayer(action, now)
+		return true, MemoryDirectorOutcomeNoLayer, remaining, ""
 	case receipt.FootprintUnmeasured:
 		// Same executor summary says both sides of the footprint pair were not measured.
 		// Keep the pending slot closed, but do not charge the low-yield attempt cap or start a
@@ -1798,6 +1817,19 @@ func (p *MemoryDirectorPlanner) recordProgress(action MemoryDirectorAction, now 
 func (p *MemoryDirectorPlanner) recordUnmeasured(action MemoryDirectorAction, now time.Time) {
 	attempt := p.ensureAttempt(action, now)
 	attempt.Outcome = MemoryDirectorOutcomeUnmeasured
+	attempt.LastAt = now
+	attempt.ActionEstimateBytes = action.EstimateBytes
+	attempt.ActionTargetBytes = action.TargetBytes
+}
+
+// recordNoLayer applies an executed ordinary-layered receipt whose executor actually ran no
+// layer. It records the terminal no-layer fact/time for audit but deliberately leaves every
+// LowYields/Failures/CooldownUntil/Exhausted value untouched: a natural footprint change while
+// all admission checks rejected execution is not reclaim progress and must neither clear an
+// old backoff nor spend a new low-yield attempt.
+func (p *MemoryDirectorPlanner) recordNoLayer(action MemoryDirectorAction, now time.Time) {
+	attempt := p.ensureAttempt(action, now)
+	attempt.Outcome = MemoryDirectorOutcomeNoLayer
 	attempt.LastAt = now
 	attempt.ActionEstimateBytes = action.EstimateBytes
 	attempt.ActionTargetBytes = action.TargetBytes

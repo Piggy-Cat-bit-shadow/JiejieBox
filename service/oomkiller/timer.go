@@ -249,6 +249,7 @@ type layeredReclaimResult struct {
 	CooldownUntil       time.Time
 	LayerRan            bool
 	GCRan               bool
+	NoLayerReason       string
 	CacheEntriesRemoved int
 	CacheEntriesKnown   bool
 }
@@ -2854,6 +2855,12 @@ func (t *adaptiveTimer) runIdleReclaimLocked(request *reclaimRequest) {
 	if trace != nil {
 		trace.gcGate = gate
 	}
+	if sink := t.layeredResultSink; sink != nil && !gateAllowed && gate == nil {
+		// With diagnostics disabled evaluateFreeOSMemoryGate returns no gate object; the only
+		// false branch there is below-armed-with-reclaimable-below-floor. Preserve that
+		// admission rejection reason for a no-layer result instead of losing it with the trace.
+		sink.NoLayerReason = "below-armed-and-runtime-reclaimable-below-floor"
+	}
 	if gateAllowed {
 		if !t.zeroIdleRequestCurrent(request) {
 			// shouldFreeOSMemory reads the runtime's reclaimable figure (and can take
@@ -3360,6 +3367,19 @@ func (t *adaptiveTimer) finishLayeredReclaim(kind string, before footprintReadin
 				}
 			}
 		}
+		noLayerReason := sink.NoLayerReason
+		if !layerRan && trace != nil {
+			traceReason := trace.gateReason()
+			if traceReason == "" {
+				traceReason = trace.stopReason
+			}
+			if traceReason != "" {
+				noLayerReason = traceReason
+			}
+		}
+		if layerRan {
+			noLayerReason = ""
+		}
 		*sink = layeredReclaimResult{
 			Recorded:            true,
 			ActionID:            actionID,
@@ -3373,6 +3393,7 @@ func (t *adaptiveTimer) finishLayeredReclaim(kind string, before footprintReadin
 			CooldownUntil:       cooldownUntil,
 			LayerRan:            layerRan,
 			GCRan:               gcRan,
+			NoLayerReason:       noLayerReason,
 			CacheEntriesRemoved: cacheEntries,
 			CacheEntriesKnown:   cacheEntries >= 0,
 		}

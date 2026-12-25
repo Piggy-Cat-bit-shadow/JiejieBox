@@ -166,43 +166,182 @@ func TestDirectorOrdinaryMissingFootprintSideIsUnmeasuredAndSpendsNoLowYield(t *
 }
 
 func TestDirectorOrdinaryNoLayerExecutionIsNotProgressOrOwnerCalled(t *testing.T) {
+	const before = uint64(28 << 20)
+	const gateReason = "below-armed-and-runtime-reclaimable-below-floor"
+	for _, test := range []struct {
+		name         string
+		after        uint64
+		missing      bool
+		wantLowYield bool
+		wantAfter    uint64
+		wantGain     uint64
+	}{
+		{name: "natural-drop", after: 26 << 20, wantLowYield: false, wantAfter: 26 << 20, wantGain: 2 << 20},
+		{name: "flat", after: 28 << 20, wantLowYield: true, wantAfter: 28 << 20, wantGain: 0},
+		{name: "natural-rise", after: 29 << 20, wantLowYield: true, wantAfter: 29 << 20, wantGain: 0},
+		{name: "missing-after", missing: true, wantLowYield: false, wantAfter: 0, wantGain: 0},
+	} {
+		t.Run(test.name, func(t *testing.T) {
+			host := newMemoryDirectorHostFixture(t, 120)
+			timer := host.adaptiveTimer
+			t.Cleanup(func() { timer.stop() })
+			observer := newMemoryDiagnosticObserver(nil)
+			timer.diagnostics.Store(observer)
+			// No capability to run any layer, and the Normal-band runtime gate denies on
+			// zero reclaimable bytes. During that admission check the process footprint can
+			// change naturally (drop/flat/rise) or fail to read: none of it is reclaim progress.
+			timer.trimCaches = nil
+			timer.trimMemory = nil
+			timer.trimIdlePools = nil
+			timer.network = nil
+			timer.runtimeReclaimable = func() uint64 {
+				if test.missing {
+					timer.readUsage = func() uint64 { return 0 }
+				} else {
+					host.setUsage(test.after >> 20)
+				}
+				return 0
+			}
+			var gcCalls atomic.Int64
+			timer.freeOSMemory = func() { gcCalls.Add(1) }
+			timer.access.Lock()
+			timer.lastUsage = 29 << 20
+			timer.lastConnections = int(host.conns.count.Load())
+			timer.access.Unlock()
+			host.setUsage(28)
+			host.pollStable()
+			selected := host.report(t).LastDecision
+			require.Equal(t, MemoryDirectorDecisionAction, selected.Kind, selected.Reason)
+			require.Equal(t, MemoryDirectorKindOrdinaryLayeredReclaim, selected.Action.Kind)
+
+			waitForReclaimActions(t, timer, host.observer, host.clock, 1)
+			record := lastOrdinaryReclaimRecord(t, host)
+			require.Equal(t, selected.ActionID, record.ActionID)
+			if test.missing {
+				require.Equal(t, "none (unmeasured)", record.Stage)
+			} else {
+				require.Equal(t, "none", record.Stage, "the executor records that no layer executed")
+			}
+			require.Equal(t, before, record.BeforeBytes, "process baseline is preserved")
+			require.Equal(t, test.wantAfter, record.AfterBytes, "process outcome reading is preserved")
+			require.Equal(t, test.wantGain, record.GainBytes)
+			require.Equal(t, test.wantLowYield, record.LowYield)
+			require.Equal(t, test.wantLowYield, !record.CooldownUntil.IsZero(),
+				"legacy executor cooldown/record semantics are unchanged")
+			require.Zero(t, gcCalls.Load(), "runtime GC must not run when its gate denied and no layer is available")
+			require.Empty(t, host.recordedOrder(), "no layer callback ran for a none pass")
+
+			diag := observer.Snapshot()
+			gateEvent := lastDiagEventOfKind(t, diag, MemoryDiagnosticEventGCGate)
+			require.NotNil(t, gateEvent.GCGate)
+			require.False(t, gateEvent.GCGate.ShouldRun)
+			require.Equal(t, gateReason, gateEvent.GCGate.Reason,
+				"the real runtime admission rejection reason is preserved")
+
+			host.pollStable()
+			decision := host.report(t).LastDecision
+			require.True(t, decision.ReceiptApplied, decision.Reason)
+			require.Equal(t, MemoryDirectorOutcomeNoLayer, decision.Outcome)
+			require.False(t, decision.Receipt.ProgressObserved)
+			require.False(t, decision.Receipt.OwnerCalled, "no owner/GC boundary was reached in a none pass")
+			require.True(t, decision.Receipt.NoLayerObserved)
+			require.Equal(t, gateReason, decision.Receipt.NoLayerReason)
+			require.Equal(t, test.missing, decision.Receipt.FootprintUnmeasured)
+			require.Zero(t, decision.CreditedBytes)
+
+			attempt := ordinaryAttemptRecord(t, timer)
+			require.Zero(t, attempt.LowYields, "no-layer result must not spend a low-yield attempt")
+			require.Zero(t, attempt.Failures, "no-layer result is not a failure")
+			require.Equal(t, MemoryDirectorOutcomeNoLayer, attempt.Outcome)
+			require.False(t, attempt.Exhausted)
+			require.True(t, attempt.CooldownUntil.IsZero())
+		})
+	}
+}
+
+func ordinaryAttemptRecord(t *testing.T, timer *adaptiveTimer) memoryDirectorAttempt {
+	t.Helper()
+	timer.access.Lock()
+	defer timer.access.Unlock()
+	for index := range timer.memoryDirector.attempts {
+		if timer.memoryDirector.attempts[index].CandidateID == memoryDirectorOrdinaryCandidateID {
+			return timer.memoryDirector.attempts[index]
+		}
+	}
+	t.Fatal("ordinary attempt not present")
+	return memoryDirectorAttempt{}
+}
+
+// Natural process drop during a no-layer admission check must not clear an already accumulated
+// low-yield backoff. Seed one real low-yield pass in Normal, wait for its cooldown to expire,
+// then let another ordinary action be admitted, be denied every layer, and see the process
+// naturally drop during the runtime gate. Outcome must be no-layer while LowYields and the
+// attempt's old CooldownUntil stay byte-for-byte unchanged.
+func TestDirectorOrdinaryNoLayerDropDoesNotClearPriorLowYieldBackoff(t *testing.T) {
 	host := newMemoryDirectorHostFixture(t, 120)
 	timer := host.adaptiveTimer
 	t.Cleanup(func() { timer.stop() })
-	// No capability to run any layer, and the Normal-band runtime gate has no reclaimable
-	// bytes: a real measured pass reaches finishLayeredReclaim with stage "none".
-	timer.trimCaches = nil
-	timer.trimMemory = nil
-	timer.trimIdlePools = nil
-	timer.network = nil
-	timer.runtimeReclaimable = func() uint64 { return 0 }
-	var gcCalls atomic.Int64
-	timer.freeOSMemory = func() { gcCalls.Add(1) }
 	timer.access.Lock()
 	timer.lastUsage = 29 << 20
 	timer.lastConnections = int(host.conns.count.Load())
 	timer.access.Unlock()
 	host.setUsage(28)
 	host.pollStable()
-	selected := host.report(t).LastDecision
-	require.Equal(t, MemoryDirectorDecisionAction, selected.Kind, selected.Reason)
-	require.Equal(t, MemoryDirectorKindOrdinaryLayeredReclaim, selected.Action.Kind)
-
+	first := host.report(t).LastDecision
+	require.Equal(t, MemoryDirectorDecisionAction, first.Kind, first.Reason)
+	require.Equal(t, MemoryDirectorKindOrdinaryLayeredReclaim, first.Action.Kind)
 	waitForReclaimActions(t, timer, host.observer, host.clock, 1)
+	host.pollStable()
+	firstResult := host.report(t).LastDecision
+	require.True(t, firstResult.ReceiptApplied, firstResult.Reason)
+	require.Equal(t, MemoryDirectorOutcomeLowYield, firstResult.Outcome)
+	beforeAttempt := ordinaryAttemptRecord(t, timer)
+	require.Equal(t, 1, beforeAttempt.LowYields, "seed one real low-yield attempt")
+	orderBeforeSecond := len(host.recordedOrder())
+	require.Positive(t, orderBeforeSecond, "the first real pass executed layers")
+
+	host.advance(31 * time.Second)
+	timer.trimCaches = nil
+	timer.trimMemory = nil
+	timer.trimIdlePools = nil
+	timer.network = nil
+	var gcCalls atomic.Int64
+	timer.freeOSMemory = func() { gcCalls.Add(1) }
+	timer.runtimeReclaimable = func() uint64 {
+		host.setUsage(26) // natural footprint drop during the admission check
+		return 0
+	}
+	host.setUsage(27)
+	host.pollStable()
+	second := host.report(t).LastDecision
+	require.Equal(t, MemoryDirectorDecisionAction, second.Kind, second.Reason)
+	require.Equal(t, MemoryDirectorKindOrdinaryLayeredReclaim, second.Action.Kind)
+	require.NotEqual(t, first.ActionID, second.ActionID)
+	waitForReclaimActions(t, timer, host.observer, host.clock, 2)
 	record := lastOrdinaryReclaimRecord(t, host)
-	require.Equal(t, selected.ActionID, record.ActionID)
-	require.Equal(t, "none", record.Stage, "the executor records that no layer executed")
-	require.True(t, record.LowYield)
-	require.Zero(t, gcCalls.Load(), "runtime GC must not run when its gate denied and no layer is available")
-	require.Empty(t, host.recordedOrder(), "no layer callback ran for a none pass")
+	require.Equal(t, second.ActionID, record.ActionID)
+	require.Equal(t, "none", record.Stage)
+	require.EqualValues(t, 1<<20, record.GainBytes, "the natural drop is preserved as an audit reading")
+	require.False(t, record.LowYield)
+	require.Zero(t, gcCalls.Load())
+	require.Len(t, host.recordedOrder(), orderBeforeSecond,
+		"the no-layer pass must not add any layer execution")
 
 	host.pollStable()
-	decision := host.report(t).LastDecision
-	require.True(t, decision.ReceiptApplied, decision.Reason)
-	require.Equal(t, MemoryDirectorOutcomeLowYield, decision.Outcome)
-	require.False(t, decision.Receipt.ProgressObserved)
-	require.False(t, decision.Receipt.OwnerCalled, "no owner/GC boundary was reached in a none pass")
-	require.Zero(t, decision.CreditedBytes)
+	secondResult := host.report(t).LastDecision
+	require.True(t, secondResult.ReceiptApplied, secondResult.Reason)
+	require.Equal(t, MemoryDirectorOutcomeNoLayer, secondResult.Outcome)
+	require.False(t, secondResult.Receipt.ProgressObserved)
+	require.Equal(t, "below-armed-and-runtime-reclaimable-below-floor", secondResult.Receipt.NoLayerReason,
+		"the admission rejection reason survives even with diagnostics off")
+	afterAttempt := ordinaryAttemptRecord(t, timer)
+	require.Equal(t, 1, afterAttempt.LowYields,
+		"a natural no-layer drop must not clear the prior low-yield count")
+	require.Equal(t, beforeAttempt.Failures, afterAttempt.Failures)
+	require.Equal(t, beforeAttempt.CooldownUntil, afterAttempt.CooldownUntil,
+		"the old attempt deadline is left exactly as is, neither extended nor cleared")
+	require.False(t, afterAttempt.Exhausted)
+	require.Equal(t, MemoryDirectorOutcomeNoLayer, afterAttempt.Outcome)
 }
 
 // A real crisis queued while the ordinary layered pass is inside its first layer takes over at

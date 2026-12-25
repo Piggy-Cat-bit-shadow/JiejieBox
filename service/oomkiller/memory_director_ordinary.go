@@ -97,17 +97,24 @@ func (t *adaptiveTimer) runDirectorOrdinaryReclaim(request *reclaimRequest) {
 		// OwnerCalled is true only when the shared summary shows at least one layer actually
 		// executed (an owner/GC boundary reached). A measured "none" pass does not consume the
 		// crisis rebound latch; no-layer is not reported as progress.
-		OwnerCalled:         result.LayerRan,
-		RequestedBytes:      action.EstimateBytes,
-		ProgressObserved:    result.Measured && !result.LowYield,
+		OwnerCalled:    result.LayerRan,
+		RequestedBytes: action.EstimateBytes,
+		// Progress requires an actual executed layer AND the executor's measured non-low-yield
+		// result. A natural process drop during a no-layer admission check is not progress.
+		ProgressObserved:    result.LayerRan && result.Measured && !result.LowYield,
 		FootprintUnmeasured: !result.Measured,
+		NoLayerObserved:     !result.LayerRan,
+		NoLayerReason:       result.NoLayerReason,
 		WaitKind:            MemoryDirectorWaitNone,
 		ReceivedAt:          now,
 	}
 	outcome := MemoryDirectorOutcomeLowYield
-	if !result.Measured {
+	switch {
+	case !result.LayerRan:
+		outcome = MemoryDirectorOutcomeNoLayer
+	case !result.Measured:
 		outcome = MemoryDirectorOutcomeUnmeasured
-	} else if !result.LowYield {
+	case !result.LowYield:
 		outcome = MemoryDirectorOutcomeProgress
 	}
 	t.access.Lock()
@@ -119,8 +126,8 @@ func (t *adaptiveTimer) runDirectorOrdinaryReclaim(request *reclaimRequest) {
 		CandidateID: action.CandidateID,
 		Generation:  action.Generation,
 		Outcome:     outcome,
-		Reason: fmt.Sprintf("ordinary layered executor completed: actionID=%s stage=%s measured=%t lowYield=%t footprint=%d->%d gain=%d bytes layerRan=%t gc=%t; owner-byte credit unavailable (creditedBytes untouched)",
-			result.ActionID, result.Stage, result.Measured, result.LowYield, result.BeforeBytes, result.AfterBytes, result.GainBytes, result.LayerRan, result.GCRan),
+		Reason: fmt.Sprintf("ordinary layered executor completed: actionID=%s stage=%s measured=%t lowYield=%t footprint=%d->%d gain=%d bytes layerRan=%t gc=%t noLayerReason=%s; owner-byte credit unavailable (creditedBytes untouched)",
+			result.ActionID, result.Stage, result.Measured, result.LowYield, result.BeforeBytes, result.AfterBytes, result.GainBytes, result.LayerRan, result.GCRan, result.NoLayerReason),
 		RequestedBytes:      action.EstimateBytes,
 		TargetBytes:         action.TargetBytes,
 		ActualReleasedBytes: 0,
