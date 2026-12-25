@@ -152,7 +152,7 @@
   "selector_proof": {
     "schema_version": 2,
     "candidate": {
-      "commit": "f361a97a5e6474b9c14bc36ae104212f7cd5c161",
+      "commit": "34fdaef4a7367675baf548cb4db7b51b710f363d",
       "source_digest": "3149f21bd03ef703085b0fed2b70234186d9a545e9378d9a706e27af612aea4a",
       "source_count": 2973,
       "selector_inputs_digest": "0a34c5174309bf3080811114b595764ab985214f7023a4013a38af996104c794",
@@ -176,7 +176,7 @@
         }
       ],
       "consumer": {
-        "commit": "801365de2f02e2e324e95ed5e518a664d3884acb",
+        "commit": "f39c96c3d4f280a359c5627eb15601fbde0ab465",
         "lock_sha256": "7924c8e86500010442315e0a59875ab423000518dbdda61c2336bd30e7366fc0"
       },
       "build_inputs": {
@@ -215,11 +215,11 @@
       "kind": "github-actions-run-step",
       "repository": "Piggy-Cat-bit-shadow/JiejieBox",
       "workflow_path": ".github/workflows/android-libbox-binding.yml",
-      "run_id": 51856491297,
+      "run_id": 51862700187,
       "run_attempt": 1,
       "job_name": "Android libbox binding",
       "step_name": "Every resolved dependency file is inside the hashed input set",
-      "head_sha": "f361a97a5e6474b9c14bc36ae104212f7cd5c161"
+      "head_sha": "34fdaef4a7367675baf548cb4db7b51b710f363d"
     }
   }
 }
