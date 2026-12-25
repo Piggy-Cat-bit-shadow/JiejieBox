@@ -388,7 +388,7 @@ func (r *Recorder) drainQueuedDiagnosticsLocked(allowClosed bool) {
 	// Keep one slot free for the companion after-reclaim-action observation. If only one slot
 	// were available, the primary would fill it and the companion would previously be silently
 	// skipped. The deferred item stays at the head of the queue until flush makes room.
-	for len(r.events) < eventCapacity-1 {
+	for len(r.events) < diagnosticEventDrainLimit {
 		select {
 		case item := <-r.diagnosticQueue:
 			if !r.started || (r.closed && !allowClosed) {
@@ -424,6 +424,17 @@ func (r *Recorder) drainQueuedDiagnosticsLocked(allowClosed bool) {
 			return
 		}
 	}
+}
+
+// diagnosticBatchFlushDueLocked is the single worker/flush threshold for diagnostics. Draining
+// stops at diagnosticEventDrainLimit; if accepted items remain behind that boundary the full
+// batch must be detached even before the ordinary timer or the hard eventCapacity is reached.
+// Caller holds access.
+func (r *Recorder) diagnosticBatchFlushDueLocked() bool {
+	if len(r.events) >= eventCapacity {
+		return true
+	}
+	return len(r.diagnosticQueue) > 0 && len(r.events) >= diagnosticEventDrainLimit
 }
 
 // dropQueuedDiagnosticsLocked is used only after a final pre-close flush failed. It accounts

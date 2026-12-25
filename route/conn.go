@@ -1876,13 +1876,21 @@ func (m *ConnectionManager) newCopyOwner(state *managedConnState) *copyOwner {
 
 func (m *ConnectionManager) copyFinished(owner *copyOwner) {
 	state := owner.state
-	estimate := owner.estimateBytes
-	detached := owner.detached
+	// estimateBytes/detached are guarded by state.copyAccess for attached owners (growth
+	// updates and Close/CloseAll detach write them there). Do not sample them before taking
+	// that lock: the previous pre-lock reads raced with markCopyOwnerDetachedLocked even though
+	// the values were read again below. Unattached legacy owners have no state lock, but no
+	// detach or growth path mutates them after publication, so read them directly.
+	var estimate int64
+	var detached bool
 	if state != nil {
 		// The same lock that capture uses while it appends owner.batches and adds the owner's
 		// unit protects this decrement. A copy finishing while capture is still walking later
 		// connections therefore cannot lose its decrement to a final whole-count store.
 		state.copyAccess.Lock()
+		estimate = owner.estimateBytes
+		detached = owner.detached
+	} else {
 		estimate = owner.estimateBytes
 		detached = owner.detached
 	}

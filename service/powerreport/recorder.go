@@ -46,6 +46,10 @@ const (
 
 	rowCapacity   = 4096
 	eventCapacity = 8192
+	// diagnosticEventDrainLimit is the one shared "events full" threshold for the diagnostic
+	// queue. Draining stops here so the next primary reclaim event still has a companion slot;
+	// the worker and Close use this same threshold to decide when that batch must be flushed.
+	diagnosticEventDrainLimit = eventCapacity - 1
 
 	maxDNSDomains      = 512
 	maxRowDNSDomains   = 8
@@ -365,7 +369,7 @@ func (r *Recorder) Close() error {
 	var preFlushErr error
 	for {
 		r.drainQueuedDiagnosticsLocked(true)
-		if len(r.diagnosticQueue) == 0 || len(r.events) < eventCapacity {
+		if len(r.diagnosticQueue) == 0 || !r.diagnosticBatchFlushDueLocked() {
 			break
 		}
 		// The event array is hard-capped at eventCapacity. Flush this batch outside access,
@@ -379,10 +383,18 @@ func (r *Recorder) Close() error {
 			break
 		}
 	}
+	if len(r.diagnosticQueue) > 0 {
+		// The loop above must consume every accepted item. Keep the completion invariant even if
+		// a future change breaks that contract: account the leftovers as loss and refuse to mark
+		// a report complete with accepted diagnostics still pending.
+		r.dropQueuedDiagnosticsLocked()
+		preFlushErr = errors.Join(preFlushErr, E.New("power report: diagnostics queue not empty after final drain"))
+	}
 	now = time.Now()
 	profileFile, profileTimer := r.detachProfileLocked()
 	r.consumeBreakLocked()
 	r.sampleLocked(now)
+	pendingDiagnosticsAtClose := len(r.diagnosticQueue) > 0 || r.samplingStatsDocument().DiagnosticsPending > 0
 	r.access.Unlock()
 	if profileFile != nil {
 		finishProfileStop(profileFile, profileTimer)
@@ -396,6 +408,11 @@ func (r *Recorder) Close() error {
 	}
 	if flushErr != nil {
 		closeErrors = append(closeErrors, flushErr)
+	}
+	var pendingDiagnosticsErr error
+	if pendingDiagnosticsAtClose {
+		pendingDiagnosticsErr = E.New("power report: accepted diagnostics still pending at close; recording incomplete")
+		closeErrors = append(closeErrors, pendingDiagnosticsErr)
 	}
 	// Render the final document under the lock (it reads the burst counters), write it outside.
 	r.access.Lock()
@@ -412,7 +429,7 @@ func (r *Recorder) Close() error {
 	r.access.Lock()
 	storageBroken := r.storageBroken
 	r.access.Unlock()
-	if flushErr != nil || metadataErr != nil || storageBroken {
+	if flushErr != nil || metadataErr != nil || storageBroken || pendingDiagnosticsErr != nil {
 		// Archiving a recording whose tail or document could not be written would publish an
 		// incomplete report under a name that says it is complete. No completion marker means the
 		// next Start quarantines this draft instead of archiving it. storageBroken covers the case
@@ -848,7 +865,7 @@ func (r *Recorder) process() {
 		r.endBurstLocked(now)
 	}
 	urgentFlush := r.quickFlushRequested.Swap(false)
-	flushDue := urgentFlush || now.Sub(r.lastFlushAt) >= r.flushInterval || len(r.rows) >= rowCapacity || len(r.events) >= eventCapacity
+	flushDue := urgentFlush || now.Sub(r.lastFlushAt) >= r.flushInterval || len(r.rows) >= rowCapacity || r.diagnosticBatchFlushDueLocked()
 	stopProfile := r.burstPendingProfileStop
 	if stopProfile {
 		r.burstPendingProfileStop = false

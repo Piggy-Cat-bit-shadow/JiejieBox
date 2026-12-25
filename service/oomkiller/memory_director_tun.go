@@ -80,7 +80,7 @@ func (t *adaptiveTimer) memoryDirectorRefreshTUNPermitLocked(observation adapter
 	wants := false
 	if pending, ok := t.memoryDirector.PendingAction(); ok &&
 		memoryDirectorIsTUNTrim(MemoryDirectorAction{Kind: pending.Kind, CandidateID: pending.CandidateID}) &&
-		pending.Generation == t.memoryDirectorDNSGeneration &&
+		pending.Generation == t.currentMemoryDirectorDNSGeneration() &&
 		observation.Available && t.memoryDirectorHaveTUNGeneration && observation.Generation == t.memoryDirectorTUNGeneration {
 		wants = true
 	}

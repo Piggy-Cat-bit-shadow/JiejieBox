@@ -2,8 +2,10 @@ package oomkiller
 
 import (
 	"encoding/json"
+	"fmt"
 	"os"
 	"path/filepath"
+	"runtime"
 	"strings"
 	"testing"
 	"time"
@@ -253,6 +255,137 @@ func TestGenericActionReboundWatchRequiresFrozenGenerationAndNewerWatermark(t *t
 			}
 		})
 	}
+}
+
+// D18-r3 independent counterexample, kept as a permanent regression: an action completion
+// without a valid measured afterBytes must not create a zero baseline. It emits one explicit
+// closed result with no delta, and the following valid same-generation sample cannot become
+// a first-rise for that action.
+func TestGenericActionReboundRejectsInvalidCompletionBaseline(t *testing.T) {
+	now := time.Unix(100, 0)
+	for _, scenario := range []struct {
+		name       string
+		measured   bool
+		afterBytes uint64
+		wantReason string
+	}{
+		{"unmeasured-zero", false, 0, "action-end-unmeasured"},
+		{"unmeasured-nonzero", false, 45 << 20, "action-end-unmeasured"},
+		{"measured-zero-baseline", true, 0, "action-end-invalid-baseline"},
+	} {
+		t.Run(scenario.name, func(t *testing.T) {
+			observer := newMemoryDiagnosticObserver(nil)
+			timer := &adaptiveTimer{memoryDirectorDNSGeneration: 2}
+			timer.diagnostics.Store(observer)
+			timer.observationSeq.Store(10)
+			timer.stageMemoryDiagnostic(MemoryDiagnosticEvent{
+				Kind: MemoryDiagnosticEventReclaim, ActionID: "review-action",
+				Reclaim: &MemoryDiagnosticReclaim{
+					ActionID: "review-action", Stage: "cache (unmeasured)", At: now,
+					AfterBytes: scenario.afterBytes, Measured: scenario.measured, Outcome: "unmeasured",
+				},
+			})
+			rebounds := diagEventsOfKind(observer.Snapshot(), MemoryDiagnosticEventRebound)
+			require.Len(t, rebounds, 1, "invalid completion is an explicit closed result, not a silent baseline")
+			closed := rebounds[0].Rebound
+			require.NotNil(t, closed)
+			require.True(t, closed.Closed)
+			require.Equal(t, scenario.wantReason, closed.CloseReason)
+			require.Zero(t, closed.DeltaBytes, "an invalid baseline must never derive a delta")
+			require.Equal(t, "review-action", closed.ActionID)
+			require.EqualValues(t, 2, closed.Generation)
+			require.Equal(t, scenario.afterBytes, closed.BaseFootprintBytes)
+			require.Equal(t, scenario.afterBytes, closed.FootprintBytes)
+
+			// The next valid same-generation sample is still just a sample: no first-rise,
+			// new-max, or second closure for the invalid action.
+			timer.memoryDiagnosticObserveActionReboundLocked(MemoryDirectorObs{
+				Generation: 2, Known: true, FootprintBytes: 46 << 20,
+			}, 11, now.Add(time.Millisecond))
+			rebounds = diagEventsOfKind(observer.Snapshot(), MemoryDiagnosticEventRebound)
+			require.Len(t, rebounds, 1)
+			for _, event := range rebounds {
+				require.True(t, event.Rebound.Closed)
+				require.Equal(t, scenario.wantReason, event.Rebound.CloseReason)
+				require.Zero(t, event.Rebound.DeltaBytes)
+			}
+		})
+	}
+}
+
+// A poll may already have allocated its sequence before the action completes and only be
+// consumed later (sampling boundary/executor defer). That exact sequence is not newer than the
+// action watermark. It stays pending without spawning a watch; the next strictly newer sample
+// of the same generation is the positive first-rise.
+func TestGenericActionReboundWaitsForSampleAllocatedAfterCompletion(t *testing.T) {
+	observer := newMemoryDiagnosticObserver(nil)
+	timer := &adaptiveTimer{memoryDirectorDNSGeneration: 2}
+	timer.diagnostics.Store(observer)
+	now := time.Unix(100, 0)
+	timer.observationSeq.Store(11)
+	timer.stageMemoryDiagnostic(MemoryDiagnosticEvent{
+		Kind: MemoryDiagnosticEventReclaim, ActionID: "review-action",
+		Reclaim: &MemoryDiagnosticReclaim{
+			ActionID: "review-action", Stage: "cache", At: now,
+			AfterBytes: 45 << 20, Measured: true, Outcome: "completed",
+		},
+	})
+	// Sequence 11 was allocated before the completion and is consumed afterwards.
+	timer.memoryDiagnosticObserveActionReboundLocked(MemoryDirectorObs{
+		Generation: 2, Known: true, FootprintBytes: 46 << 20,
+	}, 11, now.Add(time.Millisecond))
+	require.Empty(t, diagEventsOfKind(observer.Snapshot(), MemoryDiagnosticEventRebound),
+		"same watermark sample must not become a rise or close the pending baseline")
+	timer.memoryDiagnosticObserveActionReboundLocked(MemoryDirectorObs{
+		Generation: 2, Known: true, FootprintBytes: 46 << 20,
+	}, 12, now.Add(2*time.Millisecond))
+	rebounds := diagEventsOfKind(observer.Snapshot(), MemoryDiagnosticEventRebound)
+	require.Len(t, rebounds, 1)
+	require.Equal(t, "first-rise", rebounds[0].Rebound.Event)
+	require.False(t, rebounds[0].Rebound.Closed)
+	require.Equal(t, "review-action", rebounds[0].Rebound.ActionID)
+	require.EqualValues(t, 12, rebounds[0].Rebound.ObservationSequence)
+	require.Equal(t, int64(1<<20), rebounds[0].Rebound.DeltaBytes)
+}
+
+// Poll increments the generation under t.access while executor completion freezes it under
+// releaseAccess. Production uses atomic helpers on both sides; run them concurrently so a
+// -race-enabled toolchain can check the shared field and every frozen baseline stays within
+// the generation interval observed around the completion.
+func TestMemoryDirectorGenerationConcurrentAdvanceAndBaselineFreeze(t *testing.T) {
+	observer := newMemoryDiagnosticObserver(nil)
+	timer := &adaptiveTimer{memoryDirectorDNSGeneration: 7}
+	timer.diagnostics.Store(observer)
+	start := make(chan struct{})
+	advanced := make(chan struct{})
+	go func() {
+		<-start
+		for range 5000 {
+			timer.advanceMemoryDirectorDNSGeneration()
+			runtime.Gosched()
+		}
+		close(advanced)
+	}()
+	close(start)
+	now := time.Unix(100, 0)
+	for index := range 1500 {
+		timer.observationSeq.Add(1)
+		before := timer.currentMemoryDirectorDNSGeneration()
+		timer.stageMemoryDiagnostic(MemoryDiagnosticEvent{
+			Kind: MemoryDiagnosticEventReclaim, ActionID: fmt.Sprintf("concurrent-%d", index),
+			Reclaim: &MemoryDiagnosticReclaim{
+				ActionID: fmt.Sprintf("concurrent-%d", index), Stage: "cache", At: now,
+				AfterBytes: 45 << 20, Measured: true, Outcome: "completed",
+			},
+		})
+		after := timer.currentMemoryDirectorDNSGeneration()
+		pending := timer.pendingActionRebound.Load()
+		require.NotNil(t, pending)
+		require.GreaterOrEqual(t, pending.Generation, before)
+		require.LessOrEqual(t, pending.Generation, after)
+	}
+	<-advanced
+	require.EqualValues(t, 7+5000, timer.currentMemoryDirectorDNSGeneration())
 }
 
 // Optional bridge reads use the generation named by the last actual policy receipt rather

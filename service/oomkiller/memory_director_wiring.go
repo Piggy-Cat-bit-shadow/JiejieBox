@@ -443,7 +443,7 @@ func (t *adaptiveTimer) memoryDirectorRecordEventLocked(event memoryDirectorEven
 	}
 	event.InstanceID = t.memoryDirectorInstanceID
 	event.LifecycleGeneration = t.memoryDirectorLifecycleGeneration
-	event.ObservationGeneration = t.memoryDirectorDNSGeneration
+	event.ObservationGeneration = t.currentMemoryDirectorDNSGeneration()
 	if event.Source == "" {
 		event.Source = t.memoryDirectorLastDecision.Source
 	}
@@ -874,7 +874,7 @@ func (t *adaptiveTimer) memoryDirectorStepWithFlowsAndTUNLocked(sample memorySam
 	t.memoryDirectorRefreshFlowReturnsLocked(now, observationSequence)
 	flowReturnPending := t.memoryDirectorPendingFlowReturnLocked()
 	if !t.memoryDirectorHaveDNSGeneration || stats.PolicyGeneration != t.memoryDirectorDNSPolicyGeneration || stats.NetworkGeneration != t.memoryDirectorDNSNetworkGeneration {
-		t.memoryDirectorDNSGeneration++
+		t.advanceMemoryDirectorDNSGeneration()
 		t.memoryDirectorHaveDNSGeneration = true
 		t.memoryDirectorDNSPolicyGeneration = stats.PolicyGeneration
 		t.memoryDirectorDNSNetworkGeneration = stats.NetworkGeneration
@@ -884,7 +884,7 @@ func (t *adaptiveTimer) memoryDirectorStepWithFlowsAndTUNLocked(sample memorySam
 			t.memoryDirectorHaveFlowGeneration = true
 			t.memoryDirectorFlowOwner = flowSummary.OwnerID
 			t.memoryDirectorFlowGeneration = flowSummary.Generation
-			t.memoryDirectorDNSGeneration++
+			t.advanceMemoryDirectorDNSGeneration()
 		}
 	}
 	if t.memoryDirectorTUNObservation != nil {
@@ -892,7 +892,7 @@ func (t *adaptiveTimer) memoryDirectorStepWithFlowsAndTUNLocked(sample memorySam
 			tunObservation.Available != t.memoryDirectorTUNLastObservation.Available {
 			t.memoryDirectorHaveTUNGeneration = true
 			t.memoryDirectorTUNGeneration = tunObservation.Generation
-			t.memoryDirectorDNSGeneration++
+			t.advanceMemoryDirectorDNSGeneration()
 		}
 		t.memoryDirectorTUNLastObservation = tunObservation
 	}
@@ -908,7 +908,7 @@ func (t *adaptiveTimer) memoryDirectorStepWithFlowsAndTUNLocked(sample memorySam
 		Known:               known,
 		Level:               guardLevelForPressure(state.memoryPressure()),
 		Connections:         connections,
-		Generation:          t.memoryDirectorDNSGeneration,
+		Generation:          t.currentMemoryDirectorDNSGeneration(),
 		PolicyVersion:       memoryDirectorWiringPolicyVersion,
 		BudgetVersion:       t.memoryDirectorBudgetVersion,
 		BudgetEpoch:         uint64(t.memoryDirectorBudgetVersion),
@@ -984,7 +984,7 @@ func (t *adaptiveTimer) memoryDirectorStepWithFlowsAndTUNLocked(sample memorySam
 		}
 	}
 	if offerAllowed {
-		if candidate, ok := memoryDirectorDNSCacheCandidate(stats, footprint, t.limitThresholds.trigger, t.memoryDirectorDNSGeneration); ok {
+		if candidate, ok := memoryDirectorDNSCacheCandidate(stats, footprint, t.limitThresholds.trigger, obs.Generation); ok {
 			candidates = append(candidates, candidate)
 		}
 		if t.memoryDirectorFlowObservations != nil {

@@ -5,6 +5,7 @@ package oomkiller
 
 import (
 	"fmt"
+	"sync/atomic"
 	"time"
 
 	"github.com/sagernet/sing-box/common/resourceguard"
@@ -24,6 +25,20 @@ type memoryDiagnosticActionBaseline struct {
 	At             time.Time
 	Generation     uint64
 	Watermark      uint64
+	// InvalidReason is set when the completion did not carry a valid measured afterBytes.
+	// Such a completion never becomes a rebound watch baseline.
+	InvalidReason string
+}
+
+// memoryDirectorDNSGeneration is written by poll under t.access but also read by an executor
+// while it holds only releaseAccess. Every production access goes through these atomic helpers;
+// the field stays uint64 so existing fixtures can initialize it directly before any concurrency.
+func (t *adaptiveTimer) currentMemoryDirectorDNSGeneration() uint64 {
+	return atomic.LoadUint64(&t.memoryDirectorDNSGeneration)
+}
+
+func (t *adaptiveTimer) advanceMemoryDirectorDNSGeneration() {
+	atomic.AddUint64(&t.memoryDirectorDNSGeneration, 1)
 }
 
 // stageMemoryDiagnostic records a frozen event in the bounded feed. Called with t.access or
@@ -35,15 +50,24 @@ func (t *adaptiveTimer) stageMemoryDiagnostic(event MemoryDiagnosticEvent) {
 		}
 	}
 	observer := t.diagnostics.Load()
+	var invalidClosure *MemoryDiagnosticEvent
 	if observer != nil && event.Kind == MemoryDiagnosticEventReclaim && event.ActionID != "" && event.Reclaim != nil &&
 		event.Reclaim.Stage != "" && event.Reclaim.Stage != "none" {
+		invalidReason := ""
+		if !event.Reclaim.Measured {
+			invalidReason = "action-end-unmeasured"
+		} else if event.Reclaim.AfterBytes == 0 {
+			invalidReason = "action-end-invalid-baseline"
+		}
 		// Handoff to the poll's generic rebound watch without taking t.access. The text-only
 		// baseline is the executor's own afterBytes; the next valid poll compares its sample.
 		baseline := &memoryDiagnosticActionBaseline{
 			ActionID: event.ActionID, FootprintBytes: event.Reclaim.AfterBytes, At: event.Reclaim.At,
-			Generation: t.memoryDirectorDNSGeneration, Watermark: t.observationSeq.Load(),
+			Generation: t.currentMemoryDirectorDNSGeneration(), Watermark: t.observationSeq.Load(),
+			InvalidReason: invalidReason,
 		}
-		if prior := t.pendingActionRebound.Swap(baseline); prior != nil && prior.ActionID != baseline.ActionID {
+		if prior := t.pendingActionRebound.Swap(baseline); prior != nil && prior.InvalidReason == "" &&
+			(prior.ActionID != baseline.ActionID || invalidReason != "") {
 			// A newer completion replaced a baseline that never had a strictly newer valid
 			// poll. Preserve a readable closure instead of silently overwriting the first action.
 			observer.stage(MemoryDiagnosticEvent{
@@ -57,9 +81,31 @@ func (t *adaptiveTimer) stageMemoryDiagnostic(event MemoryDiagnosticEvent) {
 				},
 			})
 		}
+		if invalidReason != "" {
+			// A completion without a valid measured baseline is an explicit, closed result:
+			// never derive a delta from zero and never let the next valid sample become a rise.
+			at := event.At
+			if at.IsZero() {
+				at = event.Reclaim.At
+			}
+			invalidClosure = &MemoryDiagnosticEvent{
+				Kind: MemoryDiagnosticEventRebound, At: at, ActionID: event.ActionID,
+				InstanceID: t.memoryDirectorInstanceID, LifecycleGeneration: t.memoryDirectorLifecycleGeneration,
+				Generation: baseline.Generation, GenerationKnown: true,
+				Rebound: &MemoryDiagnosticRebound{
+					Source: "action-end", Event: "closed", BaseSource: "executor-afterBytes",
+					ActionID: baseline.ActionID, Generation: baseline.Generation, SampleAt: event.Reclaim.At,
+					BaseFootprintBytes: baseline.FootprintBytes, FootprintBytes: baseline.FootprintBytes,
+					DeltaBytes: 0, Closed: true, CloseReason: invalidReason,
+				},
+			}
+		}
 	}
 	if observer != nil {
 		observer.stage(event)
+		if invalidClosure != nil {
+			observer.stage(*invalidClosure)
+		}
 	}
 }
 
@@ -682,7 +728,18 @@ func (t *adaptiveTimer) memoryDiagnosticObserveActionReboundLocked(obs MemoryDir
 		closeWatch(reason, obs.FootprintBytes)
 	}
 	if pending := t.pendingActionRebound.Load(); pending != nil {
-		if obs.Generation != pending.Generation {
+		if pending.InvalidReason != "" {
+			// The invalid completion already emitted its explicit closed rebound at the
+			// action end. Its marker still supersedes any older active/pending watch so a
+			// later valid sample cannot keep attributing a rise to the previous action.
+			if t.pendingActionRebound.CompareAndSwap(pending, nil) && watch.active {
+				reason := "superseded-by-new-action"
+				if watch.actionID == pending.ActionID {
+					reason = "superseded-by-invalid-action"
+				}
+				closeWatch(reason, obs.FootprintBytes)
+			}
+		} else if obs.Generation != pending.Generation {
 			// The action completed for a generation that has already been replaced. This is
 			// known from the frozen completion identity, not inferred from processing time.
 			if t.pendingActionRebound.CompareAndSwap(pending, nil) {

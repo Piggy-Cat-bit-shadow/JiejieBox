@@ -4,6 +4,7 @@ import (
 	"encoding/json"
 	"os"
 	"path/filepath"
+	"strconv"
 	"strings"
 	"sync"
 	"sync/atomic"
@@ -583,4 +584,158 @@ func TestConcurrentDiagnosticEnqueueAndCloseHasNoUnacceptedLoss(t *testing.T) {
 	}
 	require.Equal(t, stats.DiagnosticsDrained, archived, "every drained diagnostic must exist in the exported event file")
 	require.Greater(t, stats.DiagnosticsAccepted, uint64(0))
+}
+
+// D18-r3 independent counterexample, kept across the whole capacity boundary: draining stops
+// at 8191 events, so 8190/8191/8192 pre-existing events plus one accepted queued event must
+// still be flushed and archived by Close. A reclaim must reach the export with its companion
+// observation, and the completed archive may never report accepted items still pending.
+func TestDiagnosticQueueTailAtCapacityBoundaryReachesCompletedArchive(t *testing.T) {
+	for _, fill := range []int{diagnosticEventDrainLimit - 1, diagnosticEventDrainLimit, eventCapacity} {
+		for _, reclaim := range []bool{false, true} {
+			kind := "oom.offer"
+			if reclaim {
+				kind = "oom.reclaim"
+			}
+			t.Run(kind+"-at-"+strconv.Itoa(fill), func(t *testing.T) {
+				basePath := t.TempDir()
+				recorder := NewRecorder(Options{
+					BasePath: basePath, SampleInterval: time.Hour, FlushInterval: time.Hour,
+					FallbackInterval: time.Hour,
+				})
+				require.NoError(t, recorder.Start())
+				recorder.access.Lock()
+				recorder.events = make([]eventRecord, fill)
+				accepted := recorder.EnqueueMemoryDiagnostic(MemoryDiagnosticEvent{
+					Kind: kind, ActionID: "tail-action", Generation: "tail-generation",
+				})
+				recorder.access.Unlock()
+				require.True(t, accepted)
+				require.NoError(t, recorder.Close())
+
+				stats := recorder.samplingStatsDocument()
+				require.EqualValues(t, 1, stats.DiagnosticsAccepted)
+				require.EqualValues(t, 1, stats.DiagnosticsDrained)
+				require.Zero(t, stats.DiagnosticsPending, "Close must not mark complete with accepted diagnostics pending")
+				require.Zero(t, stats.DiagnosticsOverflowDropped)
+				require.Equal(t, stats.DiagnosticsAccepted, stats.DiagnosticsDrained+stats.DiagnosticsOverflowDropped)
+
+				archives, err := os.ReadDir(filepath.Join(basePath, ReportsDirectoryName))
+				require.NoError(t, err)
+				require.Len(t, archives, 1)
+				archivePath := filepath.Join(basePath, ReportsDirectoryName, archives[0].Name())
+				_, err = os.Stat(filepath.Join(archivePath, completionMarkerFileName))
+				require.NoError(t, err, "normal completion marker is written only after the pending invariant holds")
+				rawMeta, err := os.ReadFile(filepath.Join(archivePath, metadataFileName))
+				require.NoError(t, err)
+				var meta struct {
+					SamplingStats samplingStats `json:"samplingStats"`
+				}
+				require.NoError(t, json.Unmarshal(rawMeta, &meta))
+				require.Equal(t, stats.DiagnosticsAccepted, meta.SamplingStats.DiagnosticsAccepted)
+				require.Equal(t, stats.DiagnosticsDrained, meta.SamplingStats.DiagnosticsDrained)
+				require.Zero(t, meta.SamplingStats.DiagnosticsPending)
+
+				events := readJSONLines[eventRecord](t, filepath.Join(archivePath, eventsFileName))
+				var primaries, companions int
+				for _, event := range events {
+					if event.Diagnostic == nil || event.Diagnostic.Generation != "tail-generation" {
+						continue
+					}
+					switch event.Type {
+					case eventTypeMemoryDiagnostic:
+						require.Equal(t, kind, event.Diagnostic.Kind)
+						require.Equal(t, "tail-action", event.Diagnostic.ActionID)
+						primaries++
+					case eventTypeMemoryObservation:
+						require.Equal(t, "after-reclaim-action", event.Diagnostic.Checkpoint)
+						require.Equal(t, "tail-action", event.Diagnostic.ActionID)
+						companions++
+					}
+				}
+				require.Equal(t, 1, primaries, "the accepted tail event must be present in the exported archive")
+				if reclaim {
+					require.Equal(t, 1, companions, "the reclaim companion observation must not be lost at the tail")
+				} else {
+					require.Zero(t, companions)
+				}
+			})
+		}
+	}
+}
+
+// At the same drain boundary, producers enqueue ordinary diagnostics while the worker writes a
+// full-size batch and Close fences new producers. Every successful Enqueue must be accepted in
+// stats, every accepted item must either drain or be accounted as overflow, and a successful
+// close must export exactly the drained diagnostics and leave pending zero.
+func TestDiagnosticTailCapacityConcurrentEnqueueAndCloseArchivesEveryAcceptedFact(t *testing.T) {
+	basePath := t.TempDir()
+	recorder := NewRecorder(Options{
+		BasePath: basePath, SampleInterval: time.Hour, FlushInterval: time.Hour,
+		FallbackInterval: time.Hour,
+	})
+	require.NoError(t, recorder.Start())
+	recorder.access.Lock()
+	recorder.events = make([]eventRecord, diagnosticEventDrainLimit)
+	recorder.access.Unlock()
+
+	var accepted atomic.Uint64
+	var firstAccepted atomic.Bool
+	acceptedReady := make(chan struct{})
+	var producers sync.WaitGroup
+	start := make(chan struct{})
+	for producer := range 8 {
+		producers.Add(1)
+		go func(producer int) {
+			defer producers.Done()
+			<-start
+			for sequence := range 100 {
+				if recorder.EnqueueMemoryDiagnostic(MemoryDiagnosticEvent{
+					Kind: "oom.offer", Generation: "tail-overlap",
+					Payload: map[string]any{"producer": producer, "sequence": sequence},
+				}) {
+					accepted.Add(1)
+					if firstAccepted.CompareAndSwap(false, true) {
+						close(acceptedReady)
+					}
+				}
+			}
+		}(producer)
+	}
+	close(start)
+	select {
+	case <-acceptedReady:
+	case <-time.After(3 * time.Second):
+		t.Fatal("no diagnostic producer was accepted before close")
+	}
+	closed := make(chan error, 1)
+	go func() { closed <- recorder.Close() }()
+	producers.Wait()
+	require.NoError(t, <-closed)
+
+	archives, err := os.ReadDir(filepath.Join(basePath, ReportsDirectoryName))
+	require.NoError(t, err)
+	require.Len(t, archives, 1)
+	archivePath := filepath.Join(basePath, ReportsDirectoryName, archives[0].Name())
+	rawMeta, err := os.ReadFile(filepath.Join(archivePath, metadataFileName))
+	require.NoError(t, err)
+	var meta struct {
+		SamplingStats samplingStats `json:"samplingStats"`
+	}
+	require.NoError(t, json.Unmarshal(rawMeta, &meta))
+	stats := meta.SamplingStats
+	require.Equal(t, accepted.Load(), stats.DiagnosticsAccepted, "only successful Enqueue calls are accepted")
+	require.Zero(t, stats.DiagnosticsPending, "a completed archive cannot leave accepted diagnostics pending")
+	require.Zero(t, stats.DiagnosticsOverflowDropped, "a completed normal disk write has no accepted-path overflow")
+	require.Equal(t, stats.DiagnosticsAccepted, stats.DiagnosticsDrained+stats.DiagnosticsOverflowDropped)
+	require.NotZero(t, stats.DiagnosticsAccepted)
+
+	events := readJSONLines[eventRecord](t, filepath.Join(archivePath, eventsFileName))
+	var archived uint64
+	for _, event := range events {
+		if event.Diagnostic != nil && event.Diagnostic.Kind == "oom.offer" && event.Diagnostic.Generation == "tail-overlap" {
+			archived++
+		}
+	}
+	require.Equal(t, stats.DiagnosticsDrained, archived, "every drained diagnostic must exist in the exported event file")
 }
