@@ -3423,8 +3423,8 @@
     {
       "repo": "Piggy-Cat-bit-shadow/sing-box-for-android",
       "branch": "main",
-      "tip": "801365de2f02e2e324e95ed5e518a664d3884acb",
-      "pin": "801365de2f02e2e324e95ed5e518a664d3884acb",
+      "tip": "f39c96c3d4f280a359c5627eb15601fbde0ab465",
+      "pin": "f39c96c3d4f280a359c5627eb15601fbde0ab465",
       "relation": "identical",
       "policy": "update",
       "observed_at": "2026-12-25",
