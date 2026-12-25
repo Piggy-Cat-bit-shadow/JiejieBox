@@ -114,7 +114,22 @@ func (t *adaptiveTimer) stageMemoryDiagnostic(event MemoryDiagnosticEvent) {
 // are enabled, so the default-off path keeps its original allocations and behaviour.
 func (t *adaptiveTimer) newMemoryDiagnosticReclaimID(kind string) string {
 	sequence := t.memoryDiagnosticReclaimSeq.Add(1)
-	return fmt.Sprintf("reclaim-%s-i%06d-%06d", kind, t.memoryDirectorInstanceID, sequence)
+	instance := t.memoryDirectorInstanceID
+	if instance == 0 {
+		// Timers outside the NetworkExtension policy never call memoryDirectorEnsureInstanceLocked.
+		// Allocate the same per-timer identity from the shared sequence so a reload/new instance
+		// cannot collide with the old timer's sequence restarted at one.
+		instance = t.memoryDiagnosticInstanceID.Load()
+		if instance == 0 {
+			candidate := memoryDirectorInstanceSequence.Add(1)
+			if t.memoryDiagnosticInstanceID.CompareAndSwap(0, candidate) {
+				instance = candidate
+			} else {
+				instance = t.memoryDiagnosticInstanceID.Load()
+			}
+		}
+	}
+	return fmt.Sprintf("reclaim-%s-i%06d-%06d", kind, instance, sequence)
 }
 
 func (t *adaptiveTimer) reclaimDiagnosticActionID(request *reclaimRequest, kind string) string {
@@ -793,4 +808,33 @@ func (t *adaptiveTimer) memoryDiagnosticObserveActionReboundLocked(obs MemoryDir
 		event = "first-rise"
 	}
 	stage(event, obs.FootprintBytes, false, "")
+}
+
+// memoryDiagnosticObserveActionReboundForPollLocked feeds the generic action-end rebound
+// watch from a real poll when this timer has no NetworkExtension memory-director step. The
+// Windows memory_limit policy (and every other non-director mode) never calls
+// memoryDirectorStepWithFlowsAndTUNLocked, but its idle/pressure/crisis/post-close completions
+// still freeze an executor baseline. Without this call that baseline is never compared with a
+// later poll and action-end rebound is silently absent from those reports. It only reads the
+// poll's already-ordered sample and never makes or changes a decision.
+func (t *adaptiveTimer) memoryDiagnosticObserveActionReboundForPollLocked(sample memorySample, connections int, state pressureState, observationSequence uint64, now time.Time) {
+	if !t.memoryDiagnosticsEnabled() {
+		return
+	}
+	footprint := sample.usage
+	known := !sample.footprintUnavailable && sample.usage > 0
+	if !known {
+		footprint = 0
+	}
+	t.memoryDiagnosticObserveActionReboundLocked(MemoryDirectorObs{
+		At:                  now,
+		FootprintBytes:      footprint,
+		Known:               known,
+		Level:               guardLevelForPressure(state.memoryPressure()),
+		Connections:         connections,
+		Generation:          t.currentMemoryDirectorDNSGeneration(),
+		InstanceID:          t.memoryDirectorInstanceID,
+		LifecycleGeneration: t.memoryDirectorLifecycleGeneration,
+		Source:              MemoryDirectorSourceOrdinary,
+	}, observationSequence, now)
 }

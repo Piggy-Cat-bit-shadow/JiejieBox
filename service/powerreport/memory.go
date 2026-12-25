@@ -193,8 +193,11 @@ type processMemoryV2 struct {
 	// WorkingSetBytes and PrivateCommitBytes are Windows PROCESS_MEMORY_COUNTERS_EX readings.
 	WorkingSetBytes    *uint64 `json:"workingSetBytes,omitempty"`
 	PrivateCommitBytes *uint64 `json:"privateCommitBytes,omitempty"`
-	// HandleCount and ThreadCount are optional auxiliary Windows process counts. Thread
-	// enumeration is deliberately sampled with the memory account, not in a hot loop.
+	// HandleCount and ThreadCount are optional auxiliary Windows process counts. ThreadCount
+	// is attached only to a snapshot that performed a fresh enumeration: the enumeration is
+	// refreshed at most once per diagWindowsThreadCountRefreshInterval (30s), and snapshots in
+	// between omit the field, set processStatus=partial and name the cache age in
+	// processUnavailable["threadCount"]. It is never silently reported as a current value.
 	HandleCount *uint64 `json:"handleCount,omitempty"`
 	ThreadCount *uint64 `json:"threadCount,omitempty"`
 	// ProcessID is the process that produced this account (the running worker/extension),

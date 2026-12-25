@@ -447,6 +447,11 @@ type adaptiveTimer struct {
 	pendingActionRebound               atomic.Pointer[memoryDiagnosticActionBaseline]
 	memoryDiagnosticCurrentAction      atomic.Value
 	memoryDiagnosticReclaimSeq         atomic.Uint64
+	// memoryDiagnosticInstanceID is allocated on first use for timers that never enter the
+	// NetworkExtension memory-director path (for example the Windows memory_limit policy). Such
+	// a timer never gets a memoryDirectorInstanceID; without a separate timer identity every
+	// reload would reuse i000000-000001 and two distinct actions would share one actionId.
+	memoryDiagnosticInstanceID atomic.Uint64
 	// memoryDirectorCrisisCompletedAt is diagnostic-only completion time used for the rebound
 	// report's SinceCompletion; it does not participate in any gate.
 	memoryDirectorCrisisCompletedAt time.Time
@@ -1330,6 +1335,11 @@ func (t *adaptiveTimer) poll() {
 	// the pure planner; a selected Action becomes a normal queued reclaimDirector request.
 	if (t.memoryDirectorDNSTrim != nil && t.memoryDirectorDNSStats != nil) || t.memoryDirectorFlowObservations != nil || t.memoryDirectorTUNObservation != nil {
 		t.memoryDirectorStepWithFlowsAndTUNLocked(sample, connections, state, triggered, directorStats, directorFlows, directorFlowSummary, directorTUN, observation)
+	} else if t.memoryDiagnosticsEnabled() {
+		// Non-NetworkExtension policies (including the Windows memory_limit timer) have no
+		// memory-director step, but the generic action-end rebound watch must still see every
+		// already-ordered poll. The director step owns this call on its own path above.
+		t.memoryDiagnosticObserveActionReboundForPollLocked(sample, connections, state, observation, t.clockNow())
 	}
 	permitToPublish := false
 	var directorPermitToPublish adapter.MemoryCacheExecutionPermit

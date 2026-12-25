@@ -55,6 +55,20 @@ func TestMemoryDiagnosticsReachCompletedArchiveAndUrgentDraft(t *testing.T) {
 		return err == nil && strings.Contains(string(content), `"checkpoint":"report-start"`)
 	}, 3*time.Second, 10*time.Millisecond, "urgent startup checkpoint must be flushed by the worker without waiting for Close")
 
+	// Deterministically get the first real periodic sample before the manual diagnostic reads
+	// below. This used to happen by accident: readMemorySnapshot blocked ~39ms on the Windows
+	// thread enumeration, so the first worker wake after Start already exceeded the 15ms sample
+	// interval. With that D17 cost fixed the snapshot is fast, a wake inside the interval does not
+	// sample, and several producer notifications can coalesce into one wake. Wake the existing
+	// worker once after the interval instead of depending on that old latency.
+	time.Sleep(20 * time.Millisecond)
+	recorder.notifyWorker()
+	require.Eventually(t, func() bool {
+		recorder.access.Lock()
+		defer recorder.access.Unlock()
+		return recorder.periodicSamples > 0
+	}, 2*time.Second, 10*time.Millisecond, "the first real periodic snapshot must be archived")
+
 	observed := time.Now().Add(-2 * time.Second)
 	require.True(t, manager.RecordMemoryDiagnostic(MemoryDiagnosticEvent{
 		Kind: "rebound", Source: "test.synthetic", Generation: "box-2", ActionID: "action-1",
