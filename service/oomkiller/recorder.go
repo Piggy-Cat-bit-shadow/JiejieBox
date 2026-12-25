@@ -2,6 +2,7 @@ package oomkiller
 
 import (
 	"encoding/json"
+	"io"
 	"os"
 	"path/filepath"
 	"runtime"
@@ -24,8 +25,15 @@ const (
 	eventsFileName   = "events.jsonl"
 	metadataFileName = "metadata.json"
 	logFileName      = "go.log"
-	heapDumpFileName = "heap.dump"
 	lockFileName     = ".lock"
+	// A heap dump is stored under the snapshot's own prefix. The old single shared name
+	// (legacyHeapDumpFileName below) was overwritten by every later dump in <=0.1.68.
+	heapDumpFileSuffix = ".heap.dump"
+	// legacyHeapDumpFileName is the one fixed name written by builds <=0.1.68. Reports from
+	// those builds keep it and heapDump:true stays valid for them. New reports write only the
+	// prefixed name; readers fall back to heap.dump only when heapDumpFile is absent.
+	legacyHeapDumpFileName = "heap.dump"
+	heapDumpMagic          = "go1.7 heap dump\n"
 
 	normalSampleInterval   = time.Minute
 	pressureSampleInterval = time.Second
@@ -34,6 +42,13 @@ const (
 	pressureSnapshotMinInterval = time.Hour
 	resetSnapshotMinInterval    = 10 * time.Minute
 	maxAutomaticSnapshots       = 8
+
+	// Heap dumps are kept in the draft until it is promoted. At ~24 MiB each a handful would
+	// exceed the report archive budget, so the newest two and at most 56 MiB of dump files are
+	// retained. The two 0.1.68 device dumps were 25,368,820 B and 23,157,005 B: together they
+	// fit, with room for the rest of the report under the 64 MiB per-directory archive bound.
+	maxRetainedHeapDumps     = 2
+	maxRetainedHeapDumpBytes = 56 << 20
 )
 
 const (
@@ -52,6 +67,21 @@ const (
 	eventTypeReset    = "reset"
 	eventTypeSnapshot = "snapshot"
 	eventTypeReport   = "report"
+	// eventTypeHeapDumpSkip records a heap dump that would have been taken but was deliberately
+	// skipped: the automatic snapshot limits, or the rule that an automatic crisis-reset
+	// snapshot must not run a synchronous full heap dump (crisisResetHeapDumpSkipReason).
+	// It is additive; older readers ignore it.
+	eventTypeHeapDumpSkip = "heapDumpSkip"
+
+	heapDumpResultOK      = "ok"
+	heapDumpResultFailed  = "failed"
+	heapDumpResultSkipped = "skipped"
+
+	// crisisResetHeapDumpSkipReason marks the full heap dump that the automatic post-reset
+	// snapshot no longer takes synchronously: a stop-the-world write of the whole heap inside
+	// the single reclaim executor is exactly the diagnostic cost a crisis cannot afford.
+	// Manual WriteReport (heapDump=true, forced) remains the way to take a full dump.
+	crisisResetHeapDumpSkipReason = "crisis-reset-sync-dump-disabled"
 )
 
 type RecorderOptions struct {
@@ -163,6 +193,37 @@ type Recorder struct {
 	snapshotSequence   int
 	automaticSnapshots int
 	lastSnapshotAt     map[string]time.Time
+	// heapDumps lists only dumps this recorder successfully wrote, oldest first. Retention
+	// never scans for or deletes names outside this list, so unrelated draft files cannot be
+	// removed. Both fields are guarded by snapshotAccess.
+	heapDumps      []retainedHeapDump
+	heapDumpsBytes int64
+	// Test overrides; zero selects the production constants above.
+	heapDumpMaxCount int
+	heapDumpMaxBytes int64
+	heapDumpWriter   func(*os.File)
+}
+
+type retainedHeapDump struct {
+	name  string
+	bytes int64
+}
+
+// heapDumpOutcome is the per-attempt cost record snapshot() adds to the event. It is
+// additive: heapDump keeps its old meaning (true only on a successful write) and every new
+// key is omitted in reports from older builds.
+type heapDumpOutcome struct {
+	file          string
+	bytes         int64
+	duration      time.Duration
+	result        string
+	err           error
+	evicted       []string
+	evictedBytes  int64
+	retainedCount int
+	retainedBytes int64
+	budgetBytes   int64
+	exceeded      bool
 }
 
 type timelineRow struct {
@@ -231,6 +292,28 @@ type eventRecord struct {
 	Prefix           string        `json:"prefix,omitempty"`
 	Runtime          *runtimeStats `json:"runtime,omitempty"`
 	HeapDump         bool          `json:"heapDump,omitempty"`
+	// HeapDumpFile is the successful dump's name, relative to the report directory. It is the
+	// name at write time: a later snapshot's heapDumpEvicted may name it after retention removed
+	// it, so a reader that needs the bytes should check for those later records.
+	HeapDumpFile  string `json:"heapDumpFile,omitempty"`
+	HeapDumpBytes int64  `json:"heapDumpBytes,omitempty"`
+	// HeapDumpDurationNs is wall time measured with time.Since (monotonic) from creating the
+	// temporary file to the end of retention. It includes the runtime's stop-the-world dump and
+	// the file writes; it is not CPU time or a device-power measurement.
+	// A pointer so a real 0 ns measurement on a fast failed attempt is still serialized; nil
+	// (field absent) means this snapshot never requested a dump.
+	HeapDumpDurationNs *int64 `json:"heapDumpDurationNs,omitempty"`
+	// HeapDumpResult is "ok", "failed" or "skipped"; HeapDumpError / HeapDumpSkipReason carry
+	// the cause. heapDump itself stays true only for "ok".
+	HeapDumpResult         string   `json:"heapDumpResult,omitempty"`
+	HeapDumpError          string   `json:"heapDumpError,omitempty"`
+	HeapDumpSkipReason     string   `json:"heapDumpSkipReason,omitempty"`
+	HeapDumpEvicted        []string `json:"heapDumpEvicted,omitempty"`
+	HeapDumpEvictedBytes   int64    `json:"heapDumpEvictedBytes,omitempty"`
+	HeapDumpRetainedCount  int      `json:"heapDumpRetainedCount,omitempty"`
+	HeapDumpRetainedBytes  int64    `json:"heapDumpRetainedBytes,omitempty"`
+	HeapDumpBudgetBytes    int64    `json:"heapDumpBudgetBytes,omitempty"`
+	HeapDumpBudgetExceeded bool     `json:"heapDumpBudgetExceeded,omitempty"`
 	// FootprintUnavailable means the event's memoryBytes is not a measurement. See timelineRow.
 	FootprintUnavailable bool `json:"footprintUnavailable,omitempty"`
 }
@@ -332,6 +415,8 @@ func (r *Recorder) Relocate(basePath string) {
 	r.snapshotSequence = 0
 	r.automaticSnapshots = 0
 	r.lastSnapshotAt = make(map[string]time.Time)
+	r.heapDumps = nil
+	r.heapDumpsBytes = 0
 	r.status = ReportStatus{StartedAt: time.Now()}
 	if r.started && !r.closed {
 		PromoteDraft(basePath, r.acceptDraft)
@@ -554,6 +639,7 @@ func (r *Recorder) snapshot(reason string, sample memorySample, heapDump bool, f
 	now := time.Now()
 	if !force {
 		if r.automaticSnapshots >= maxAutomaticSnapshots {
+			r.recordHeapDumpSkip(reason, heapDump, "automatic-snapshot-cap")
 			return nil
 		}
 		var minInterval time.Duration
@@ -565,6 +651,7 @@ func (r *Recorder) snapshot(reason string, sample memorySample, heapDump bool, f
 		}
 		lastAt, found := r.lastSnapshotAt[reason]
 		if found && now.Sub(lastAt) < minInterval {
+			r.recordHeapDumpSkip(reason, heapDump, "min-interval")
 			return nil
 		}
 	}
@@ -588,9 +675,9 @@ func (r *Recorder) snapshot(reason string, sample memorySample, heapDump bool, f
 	if r.snapshotCallback != nil {
 		r.snapshotCallback(r.draftPath, prefix)
 	}
-	var heapDumped bool
+	var dump heapDumpOutcome
 	if heapDump {
-		heapDumped = r.writeHeapDump()
+		dump = r.writeHeapDump(prefix)
 	}
 	var memStats runtime.MemStats
 	runtime.ReadMemStats(&memStats)
@@ -617,7 +704,7 @@ func (r *Recorder) snapshot(reason string, sample memorySample, heapDump bool, f
 	r.status.Snapshots = sequence
 	r.observeLocked(sample)
 	r.writeLogLocked()
-	r.appendEventLocked(eventRecord{
+	event := eventRecord{
 		Type:                 eventTypeSnapshot,
 		Reason:               reason,
 		Sequence:             sequence,
@@ -627,31 +714,227 @@ func (r *Recorder) snapshot(reason string, sample memorySample, heapDump bool, f
 		AvailableKnown:       sample.availableKnown,
 		FootprintUnavailable: sample.footprintUnavailable,
 		Runtime:              stats,
-		HeapDump:             heapDumped,
-	})
+		HeapDump:             heapDump && dump.result == heapDumpResultOK,
+	}
+	if heapDump {
+		event.HeapDumpResult = dump.result
+		if dump.result == heapDumpResultOK {
+			event.HeapDumpFile = dump.file
+		}
+		event.HeapDumpBytes = dump.bytes
+		durationNs := dump.duration.Nanoseconds()
+		event.HeapDumpDurationNs = &durationNs
+		if dump.err != nil {
+			event.HeapDumpError = dump.err.Error()
+		}
+		event.HeapDumpEvicted = dump.evicted
+		event.HeapDumpEvictedBytes = dump.evictedBytes
+		event.HeapDumpRetainedCount = dump.retainedCount
+		event.HeapDumpRetainedBytes = dump.retainedBytes
+		event.HeapDumpBudgetBytes = dump.budgetBytes
+		event.HeapDumpBudgetExceeded = dump.exceeded
+	}
+	r.appendEventLocked(event)
 	return nil
 }
 
-func (r *Recorder) writeHeapDump() bool {
-	dumpPath := filepath.Join(r.draftPath, heapDumpFileName)
-	tempPath := dumpPath + ".tmp"
-	file, err := os.Create(tempPath)
+// recordHeapDumpSkip makes a suppressed heap-dump attempt visible. It records only when heapDump
+// (the would-be dump decision) is true: inside snapshot() when an automatic limit rejects a
+// requested dump, and from the crisis reset call site when the full dump is intentionally not
+// taken synchronously. Snapshots that never asked for a dump do not produce this event.
+func (r *Recorder) recordHeapDumpSkip(reason string, heapDump bool, skipReason string) {
+	if !heapDump {
+		return
+	}
+	r.access.Lock()
+	defer r.access.Unlock()
+	r.appendEventLocked(eventRecord{
+		Type:               eventTypeHeapDumpSkip,
+		Reason:             reason,
+		HeapDumpResult:     heapDumpResultSkipped,
+		HeapDumpSkipReason: skipReason,
+	})
+}
+
+// writeHeapDump writes one snapshot's dump under <prefix>.heap.dump.
+//
+// The caller holds snapshotAccess. The write goes through a dot-prefixed temporary file that is
+// renamed only after the file is closed and validated, so a failed attempt cannot destroy or
+// half-replace a successful dump. Retention never removes the just-written dump.
+func (r *Recorder) writeHeapDump(prefix string) heapDumpOutcome {
+	started := time.Now()
+	out := heapDumpOutcome{
+		file:          prefix + heapDumpFileSuffix,
+		retainedCount: len(r.heapDumps),
+		retainedBytes: r.heapDumpsBytes,
+		budgetBytes:   r.heapDumpRetentionBytes(),
+	}
+	finish := func() heapDumpOutcome {
+		out.duration = time.Since(started)
+		return out
+	}
+	fail := func(err error) heapDumpOutcome {
+		out.result = heapDumpResultFailed
+		out.err = err
+		out.file = ""
+		out.bytes = 0
+		return finish()
+	}
+
+	name := prefix + heapDumpFileSuffix
+	dumpPath := filepath.Join(r.draftPath, name)
+	// A leading dot keeps a leftover from a killed process out of copyDirectory (it skips dot
+	// files); the old heap.dump.tmp name was eligible to be copied into a report.
+	tempPath := filepath.Join(r.draftPath, "."+name+".tmp")
+	file, err := os.OpenFile(tempPath, os.O_CREATE|os.O_WRONLY|os.O_TRUNC, 0o666)
 	if err != nil {
 		r.logger.Error(E.Cause(err, "OOM report: create heap dump"))
-		return false
+		return fail(err)
 	}
-	runtimeDebug.WriteHeapDump(file.Fd())
-	err = file.Close()
-	if err == nil {
-		err = os.Rename(tempPath, dumpPath)
+	writer := r.heapDumpWriter
+	if writer == nil {
+		writer = func(file *os.File) { runtimeDebug.WriteHeapDump(file.Fd()) }
 	}
+	writer(file)
+	if err = file.Close(); err != nil {
+		os.Remove(tempPath)
+		r.logger.Error(E.Cause(err, "OOM report: close heap dump"))
+		return fail(err)
+	}
+	// WriteHeapDump discards the runtime's write(2) errors, so an ENOSPC short write still
+	// returns normally, and Close does not necessarily report it either. The header and the
+	// terminal EOF tag catch an empty or truncated file before it can replace a good dump.
+	if err = validateHeapDumpFile(tempPath); err != nil {
+		os.Remove(tempPath)
+		r.logger.Error(E.Cause(err, "OOM report: invalid heap dump"))
+		return fail(err)
+	}
+	info, err := os.Stat(tempPath)
 	if err != nil {
 		os.Remove(tempPath)
-		r.logger.Error(E.Cause(err, "OOM report: write heap dump"))
-		return false
+		r.logger.Error(E.Cause(err, "OOM report: stat heap dump"))
+		return fail(err)
+	}
+	if err = os.Rename(tempPath, dumpPath); err != nil {
+		os.Remove(tempPath)
+		r.logger.Error(E.Cause(err, "OOM report: rename heap dump"))
+		return fail(err)
 	}
 	r.chown(dumpPath)
-	return true
+
+	out.result = heapDumpResultOK
+	out.bytes = info.Size()
+	out.file = name
+	r.heapDumps = append(r.heapDumps, retainedHeapDump{name: name, bytes: out.bytes})
+	r.heapDumpsBytes += out.bytes
+	maxCount := r.heapDumpRetentionCount()
+	maxBytes := r.heapDumpRetentionBytes()
+	out.evicted, out.evictedBytes = r.pruneHeapDumpsLocked(name, maxCount, maxBytes)
+	out.retainedCount = len(r.heapDumps)
+	out.retainedBytes = r.heapDumpsBytes
+	out.budgetBytes = maxBytes
+	out.exceeded = out.retainedCount > maxCount || out.retainedBytes > maxBytes
+	if out.exceeded {
+		r.logger.Warn("OOM report: heap dump retention exceeded: kept ", out.retainedCount,
+			" dumps, ", out.retainedBytes, " bytes (budget ", maxBytes, " bytes, max ", maxCount,
+			"); the newest dump is never evicted")
+	}
+	return finish()
+}
+
+// pruneHeapDumpsLocked removes the oldest successful dumps until the retained set fits the count
+// and byte bounds. The just-written dump named keep is never removed: retaining the current
+// evidence is more important than meeting the cap, and the snapshot event records the overage.
+// The candidate list is this recorder's own successful writes, so no unrelated draft file is
+// ever considered for deletion.
+func (r *Recorder) pruneHeapDumpsLocked(keep string, maxCount int, maxBytes int64) (evicted []string, evictedBytes int64) {
+	// Reconcile against the files actually present before enforcing the budget. A draft
+	// directory that was lost and recreated must not leave ghost entries that make the
+	// retained count/bytes claim evidence that no longer exists. Counting the stat size also
+	// keeps the budget tied to the real on-disk file bytes.
+	live := r.heapDumps[:0]
+	var liveBytes int64
+	for _, entry := range r.heapDumps {
+		info, err := os.Stat(filepath.Join(r.draftPath, entry.name))
+		if err != nil || info.IsDir() {
+			continue
+		}
+		entry.bytes = info.Size()
+		live = append(live, entry)
+		liveBytes += entry.bytes
+	}
+	r.heapDumps = live
+	r.heapDumpsBytes = liveBytes
+
+	for len(r.heapDumps) > 0 && (len(r.heapDumps) > maxCount || r.heapDumpsBytes > maxBytes) {
+		index := 0
+		if r.heapDumps[index].name == keep {
+			index = 1
+		}
+		if index >= len(r.heapDumps) {
+			break
+		}
+		entry := r.heapDumps[index]
+		err := os.Remove(filepath.Join(r.draftPath, entry.name))
+		if err != nil && !os.IsNotExist(err) {
+			r.logger.Error(E.Cause(err, "OOM report: evict heap dump ", entry.name))
+			break
+		}
+		r.heapDumps = append(r.heapDumps[:index], r.heapDumps[index+1:]...)
+		r.heapDumpsBytes -= entry.bytes
+		evicted = append(evicted, entry.name)
+		evictedBytes += entry.bytes
+		r.logger.Info("OOM report: evicted heap dump ", entry.name, " (", entry.bytes, " bytes) to stay within heap dump retention")
+	}
+	return evicted, evictedBytes
+}
+
+func (r *Recorder) heapDumpRetentionCount() int {
+	if r.heapDumpMaxCount > 0 {
+		return r.heapDumpMaxCount
+	}
+	return maxRetainedHeapDumps
+}
+
+func (r *Recorder) heapDumpRetentionBytes() int64 {
+	if r.heapDumpMaxBytes > 0 {
+		return r.heapDumpMaxBytes
+	}
+	return maxRetainedHeapDumpBytes
+}
+
+// validateHeapDumpFile is a cheap completeness check for a legacy text heap dump. The Go runtime
+// ignores write errors while dumping, so this turns an empty or short file into a visible failed
+// attempt. It is a header plus one-byte EOF-tail check, not a structural parse: a mid-file short
+// write that still reaches the terminal EOF byte cannot be proven absent from this check alone.
+func validateHeapDumpFile(path string) error {
+	file, err := os.Open(path)
+	if err != nil {
+		return err
+	}
+	defer file.Close()
+	info, err := file.Stat()
+	if err != nil {
+		return err
+	}
+	if info.Size() < int64(len(heapDumpMagic)+1) {
+		return E.New("heap dump too short: ", info.Size(), " bytes")
+	}
+	header := make([]byte, len(heapDumpMagic))
+	if _, err = io.ReadFull(file, header); err != nil {
+		return E.Cause(err, "read heap dump header")
+	}
+	if string(header) != heapDumpMagic {
+		return E.New("heap dump has unexpected header")
+	}
+	last := make([]byte, 1)
+	if _, err = file.ReadAt(last, info.Size()-1); err != nil {
+		return E.Cause(err, "read heap dump tail")
+	}
+	if last[0] != 0 {
+		return E.New("heap dump is missing its terminal EOF tag")
+	}
+	return nil
 }
 
 func (r *Recorder) observeLocked(sample memorySample) {
