@@ -1362,7 +1362,6 @@ func (t *adaptiveTimer) poll() {
 	interval := t.intervalForState()
 	t.timer.Reset(interval)
 	triggered := previousState != pressureStateTriggered && t.state == pressureStateTriggered
-	rateForecastOnly := false
 	// The rate prediction may escalate an armed (or normal) sample before the footprint itself
 	// reaches the trigger. Keep that effective Triggered band for early warning and admission
 	// protection, but it is NOT destructive authorization: until a fresh measured sample reaches
@@ -1371,7 +1370,6 @@ func (t *adaptiveTimer) poll() {
 	if !t.measuredAtOrAboveTrigger(sample) && pressureGrowthRateTriggered(sample, t.pressureBaseline, previousState, triggered,
 		t.pressureBaselineTime, t.memoryLimit, t.minInterval, interval, time.Now()) {
 		triggered = true
-		rateForecastOnly = true
 		t.state = pressureStateTriggered
 		// The trigger-level reset is still owed by this Triggered episode. A later valid
 		// measurement at/above the trigger consumes it with exactly one crisis submission.
@@ -1400,15 +1398,15 @@ func (t *adaptiveTimer) poll() {
 	// those same hooks); report-only / revoked crises report covered=false so the deferred hooks
 	// run exactly once after the shared claim is released, instead of racing the report-only
 	// executor for the claim and being lost.
-	// A forecast edge also defers the idle-owner hooks: it raises the effective warning band,
-	// but below the trigger no destructive pass owns that edge. The deferred cover stays until a
-	// measured crisis is submitted, or is replaced when a later authorized edge arms it again.
-	// Only a fresh state edge owns this cover. A delayed crisis that consumes crisisOwed after a
-	// system-pressure publication finds the Guard already Critical and its pressure edge already
-	// handed back by Finish(false); arming another cover there would leave a stale edge for a
-	// later rise that no crisis reset covered.
+	// Only a fresh MEASURED state edge that is actually submitting an authorized crisis arms this
+	// one-edge cover. A forecast-only Triggered below the trigger is just warning/admission
+	// protection: it does not arm a cover, so Guard's Critical transition runs its normal
+	// early idle-owner shed once. That uses no deferred ownership from a future poll (which would
+	// never see triggered=true again and could never Finish the cover). The same is true for a
+	// delayed crisis that consumes crisisOwed after system pressure: that edge's cover was
+	// already owned and finished by the pressure executor.
 	crisisShedCoverArmed := false
-	if triggered && !t.crisisInFlight && !t.reclaimStopped && t.beginCrisisShedCover != nil {
+	if stateEdge && !t.crisisInFlight && !t.reclaimStopped && t.beginCrisisShedCover != nil {
 		t.beginCrisisShedCover()
 		crisisShedCoverArmed = true
 	}
@@ -1601,7 +1599,7 @@ func (t *adaptiveTimer) poll() {
 		close(tunPermitReady)
 	}
 
-	if crisisShedCoverArmed && !crisisSubmitted && !rateForecastOnly {
+	if crisisShedCoverArmed && !crisisSubmitted {
 		// Defensive: the eligibility checks above mirror submitCrisisLocked's own early-return
 		// conditions while holding t.access, so this is not expected. If it ever happens, record
 		// a non-covered outcome; the Guard will run its hooks on the Critical transition.

@@ -29,6 +29,36 @@ func rateAuthStateSnapshot(timer *adaptiveTimer) (state pressureState, confirmed
 	return timer.state, timer.pressureGCConfirmedLevel, timer.crisisOwed
 }
 
+type rateAuthCoverCounters struct {
+	begins    atomic.Int32
+	finishes  atomic.Int32
+	covered   atomic.Int32
+	uncovered atomic.Int32
+}
+
+func rateAuthInstrumentShedCover(t *testing.T, timer *adaptiveTimer) *rateAuthCoverCounters {
+	t.Helper()
+	require.NotNil(t, timer.beginCrisisShedCover)
+	require.NotNil(t, timer.finishCrisisShedCover)
+	counters := &rateAuthCoverCounters{}
+	begin := timer.beginCrisisShedCover
+	finish := timer.finishCrisisShedCover
+	timer.beginCrisisShedCover = func() {
+		counters.begins.Add(1)
+		begin()
+	}
+	timer.finishCrisisShedCover = func(covered bool) {
+		counters.finishes.Add(1)
+		if covered {
+			counters.covered.Add(1)
+		} else {
+			counters.uncovered.Add(1)
+		}
+		finish(covered)
+	}
+	return counters
+}
+
 // enableFastRateForecast mirrors the real iOS NE configuration used by the r7 reproducer:
 // 50 MiB budget / 100 ms minimum interval, with 30 -> 38 MiB over 60 ms. The short baseline
 // uses wall time because pressureGrowthRateTriggered is the production pure predicate.
@@ -376,12 +406,17 @@ func TestRateForecast38DoesNotRetireActiveFlowAndAuthorizedDirectorResumes(t *te
 func TestRateAuthorizationSystemPressureNeedsMeasuredTrigger(t *testing.T) {
 	fixture := newAuthorityShedArbitrationFixture(t)
 	timer := fixture.timer
+	covers := rateAuthInstrumentShedCover(t, timer)
 	timer.notifyPressure()
 	require.Eventually(t, func() bool {
 		return timer.executorIdle() && fixture.service.guard.Level() == resourceguard.LevelCritical
 	}, 5*time.Second, time.Millisecond)
 	require.Zero(t, fixture.resets.Load())
 	require.True(t, m15CrisisOwed(timer))
+	require.EqualValues(t, 1, covers.begins.Load(), "the pressure executor owns its Critical edge cover")
+	require.EqualValues(t, 1, covers.finishes.Load(), "the pressure executor must finish its cover")
+	require.EqualValues(t, 1, covers.uncovered.Load(), "pressure GC does not cover idle-owner hooks")
+	require.EqualValues(t, 1, fixture.sheds.Load(), "the deferred Guard hooks ran exactly once")
 
 	timer.sampleFunc = func() memorySample { return idleSample(38) }
 	timer.poll()
@@ -391,6 +426,9 @@ func TestRateAuthorizationSystemPressureNeedsMeasuredTrigger(t *testing.T) {
 	require.Equal(t, pressureStateTriggered, effective)
 	require.Equal(t, pressureStateArmed, confirmed)
 	require.True(t, owed)
+	require.EqualValues(t, 1, covers.begins.Load())
+	require.EqualValues(t, 1, covers.finishes.Load())
+	require.EqualValues(t, 1, fixture.sheds.Load())
 
 	timer.sampleFunc = func() memorySample {
 		return memorySample{usage: 39 << 20, footprintUnavailable: true}
@@ -399,6 +437,9 @@ func TestRateAuthorizationSystemPressureNeedsMeasuredTrigger(t *testing.T) {
 	m15CrisisWaitIdle(t, timer)
 	require.Equal(t, int32(0), fixture.resets.Load(), "an unavailable sample must not authorize reset")
 	require.True(t, m15CrisisOwed(timer))
+	require.EqualValues(t, 1, covers.begins.Load())
+	require.EqualValues(t, 1, covers.finishes.Load())
+	require.EqualValues(t, 1, fixture.sheds.Load())
 
 	timer.sampleFunc = func() memorySample { return idleSample(40) }
 	timer.poll()
@@ -406,22 +447,98 @@ func TestRateAuthorizationSystemPressureNeedsMeasuredTrigger(t *testing.T) {
 		return timer.executorIdle() && fixture.resets.Load() == 1
 	}, 5*time.Second, time.Millisecond, "measured 40 must consume the pressure-notified crisis debt once")
 	require.False(t, m15CrisisOwed(timer))
+	require.EqualValues(t, 1, covers.begins.Load(), "measured continuation after pressure must not arm a new cover")
+	require.EqualValues(t, 1, covers.finishes.Load())
+	require.EqualValues(t, 1, fixture.sheds.Load(), "the pressure edge's hooks stay exactly one after the measured reset")
 	timer.poll()
 	m15CrisisWaitIdle(t, timer)
 	require.EqualValues(t, 1, fixture.resets.Load(), "sustained measured 40 must not repeat the authorized crisis")
 }
 
-// TestRateForecastGuardCoverDefersHooksUntilMeasuredCrisis checks authority-mode protection:
-// forecast Triggered may tighten guard admission, but it must not run the guard's destructive
-// idle-owner shed hooks at 38 MiB. The forecast edge arms the same one-edge cover, the measured
-// 40 MiB crisis that later owns the edge reports covered=true, and the hooks stay skipped exactly
-// once. No second reset occurs at sustained 40.
-func TestRateForecastGuardCoverDefersHooksUntilMeasuredCrisis(t *testing.T) {
+// TestRateForecastGuardEarlyShedIsOneShotWithoutCoverLeak covers the δ10 correction on the
+// real Authority fixture. Forecast Triggered below the measured trigger does not arm the
+// crisis cover: the Guard's Critical transition runs its ordinary early idle-owner shed once.
+// There is no deferred cover for the later measured 40 poll to strand. Normal reset and
+// report-only both leave begin/finish at zero, hooks exactly one, and no repeated reset/shed.
+func TestRateForecastGuardEarlyShedIsOneShotWithoutCoverLeak(t *testing.T) {
+	for _, test := range []struct {
+		name       string
+		reportOnly bool
+		wantResets int64
+	}{
+		{name: "authorized-reset", wantResets: 1},
+		{name: "report-only", reportOnly: true, wantResets: 0},
+	} {
+		t.Run(test.name, func(t *testing.T) {
+			fixture := newAuthorityShedArbitrationFixture(t)
+			timer := fixture.timer
+			timer.killerDisabled = test.reportOnly
+			var usage atomic.Uint64
+			usage.Store(38 << 20)
+			timer.sampleFunc = func() memorySample { return memorySample{usage: usage.Load()} }
+			covers := rateAuthInstrumentShedCover(t, timer)
+			timer.access.Lock()
+			timer.minInterval = defaultMinInterval
+			timer.maxInterval = 10 * time.Second
+			timer.memoryLimit = 50 << 20
+			timer.pressureBaseline = memorySample{usage: 30 << 20}
+			timer.pressureBaselineTime = time.Now().Add(-60 * time.Millisecond)
+			timer.pendingPressureBaseline = false
+			timer.forceMinInterval = false
+			timer.lastRelease = time.Time{}
+			timer.access.Unlock()
+
+			timer.poll()
+			rateAuthStopTimer(timer)
+			require.Equal(t, pressureStateTriggered, timer.currentState())
+			require.Equal(t, resourceguard.LevelCritical, fixture.service.guard.Level(),
+				"forecast escalation keeps the useful admission-protection level")
+			require.EqualValues(t, 1, fixture.service.guard.Stats().Transitions)
+			require.Zero(t, covers.begins.Load(), "forecast below trigger must not arm a crisis cover")
+			require.Zero(t, covers.finishes.Load())
+			require.EqualValues(t, 1, fixture.sheds.Load(),
+				"Guard's Critical transition runs its early idle-owner protection exactly once")
+			require.Zero(t, fixture.resets.Load())
+
+			// Stable 38 neither resets nor arms/finishes another cover or shed.
+			timer.poll()
+			rateAuthStopTimer(timer)
+			require.Zero(t, covers.begins.Load())
+			require.Zero(t, covers.finishes.Load())
+			require.EqualValues(t, 1, fixture.sheds.Load())
+			require.Zero(t, fixture.resets.Load())
+
+			// The later measured 40 is already an effective-Triggered continuation: no new guard
+			// edge exists, so no cover is needed or armed. Normal reset adds no shed; report-only
+			// performs no reset and the early protection remains exactly one hook.
+			usage.Store(40 << 20)
+			timer.poll()
+			require.Eventually(t, timer.executorIdle, 5*time.Second, time.Millisecond)
+			require.EqualValues(t, test.wantResets, fixture.resets.Load())
+			require.Zero(t, covers.begins.Load(), "the later measured continuation must not create a stranded cover")
+			require.Zero(t, covers.finishes.Load())
+			require.EqualValues(t, 1, fixture.sheds.Load(), "the early shed and the reset/report-only outcome never duplicate hooks")
+			require.EqualValues(t, 1, fixture.service.guard.Stats().Transitions)
+			require.False(t, m15CrisisOwed(timer), "measured 40 consumed the one crisis obligation")
+
+			timer.poll()
+			require.Eventually(t, timer.executorIdle, 5*time.Second, time.Millisecond)
+			require.EqualValues(t, test.wantResets, fixture.resets.Load())
+			require.EqualValues(t, 1, fixture.sheds.Load())
+		})
+	}
+}
+
+// TestRateForecastGuardEarlyShedSurvivesRevokedMeasuredCrisis: after the forecast's one early
+// Guard shed, a measured 40 crisis that is revoked at the executor (entry recheck 34) performs
+// no reset and no extra hook. No cover was armed on the forecast, so no Finish is owed or stuck.
+func TestRateForecastGuardEarlyShedSurvivesRevokedMeasuredCrisis(t *testing.T) {
 	fixture := newAuthorityShedArbitrationFixture(t)
 	timer := fixture.timer
 	var usage atomic.Uint64
 	usage.Store(38 << 20)
 	timer.sampleFunc = func() memorySample { return memorySample{usage: usage.Load()} }
+	covers := rateAuthInstrumentShedCover(t, timer)
 	timer.access.Lock()
 	timer.minInterval = defaultMinInterval
 	timer.maxInterval = 10 * time.Second
@@ -432,32 +549,106 @@ func TestRateForecastGuardCoverDefersHooksUntilMeasuredCrisis(t *testing.T) {
 	timer.forceMinInterval = false
 	timer.lastRelease = time.Time{}
 	timer.access.Unlock()
-
 	timer.poll()
 	rateAuthStopTimer(timer)
-	require.Equal(t, pressureStateTriggered, timer.currentState())
-	require.Equal(t, resourceguard.LevelCritical, fixture.service.guard.Level(),
-		"forecast escalation keeps the useful admission-protection level")
-	require.EqualValues(t, 1, fixture.service.guard.Stats().Transitions)
-	require.Zero(t, fixture.sheds.Load(), "forecast below trigger must not run destructive shed hooks")
+	require.EqualValues(t, 1, fixture.sheds.Load(), "forecast early protection ran once")
+	require.Zero(t, covers.begins.Load())
 	require.Zero(t, fixture.resets.Load())
 
-	// Stable predicate band does not consume the deferred cover or run hooks/reset.
-	timer.poll()
-	rateAuthStopTimer(timer)
-	require.Zero(t, fixture.sheds.Load())
-	require.Zero(t, fixture.resets.Load())
-
+	entered := make(chan struct{})
+	release := make(chan struct{})
+	var enteredOnce sync.Once
+	var releaseOnce sync.Once
+	releaseNow := func() { releaseOnce.Do(func() { close(release) }) }
+	defer releaseNow()
+	timer.access.Lock()
+	timer.beforeCrisisClaimHook = func() {
+		enteredOnce.Do(func() { close(entered) })
+		<-release
+	}
+	timer.access.Unlock()
 	usage.Store(40 << 20)
 	timer.poll()
-	require.Eventually(t, func() bool {
-		return timer.executorIdle() && fixture.resets.Load() == 1
-	}, 5*time.Second, time.Millisecond, "the measured 40 crisis did not execute under the forecast's deferred cover")
-	require.Zero(t, fixture.sheds.Load(), "the measured crisis reset covers the deferred idle-owner hooks")
-	require.EqualValues(t, 1, fixture.service.guard.Stats().Transitions)
-
-	timer.poll()
+	rateAuthStopTimer(timer)
+	select {
+	case <-entered:
+	case <-time.After(5 * time.Second):
+		t.Fatal("measured 40 did not submit an authorized crisis for the revoked path")
+	}
+	usage.Store(34 << 20) // executor entry recheck is below the 35 MiB exit line → revoked
+	releaseNow()
 	require.Eventually(t, timer.executorIdle, 5*time.Second, time.Millisecond)
-	require.EqualValues(t, 1, fixture.resets.Load(), "sustained measured 40 must not reset again")
-	require.Zero(t, fixture.sheds.Load())
+	timer.access.Lock()
+	timer.beforeCrisisClaimHook = nil
+	timer.access.Unlock()
+	require.Zero(t, fixture.resets.Load(), "revoked crisis must not reset the network")
+	require.Zero(t, covers.begins.Load(), "forecast step did not arm a cover that could be stranded")
+	require.Zero(t, covers.finishes.Load(), "no forecast-owned cover exists to finish")
+	require.EqualValues(t, 1, fixture.sheds.Load(), "early Guard protection ran exactly once and never repeated")
+	require.False(t, m15CrisisOwed(timer), "submitted authorized crisis consumed the episode obligation")
+}
+
+// TestRateGuardDirectAuthorizedCrisisUsesCoverAndFinishesOnce protects the cover path that is
+// still required: a fresh measured trigger edge that actually submits a crisis arms the cover
+// before publishing, marks the queued request as its owner, and the executor finishes exactly
+// once. Successful reset reports covered=true and adds no shed; report-only/revoked report
+// covered=false and release the deferred Guard hooks exactly once.
+func TestRateGuardDirectAuthorizedCrisisUsesCoverAndFinishesOnce(t *testing.T) {
+	for _, test := range []struct {
+		name        string
+		reportOnly  bool
+		revoked     bool
+		wantCovered int64
+		wantUncover int64
+		wantSheds   int64
+		wantResets  int64
+	}{
+		{name: "normal-reset", wantCovered: 1, wantResets: 1},
+		{name: "report-only", reportOnly: true, wantUncover: 1, wantSheds: 1},
+		{name: "revoked", revoked: true, wantUncover: 1, wantSheds: 1},
+	} {
+		t.Run(test.name, func(t *testing.T) {
+			fixture := newAuthorityShedArbitrationFixture(t)
+			timer := fixture.timer
+			timer.killerDisabled = test.reportOnly
+			var usage atomic.Uint64
+			usage.Store(45 << 20)
+			timer.sampleFunc = func() memorySample { return memorySample{usage: usage.Load()} }
+			covers := rateAuthInstrumentShedCover(t, timer)
+			entered := make(chan struct{})
+			release := make(chan struct{})
+			var enteredOnce sync.Once
+			var releaseOnce sync.Once
+			releaseNow := func() { releaseOnce.Do(func() { close(release) }) }
+			defer releaseNow()
+			if test.revoked {
+				timer.access.Lock()
+				timer.beforeCrisisClaimHook = func() {
+					enteredOnce.Do(func() { close(entered) })
+					<-release
+				}
+				timer.access.Unlock()
+			}
+			timer.poll()
+			rateAuthStopTimer(timer)
+			if test.revoked {
+				select {
+				case <-entered:
+				case <-time.After(5 * time.Second):
+					t.Fatal("direct measured trigger did not submit a crisis")
+				}
+				usage.Store(20 << 20)
+				releaseNow()
+			}
+			require.Eventually(t, timer.executorIdle, 5*time.Second, time.Millisecond)
+			require.EqualValues(t, 1, covers.begins.Load())
+			require.EqualValues(t, 1, covers.finishes.Load())
+			require.EqualValues(t, test.wantCovered, covers.covered.Load())
+			require.EqualValues(t, test.wantUncover, covers.uncovered.Load())
+			require.EqualValues(t, test.wantSheds, fixture.sheds.Load())
+			require.EqualValues(t, test.wantResets, fixture.resets.Load())
+			require.EqualValues(t, 1, fixture.service.guard.Stats().Transitions)
+			require.False(t, m15CrisisOwed(timer))
+		})
+	}
 }
