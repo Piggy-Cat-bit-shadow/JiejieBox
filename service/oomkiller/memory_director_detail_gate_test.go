@@ -90,6 +90,7 @@ func addPendingFlowReturnForDetailTest(timer *adaptiveTimer) {
 func TestDirectorDetailScansSkipReleaseIntervalGate(t *testing.T) {
 	host := newMemoryDirectorHostFixture(t, 120)
 	timer := host.adaptiveTimer
+	t.Cleanup(func() { timer.stop() })
 	wireMemoryDirectorTUN(timer, adapter.NewTUNMemoryOwnerHandle(newUnfrozenTUNGateTestControl()))
 	counts := instrumentDirectorDetailScans(t, timer)
 	enterTriggeredAndWaitCrisis(t, host)
@@ -108,6 +109,7 @@ func TestDirectorDetailScansSkipReleaseIntervalGate(t *testing.T) {
 func TestDirectorDetailScansSkipCrisisCooldown(t *testing.T) {
 	host := newMemoryDirectorHostFixture(t, 120)
 	timer := host.adaptiveTimer
+	t.Cleanup(func() { timer.stop() })
 	wireMemoryDirectorTUN(timer, adapter.NewTUNMemoryOwnerHandle(newUnfrozenTUNGateTestControl()))
 	counts := instrumentDirectorDetailScans(t, timer)
 	host.pollStable() // Triggered edge -> crisis
@@ -124,6 +126,7 @@ func TestDirectorDetailScansSkipCrisisCooldown(t *testing.T) {
 func TestDirectorDetailScansResumeWhenGateCanOpen(t *testing.T) {
 	host := newMemoryDirectorHostFixture(t, 120)
 	timer := host.adaptiveTimer
+	t.Cleanup(func() { timer.stop() })
 	wireMemoryDirectorTUN(timer, adapter.NewTUNMemoryOwnerHandle(newUnfrozenTUNGateTestControl()))
 	counts := instrumentDirectorDetailScans(t, timer)
 	enterTriggeredAndWaitCrisis(t, host) // cooldown elapsed, no pending/other blocker
@@ -142,6 +145,7 @@ func TestDirectorDetailScansResumeWhenGateCanOpen(t *testing.T) {
 func TestDirectorFlowReturnWaitSkipsFlowScanButKeepsDNSCandidate(t *testing.T) {
 	host := newMemoryDirectorHostFixture(t, 120)
 	timer := host.adaptiveTimer
+	t.Cleanup(func() { timer.stop() })
 	counts := instrumentDirectorDetailScans(t, timer)
 	enterTriggeredAndWaitCrisis(t, host)
 	addPendingFlowReturnForDetailTest(timer)
@@ -160,6 +164,7 @@ func TestDirectorFlowReturnWaitSkipsFlowScanButKeepsDNSCandidate(t *testing.T) {
 func TestDirectorFlowReturnWaitSkipsFlowScanButKeepsTUNCandidate(t *testing.T) {
 	host := newZeroIdleFixture(t, 45)
 	timer := host.adaptiveTimer
+	t.Cleanup(func() { timer.stop() })
 	control := newUnfrozenTUNGateTestControl()
 	owner := adapter.NewTUNMemoryOwnerHandle(control)
 	wireMemoryDirectorTUN(timer, owner)

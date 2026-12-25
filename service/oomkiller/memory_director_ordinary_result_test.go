@@ -48,6 +48,7 @@ func TestDirectorOrdinaryResultMatchesExecutorAtBenefitFloorBoundaries(t *testin
 		t.Run(test.name, func(t *testing.T) {
 			host := newMemoryDirectorHostFixture(t, 120)
 			timer := host.adaptiveTimer
+			t.Cleanup(func() { timer.stop() })
 			enterTriggeredAndWaitCrisis(t, host)
 			after := before - test.gain
 			timer.trimCaches = func(context.Context) int {
@@ -107,6 +108,7 @@ func TestDirectorOrdinaryMissingFootprintSideIsUnmeasuredAndSpendsNoLowYield(t *
 		t.Run(test.name, func(t *testing.T) {
 			host := newMemoryDirectorHostFixture(t, 120)
 			timer := host.adaptiveTimer
+			t.Cleanup(func() { timer.stop() })
 			enterTriggeredAndWaitCrisis(t, host)
 			if test.before {
 				timer.readUsage = func() uint64 { return 0 }
@@ -166,6 +168,7 @@ func TestDirectorOrdinaryMissingFootprintSideIsUnmeasuredAndSpendsNoLowYield(t *
 func TestDirectorOrdinaryNoLayerExecutionIsNotProgressOrOwnerCalled(t *testing.T) {
 	host := newMemoryDirectorHostFixture(t, 120)
 	timer := host.adaptiveTimer
+	t.Cleanup(func() { timer.stop() })
 	// No capability to run any layer, and the Normal-band runtime gate has no reclaimable
 	// bytes: a real measured pass reaches finishLayeredReclaim with stage "none".
 	timer.trimCaches = nil
@@ -209,6 +212,7 @@ func TestDirectorOrdinaryNoLayerExecutionIsNotProgressOrOwnerCalled(t *testing.T
 func TestDirectorOrdinaryCrisisTakeoverUsesSamePartialExecutorResult(t *testing.T) {
 	host := newMemoryDirectorHostFixture(t, 120)
 	timer := host.adaptiveTimer
+	t.Cleanup(func() { timer.stop() })
 	enterTriggeredAndWaitCrisis(t, host)
 	originalTrimCaches := timer.trimCaches
 	timer.trimCaches = func(ctx context.Context) int {
@@ -257,6 +261,7 @@ func TestDirectorOrdinaryCrisisTakeoverUsesSamePartialExecutorResult(t *testing.
 func TestDirectorOrdinaryLateReceiptIsFactOnlyAndKeepsActionIdentity(t *testing.T) {
 	host := newMemoryDirectorHostFixture(t, 120)
 	timer := host.adaptiveTimer
+	t.Cleanup(func() { timer.stop() })
 	enterTriggeredAndWaitCrisis(t, host)
 	entered := make(chan struct{})
 	release := make(chan struct{})
@@ -323,6 +328,7 @@ func TestDirectorOrdinaryLateReceiptIsFactOnlyAndKeepsActionIdentity(t *testing.
 func TestDirectorOrdinaryArchiveChainSharesOneActionID(t *testing.T) {
 	host := newMemoryDirectorHostFixture(t, 120)
 	timer := host.adaptiveTimer
+	t.Cleanup(func() { timer.stop() })
 	enterTriggeredAndWaitCrisis(t, host)
 	observer := newMemoryDiagnosticObserver(nil)
 	timer.diagnostics.Store(observer)
