@@ -428,3 +428,47 @@ func TestPolicy169TUNArmedDoesNotOfferRealHandedOnlyFallback(t *testing.T) {
 	require.GreaterOrEqual(t, stack.TUNMemorySnapshot().HandedReadBuffers, int64(1),
 		"the real handed buffer is untouched while pressure is only Armed")
 }
+
+func TestPolicy169RateTriggerEdgeSkipsDNSTUNDetailScans(t *testing.T) {
+	host := newMemoryDirectorHostFixture(t, 120)
+	timer := host.adaptiveTimer
+	t.Cleanup(func() { timer.stop() })
+	wireMemoryDirectorTUN(timer, adapter.NewTUNMemoryOwnerHandle(newUnfrozenTUNGateTestControl()))
+	counts := instrumentDirectorDetailScans(t, timer)
+
+	// Prime the Armed state and DNS generation baseline with the gate time-blocked, so the
+	// measured poll has no first-poll baseline read that could hide a DNS/TUN detail scan.
+	timer.access.Lock()
+	timer.lastUsage = 38 << 20
+	timer.lastConnections = int(host.conns.count.Load())
+	timer.lastRelease = *host.clock
+	timer.access.Unlock()
+	host.setUsage(38)
+	host.pollStable()
+	require.Equal(t, pressureStateArmed, memoryDirectorTimerState(t, timer))
+	counts.reset()
+
+	// This sample stays below the 40 MiB trigger, but 30 -> 38 MiB over 600 ms is fast enough
+	// that poll() escalates via its growth-rate edge. poll will be Triggered+triggered=true and
+	// the crisis pass owns it; the detail precheck must predict that and skip DNS/TUN detail.
+	timer.access.Lock()
+	timer.minInterval = time.Second
+	timer.maxInterval = 10 * time.Second
+	timer.lastRelease = time.Time{}
+	timer.pendingPressureBaseline = false
+	timer.forceMinInterval = false
+	timer.pressureBaseline = memorySample{usage: 30 << 20}
+	timer.pressureBaselineTime = time.Now().Add(-600 * time.Millisecond)
+	timer.access.Unlock()
+
+	host.pollStable()
+	require.Equal(t, pressureStateTriggered, memoryDirectorTimerState(t, timer),
+		"the rate prediction must make this poll the Triggered edge")
+	decision := host.report(t).LastDecision
+	require.NotEqual(t, MemoryDirectorDecisionAction, decision.Kind, decision.Reason)
+	require.Zero(t, counts.dns.Load(), "rate-edge poll must not pay for DNS detail")
+	require.Zero(t, counts.tun.Load(), "rate-edge poll must not pay for TUN detail")
+	require.Zero(t, counts.flows.Load(), "rate-edge poll must not enumerate Flow")
+	require.Zero(t, counts.flowSummaries.Load(), "rate-edge poll must not scan FlowSummary")
+	waitForReclaimActions(t, timer, host.observer, host.clock, 1)
+}

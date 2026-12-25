@@ -1041,6 +1041,26 @@ func (t *adaptiveTimer) memoryDirectorDetailNeeds(sample memorySample, observati
 	state := t.state
 	if t.policyMode == policyModeNetworkExtension && known {
 		state = t.nextStateFrom(t.state, sample)
+		// Mirror poll's pure growth-rate edge prediction: a sample that poll will escalate
+		// (Armed/Normal -> Triggered with triggered=true) is owned by the crisis pass, so its
+		// gate cannot offer candidates. Share pressureGrowthRateTriggered/intervalForStateValue
+		// with poll so this precheck cannot drift. pendingPressureBaseline would reset the
+		// baseline to this sample in poll, so no growth evidence exists for that poll.
+		if state != pressureStateTriggered && t.state != pressureStateTriggered && !t.pendingPressureBaseline {
+			forceMinInterval := t.forceMinInterval
+			baselineAt := t.pressureBaselineTime
+			if state == pressureStateNormal {
+				forceMinInterval = false
+				if !baselineAt.IsZero() && time.Since(baselineAt) > t.maxInterval {
+					baselineAt = time.Time{}
+				}
+			}
+			interval := t.intervalForStateValue(state, forceMinInterval, baselineAt)
+			if pressureGrowthRateTriggered(sample, t.pressureBaseline, t.state, false,
+				baselineAt, t.memoryLimit, t.minInterval, interval, time.Now()) {
+				state = pressureStateTriggered
+			}
+		}
 	}
 	if len(t.memoryDirectorReceipts) > 0 {
 		if t.policyMode == policyModeNetworkExtension && (state != pressureStateTriggered || t.state != pressureStateTriggered) {

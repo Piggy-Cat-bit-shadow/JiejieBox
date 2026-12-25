@@ -514,7 +514,16 @@ func TestMemoryDirectorTUNRevokedBeforeOwnerCallDoesNotExecute(t *testing.T) {
 	require.Greater(t, armedPermit.PermissionVersion, criticalPermit.PermissionVersion,
 		"re-grant gets a new permission version; the old Critical permit is invalid")
 	close(release)
-	require.Eventually(t, timer.executorIdle, 5*time.Second, time.Millisecond)
+	// Under -race the owner reply can exceed the 5 ms inline wait, so the executor returns
+	// before finishMemoryDirectorTUNTrim appends its receipt/event from the detached waiter.
+	// Wait for the actual receipt (and executor idle), not just executorIdle.
+	require.Eventually(t, func() bool {
+		timer.access.Lock()
+		defer timer.access.Unlock()
+		return timer.pendingReclaim == nil && timer.inFlightReclaim == reclaimNone &&
+			len(timer.memoryDirectorReceipts) > 0
+	}, 5*time.Second, time.Millisecond,
+		"the detached owner refusal receipt/completed event was not delivered")
 	require.Empty(t, control.recordedDirectives(),
 		"the old Critical permit is refused by the owner after the Armed re-grant; no trim or freeze directive")
 	require.Equal(t, initial, owner.TUNMemoryObservation().Snapshot)

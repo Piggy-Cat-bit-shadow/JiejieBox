@@ -1361,21 +1361,11 @@ func (t *adaptiveTimer) poll() {
 	// reaches the trigger. It must not fire AGAIN while the state machine is already Triggered:
 	// that would turn one prediction into a reset on every poll for as long as growth continued,
 	// which is a release storm no threshold ever asked for.
-	if !triggered && previousState != pressureStateTriggered && !t.pressureBaselineTime.IsZero() &&
-		t.memoryLimit > 0 && sample.usage > t.pressureBaseline.usage && sample.usage < t.memoryLimit {
-		elapsed := time.Since(t.pressureBaselineTime)
-		if elapsed >= t.minInterval/2 {
-			growth := sample.usage - t.pressureBaseline.usage
-			ratePerSecond := float64(growth) / elapsed.Seconds()
-			headroom := t.memoryLimit - sample.usage
-			secondsUntilLimit := float64(headroom) / ratePerSecond
-			lookahead := min(2*interval, defaultMaxRateLookahead)
-			if secondsUntilLimit < lookahead.Seconds() {
-				triggered = true
-				rateTriggered = true
-				t.state = pressureStateTriggered
-			}
-		}
+	if pressureGrowthRateTriggered(sample, t.pressureBaseline, previousState, triggered,
+		t.pressureBaselineTime, t.memoryLimit, t.minInterval, interval, time.Now()) {
+		triggered = true
+		rateTriggered = true
+		t.state = pressureStateTriggered
 	}
 	t.notePressureGCObservationLocked(sample)
 	state := t.state
@@ -5145,21 +5135,46 @@ func (t *adaptiveTimer) availableThresholds(sample memorySample) pressureThresho
 // A process that is genuinely growing rarely stays in the normal state: it crosses the armed
 // threshold and returns to minInterval on its own. The ramp's job is to make sure it is SEEN
 // crossing.
-func (t *adaptiveTimer) intervalForState() time.Duration {
+func (t *adaptiveTimer) intervalForStateValue(state pressureState, forceMinInterval bool, pressureBaselineTime time.Time) time.Duration {
 	switch {
-	case t.forceMinInterval || t.state != pressureStateNormal || !t.pressureBaselineTime.IsZero():
+	case forceMinInterval || state != pressureStateNormal || !pressureBaselineTime.IsZero():
 		// Pressure, or a recent pressure event: observe closely.
-		t.currentInterval = t.minInterval
+		return t.minInterval
 	default:
 		if t.currentInterval == 0 {
 			// The first normal sample after start (or after a reset). Begin the ramp from the
 			// bottom rather than jumping to the ceiling.
-			t.currentInterval = t.minInterval
-		} else {
-			t.currentInterval = min(t.currentInterval*2, t.maxInterval)
+			return t.minInterval
 		}
+		return min(t.currentInterval*2, t.maxInterval)
 	}
+}
+
+func (t *adaptiveTimer) intervalForState() time.Duration {
+	t.currentInterval = t.intervalForStateValue(t.state, t.forceMinInterval, t.pressureBaselineTime)
 	return t.currentInterval
+}
+
+// pressureGrowthRateTriggered is the single growth-rate edge predicate shared by poll() and
+// memoryDirectorDetailNeeds' no-opportunity precheck. It is a pure function of the sample,
+// the current baseline/gate and the interval poll is about to use. poll passing time.Now()
+// preserves its wall-clock (monotonic) elapsed semantics; the detail precheck only predicts
+// the same edge so a poll that will be owned by the crisis pass pays for no DNS/TUN detail.
+func pressureGrowthRateTriggered(sample memorySample, baseline memorySample, previousState pressureState, triggered bool, baselineAt time.Time, memoryLimit uint64, minInterval time.Duration, interval time.Duration, now time.Time) bool {
+	if triggered || previousState == pressureStateTriggered || baselineAt.IsZero() ||
+		memoryLimit == 0 || sample.usage <= baseline.usage || sample.usage >= memoryLimit {
+		return false
+	}
+	elapsed := now.Sub(baselineAt)
+	if elapsed < minInterval/2 {
+		return false
+	}
+	growth := sample.usage - baseline.usage
+	ratePerSecond := float64(growth) / elapsed.Seconds()
+	headroom := memoryLimit - sample.usage
+	secondsUntilLimit := float64(headroom) / ratePerSecond
+	lookahead := min(2*interval, defaultMaxRateLookahead)
+	return secondsUntilLimit < lookahead.Seconds()
 }
 
 // intervalScheduleForDiagnostics returns the observation schedule a fresh timer follows while
