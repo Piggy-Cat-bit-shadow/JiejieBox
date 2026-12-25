@@ -267,11 +267,7 @@ func (p DeferredReclaimPolicy) pressurized(level resourceguard.Level) DeferredRe
 		divisor = 8
 	}
 	if p.MaxExpanded > 0 {
-		floor := 2
-		if p.MaxExpanded < floor {
-			floor = p.MaxExpanded
-		}
-		p.MaxExpanded = max(p.MaxExpanded/divisor, floor)
+		p.MaxExpanded = pressureScaledCount(p.MaxExpanded, divisor)
 	}
 	if p.MaxBytes > 0 {
 		// Two expansions' worth, without multiplying past MaxInt64 and never above what was configured.
@@ -298,15 +294,24 @@ func (p DeferredReclaimPolicy) pressurized(level resourceguard.Level) DeferredRe
 				scaled[unit] = unitMax
 				continue
 			}
-			floor := 2
-			if unitMax < floor {
-				floor = unitMax
-			}
-			scaled[unit] = max(unitMax/divisor, floor)
+			scaled[unit] = pressureScaledCount(unitMax, divisor)
 		}
 		p.MaxExpandedPerUnit = scaled
 	}
 	return p
+}
+
+// pressureScaledCount is the one count transform shared by pressurized and the demand
+// threshold. The floor is clamped to the configured count so pressure never raises a budget.
+func pressureScaledCount(count, divisor int) int {
+	if count < 0 {
+		return count
+	}
+	floor := 2
+	if count < floor {
+		floor = count
+	}
+	return max(count/divisor, floor)
 }
 
 // ReclaimResult is one sweep's outcome. It is a report, not a promise: Expanded is what the sweep
@@ -523,6 +528,9 @@ func (m *Manager) DeferredEvictions() uint64 {
 
 // NoteExpansionPublished is called by a deferred object after it publishes an expansion. It is on the
 // dial path, so it does one atomic add and (only when the trigger fires) one goroutine hand-off.
+// The trigger compares the pending count with the SAME pressured count bound the sweep enforces:
+// at Critical a production budget of 64 expands to 8 counts, so the ninth expansion must ask for
+// the sweep instead of waiting for the next idle walk (which may never come while pressure holds).
 //
 // The count is incremented BEFORE the enabled check, because NoteExpansionReleased decrements
 // unconditionally: a policy that is disarmed and re-armed must not inherit a count that is missing the
@@ -538,11 +546,18 @@ func (m *Manager) NoteExpansionPublished(ctx context.Context) {
 	state.access.Lock()
 	enabled := state.enabled
 	policy := state.policy
+	pressure := state.pressure
 	state.access.Unlock()
 	if !enabled {
 		return
 	}
-	threshold, hasCountCap := policy.demandCountThreshold()
+	level := resourceguard.LevelNormal
+	if pressure != nil {
+		level = pressure(ctx)
+	} else {
+		level = deferredReclaimPressureLevel(ctx)
+	}
+	threshold, hasCountCap := policy.demandCountThresholdAt(level)
 	if !hasCountCap || int(pending) <= threshold {
 		return
 	}
@@ -564,8 +579,29 @@ func (m *Manager) NoteExpansionPublished(ctx context.Context) {
 // the trigger can honour. A cap of zero is a real cap; negative entries mean "not capped" and are
 // skipped. hasCountCap=false means no count bound exists.
 func (p DeferredReclaimPolicy) demandCountThreshold() (int, bool) {
+	return p.demandCountThresholdAt(resourceguard.LevelNormal)
+}
+
+// demandCountThresholdAt is demandCountThreshold after the same count pressure transform the
+// sweep applies. It computes only the scalar threshold and never copies MaxExpandedPerUnit:
+// NoteExpansionPublished calls it for every expansion on the dial path.
+func (p DeferredReclaimPolicy) demandCountThresholdAt(level resourceguard.Level) (int, bool) {
+	divisor := 0
+	switch level {
+	case resourceguard.LevelArmed:
+		divisor = 2
+	case resourceguard.LevelCritical:
+		divisor = 8
+	}
+	scaled := func(countCap int) int {
+		if divisor == 0 || countCap < 0 {
+			return countCap
+		}
+		return pressureScaledCount(countCap, divisor)
+	}
 	threshold, found := 0, false
 	consider := func(countCap int) {
+		countCap = scaled(countCap)
 		if countCap < 0 {
 			return
 		}
@@ -589,6 +625,24 @@ func (p DeferredReclaimPolicy) demandCountThreshold() (int, bool) {
 		}
 	}
 	return threshold, found
+}
+
+// deferredReclaimPressureLevel reads only the level the sweep would apply. Unlike
+// deferredReclaimPressureSnapshot it never clones the authority's publication maps: the demand
+// trigger calls it for every expansion on the dial path. EffectiveLevel is documented as exactly
+// Snapshot().Level at the same lock boundary; a legacy guard's Level is a published atomic.
+func deferredReclaimPressureLevel(ctx context.Context) resourceguard.Level {
+	if ctx == nil {
+		return resourceguard.LevelNormal
+	}
+	guard := resourceguard.FromContext(ctx)
+	if guard == nil {
+		return resourceguard.LevelNormal
+	}
+	if authority := guard.BudgetAuthority(); authority != nil {
+		return authority.EffectiveLevel()
+	}
+	return guard.Level()
 }
 
 // NoteExpansionReleased is called by a deferred object after it released an expansion, so the demand

@@ -32,10 +32,15 @@ func TestProductionPolicyDoesNotSweepForLightExpansionsBelowItsGlobalCap(t *test
 		expand(t, node)
 		expanded = append(expanded, node)
 	}
-	// Let any async sweep the publishes requested reach its pressure snapshot and return.
+	// Every publish reads the one pressure fact once to scale its demand threshold; a sweep
+	// would read it once more through ReclaimDeferredExpansions. Twelve light expansions below
+	// the Normal global cap of 64 must therefore produce exactly twelve threshold reads and no
+	// sweep (zero evictions, all twelve expansions still resident).
 	time.Sleep(100 * time.Millisecond)
 
-	require.Equal(t, 0, int(sweeps.Load()),
+	require.Equal(t, nodes, int(sweeps.Load()),
+		"each publish reads the pressure fact once for its threshold; a sweep would add a read")
+	require.Zero(t, fixture.manager.DeferredEvictions(),
 		"twelve light expansions are below the production global cap of 64; their publishes must not "+
 			"launch full sweeps for a heavy-unit cap that only 4-megabyte endpoints use")
 	require.Equal(t, nodes, fixture.manager.DeferredExpansionCount())
