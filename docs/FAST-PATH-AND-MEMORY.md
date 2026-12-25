@@ -136,6 +136,22 @@ flowchart TD
 
 源码：[回收执行器与分层](../service/oomkiller/timer.go)、[平台策略](../service/oomkiller/policy.go)、[网络回收接口](../route/network.go)、[复用遍历](../route/reference.go)、[设备策略](../common/power/governor.go)。
 
+### MemoryDirector：真实 owner 供给、收益粒度与压力期门控
+
+传统分层之外，已有 MemoryDirector 只在 sustained Triggered 的候选门打开时调度更具体的 owner 动作，同一时刻最多一个 action；它不替代单回收执行器，也不按 footprint 下降记收益。候选包括 DNS 内存 cache 的定向收缩/预算恢复、ConnectionManager 的 Flow 退役，以及从真实 Inbound 动态发现的 TUN 读池/handoff/slab 回收。Armed 等尚未打开候选门的空轮不遍历所有连接收集 Flow 候选；候选门打开但没有提供者候选时，`memoryDiagnostics.mem.offer.supplies` 逐项说明是未接线、owner 不可用、空账、观察无效、代际不匹配还是无空闲容量，旧的 decision reason 仍保留。
+
+DNS cache 使用至少 512 KiB 的有效回收量子：Triggered 带内的小 cache 一次请求到目标，不再按每次减半的几何序列连续执行多次；超过触发线时至少请求该量子，同时不超过当前 cache。预算限制保留在 owner 内，只有离开 Triggered 才恢复，因此业务重查不能在同一压力期内立即把刚收回的 cache 长回来。Flow 的 `ObjectRetired`、copy owner 归还与 disposal 是实际生命周期事实，`ActualReleasedBytes=0` 时不会给 MemoryDirector 增加 credited bytes；随后 linked retest 是 footprint 观测，不等于物理页已归还，也不作为释放收益。
+
+TUN 控制只在 Go engine 的 safe point 执行。成功 trim 清空回收前的读窗口需求，只允许 trim 后新读到的帧增长批次；Critical 压力的 trim 在同一条 directive 中冻结后续读增长，离开 Triggered、停止或旧代退休时按 owner generation 解冻。它不关闭活跃流、不丢弃已接收的 packet，也不解除其它平台策略；压力期的读吞吐可能受限，这是局部内存守住的明确代价。逻辑槽/缓冲/slab 容量不等于 allocator backing bytes 或 OS 已归还页，后两者不可测时保持未知。TUN 引擎异常退出、Close、撤销许可、旧 generation 回执与有界的回执历史见 [Power Report v2 契约](internal/power-report-v2.md) 和 `service/oomkiller`、`adapter/tun_memory*.go`。
+
+### 报告开关、容量与危机诊断
+
+Power Report 的默认值只在 iPhone TestFlight/自签构建为开启，普通/App Store/Debug 保持关闭，用户显式保存的选择优先。关闭时不创建 recorder 工作线程、采样 timer 或 auxiliary sampler；运行中关闭会归档并卸载 oomkiller 的诊断 observer 与 reclaim sink，再开启或报告续段会重新绑定当前 recorder。开启时的周期 sample、burst、CPU profile、事件与 aux 遍历计入诊断自身开销，不能在真机长期运行前把宿主微测当作设备能耗结论。
+
+Power Report 以 32 MiB 为 flush 边界封存阈值，成功后自动以新 reportId 续段并记录 `continuationOf`，封存失败不写完成标记；运行中清理旧段并始终保留刚封存归档，离线读者的 `continuationChain.truncated` 明示前驱已被清理或未提供。目录 64 MiB 是带最新保护与短保护期的软预算，极端自定义采样载荷可越过，不能宣传为任意配置的精确硬上限。完整字段和操作说明见 [Power Report v2](internal/power-report-v2.md)。
+
+OOM Recorder 的自动 reset snapshot 不再同步执行 stop-the-world 全堆转储；它记录 `heapDumpSkip` 原因，普通 snapshot 保留。手动生成报告仍可做完整 dump；每次成功 dump 有独立快照名、字节与耗时，单报告最多保留最近两份/56 MiB，新 dump 不淘汰。旧报告的固定名 `heap.dump` 保持可读。日志分析必须先看报告/字段是否可用，不能用文件先后或 `accepted` 推断物理收益或回弹因果。
+
 ## 配置入口与不可配置的内部参数
 
 `fast_path` 示例和默认语义见扩展配置指南。内存服务使用 `services[]` 的 `type: "oom-killer"`；客户端可能自行注入该服务，先确认运行方式，避免重复定义：
@@ -170,6 +186,7 @@ flowchart TD
 | v0.1.18 | 实际地址族策略、能力接口与功耗报告等逐流语义收敛。 |
 | v0.1.24 | 半关闭观察和交接后的连接存活处理。 |
 | v0.1.25 | 实际 bypass 消费者能力、移除无效标签回退、显式 false 优先级，以及统一回收执行器、收益分层、关闭与重载修复。 |
+| v0.1.69 | Power Report 的启动/动作/反弹证据与默认开关、MemoryDirector 供给原因和 DNS 量子、TUN 生命周期/压力门控、引用图修复、报告容量续段与开关开销、危机 reset 跳过同步全堆转储。 |
 
 上述为相关主要版本入口，不把所有改动归到一个版本。源码证据与历史运行结果分开：此次为文档核对，没有重新运行各平台 TUN、内核 splice、设备内存压力或全部并发测试。
 
