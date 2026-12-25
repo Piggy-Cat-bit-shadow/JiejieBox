@@ -670,8 +670,12 @@ type adaptiveTimer struct {
 	// claims it inside its own m.access critical section. Callback-only legacy wiring is also
 	// invoked (lock-free owner atomics) BEFORE t.access is released; RetireFlowWithPermit is the
 	// owner-lock claim and runs only outside t.access. No owner data lock is taken under t.access.
-	memoryDirectorFlowObservations   func() []adapter.FlowObservation
-	memoryDirectorFlowSummary        func() adapter.FlowReclaimSummary
+	memoryDirectorFlowObservations func() []adapter.FlowObservation
+	memoryDirectorFlowSummary      func() adapter.FlowReclaimSummary
+	// memoryDirectorCarrierStates is the optional all-state carrier-owner lifecycle ledger
+	// (adapter.CarrierLeaseObserver through the outbound manager). It is sampled with the
+	// flow snapshot only; nil means no owner evidence (never treat absence as exit).
+	memoryDirectorCarrierStates      func() []MemoryDirectorCarrierState
 	memoryDirectorFlowPublishPermit  func(adapter.FlowRetirePermit)
 	memoryDirectorFlowRevokePermit   func()
 	memoryDirectorFlowRetirePermit   func(uint64, uint64, adapter.FlowRetirePermit) adapter.FlowRetireReceipt
@@ -1223,6 +1227,11 @@ func (t *adaptiveTimer) poll() {
 	if directorTUNSampled {
 		directorTUN = t.memoryDirectorTUNObservation()
 	}
+	var directorCarrierStates []MemoryDirectorCarrierState
+	directorCarrierStatesSampled := flowsNeeded && t.memoryDirectorCarrierStates != nil
+	if directorCarrierStatesSampled {
+		directorCarrierStates = t.memoryDirectorCarrierStates()
+	}
 	directorDetailsSampled := (t.memoryDirectorDNSStats == nil || directorDNSStatsSampled) &&
 		(t.memoryDirectorFlowObservations == nil || directorFlowsSampled) &&
 		(t.memoryDirectorTUNObservation == nil || directorTUNSampled)
@@ -1419,7 +1428,7 @@ func (t *adaptiveTimer) poll() {
 	// reuses the existing layered executor. When the Director does not own ordinary reclaim,
 	// legacy keeps its prior drop-idle path.
 	if directorConfigured {
-		t.memoryDirectorStepWithFlowsAndTUNLocked(sample, connections, state, triggered, directorStats, directorFlows, directorFlowSummary, directorTUN, observation, directorFlowsSampled, directorDNSStatsSampled, directorTUNSampled, directorDetailsSampled, directorOrdinaryOpportunity)
+		t.memoryDirectorStepWithFlowsAndTUNLocked(sample, connections, state, triggered, directorStats, directorFlows, directorFlowSummary, directorTUN, observation, directorFlowsSampled, directorDNSStatsSampled, directorTUNSampled, directorDetailsSampled, directorOrdinaryOpportunity, directorCarrierStates, directorCarrierStatesSampled)
 	} else if t.memoryDiagnosticsEnabled() {
 		// Non-NetworkExtension policies (including the Windows memory_limit timer) have no
 		// memory-director step, but the generic action-end rebound watch must still see every

@@ -759,6 +759,38 @@ func (s *Service) startTimer() error {
 				}
 			}
 		}
+		// Shared-carrier lifecycle evidence: every currently registered outbound owner that
+		// reports its all-state lease ledger (adapter.CarrierLeaseObserver). Production
+		// CarrierReferences are produced only by LazyOutbound (and its lazyConn), which
+		// implements this observer for every LazyState including the terminal "closed" state;
+		// the walk uses the same Outbounds() slice as adapter.CollectCarrierLeaseDiagnostics.
+		// The timer samples this only together with the flow snapshot, outside t.access. If no
+		// manager/snapshot is available the provider stays nil and the planner treats every
+		// owner state as unknown (never absence-as-exit).
+		if outboundManager := service.FromContext[adapter.OutboundManager](s.ctx); outboundManager != nil {
+			timer.memoryDirectorCarrierStates = func() []MemoryDirectorCarrierState {
+				var states []MemoryDirectorCarrierState
+				for _, outbound := range outboundManager.Outbounds() {
+					leaseObserver, isLeaseObserver := outbound.(adapter.CarrierLeaseObserver)
+					if !isLeaseObserver {
+						continue
+					}
+					for _, observation := range leaseObserver.CarrierLeaseObservations() {
+						if observation.Reference.OwnerID == 0 {
+							continue
+						}
+						states = append(states, MemoryDirectorCarrierState{
+							OwnerID:    observation.Reference.OwnerID,
+							Generation: observation.Reference.Generation,
+							// "closed" is LazyStateClosed.String(): terminal, no dial succeeds and
+							// no build starts, so this owner can never produce a flow again.
+							Terminal: observation.State == "closed",
+						})
+					}
+				}
+				return states
+			}
+		}
 		// M08/M09 TUN holder: discover the concrete production Inbound dynamically on every poll.
 		// The InboundManager may exist before any tun.Inbound is built; Box reload can replace it.
 		// Only an available adapter.TUNMemoryOwnerProvider participates; other stacks simply have

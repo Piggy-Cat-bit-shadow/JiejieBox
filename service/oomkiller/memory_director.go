@@ -96,6 +96,19 @@ const (
 	MemoryDirectorSourceManual MemoryDirectorSource = "manual"
 )
 
+// MemoryDirectorCarrierState is one carrier owner's lifecycle state observed through the
+// owner's all-state lease ledger (adapter.CarrierLeaseObserver.CarrierLeaseObservations).
+// It is optional exit evidence for a shared-carrier block: Terminal marks the owner's
+// terminal state (no dial succeeds and no build starts, so it can never produce a flow
+// again). Generation is LazyOutbound's monotonic build counter: a newer generation proves
+// the older one was superseded. Absence from CarrierStates is not exit evidence unless
+// CarrierStatesComplete is true.
+type MemoryDirectorCarrierState struct {
+	OwnerID    uint64
+	Generation uint64
+	Terminal   bool
+}
+
 // MemoryDirectorObs is the immutable observation for one decision.
 type MemoryDirectorObs struct {
 	// At is the decision clock. The planner never reads time.Now; cooldowns and deadlines
@@ -150,6 +163,16 @@ type MemoryDirectorObs struct {
 	// the attempt's failure/timeout/cancel suppression for a live flow that is offered again.
 	// The timer wiring sets this to !offerAllowed (or an unsampled flow provider).
 	CandidatesIncomplete bool
+	// CarrierStates is the optional all-state snapshot from the carrier owners'
+	// CarrierLeaseObservations ledger (wired by the timer from the outbound manager). It is
+	// positive owner evidence for pruning a carrier block: Terminal means the owner can never
+	// produce a flow again (its terminal closed state); Generation > block.CarrierGeneration
+	// means the block's generation was superseded. When CarrierStatesComplete is true the
+	// snapshot covered every registered carrier owner, so an owner absent from it has left
+	// the outbound manager (a removed/replaced object whose OwnerID is never reused) and its
+	// blocks are exit evidence too. When false, missing owners are unknown, not exit.
+	CarrierStates         []MemoryDirectorCarrierState
+	CarrierStatesComplete bool
 	// PendingReturnSharedGroups lists the shared groups whose carrier still has an unresolved
 	// flow return: a retirement accepted by the owner whose copy owners / disposal handle
 	// have not reached a terminal completion. The timer wiring fills it from the
@@ -642,6 +665,10 @@ type memoryDirectorGroupBlock struct {
 	Group      string
 	Generation uint64
 	LevelEpoch uint64
+	// BlockedAt is the observation clock when the uncertainty began (the timeout/cancel that
+	// created the block). It anchors the bounded protection lifetime for carrier blocks that
+	// have no positive owner exit evidence: see memoryDirectorCarrierBlockProtection.
+	BlockedAt time.Time
 	// CarrierOwner/CarrierGeneration identify the shared carrier generation encoded in Group
 	// for a retire-flow group ("carrier-<ownerID>-<carrierGeneration>"). Zero for non-carrier
 	// shared groups (the stable DNS/TUN exclusion groups): those are not one-shot carrier
@@ -934,7 +961,7 @@ func (p *MemoryDirectorPlanner) Next(obs MemoryDirectorObs, candidates []MemoryD
 		p.pending = MemoryDirectorAction{}
 		p.pendingDeadline = time.Time{}
 		p.recordCancelled(cancelled, obs.At)
-		p.blockSharedGroup(cancelled)
+		p.blockSharedGroup(cancelled, obs.At)
 		decision.Kind = MemoryDirectorDecisionStop
 		decision.ActionID = cancelled.ActionID
 		decision.DedupKey = cancelled.DedupKey
@@ -976,7 +1003,7 @@ func (p *MemoryDirectorPlanner) Next(obs MemoryDirectorObs, candidates []MemoryD
 			p.pending = MemoryDirectorAction{}
 			p.pendingDeadline = time.Time{}
 			p.recordTimeout(cancelled, obs.At)
-			p.blockSharedGroup(cancelled)
+			p.blockSharedGroup(cancelled, obs.At)
 			decision.Kind = MemoryDirectorDecisionWait
 			decision.ActionID = cancelled.ActionID
 			decision.DedupKey = cancelled.DedupKey
@@ -1120,7 +1147,55 @@ func (p *MemoryDirectorPlanner) Next(obs MemoryDirectorObs, candidates []MemoryD
 					break
 				}
 			}
+			// Owner lifecycle evidence: the all-state CarrierLeaseObservations ledger is
+			// positive exit evidence. Terminal (closed: no dial succeeds and no build starts)
+			// can never produce a flow again; a higher generation of the same owner supersedes
+			// the blocked generation. When the snapshot covered every registered carrier owner
+			// (CarrierStatesComplete) an absent owner has left the outbound manager (its
+			// OwnerID is never reused). A present, non-terminal, same-generation owner is a
+			// live carrier (possibly temporarily idle): it keeps its block and is exempt from
+			// the age bound below. If the lifecycle snapshot is unavailable (false), absence
+			// is unknown, never exit.
+			ownerKnownLive := false
+			if !superseded {
+				for _, state := range obs.CarrierStates {
+					if state.OwnerID != block.CarrierOwner {
+						continue
+					}
+					if state.Terminal || state.Generation > block.CarrierGeneration {
+						superseded = true
+						break
+					}
+					if state.Generation == block.CarrierGeneration {
+						ownerKnownLive = true
+					}
+				}
+				if !superseded && obs.CarrierStatesComplete && !ownerKnownLive {
+					ownerFound := false
+					for _, state := range obs.CarrierStates {
+						if state.OwnerID == block.CarrierOwner {
+							ownerFound = true
+							break
+						}
+					}
+					if !ownerFound {
+						superseded = true
+					}
+				}
+			}
 			if superseded {
+				continue
+			}
+			if ownerKnownLive {
+				kept = append(kept, block)
+				continue
+			}
+			// Equivalent bounded protection when no owner lifecycle evidence is available: a
+			// timed-out/cancelled carrier generation cannot keep an unbounded history across a
+			// churn of different carrier owners. After the declared protection window, with
+			// complete snapshots, no live sibling and no unresolved return, the block expires.
+			// A live sibling or pending return above still keeps it regardless of age.
+			if !block.BlockedAt.IsZero() && obs.At.Sub(block.BlockedAt) >= memoryDirectorCarrierBlockProtection {
 				continue
 			}
 			kept = append(kept, block)
@@ -1316,7 +1391,7 @@ func (p *MemoryDirectorPlanner) CancelPending(reason string, at time.Time) Memor
 	p.pending = MemoryDirectorAction{}
 	p.pendingDeadline = time.Time{}
 	p.recordCancelled(cancelled, at)
-	p.blockSharedGroup(cancelled)
+	p.blockSharedGroup(cancelled, at)
 	decision.ActionID = cancelled.ActionID
 	decision.DedupKey = cancelled.DedupKey
 	decision.Outcome = MemoryDirectorOutcomeCancelled
@@ -1447,7 +1522,7 @@ func (p *MemoryDirectorPlanner) applyReceipt(receipt MemoryDirectorReceipt, obse
 	if wait == MemoryDirectorWaitTimeout {
 		p.noteExpiredAction(action, deadline)
 		p.recordTimeout(action, now)
-		p.blockSharedGroup(action)
+		p.blockSharedGroup(action, now)
 		return true, MemoryDirectorOutcomeTimedOut, p.remainingForAction(action), ""
 	}
 	if !receipt.Executed {
@@ -1792,7 +1867,17 @@ func memoryDirectorParseCarrierSharedGroup(group string) (ownerID, generation ui
 	return owner, carrierGeneration, true
 }
 
-func (p *MemoryDirectorPlanner) blockSharedGroup(action MemoryDirectorAction) {
+// memoryDirectorCarrierBlockProtection bounds how long a carrier-generation block protects
+// an absent group when no positive owner exit evidence (terminal/superseded state) is
+// available. It is two action/return timeouts: the action timeout plus one full settlement
+// window. This is the "equivalent bounded protection" for a churn of different carrier
+// owners whose terminal state cannot be observed: after this window, with complete
+// snapshots, no live sibling and no unresolved return, the uncertain generation no longer
+// holds an unbounded history. Live siblings and pending returns still keep the block
+// regardless of age.
+const memoryDirectorCarrierBlockProtection = 2 * memoryDirectorFlowReturnTimeout
+
+func (p *MemoryDirectorPlanner) blockSharedGroup(action MemoryDirectorAction, now time.Time) {
 	if action.SharedGroup == "" {
 		return
 	}
@@ -1801,7 +1886,7 @@ func (p *MemoryDirectorPlanner) blockSharedGroup(action MemoryDirectorAction) {
 			return
 		}
 	}
-	block := memoryDirectorGroupBlock{Group: action.SharedGroup, Generation: action.Generation, LevelEpoch: p.levelEpoch}
+	block := memoryDirectorGroupBlock{Group: action.SharedGroup, Generation: action.Generation, LevelEpoch: p.levelEpoch, BlockedAt: now}
 	if action.Kind == MemoryDirectorKindRetireFlow {
 		if ownerID, generation, ok := memoryDirectorParseCarrierSharedGroup(action.SharedGroup); ok {
 			block.CarrierOwner = ownerID

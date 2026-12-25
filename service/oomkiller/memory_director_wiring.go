@@ -947,14 +947,14 @@ func (t *adaptiveTimer) memoryDirectorStepLocked(sample memorySample, connection
 	// Direct test/legacy callers do not go through poll's pre-sample observationSeq.Add(1);
 	// mark this call as its own sample so post-terminal retest ordering still works for them.
 	observationSequence := t.observationSeq.Add(1)
-	return t.memoryDirectorStepWithFlowsAndTUNLocked(sample, connections, state, triggered, stats, nil, adapter.FlowReclaimSummary{}, adapter.TUNMemoryObservation{}, observationSequence, true, true, true, true, false)
+	return t.memoryDirectorStepWithFlowsAndTUNLocked(sample, connections, state, triggered, stats, nil, adapter.FlowReclaimSummary{}, adapter.TUNMemoryObservation{}, observationSequence, true, true, true, true, false, nil, false)
 }
 
 // memoryDirectorStepWithFlowsLocked is memoryDirectorStepLocked with the connection manager's
 // flow snapshot. The DNS-only wrapper above keeps the legacy call sites (and tests) unchanged.
 func (t *adaptiveTimer) memoryDirectorStepWithFlowsLocked(sample memorySample, connections int, state pressureState, triggered bool, stats adapter.MemoryCacheStats, flows []adapter.FlowObservation, flowSummary adapter.FlowReclaimSummary) MemoryDirectorDecision {
 	observationSequence := t.observationSeq.Add(1)
-	return t.memoryDirectorStepWithFlowsAndTUNLocked(sample, connections, state, triggered, stats, flows, flowSummary, adapter.TUNMemoryObservation{}, observationSequence, true, true, true, true, false)
+	return t.memoryDirectorStepWithFlowsAndTUNLocked(sample, connections, state, triggered, stats, flows, flowSummary, adapter.TUNMemoryObservation{}, observationSequence, true, true, true, true, false, nil, false)
 }
 
 // memoryDirectorDetailNeeds is poll()'s cheap, lock-protected precheck before the detailed
@@ -1035,7 +1035,7 @@ func (t *adaptiveTimer) memoryDirectorDetailNeeds(known bool) (dns bool, flows b
 // with the stored flow owner/generation: a zero summary is "not observed", not a new owner.
 // detailsSampled is the same contract for the DNS stats and TUN observation: false means the
 // caller's lazy-observation precheck skipped them, so a zero value is not an unavailable owner.
-func (t *adaptiveTimer) memoryDirectorStepWithFlowsAndTUNLocked(sample memorySample, connections int, state pressureState, triggered bool, stats adapter.MemoryCacheStats, flows []adapter.FlowObservation, flowSummary adapter.FlowReclaimSummary, tunObservation adapter.TUNMemoryObservation, observationSequence uint64, flowsSampled bool, dnsSampled bool, tunSampled bool, detailsSampled bool, ordinaryOpportunity bool) MemoryDirectorDecision {
+func (t *adaptiveTimer) memoryDirectorStepWithFlowsAndTUNLocked(sample memorySample, connections int, state pressureState, triggered bool, stats adapter.MemoryCacheStats, flows []adapter.FlowObservation, flowSummary adapter.FlowReclaimSummary, tunObservation adapter.TUNMemoryObservation, observationSequence uint64, flowsSampled bool, dnsSampled bool, tunSampled bool, detailsSampled bool, ordinaryOpportunity bool, carrierStates []MemoryDirectorCarrierState, carrierStatesSampled bool) MemoryDirectorDecision {
 	now := t.clockNow()
 	t.memoryDirectorEnsureInstanceLocked()
 	crisisReboundWasLatched := t.memoryDirectorCrisisRebound
@@ -1286,6 +1286,8 @@ func (t *adaptiveTimer) memoryDirectorStepWithFlowsAndTUNLocked(sample memorySam
 	obs.CandidatesIncomplete = !offerAllowed ||
 		(t.memoryDirectorFlowObservations != nil && (!flowsSampled || flowReturnPending != nil))
 	obs.PendingReturnSharedGroups = t.memoryDirectorPendingFlowReturnSharedGroupsLocked()
+	obs.CarrierStates = carrierStates
+	obs.CarrierStatesComplete = carrierStatesSampled
 	decision := t.memoryDirector.Next(obs, candidates, receipts)
 	if decision.Sequence == 0 {
 		// Next rejected this observation before consuming any input (a backward wall clock, or
