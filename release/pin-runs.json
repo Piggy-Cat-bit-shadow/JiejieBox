@@ -3304,11 +3304,11 @@
       "repo": "Piggy-Cat-bit-shadow/sing-tun",
       "branch": "dev",
       "tip": "6a832a205f7d53a3a5e870bf92565a14bfcab988",
-      "pin": "6a832a205f7d",
-      "relation": "identical",
+      "pin": "9b2d94171635",
+      "relation": "ahead",
       "policy": "update",
       "observed_at": "2026-12-23",
-      "note": "2026-12-23 JJB-IOS-MEM-02 M08: sing-tun dev tip 6a832a205f7d, pin v0.9.7-0.20261222202651-6a832a205f7d (optional TUNMemoryControl; Linux host/crosscompile/vet pass; device M18)."
+      "note": "2026-12-25 JJB-MEMORY-RECLAIM-CLOSED-LOOP: tracked dev tip observation remains 6a832a205f7d. Candidate pin v0.9.7-0.20261225143307-9b2d94171635 is two local review commits ahead (ce19ae3 lifecycle/receipt bounds, 9b2d941 read-window reset; source tests pass); not pushed yet, remote CI/review pending. Device not verified."
     },
     {
       "repo": "Piggy-Cat-bit-shadow/sing-quic",
