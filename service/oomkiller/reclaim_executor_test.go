@@ -249,53 +249,47 @@ func TestRepeatedTriggeredPollsResetOnce(t *testing.T) {
 	require.Equal(t, int32(1), releaseCalls.Load())
 }
 
-// TestRateTriggerDoesNotResetAgainWhileTriggered: the growth prediction is an EDGE into Triggered,
-// not a level. A process that stays in the prediction window would otherwise reset once per poll.
-func TestRateTriggerDoesNotResetAgainWhileTriggered(t *testing.T) {
+// TestRateForecastWaitsForMeasuredTriggerThenResetsOnce: the growth prediction raises effective
+// Triggered for early warning but is not destructive authorization. A memory_limit sample below
+// its measured trigger (44 < 45 MiB) must not reset; the later measured 45 MiB crossing does,
+// exactly once, and sustained Triggered samples do not repeat it.
+func TestRateForecastWaitsForMeasuredTriggerThenResetsOnce(t *testing.T) {
 	pressure := &atomic.Uint32{}
 	timer := newPollStopRaceTimer(pressure, 44)
 	timer.pressureBaseline = memorySample{usage: 40 * 1024 * 1024}
 	timer.pressureBaselineTime = time.Now().Add(-600 * time.Millisecond)
 	timer.freeOSMemory = func() {}
 
-	resetEntered := make(chan struct{})
-	resetRelease := make(chan struct{})
-	var once sync.Once
 	var releaseCalls atomic.Int32
 	timer.releaseNetwork = func(context.Context) {
 		releaseCalls.Add(1)
-		once.Do(func() { close(resetEntered) })
-		<-resetRelease
 	}
 
-	firstPoll := make(chan struct{})
-	go func() {
-		defer close(firstPoll)
-		timer.poll()
-	}()
-	select {
-	case <-resetEntered:
-	case <-time.After(5 * time.Second):
-		t.Fatal("the rate prediction never escalated")
-	}
+	timer.poll()
 	require.Equal(t, pressureStateTriggered, timer.currentState())
-	<-firstPoll
+	require.Zero(t, releaseCalls.Load(), "44 MiB below the measured 45 MiB trigger must only warn")
+	_, _, crisis, pending := timer.flags()
+	require.False(t, crisis, "a prediction below the trigger must not submit a crisis")
+	require.Equal(t, reclaimNone, pending)
 
-	secondDone := make(chan struct{})
-	go func() {
-		defer close(secondDone)
-		timer.poll()
-	}()
-	<-secondDone
-	require.Equal(t, int32(1), releaseCalls.Load())
+	// Staying in the predicted band does not reset or submit: the measured obligation is owed.
+	timer.poll()
+	require.Zero(t, releaseCalls.Load())
+	require.Equal(t, pressureStateTriggered, timer.currentState())
 
-	close(resetRelease)
-	waitForTimerState(t, timer, "the rate crisis action to finish", func() bool {
-		_, _, crisis, _ := timer.flags()
-		return !crisis
-	})
+	// The first fresh measured sample at the actual trigger authorizes exactly one reset.
+	timer.sampleFunc = func() memorySample { return idleSample(45) }
+	timer.poll()
+	require.Eventually(t, func() bool {
+		return timer.executorIdle() && releaseCalls.Load() == 1
+	}, 5*time.Second, time.Millisecond, "the measured trigger did not authorize its one crisis")
+	require.Equal(t, pressureStateTriggered, timer.currentState())
+
+	// Sustained 45 MiB is still the already-authorized episode and must not reset again.
+	timer.poll()
+	require.Eventually(t, timer.executorIdle, 5*time.Second, time.Millisecond)
 	require.Equal(t, int32(1), releaseCalls.Load(),
-		"the rate prediction fired a second reset while already Triggered")
+		"the already-authorized crisis reset a second time in the same episode")
 }
 
 // TestStaleObservationCannotMoveTheStateBackwards: poll reads its sample before taking the state

@@ -429,7 +429,7 @@ func TestPolicy169TUNArmedDoesNotOfferRealHandedOnlyFallback(t *testing.T) {
 		"the real handed buffer is untouched while pressure is only Armed")
 }
 
-func TestPolicy169RateTriggerEdgeSkipsDNSTUNDetailScans(t *testing.T) {
+func TestPolicy169RateTriggerOffersArmedProtectionWithoutFlowScans(t *testing.T) {
 	host := newMemoryDirectorHostFixture(t, 120)
 	timer := host.adaptiveTimer
 	t.Cleanup(func() { timer.stop() })
@@ -449,8 +449,9 @@ func TestPolicy169RateTriggerEdgeSkipsDNSTUNDetailScans(t *testing.T) {
 	counts.reset()
 
 	// This sample stays below the 40 MiB trigger, but 30 -> 38 MiB over 600 ms is fast enough
-	// that poll() escalates via its growth-rate edge. poll will be Triggered+triggered=true and
-	// the crisis pass owns it; the detail precheck must predict that and skip DNS/TUN detail.
+	// that poll() escalates the effective warning band via its growth-rate edge. That predicted
+	// Critical is not destructive authorization: Director observation stays at the measured
+	// Armed level and may take safe DNS/TUN protection, but must not scan or retire Flow.
 	timer.access.Lock()
 	timer.minInterval = time.Second
 	timer.maxInterval = 10 * time.Second
@@ -463,12 +464,24 @@ func TestPolicy169RateTriggerEdgeSkipsDNSTUNDetailScans(t *testing.T) {
 
 	host.pollStable()
 	require.Equal(t, pressureStateTriggered, memoryDirectorTimerState(t, timer),
-		"the rate prediction must make this poll the Triggered edge")
+		"the rate prediction must keep early-warning Triggered escalation")
 	decision := host.report(t).LastDecision
-	require.NotEqual(t, MemoryDirectorDecisionAction, decision.Kind, decision.Reason)
-	require.Zero(t, counts.dns.Load(), "rate-edge poll must not pay for DNS detail")
-	require.Zero(t, counts.tun.Load(), "rate-edge poll must not pay for TUN detail")
-	require.Zero(t, counts.flows.Load(), "rate-edge poll must not enumerate Flow")
-	require.Zero(t, counts.flowSummaries.Load(), "rate-edge poll must not scan FlowSummary")
-	waitForReclaimActions(t, timer, host.observer, host.clock, 1)
+	require.Equal(t, MemoryDirectorDecisionAction, decision.Kind, decision.Reason)
+	require.Equal(t, MemoryDirectorKindDNSCacheTrim, decision.Action.Kind)
+	require.Equal(t, uint8(resourceguard.LevelArmed), uint8(decision.Action.Level),
+		"38 MiB forecast must offer only measured-Armed protection, not Critical authority")
+	require.Positive(t, counts.dns.Load(), "the safe Armed DNS protection was evaluated")
+	require.Positive(t, counts.tun.Load(), "the safe Armed TUN protection was evaluated")
+	require.Zero(t, counts.flows.Load(), "38 MiB forecast must not enumerate Flow")
+	require.Zero(t, counts.flowSummaries.Load(), "38 MiB forecast must not scan FlowSummary")
+	timer.access.Lock()
+	owed := timer.crisisOwed
+	measuredBand := timer.pressureGCConfirmedLevel
+	timer.access.Unlock()
+	require.True(t, owed)
+	require.Equal(t, pressureStateArmed, measuredBand)
+	host.waitDirectorExecuted(t)
+	require.Zero(t, host.observer.snapshot(*host.clock).Actions,
+		"the forecast must not submit the legacy crisis reset action")
+	require.Zero(t, host.observer.snapshot(*host.clock).CrisisActions)
 }

@@ -66,7 +66,6 @@ const (
 	SnapshotReasonManual   = "manual"
 
 	resetReasonThreshold = "threshold"
-	resetReasonRate      = "rate"
 
 	eventTypeStart    = "start"
 	eventTypeStop     = "stop"

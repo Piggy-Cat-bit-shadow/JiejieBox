@@ -57,7 +57,6 @@ import (
 
 	"github.com/sagernet/sing-box/adapter"
 	"github.com/sagernet/sing-box/common/resourceguard"
-	"github.com/sagernet/sing-tun"
 )
 
 // Globally monotonic identities for the DNS execution permit. Instance separates schedulers
@@ -383,7 +382,7 @@ func (t *adaptiveTimer) runDirectorFlowRetire(request *reclaimRequest) {
 	action := request.directorAction
 	t.access.Lock()
 	stopped := t.reclaimStopped
-	state := t.state
+	state := t.pressureAuthorizationStateLocked()
 	beforeEffectHook := t.memoryDirectorBeforeEffectHook
 	t.access.Unlock()
 	if stopped {
@@ -422,7 +421,7 @@ func (t *adaptiveTimer) runDirectorFlowRetire(request *reclaimRequest) {
 	}
 	t.access.Lock()
 	pending, hasPending := t.memoryDirector.PendingAction()
-	stillWanted := !t.reclaimStopped && t.state == pressureStateTriggered && hasPending &&
+	stillWanted := !t.reclaimStopped && t.pressureAuthorizationStateLocked() == pressureStateTriggered && hasPending &&
 		pending.ActionID == action.ActionID && pending.Generation == action.Generation && pending.Kind == action.Kind
 	if !stillWanted {
 		t.memoryDirectorRecordEventLocked(memoryDirectorEvent{
@@ -787,9 +786,12 @@ func (t *adaptiveTimer) memoryDirectorConsumeCrisisReboundLocked(sampleUsage uin
 // idle is no longer submitted ahead of this gate; the same evidence becomes an ordinary
 // candidate evaluated by the planner. Explicit emergency/post-close submissions still precede
 // the Director step. A candidate is offered only when:
-//   - the state is Armed or sustained Triggered, not the trigger/rate edge (that edge belongs
-//     to the existing crisis pass and its 35 MiB exit line). Flow stays Critical-only in the
-//     permission table and is constructed only when Triggered; DNS/TUN are Armed-or-above;
+//   - the authorization state is Armed or sustained Triggered, not the first measured trigger
+//     edge (that edge belongs to the existing crisis pass and its 35 MiB exit line). A rate
+//     forecast below the measured trigger stays at its measured Armed band for this decision,
+//     so useful DNS/TUN protection may run while Critical-only Flow cannot. Flow stays
+//     Critical-only in the permission table and is constructed only when authorized Triggered;
+//     DNS/TUN are Armed-or-above;
 //   - the single queue/executor slot is free (no pending request, no running pass) and no
 //     explicit post-close obligation is armed or pending its late-return follow-up;
 //   - the release-interval throttle has expired;
@@ -884,7 +886,7 @@ func (t *adaptiveTimer) memoryDirectorRefreshPermitLocked() {
 	if t.memoryDirectorDNSGate == nil {
 		t.memoryDirectorDNSGate = &adapter.MemoryCacheExecutionGate{}
 	}
-	level := guardLevelForPressure(tun.MemoryPressure(t.pressure.Load()))
+	level := guardLevelForPressure(t.pressureAuthorizationStateLocked().memoryPressure())
 	next := adapter.MemoryCacheExecutionPermit{
 		Instance:          t.memoryDirectorInstanceID,
 		Level:             uint8(level),
@@ -936,7 +938,7 @@ func (t *adaptiveTimer) memoryDirectorRefreshFlowPermitLocked() {
 			}
 			desired = adapter.FlowRetirePermit{
 				Instance:         t.memoryDirectorInstanceID,
-				Level:            uint8(guardLevelForPressure(tun.MemoryPressure(t.pressure.Load()))),
+				Level:            uint8(guardLevelForPressure(t.pressureAuthorizationStateLocked().memoryPressure())),
 				AuthorityVersion: uint64(t.memoryDirectorBudgetVersion),
 				OwnerID:          ownerID,
 				FlowID:           flowID,
@@ -1041,9 +1043,12 @@ type memoryDirectorDetailNeed struct {
 //     takes the detailed snapshots only when this sample can link the retest and the gate is
 //     otherwise open; an invalid/pre-return sample pauses offering and pays nothing.
 //
-// The predicted state for THIS sample is used for the branch: a Triggered->Armed poll therefore
-// does not enumerate Flow, while a first entry into Triggered remains the crisis edge (the gate
-// rejects it) and skips detailed reads. Time-based blockers skip BEFORE the owner reads (r4).
+// The predicted authorization state for THIS sample is used for the branch: a Triggered->Armed
+// poll therefore does not enumerate Flow, while a first measured entry into Triggered remains
+// the crisis edge (the gate rejects it) and skips detailed reads. A rate forecast below the
+// measured trigger is evaluated at its measured Armed band (safe DNS/TUN protection only, never
+// Flow) until actual measured evidence authorizes the Triggered episode. Time-based blockers
+// skip BEFORE the owner reads (r4).
 func (t *adaptiveTimer) memoryDirectorDetailNeeds(sample memorySample, observationSequence uint64) memoryDirectorDetailNeed {
 	hasDNS := t.memoryDirectorDNSStats != nil
 	hasFlows := t.memoryDirectorFlowObservations != nil
@@ -1062,10 +1067,10 @@ func (t *adaptiveTimer) memoryDirectorDetailNeeds(sample memorySample, observati
 	if t.policyMode == policyModeNetworkExtension && known {
 		state = t.nextStateFrom(t.state, sample)
 		// Mirror poll's pure growth-rate edge prediction: a sample that poll will escalate
-		// (Armed/Normal -> Triggered with triggered=true) is owned by the crisis pass, so its
-		// gate cannot offer candidates. Share pressureGrowthRateTriggered/intervalForStateValue
-		// with poll so this precheck cannot drift. pendingPressureBaseline would reset the
-		// baseline to this sample in poll, so no growth evidence exists for that poll.
+		// (Armed/Normal -> Triggered with triggered=true) is first mapped to its authorization
+		// band below. Share pressureGrowthRateTriggered/intervalForStateValue with poll so this
+		// precheck cannot drift. pendingPressureBaseline would reset the baseline to this sample
+		// in poll, so no growth evidence exists for that poll.
 		if state != pressureStateTriggered && t.state != pressureStateTriggered && !t.pendingPressureBaseline {
 			forceMinInterval := t.forceMinInterval
 			baselineAt := t.pressureBaselineTime
@@ -1081,6 +1086,12 @@ func (t *adaptiveTimer) memoryDirectorDetailNeeds(sample memorySample, observati
 				state = pressureStateTriggered
 			}
 		}
+	}
+	if t.policyMode == policyModeNetworkExtension {
+		// The predicted Triggered above is the effective warning band. Only measured evidence
+		// authorizes destructive Director permissions, so the precheck mirrors poll's
+		// authorization band (Armed at 38 MiB for a rate forecast) before choosing owner reads.
+		state = t.predictedPressureAuthorizationStateLocked(sample, state)
 	}
 	if len(t.memoryDirectorReceipts) > 0 {
 		if t.policyMode == policyModeNetworkExtension && (state != pressureStateTriggered || t.state != pressureStateTriggered) {
@@ -1191,11 +1202,11 @@ func (t *adaptiveTimer) memoryDirectorDetailNeeds(sample memorySample, observati
 	// ObserveCrisisRebound before this gate; a fresh worse sample inside the cooldown can arm
 	// the latch, so predict that pure decision and only then pay for details.
 	now := t.clockNow()
-	gateWillOpen := t.memoryDirectorGateEvaluateLocked(t.state, false, now, false, nil)
-	if !gateWillOpen && t.memoryDirectorCrisisReboundWouldArmLocked(sample, t.state, observationSequence) {
+	gateWillOpen := t.memoryDirectorGateEvaluateLocked(state, false, now, false, nil)
+	if !gateWillOpen && t.memoryDirectorCrisisReboundWouldArmLocked(sample, state, observationSequence) {
 		previousRebound := t.memoryDirectorCrisisRebound
 		t.memoryDirectorCrisisRebound = true // pure gate read; restored before returning under t.access
-		gateWillOpen = t.memoryDirectorGateEvaluateLocked(t.state, false, now, false, nil)
+		gateWillOpen = t.memoryDirectorGateEvaluateLocked(state, false, now, false, nil)
 		t.memoryDirectorCrisisRebound = previousRebound
 	}
 	if !gateWillOpen {
@@ -1985,7 +1996,7 @@ func (t *adaptiveTimer) runDirectorReclaim(request *reclaimRequest) {
 
 	t.access.Lock()
 	stopped := t.reclaimStopped
-	state := t.state
+	state := t.pressureAuthorizationStateLocked()
 	beforeEffectHook := t.memoryDirectorBeforeEffectHook
 	t.access.Unlock()
 	if stopped {
@@ -2057,7 +2068,7 @@ func (t *adaptiveTimer) runDirectorReclaim(request *reclaimRequest) {
 	// itself is moved into the owner's lock by the generation-aware trimmer below.
 	t.access.Lock()
 	pending, hasPending := t.memoryDirector.PendingAction()
-	stillWanted := !t.reclaimStopped && memoryDirectorStatePermits(t.state, action.Kind) && hasPending &&
+	stillWanted := !t.reclaimStopped && memoryDirectorStatePermits(t.pressureAuthorizationStateLocked(), action.Kind) && hasPending &&
 		pending.ActionID == action.ActionID && pending.Generation == action.Generation
 	if !stillWanted {
 		t.memoryDirectorRecordEventLocked(memoryDirectorEvent{

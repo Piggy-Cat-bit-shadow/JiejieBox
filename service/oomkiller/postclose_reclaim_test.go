@@ -389,7 +389,7 @@ func TestACrisisSupersedingAPendingPostCloseRequestDoesNotConsumeIt(t *testing.T
 	fixture.adaptiveTimer.postCloseEligibleAt = time.Time{}
 	require.True(t, fixture.adaptiveTimer.submitPostCloseLocked(idleSample(46), 10))
 	require.Equal(t, reclaimPostClose, fixture.adaptiveTimer.pendingReclaim.kind)
-	require.True(t, fixture.adaptiveTimer.submitCrisisLocked(idleSample(46), 10, false))
+	require.True(t, fixture.adaptiveTimer.submitCrisisLocked(idleSample(46), 10))
 	require.Equal(t, reclaimCrisis, fixture.adaptiveTimer.pendingReclaim.kind)
 	require.True(t, fixture.adaptiveTimer.postCloseRequested,
 		"a superseded explicit request must stay armed for a later pass")

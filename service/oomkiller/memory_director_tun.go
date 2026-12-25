@@ -7,7 +7,6 @@ import (
 
 	"github.com/sagernet/sing-box/adapter"
 	"github.com/sagernet/sing-box/common/resourceguard"
-	"github.com/sagernet/sing-tun"
 )
 
 const (
@@ -113,7 +112,7 @@ func (t *adaptiveTimer) memoryDirectorRefreshTUNPermitLocked(observation adapter
 	if t.memoryDirectorTUNPublishPermit == nil && t.memoryDirectorTUNRevokePermit == nil && t.memoryDirectorTUNTrimPermit == nil {
 		return
 	}
-	level := guardLevelForPressure(tun.MemoryPressure(t.pressure.Load()))
+	level := guardLevelForPressure(t.pressureAuthorizationStateLocked().memoryPressure())
 	wants := false
 	if pending, ok := t.memoryDirector.PendingAction(); ok &&
 		memoryDirectorIsTUNTrim(MemoryDirectorAction{Kind: pending.Kind, CandidateID: pending.CandidateID}) &&
@@ -255,7 +254,7 @@ func (t *adaptiveTimer) runDirectorTUNTrim(request *reclaimRequest) {
 	action := request.directorAction
 	t.access.Lock()
 	stopped := t.reclaimStopped
-	state := t.state
+	state := t.pressureAuthorizationStateLocked()
 	beforeEffectHook := t.memoryDirectorBeforeEffectHook
 	t.access.Unlock()
 	if stopped {
@@ -282,8 +281,8 @@ func (t *adaptiveTimer) runDirectorTUNTrim(request *reclaimRequest) {
 
 	t.access.Lock()
 	pending, hasPending := t.memoryDirector.PendingAction()
-	stillWanted := !t.reclaimStopped && memoryDirectorStatePermits(t.state, MemoryDirectorKindTUNPoolTrim) && hasPending &&
-		permit.Level == uint8(guardLevelForPressure(t.state.memoryPressure())) &&
+	stillWanted := !t.reclaimStopped && memoryDirectorStatePermits(t.pressureAuthorizationStateLocked(), MemoryDirectorKindTUNPoolTrim) && hasPending &&
+		permit.Level == uint8(guardLevelForPressure(t.pressureAuthorizationStateLocked().memoryPressure())) &&
 		pending.ActionID == action.ActionID && pending.Generation == action.Generation
 	if stillWanted {
 		t.memoryDirectorRecordEventLocked(memoryDirectorEvent{
@@ -310,8 +309,8 @@ func (t *adaptiveTimer) runDirectorTUNTrim(request *reclaimRequest) {
 	// still the final boundary; this scheduler check cannot replace it.
 	t.access.Lock()
 	pending, hasPending = t.memoryDirector.PendingAction()
-	stillWanted = !t.reclaimStopped && memoryDirectorStatePermits(t.state, MemoryDirectorKindTUNPoolTrim) && hasPending &&
-		permit.Level == uint8(guardLevelForPressure(t.state.memoryPressure())) &&
+	stillWanted = !t.reclaimStopped && memoryDirectorStatePermits(t.pressureAuthorizationStateLocked(), MemoryDirectorKindTUNPoolTrim) && hasPending &&
+		permit.Level == uint8(guardLevelForPressure(t.pressureAuthorizationStateLocked().memoryPressure())) &&
 		pending.ActionID == action.ActionID && pending.Generation == action.Generation
 	if !stillWanted {
 		t.memoryDirectorRecordEventLocked(memoryDirectorEvent{

@@ -319,7 +319,7 @@ func TestPostCloseOldFollowUpDoesNotOverwriteNewerClickUnderCrisis(t *testing.T)
 	timer.access.Unlock()
 	require.True(t, timer.requestPostCloseReclaimForOperationWithCopyBatch("close-B", connections.LastCloseAllCopyBatch()))
 	timer.access.Lock()
-	queued := timer.submitCrisisLocked(idleSample(46), 1, false)
+	queued := timer.submitCrisisLocked(idleSample(46), 1)
 	operation := timer.postCloseRequestedOperationID
 	markedAsFollowUp := timer.postCloseRequestedFollowUp
 	timer.access.Unlock()
@@ -591,7 +591,7 @@ func TestQueuedFirstBatchSurvivesCrisisWithNewEmptyClick(t *testing.T) {
 	timer.access.Unlock()
 	require.True(t, timer.requestPostCloseReclaimForOperationWithCopyBatch("close-B-empty", nil))
 	timer.access.Lock()
-	queued := timer.submitCrisisLocked(idleSample(46), 1, false)
+	queued := timer.submitCrisisLocked(idleSample(46), 1)
 	stillCarried := len(timer.postCloseRequestedParties)
 	timer.ensureReclaimExecutorLocked()
 	timer.signalReclaimLocked()

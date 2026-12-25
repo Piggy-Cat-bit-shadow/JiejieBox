@@ -168,12 +168,11 @@ const (
 // from, so the telemetry a crisis action writes describes the observation that justified it rather
 // than a later, unrelated one.
 type reclaimRequest struct {
-	kind          reclaimKind
-	sample        memorySample
-	connections   int
-	reason        string
-	rateTriggered bool
-	reportOnly    bool
+	kind        reclaimKind
+	sample      memorySample
+	connections int
+	reason      string
+	reportOnly  bool
 	// authorityShedCover says this request owns the Guard's one-edge Critical cover. It is set by
 	// the authority-mode poll for a submitted non-report-only crisis on a fresh Critical edge, or
 	// by the pressure reclaim executor's publish when its cache+GC pass raises the effective band
@@ -920,7 +919,10 @@ type adaptiveTimer struct {
 	// valid (measured) footprint poll and advances from its OWN previous band through the same
 	// threshold/hysteresis rule (nextStateFrom), never from the admission t.state that
 	// notifyPressure writes Critical. Pressure publications and last-safe unmeasured bands never
-	// update it. This is the stable reference a new no-yield gate is anchored to.
+	// update it. This is the stable reference a new no-yield gate is anchored to. It is also the
+	// authorization band while t.state is Triggered only by a rate forecast or an unmeasured
+	// pressure notification: those edges tighten warning/admission protection but cannot grant
+	// destructive actions below the actual measured trigger.
 	pressureGCConfirmedLevel pressureState
 	// pressureGCWatermark is the confirmed high-water footprint for the current no-yield round.
 	// It is a peak, not an execution-time reading: a lower before/after measurement in a later
@@ -947,6 +949,10 @@ type adaptiveTimer struct {
 	// A system-pressure reclaim may legitimately raise the effective band to Triggered without a
 	// threshold measurement; that tightens admission immediately but does NOT submit a crisis.
 	// This flag records that the current Triggered episode still owes the measured crisis action.
+	// A rate prediction that raises the effective state below the trigger uses the same debt:
+	// it is an early warning/admission tier, not destructive authorization. Only a fresh valid
+	// measurement at/above the trigger discharges it; until then destructive permissions use
+	// pressureGCConfirmedLevel (the independent measured band), not the forecast t.state.
 	// A later valid sample at or above the trigger consumes it with one crisis submission; a valid
 	// sample that leaves Triggered clears it, and it never crosses a reload (it is outside
 	// timerState like the other transient intent flags).
@@ -1356,27 +1362,37 @@ func (t *adaptiveTimer) poll() {
 	interval := t.intervalForState()
 	t.timer.Reset(interval)
 	triggered := previousState != pressureStateTriggered && t.state == pressureStateTriggered
-	rateTriggered := false
+	rateForecastOnly := false
 	// The rate prediction may escalate an armed (or normal) sample before the footprint itself
-	// reaches the trigger. It must not fire AGAIN while the state machine is already Triggered:
-	// that would turn one prediction into a reset on every poll for as long as growth continued,
-	// which is a release storm no threshold ever asked for.
-	if pressureGrowthRateTriggered(sample, t.pressureBaseline, previousState, triggered,
+	// reaches the trigger. Keep that effective Triggered band for early warning and admission
+	// protection, but it is NOT destructive authorization: until a fresh measured sample reaches
+	// the actual trigger, the crisis debt remains owed and Director permissions stay on the
+	// independent measured band. It must not fire AGAIN while already Triggered.
+	if !t.measuredAtOrAboveTrigger(sample) && pressureGrowthRateTriggered(sample, t.pressureBaseline, previousState, triggered,
 		t.pressureBaselineTime, t.memoryLimit, t.minInterval, interval, time.Now()) {
 		triggered = true
-		rateTriggered = true
+		rateForecastOnly = true
 		t.state = pressureStateTriggered
+		// The trigger-level reset is still owed by this Triggered episode. A later valid
+		// measurement at/above the trigger consumes it with exactly one crisis submission.
+		t.crisisOwed = true
 	}
 	t.notePressureGCObservationLocked(sample)
 	state := t.state
-	// stateEdge is the ordinary state-machine entry (threshold or rate prediction). It owns the
-	// Guard's one-edge cover. crisisDue additionally honours the separate crisis-disposition debt
-	// left by a system-pressure reclaim: the effective band is already Triggered, but no crisis
-	// has been submitted for this episode yet. Only a valid measurement at/above the trigger
-	// threshold consumes that debt; the 35 MiB crisis-exit line below the trigger is deliberately
-	// not enough (a pressure notification followed by a 35..39 MiB sample must not reset paths).
-	stateEdge := triggered
-	crisisDue := stateEdge || (t.state == pressureStateTriggered && t.crisisOwed && t.measuredAtOrAboveTrigger(sample))
+	// Destructive authorization is separate from the effective warning band. While Triggered is
+	// owed only by a rate forecast or an unmeasured system-pressure notification, this is the
+	// independently measured band (Armed at 38 MiB for the NE ladder), so Critical-only Director
+	// permission and executors cannot act on the forecast.
+	authorizationState := t.pressureAuthorizationStateLocked()
+	directorTriggered := triggered && authorizationState == pressureStateTriggered
+	measuredTrigger := t.measuredAtOrAboveTrigger(sample)
+	// stateEdge is only a state-machine entry that has already been authorized by a fresh valid
+	// measurement at/above the actual trigger. A rate-only or pressure-notified Triggered state
+	// carries crisisOwed instead and submits one crisis only when measuredTrigger becomes true.
+	// This applies to every policy's actual trigger (memory_limit's computed trigger, available
+	// mode's available trigger); the 35 MiB NE exit line is never an authorization threshold.
+	stateEdge := triggered && measuredTrigger
+	crisisDue := stateEdge || (t.state == pressureStateTriggered && t.crisisOwed && measuredTrigger)
 	// Authority-mode Critical-edge arbitration (M1): if this poll is about to submit a crisis,
 	// arm the Guard's one-edge cover BEFORE the Critical snapshot is published. Guard.Advance
 	// then defers its idle-owner shed until the executor reports the action outcome. A normal
@@ -1384,12 +1400,15 @@ func (t *adaptiveTimer) poll() {
 	// those same hooks); report-only / revoked crises report covered=false so the deferred hooks
 	// run exactly once after the shared claim is released, instead of racing the report-only
 	// executor for the claim and being lost.
+	// A forecast edge also defers the idle-owner hooks: it raises the effective warning band,
+	// but below the trigger no destructive pass owns that edge. The deferred cover stays until a
+	// measured crisis is submitted, or is replaced when a later authorized edge arms it again.
 	// Only a fresh state edge owns this cover. A delayed crisis that consumes crisisOwed after a
 	// system-pressure publication finds the Guard already Critical and its pressure edge already
 	// handed back by Finish(false); arming another cover there would leave a stale edge for a
 	// later rise that no crisis reset covered.
 	crisisShedCoverArmed := false
-	if stateEdge && !t.crisisInFlight && !t.reclaimStopped && t.beginCrisisShedCover != nil {
+	if triggered && !t.crisisInFlight && !t.reclaimStopped && t.beginCrisisShedCover != nil {
 		t.beginCrisisShedCover()
 		crisisShedCoverArmed = true
 	}
@@ -1419,7 +1438,7 @@ func (t *adaptiveTimer) poll() {
 		// A crisis owns this sample/episode; an older ordinary drop evidence must not be
 		// replayed after the destructive pass (or after a report-only/revoked crisis).
 		t.clearOrdinaryEvidenceLocked()
-		crisisSubmitted = t.submitCrisisLocked(sample, connections, rateTriggered)
+		crisisSubmitted = t.submitCrisisLocked(sample, connections)
 		if crisisSubmitted && crisisShedCoverArmed && t.pendingReclaim != nil {
 			t.pendingReclaim.authorityShedCover = true
 		}
@@ -1479,7 +1498,7 @@ func (t *adaptiveTimer) poll() {
 	// reuses the existing layered executor. When the Director does not own ordinary reclaim,
 	// legacy keeps its prior drop-idle path.
 	if directorConfigured {
-		t.memoryDirectorStepWithFlowsAndTUNLocked(sample, connections, state, triggered, directorStats, directorFlows, directorFlowSummary, directorTUN, observation, directorFlowsSampled, directorDNSStatsSampled, directorTUNSampled, directorDetailsSampled, directorOrdinaryOpportunity, directorCarrierStates, directorCarrierStatesSampled)
+		t.memoryDirectorStepWithFlowsAndTUNLocked(sample, connections, authorizationState, directorTriggered, directorStats, directorFlows, directorFlowSummary, directorTUN, observation, directorFlowsSampled, directorDNSStatsSampled, directorTUNSampled, directorDetailsSampled, directorOrdinaryOpportunity, directorCarrierStates, directorCarrierStatesSampled)
 	} else if t.memoryDiagnosticsEnabled() {
 		// Non-NetworkExtension policies (including the Windows memory_limit timer) have no
 		// memory-director step, but the generic action-end rebound watch must still see every
@@ -1582,7 +1601,7 @@ func (t *adaptiveTimer) poll() {
 		close(tunPermitReady)
 	}
 
-	if crisisShedCoverArmed && !crisisSubmitted {
+	if crisisShedCoverArmed && !crisisSubmitted && !rateForecastOnly {
 		// Defensive: the eligibility checks above mirror submitCrisisLocked's own early-return
 		// conditions while holding t.access, so this is not expected. If it ever happens, record
 		// a non-covered outcome; the Guard will run its hooks on the Critical transition.
@@ -2212,7 +2231,7 @@ func (t *adaptiveTimer) submitPressureLocked() bool {
 // replaces a pending request of either kind (reusing that request's barrier token) or waits for the
 // in-flight one. It never queues a second crisis: the state machine is already Triggered and the
 // reset in hand covers the state that would justify another.
-func (t *adaptiveTimer) submitCrisisLocked(sample memorySample, connections int, rateTriggered bool) bool {
+func (t *adaptiveTimer) submitCrisisLocked(sample memorySample, connections int) bool {
 	t.clearOrdinaryEvidenceLocked()
 	if t.reclaimStopped || t.crisisInFlight {
 		return false
@@ -2224,15 +2243,11 @@ func (t *adaptiveTimer) submitCrisisLocked(sample memorySample, connections int,
 		zeroIdleEpisode = t.zeroIdleSince
 	}
 	reason := resetReasonThreshold
-	if rateTriggered {
-		reason = resetReasonRate
-	}
 	t.enqueueReclaimLocked(&reclaimRequest{
 		kind:            reclaimCrisis,
 		sample:          sample,
 		connections:     connections,
 		reason:          reason,
-		rateTriggered:   rateTriggered,
 		reportOnly:      t.killerDisabled,
 		zeroIdleEpisode: zeroIdleEpisode,
 	})
@@ -4097,11 +4112,12 @@ func (t *adaptiveTimer) runPressureReclaim() (coverArmed bool) {
 // it. Resetting the network then would terminate healthy paths for a footprint that is already back
 // below the crisis exit line: the most expensive possible answer to a problem that no longer exists.
 //
-// The re-check is deliberately against the crisis exit line, not the trigger: the state machine
-// keeps Triggered above that line, and a rate-predicted reset is allowed to act while the footprint
-// is still below the trigger. For iOS NE the exit line is the explicit 35 MiB chosen for this
-// ladder; other policies keep their armed-derived line. Report-only mode has no network reset to
-// skip and is left on its own path.
+// The re-check is deliberately against the crisis exit line, not the trigger. Authorization for
+// this crisis required a fresh valid measurement at/above the trigger; after that authorization
+// the state machine's hysteresis intentionally keeps the episode active above the exit line even
+// when a queued pass or cheap cleanup later measures below the trigger. For iOS NE the exit line
+// is the explicit 35 MiB chosen for this ladder; other policies keep their armed-derived line.
+// Report-only mode has no network reset to skip and is left on its own path.
 //
 // # Only a MEASUREMENT may revoke the reset
 //
@@ -4625,12 +4641,9 @@ func (t *adaptiveTimer) logCrisisRecheck(stage string, sample memorySample) {
 }
 
 // crisisReasonName names the trigger, so a revoked reset's Warning still says WHY the crisis was
-// evaluated. The reset and report-only branches carry the same fact inside their own line; without
-// it here, a log reader could not tell a threshold crisis from a growth-rate prediction.
-func crisisReasonName(request *reclaimRequest) string {
-	if request != nil && request.rateTriggered {
-		return "memory growth rate critical"
-	}
+// evaluated. Destructive authorization is always consumed by a fresh measured trigger; a growth
+// rate forecast alone only escalates the effective warning/admission band.
+func crisisReasonName(_ *reclaimRequest) string {
 	return "memory threshold reached"
 }
 
@@ -4774,6 +4787,75 @@ func (t *adaptiveTimer) measuredAtOrAboveTrigger(sample memorySample) bool {
 	default:
 		return false
 	}
+}
+
+// pressureAuthorizationStateLocked returns the pressure band authorized by fresh measured
+// thresholds, not the effective warning band that a growth-rate forecast may have escalated.
+// t.state is still kept Triggered for early warning/admission protection, and that is safe for
+// non-destructive protection. While the episode is in crisisOwed it has not yet had a valid
+// measurement at/above the trigger, so the independent confirmed measured band is authoritative.
+// Once a measured sample authorizes the crisis, the debt is consumed and t.state's hysteresis
+// (including the NE 35 MiB exit line) remains in force. Direct legacy fixtures that set t.state
+// without going through poll keep the old behavior because their crisisOwed is false.
+func (t *adaptiveTimer) pressureAuthorizationStateLocked() pressureState {
+	if t.state == pressureStateTriggered && t.crisisOwed {
+		return t.pressureGCConfirmedLevel
+	}
+	return t.state
+}
+
+// measuredPressureBandForSample returns only what thresholds say about this valid sample,
+// without relying on the effective state's forecast or hysteresis. It is used by the detail
+// precheck to predict the authorization band a poll will publish before it mutates any state.
+func (t *adaptiveTimer) measuredPressureBandForSample(sample memorySample) (pressureState, bool) {
+	switch t.policyMode {
+	case policyModeMemoryLimit, policyModeNetworkExtension:
+		if sample.footprintUnavailable {
+			return pressureStateNormal, false
+		}
+		switch {
+		case sample.usage >= t.limitThresholds.trigger:
+			return pressureStateTriggered, true
+		case sample.usage >= t.limitThresholds.armed:
+			return pressureStateArmed, true
+		default:
+			return pressureStateNormal, true
+		}
+	case policyModeAvailable:
+		if !sample.availableKnown {
+			return pressureStateNormal, false
+		}
+		thresholds := t.availableThresholds(sample)
+		switch {
+		case sample.available <= thresholds.trigger:
+			return pressureStateTriggered, true
+		case sample.available <= thresholds.armed:
+			return pressureStateArmed, true
+		default:
+			return pressureStateNormal, true
+		}
+	default:
+		return pressureStateNormal, false
+	}
+}
+
+// predictedPressureAuthorizationStateLocked mirrors poll's authorization-band choice for a
+// would-be effective state computed by memoryDirectorDetailNeeds. Without authorizing evidence
+// a predicted Triggered edge falls back to the measured band (Armed at 38 MiB), never Critical.
+func (t *adaptiveTimer) predictedPressureAuthorizationStateLocked(sample memorySample, predictedEffective pressureState) pressureState {
+	if predictedEffective != pressureStateTriggered {
+		return predictedEffective
+	}
+	if t.state == pressureStateTriggered && !t.crisisOwed {
+		return pressureStateTriggered
+	}
+	if t.measuredAtOrAboveTrigger(sample) {
+		return pressureStateTriggered
+	}
+	if band, ok := t.measuredPressureBandForSample(sample); ok {
+		return band
+	}
+	return t.pressureGCConfirmedLevel
 }
 
 // readRuntimeReclaimableBytes reports free Go heap spans that a GC/scavenge can return to the OS.
