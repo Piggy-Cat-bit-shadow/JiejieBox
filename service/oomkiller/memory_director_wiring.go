@@ -239,7 +239,13 @@ func memoryDirectorOrdinaryCandidate(observationGeneration uint64, costRank int)
 // steps above the trigger). It is applied to the quantum, not to a cooldown: a cache that
 // is large enough above the floor still continues immediately after a real positive receipt,
 // and a ledger at or below the floor is requested whole in one action.
-func memoryDirectorDNSCacheOffer(stats adapter.MemoryCacheStats, footprintBytes, triggerBytes, generation uint64) (MemoryDirectorCandidate, string, bool) {
+//
+// At Critical this is the whole formula. At Armed the same 512 KiB floor is also the
+// minimum retained capacity: the target may not go below it and a ledger at or below it has
+// no candidate. Armed is a sustained-low-pressure band, so it must not let a chain of
+// declaration changes disable the cache (Limit 0) while pressure persists. Level is carried
+// explicitly so both callers and tests share one target rule.
+func memoryDirectorDNSCacheOfferAtLevel(stats adapter.MemoryCacheStats, footprintBytes, triggerBytes, generation uint64, level resourceguard.Level) (MemoryDirectorCandidate, string, bool) {
 	if !stats.Available {
 		return MemoryDirectorCandidate{}, memoryDirectorSupplyReasonUnavailable, false
 	}
@@ -247,6 +253,13 @@ func memoryDirectorDNSCacheOffer(stats adapter.MemoryCacheStats, footprintBytes,
 		return MemoryDirectorCandidate{}, memoryDirectorSupplyReasonEmpty, false
 	}
 	used := uint64(stats.UsedBytes)
+	reserve := uint64(0)
+	if level < resourceguard.LevelCritical {
+		reserve = memoryDirectorDNSCacheMinStepBytes
+		if used <= reserve {
+			return MemoryDirectorCandidate{}, memoryDirectorSupplyReasonEstimateZero, false
+		}
+	}
 	var target uint64
 	if footprintBytes > triggerBytes {
 		excess := footprintBytes - triggerBytes
@@ -272,6 +285,9 @@ func memoryDirectorDNSCacheOffer(stats adapter.MemoryCacheStats, footprintBytes,
 			}
 		}
 	}
+	if target < reserve {
+		target = reserve
+	}
 	estimate := used - target
 	if estimate == 0 {
 		return MemoryDirectorCandidate{}, memoryDirectorSupplyReasonEstimateZero, false
@@ -288,6 +304,10 @@ func memoryDirectorDNSCacheOffer(stats adapter.MemoryCacheStats, footprintBytes,
 		SharedGroup:   memoryDirectorDNSCandidateID,
 		Available:     true,
 	}, memoryDirectorSupplyReasonOffered, true
+}
+
+func memoryDirectorDNSCacheOffer(stats adapter.MemoryCacheStats, footprintBytes, triggerBytes, generation uint64) (MemoryDirectorCandidate, string, bool) {
+	return memoryDirectorDNSCacheOfferAtLevel(stats, footprintBytes, triggerBytes, generation, resourceguard.LevelCritical)
 }
 
 func memoryDirectorDNSCacheCandidate(stats adapter.MemoryCacheStats, footprintBytes, triggerBytes, generation uint64) (MemoryDirectorCandidate, bool) {
@@ -1381,7 +1401,7 @@ func (t *adaptiveTimer) memoryDirectorStepWithFlowsAndTUNLocked(sample memorySam
 		// outcomes of this gate-open step.
 		dnsSupply := MemoryDiagnosticSupply{Provider: "dns", Wired: t.memoryDirectorDNSStats != nil}
 		if dnsSupply.Wired {
-			candidate, reason, ok := memoryDirectorDNSCacheOffer(stats, footprint, t.limitThresholds.trigger, obs.Generation)
+			candidate, reason, ok := memoryDirectorDNSCacheOfferAtLevel(stats, footprint, t.limitThresholds.trigger, obs.Generation, obs.Level)
 			dnsSupply.Reason = reason
 			if ok {
 				candidates = append(candidates, candidate)

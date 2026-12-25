@@ -1293,7 +1293,14 @@ func (p *MemoryDirectorPlanner) Next(obs MemoryDirectorObs, candidates []MemoryD
 		// A positive release may be followed by a genuinely changed declaration (the holder
 		// now offers the next quantum). Re-open that progress step for the SAME stable
 		// condition key; low-yield/failure outcomes deliberately do not enter this path.
-		p.reopenAfterPositiveReleaseLocked(key, candidate)
+		// At Armed, DNS keeps its SuccessCooldown: clear the exhausted latch for the new
+		// declaration but do not wipe the cooldown. Critical keeps the existing immediate
+		// continuation so emergency reclaim is not throttled.
+		if candidate.Kind == MemoryDirectorKindDNSCacheTrim && obs.Level < resourceguard.LevelCritical {
+			p.reopenAfterPositiveReleaseKeepingCooldownLocked(key, candidate)
+		} else {
+			p.reopenAfterPositiveReleaseLocked(key, candidate)
+		}
 		if attempt, ok := p.findAttempt(key); ok {
 			if attempt.Exhausted {
 				exhausted++
@@ -1854,6 +1861,18 @@ func (p *MemoryDirectorPlanner) recordNoLayer(action MemoryDirectorAction, now t
 // It deliberately does nothing after low-yield/failure/timeout outcomes, so volatile estimate
 // drift cannot erase their cumulative attempts/cooldown.
 func (p *MemoryDirectorPlanner) reopenAfterPositiveReleaseLocked(key string, candidate MemoryDirectorCandidate) {
+	p.reopenAfterPositiveRelease(key, candidate, true)
+}
+
+// reopenAfterPositiveReleaseKeepingCooldownLocked is the Armed DNS variant: the declaration
+// change may clear Exhausted (otherwise one half-step would permanently exhaust the candidate
+// for the whole Armed level epoch), but the existing SuccessCooldown still bounds it to one
+// action per cooldown. Critical DNS keeps the full reopenAfterPositiveReleaseLocked above.
+func (p *MemoryDirectorPlanner) reopenAfterPositiveReleaseKeepingCooldownLocked(key string, candidate MemoryDirectorCandidate) {
+	p.reopenAfterPositiveRelease(key, candidate, false)
+}
+
+func (p *MemoryDirectorPlanner) reopenAfterPositiveRelease(key string, candidate MemoryDirectorCandidate, clearCooldown bool) {
 	for i := range p.attempts {
 		attempt := &p.attempts[i]
 		if attempt.Key != key {
@@ -1869,7 +1888,9 @@ func (p *MemoryDirectorPlanner) reopenAfterPositiveReleaseLocked(key string, can
 		attempt.Failures = 0
 		attempt.Outcome = MemoryDirectorOutcomeNone
 		attempt.LastAt = time.Time{}
-		attempt.CooldownUntil = time.Time{}
+		if clearCooldown {
+			attempt.CooldownUntil = time.Time{}
+		}
 		attempt.Exhausted = false
 		return
 	}
