@@ -1,5 +1,12 @@
 # 不变量（Invariants）
 
+## v0.1.69 候选回收与诊断边界（未发布，`a5b15be0b5`）
+
+- **普通回收决策权可转，执行与安全边界不转。** 只有 NE 且 Director 已接线时 ordinary-layered-reclaim 由 Director 选择；仍复用唯一执行器/claim/分层实现，`zeroIdle`、`quiet`、crisis、post-close 与未接线路径保留原归属。一次动作只能有一份 action ID 与分层结果；无层执行、缺测、自然 footprint 下降或迟到旧代不得冒充 owner 释放，不计 `creditedBytes`，不得无故消耗低收益机会或危机 latch。
+- **权力与结果责任成对。** Director 接手 ordinary 后必须对机会是否被处置、失败后换手段、低收益后升级、完成后继续、压力解除后恢复负责；危机路径可独立紧急执行，但结束后必须交还资源/预算变化、未完成义务和下一步问题，失效旧状态不能继续支配新代。子系统是资源管理第一责任人，中央调度不替代 owner 释放或掩盖其开销。用户最终审核为“架构方向通过、工程实现有条件通过”，不是实现/收益验收通过。
+- **详细观测是只读，未知不是零。** `detailsSampled=false` 不代表没有候选；DNS ledger、TUN 逻辑容量、GrowthBudget units、copy requested/backing、`creditedBytes` 不得相加成 RSS/物理页。copy capacity 只在显式 opt-in、最终 Release 的 userspace stream read buffer 范围内实测；splice/packet/writer-private/pool 与原生的归因缺口保留。报告关闭、续段、压力降级必须保留 complete 的真实性。
+- **P0/P1 未关闭。** 2026-12-26 用户复审 8d 指出诊断关闭后仍有字符串格式化，且普通机会证据可能在 Director 执行前被基线消耗。修复前，这两点是 a5 的已知违约风险；不能把已有 host 测试当作闭环完成。详见 [内存回收专题](modules/memory-reclaim-closed-loop-0169.md)、[诊断专题](modules/power-report-diagnostics-0169.md)。
+
 ## v0.1.68 关联与回收约束
 
 - 同一次 SOCKS5 UDP 关联的两条通道须使用每层组的同一出站对象。切换中断了已建连接时，剩余拨号不得改用新成员继续。订阅换代后保留仍被引用的旧链。

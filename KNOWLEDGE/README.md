@@ -11,6 +11,10 @@
 | **v0.1.66 核验范围（历史快照）** | 五项内核判据（U10 / F12·F10 / H3-08 / R1-02 / F01）经独立复核通过；Android 双 ABI 装配与消费入口经定向复审通过 | 这是 v0.1.66 的已审核范围，不自动外推到后续版本；范围之外一律按未验处理，见下 |
 | **生产基线**（production baseline：模块校准的历史点） | `0.1.45` 源码目标 `3032ca5199dbd151be0b2cd006fba191b87cc1e8`；`v0.1.47`–`v0.1.59` 的模块级校准（2026-12-02 窗口） | 归档性质，见本节之后的各历史窗口 |
 
+### v0.1.69 未发布候选专题（2026-12-26）
+
+当前源码候选 `a5b15be0b556551c4ae524d8d4acb26ca0f5fabc` 已做本版范围模块刷新：[内存回收闭环](modules/memory-reclaim-closed-loop-0169.md) · [Power Report 与内存诊断](modules/power-report-diagnostics-0169.md)。草稿保留在发布证据目录而不进正式索引；本页公开版仍为 `v0.1.68`。用户复审 8d 新发现 P0/P1 仍待修，最终 root、tag、lock、CI、附件与下游回执尚未回读，不得把该候选专题当成已发布事实。
+
 **明确未验**（不得据本知识库推断为已验）：Apple 客户端 pin `aaa52c0f6103` 的真机行为（`IOS-FI-01`/`IOS-FI-04` 保持 `NEEDS_DEVICE`，用户已明确批准该边界发布）、macOS native-TUN 设备行为、arm64 真机与 Doze、官方服务端互通、TestFlight 的 App Store Connect 处理完成与内部测试组可用；
 Android 客户端的真实设备安装/VPNService 行为，以及 Desktop/dashboard 的真机/打包运行行为。
 `SKIP` 不算 `PASS`。`v0.1.65` 的**公开发布**本身已有回读证据（tag annotated `7e173279` → 剥离 `569dcc2f`、11 项附件、

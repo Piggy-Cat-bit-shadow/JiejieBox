@@ -43,7 +43,9 @@ v0.1.65 tag 树的发布锁**（发布时 10 条 Go pin；当前 13 条，另 3 
 | 发布时范围 | 2026-12-16 的 `v0.1.65`：iPhone 自签配置导入（副本模式/沙盒暂存/安全读取）、Hako UI 接线与全面审计修复、三轮 Codex 复审修复、Android 0.1.65/753 锁与双 ABI AAR 绑定；发布时 Go pin 10 条与 0.1.64 相同，Apple `7931887adec1`/Android `f58052134250`；168 行内容完整性 `CONTENT-COMPLETE=NO`。这些是发布历史，不是当前消费 pin |
 | 候选知识目标 | 当前 `testing` 候选是上节 `605d24e228`（版本 0.1.66，未发布）；v0.1.65 发布树为 `569dcc2f…`。客户端消费以当前 `release/source-lock.json` 与下表为准；真机 `IOS-FI-01`/`IOS-FI-04` 仍 `NEEDS_DEVICE` |
 
-### v0.1.68 正式依赖 pin（13 Go + 3 clients，另列嵌套 Dashboard）
+### v0.1.69 候选当前消费 pin（13 Go + 3 clients，另列嵌套 Dashboard；未发布）
+
+> **2026-12-26：** 下表已按当前 `0.1.69` 候选 `a5b15be0b556551c4ae524d8d4acb26ca0f5fabc` 的 `release/source-lock.json` 更新 sing、sing-tun 与 Apple 三行；它是候选消费，不是 `v0.1.68` 正式 tag 的发布锁。v0.1.68 的发布 pin 以 `v0.1.68^{}:release/source-lock.json` 为准。最终 `v0.1.69` tag 回读后，仍须核对发布锁并推进相应入口。
 
 | 模块 | pin | 说明 |
 |---|---|---|

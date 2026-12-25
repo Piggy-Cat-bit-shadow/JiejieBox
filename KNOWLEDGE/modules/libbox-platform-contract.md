@@ -1,5 +1,9 @@
 # libbox 与平台契约（libbox and the platform contract）
 
+## v0.1.69 候选诊断接口口径（未发布，`a5b15be0b5`）
+
+本版报告/诊断字段是 schema v2 的加性扩展，不把旧报告缺失字段补成 0；`SetupOptions` 字段列表未变。Power Report 默认值变化在 Apple 客户端 `clients/apple@e16ed4e`（仅 iPhone TestFlight/自签默认 true，已保存选择优先），不是 Go 层改默认。新增的 `oom.*`、`memoryDiagnostics`、`resourceSnapshot`、`PowerReportOptions.MemoryPressure`、OOM snapshot/dump 预算与残稿状态详见 [Power Report 与内存诊断](power-report-diagnostics-0169.md)；本版候选仍待最终 tag/CI/批准，且有用户 8d 复审 P0/P1 待修。
+
 ## 0.1.64 平台契约增量（sing-ffi 后）
 
 固定证据提交：主仓 `591fa1f32`、`49c41b62c`、`5635a64d2`、`a028b82f1`、`c587befc4`、`54fe4594a`；

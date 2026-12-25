@@ -1,5 +1,13 @@
 > **当前操作入口（2026-12-24）**：先用 [Release 构建指引](../../docs/RELEASE-WINDOWS.md) §1–§5 执行；两个 TestFlight 来源见 [GitHub TF 指引](../../docs/TESTFLIGHT-GITHUB.md)，正式来源的本机回退见 [TF 构建指引](../../docs/TESTFLIGHT-MAC.md)。本页的旧章节是历史证据，不能把其中当时的 job 名、手工顺序或失败状态当作今天流程。
 
+## v0.1.69 候选与发布工具（2026-12-26；未发布，非 §43.3 发布事实块）
+
+**状态固定到源码候选 `a5b15be0b556551c4ae524d8d4acb26ca0f5fabc`。** 最新公开正式版仍是 `v0.1.68`；`release/JIEJIE_VERSION` 与候选锁为 `0.1.69`，但尚无正式 tag、受保护批准、核验通过证据或发布回执。a5 **不是最终 root**：后续 release-prepare 的 pin-runs 观察提交和 Android bind 提交可在其后增加，最终 tag 树必须重新读回。r6 曾签收源码 `3ac835ce8`，2026-12-26 用户复审 8d 又发现 P0 诊断关闭后仍格式化字符串、P1 普通机会证据可能在 Director 执行前被基线消耗；两问题未关闭，不得把 r6 或准备试跑当作最终放行。[内存专题](memory-reclaim-closed-loop-0169.md) / [诊断专题](power-report-diagnostics-0169.md) 固定记录 a5 行为并显式保留这两项。
+
+- **本轮发布工具 delta：** 恢复批准记录改名为 `refs/tags/release-approval/recovery-v<version>`，批准标签对象锚定在写出该记录的受保护工作流提交，JSON payload 仍绑定候选、tag、剥离 SHA、锁及 `bundle_sha256`；这是历史 tag 的恢复授权，不替代当前 kernel 的 `release-approval/v<version>` 或形成新批准。`release.yml` 新增显式 `staged_artifact_id`，只允许恢复原 kernel run 已验证成功的 `staged-release-<sha>` artifact，证明 run/SHA/stage/zip digest 后复用同一冻结字节，其余恢复门不变。`release-approval.yml` 打开签出凭据以通过 git 写批准 tag。
+- **Apple/TestFlight 恢复修正：** 自托管 Mac 在 clean-tree 证明前仅清嵌套子仓的未跟踪 checkout 残留，随后仍要求 tracked/untracked 全干净；正式 release 路径在父 shell 显式取 `refs/tags/release-approval/v<version>` 到 `refs/approval/v<version>` 供固定 tag 工具复核；`apple-tf-gate.py` 从远端 annotated tag API 读取批准 JSON。新候选正文仍强制来自候选 `CHANGELOG.md`，缺节/空白/错版阻断；仅登记的 tagged recovery 有历史正文 fallback。工具提交含 `15ceb2a765` 至 `aba6caacfc`、`ae9c832afb`，本地契约测试日志只作开发证据，最终运行待回读。
+- **Android 与 ABI 状态：** `android-libbox-binding.py` 的 preflight→真实双 ABI producer→`bind --write`（C 客户端锁 → B 根 binding/gitlink/lock）→`verify --check-evidence` 合同本版未改；本轮 `check-libbox-abi.sh` 只把已验证 Apple SHA 白名单推进到 `e16ed4e`，Android 白名单仍 `319ec9b`。a5 的客户端 Android pin 仍是 v0.1.68 发布消费 `319ec9bca2bd…`（0.1.68/756）；本地候选材料没有 v0.1.69 双 ABI AAR、生产者绑定或 selector 证据，必须完成新的真实消费绑定后才能进入 final/Approval，不能把该旧 pin 计为本版 Android 已完成。E04–E11 的现行合同见下节历史状态条款与 [Release 指引](../../docs/RELEASE-WINDOWS.md)，以最终树工具为准。
+
 ## v0.1.68 发布事实（2026-12-25）
 
 | 项 | 核对结果 |

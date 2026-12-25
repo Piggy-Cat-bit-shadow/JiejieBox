@@ -1,5 +1,11 @@
 # 验收索引（Acceptance index）
 
+## v0.1.69 候选核验（未发布，`a5b15be0b5`）
+
+这只固定候选期 host 范围，**不是 v0.1.69 已发布、最终 CI 通过或真机验收**。可复核的真实记录包括：`RETURN-delta6.md` 对最终 no-layer 阻断的 17/17 host PASS 与同组 race 17/17 无 DATA RACE、从磁盘归档读回同 ActionID 的 18 事件；早期 22 键台账为 16 `PASS_HOST` / 5 `PARTIAL` / 1 `BLOCKED_DEVICE`，不能写成全 PASS。用户复审 8d 又新增 P0 诊断关闭字符串格式化、P1 普通机会证据时序待修，本候选尚无最终批准或最终 exact-SHA CI。[内存专题](modules/memory-reclaim-closed-loop-0169.md)§6 给出来源/重跑入口，[诊断专题](modules/power-report-diagnostics-0169.md)§5 给出设备边界；`DEVICE-01` 仍 `BLOCKED_DEVICE`，Android v0.1.69 AAR/绑定与 Satelite/TF 面未完成。
+
+**验收分栏（用户 2026-12-26 最终意见）：** 架构与权责设计方向通过；工程实现为“有条件通过”，仍须关闭 P0/P1；运行效率尚未充分证明；内存收益与长期稳定待运行验证。不得用架构升级、静态/host 证据或统一 ActionID 替代设备内存效果证明；验收应分别回答 Director 是否对机会处置/失败换手段/低收益升级/完成后继续/压力恢复负责，以及危机执行后是否归还控制、资源预算变化、未完成义务与下一步问题。
+
 ## v0.1.68 专项核验（d684aa66）
 
 [版本页](releases/v0.1.68.md) 记录发布树及跨仓核验。[机制页](modules/chain-and-memory-0168.md) 列出关联选路、订阅恢复、内存水位和低收益退避的回归入口。原专项的宿主测试和 Apple 构建记录可用于相应路径，iPhone 长时间运行、跨平台设备与真实订阅未在本次文档更新中重验。TestFlight 状态见 [发布事实](modules/ci-release.md)。

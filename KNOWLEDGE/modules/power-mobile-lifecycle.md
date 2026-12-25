@@ -1,5 +1,9 @@
 # 功耗与移动端生命周期（Power and mobile lifecycle）
 
+## v0.1.69 候选作用域（2026-12-26，未发布）
+
+固定源码快照为 `a5b15be0b556551c4ae524d8d4acb26ca0f5fabc`（`0.1.69` 候选；最终 tag/发布事实待回读）。本版把 NE ordinary drop/shrink 的选择权交给已接线的 MemoryDirector，但保留危机、单执行器、owner 许可与 legacy `zeroIdle`/`quiet`；TUN 高压冻结读增长、DNS 512 KiB 量子、延迟构建重试和真实 copy capacity 观测另见 [内存回收闭环](memory-reclaim-closed-loop-0169.md)。Power Report 的加性诊断、预算续段、紧迫时降级、残稿读写与 iPhone TestFlight/自签默认开启见 [Power Report 与内存诊断](power-report-diagnostics-0169.md)。下文 0.1.45/0.1.39 等章节保留各自固定目标的历史口径，不代表 v0.1.69 全量重审。用户复审 8d 指出的 P0/P1 仍待修，本版尚不能写成全部闭环；host 测试不等于真机 DEVICE-01。
+
 ## 0.1.45 按需隧道与回收反馈（2026-11-13 scoped delta）
 
 固定源码目标：`3032ca5199dbd151be0b2cd006fba191b87cc1e8`。以下为本轮源码锚点与既有定向回归层级；设备、性能和发布结论另见验收索引。

@@ -1,5 +1,17 @@
 # 子仓库与分叉依赖（Child repositories and forked dependencies）
 
+## v0.1.69 候选消费（未发布；固定点 `a5b15be0b5`）
+
+**这是候选，不是发布锁。** `a5b15be0b556551c4ae524d8d4acb26ca0f5fabc` 的 `release/source-lock.json` 为 `release_version=0.1.69`：13 Go pin + 3 clients + nested `1822cfc4f591`，29 个 Cronet 原生模块仍为 `5cb02380d61d` / `956013155a1e`。相对 `v0.1.68^{}`，只有 **sing、sing-tun、clients/apple** 三行前进；其余 Go 模块、Cronet root/all 与原生层、Android/Desktop gitlink、嵌套 Dashboard 均同前。正式 tag 可能有后续 release-prepare 观察/pin 与 Android bind 提交，最终 pin 必须从 tag 树回读。主仓比较范围 `d684aa66b436..a5b15be0b5` 为 89 提交、193 文件 / +24,866 −816；子仓实读新增提交：sing 1、sing-tun 2、Apple 5（均无旧端独有）。
+
+| 仓 | v0.1.68 正式 pin → a5 候选 pin | 本版新增提交与实际消费 |
+|---|---|---|
+| `github.com/sagernet/sing` | `c6bc970f27b0` → `696f5d21c77e` | `696f5d2 feat(buf): observe real backing capacity and final Release`；7 文件 / +478 −17。默认 nil 的 `BufferObserver`、`NewSizeWithObserver` 与 `CopyWithIncreateBufferPermitObserved` 把 observer 带入 extended/wait/vectorised 的 userspace stream copy，只有最终 refcount Release 成功才通知 requested/真实 `cap(data)`；splice/direct、packet、cached/writer-private、allocator pool retention 不在覆盖内。[内存专题](memory-reclaim-closed-loop-0169.md) §5。 |
+| `github.com/sagernet/sing-tun` | `6a832a205f7d` → `9b2d94171635` | `ce19ae3`：engine exit 的 pending trim 终态回执、退出后拒绝新指令、multi-queue 撤销预启动 gate、64 条回执上限；`9b2d941`：trim 后在同一安全点清旧 read-window，增长只由新帧启动，`FreezeReadGrowth`/ceiling 仍约束。[内存专题](memory-reclaim-closed-loop-0169.md) §4。 |
+| `clients/apple` | `3cd7d43744ca` → `e16ed4ed5a48` | 5 提交：默认 iPhone TF/自签 Power Report 开启（显式保存值优先）；长文本预览保头尾并修 UTF-8 截断；隔离草稿在列表/预览/导出可读且不伪造完成；Power 导出 staging 跨模块且明确类型；retired PacketFlow generation 围栏与低水位读取门。[Power Report 专题](power-report-diagnostics-0169.md) §4–§5、[Apple 自签页](apple-selfsign-loopback.md)。 |
+
+**Android：尚未形成 v0.1.69 消费。** 上表未列 Android，因为 a5 保持 v0.1.68 的 `319ec9bca2bdec6d7767d57b30d0ddc65d9bfb08` 与旧 AAR 锁。等到真实新内核产出双 ABI AAR，仍须按 [ci-release 的 E05/E06](ci-release.md) 验证 run/artifact/字节、写客户端 lock 与根 binding/source-lock 并重新严格核验；没有这些证据前不得说 Android 0.1.69 已绑定或可分发。Apple 5 提交也只有 host/Swift shim 证据，无 Apple SDK 或真机结论。
+
 ## v0.1.68 正式消费（2026-12-25）
 
 [本版跨仓核验](../releases/v0.1.68.md) §5 记录两端 pin 和实际新增提交。[基线](../BASELINE.md) 列出全部锁定依赖。相对上一版，sing 与 sing-tun 更新，Cronet 的 root / all 及五个受控原生模块前移，Apple 与 Android 客户端更新。Desktop、Dashboard 不变。Cronet 原生模块按实际 replace 取值，五个模块只计一次生成提交。

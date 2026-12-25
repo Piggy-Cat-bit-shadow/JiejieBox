@@ -1,5 +1,9 @@
 # 模块地图 —— 哪个任务该读哪个文件（Module map — which file to read for which task）
 
+## v0.1.69 候选专题（未发布，`a5b15be0b5`）
+
+[内存回收闭环](memory-reclaim-closed-loop-0169.md)说明 MemoryDirector 接管 NE ordinary 的边界、单执行器与 receipt、DNS 量子、TUN 高压门、延迟重试、Flow/carrier 与引用图；[Power Report 与内存诊断](power-report-diagnostics-0169.md)说明加性事件、资源快照、容量续段、危急降级、残稿读写和 iPhone TestFlight/自签默认开启。仍适用于其固定版本的历史入口：[v0.1.68 链式代理与内存](chain-and-memory-0168.md)、[移动生命周期](power-mobile-lifecycle.md)、[子仓库](child-repositories.md)、[CI 发布](ci-release.md)。2026-12-26 用户复审 8d 发现的 P0 诊断关闭字符串格式化、P1 普通机会证据时序仍待修，不能把这两页的候选说明当作最终完成或已发布。
+
 ## v0.1.68 机制入口
 
 [链式代理与内存回收](chain-and-memory-0168.md) 说明 UDP 关联的节点租约、订阅局部失败恢复、内存调度、移动端缓冲区与普通 Box 的空闲整理。[版本差异](../releases/v0.1.68.md) · [发布事实](ci-release.md)
