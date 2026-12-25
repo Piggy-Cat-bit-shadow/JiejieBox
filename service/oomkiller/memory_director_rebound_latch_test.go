@@ -363,11 +363,12 @@ func TestMemoryDirectorCrisisReboundLatchClearedOnStop(t *testing.T) {
 	require.False(t, completed)
 }
 
-// TestMemoryDirectorCrisisReboundLatchRequiresTheCrisisCooldown: the latch alone is never
-// enough. The gate only uses it while idleCooldownUntil is still exactly the deadline the
-// crisis completion wrote; if an ordinary idle low-yield pass overwrites that cooldown, the
-// normal cooldown blocks the director again even with the latch set.
-func TestMemoryDirectorCrisisReboundLatchRequiresTheCrisisCooldown(t *testing.T) {
+// TestMemoryDirectorCrisisReboundLatchSurvivesTheLegacyIdleCooldown: the latch still needs the
+// Director's own crisis cooldown to still be active (the gate reads that dedicated deadline),
+// but a legacy idle low-yield pass renewing idleCooldownUntil must not erase the exception.
+// idleCooldownUntil only protects the legacy idle ladder's self-repeat; using its equality with
+// the crisis deadline let a recurring legacy idle pass suspend the Director indefinitely.
+func TestMemoryDirectorCrisisReboundLatchSurvivesTheLegacyIdleCooldown(t *testing.T) {
 	host := newMemoryDirectorHostFixture(t, 120)
 	timer := host.adaptiveTimer
 	host.pollStable()
@@ -384,12 +385,12 @@ func TestMemoryDirectorCrisisReboundLatchRequiresTheCrisisCooldown(t *testing.T)
 	allowedWithCrisisCooldown := timer.memoryDirectorCanOfferLocked(pressureStateTriggered, false, atSafeBoundary)
 	originalCooldown := timer.idleCooldownUntil
 	timer.idleCooldownUntil = originalCooldown.Add(time.Second) // simulate an ordinary idle low-yield pass overwrite
-	blockedAfterOrdinaryOverwrite := timer.memoryDirectorCanOfferLocked(pressureStateTriggered, false, atSafeBoundary)
+	allowedAfterIdleOverwrite := timer.memoryDirectorCanOfferLocked(pressureStateTriggered, false, atSafeBoundary)
 	timer.idleCooldownUntil = originalCooldown
 	timer.access.Unlock()
 	require.True(t, latch)
 	require.True(t, allowedWithCrisisCooldown,
-		"the latch may be used at the release boundary when idleCooldownUntil is still the crisis deadline")
-	require.False(t, blockedAfterOrdinaryOverwrite,
-		"an ordinary idle low-yield cooldown overwrite must block the latch even with Rebound=true")
+		"the latch may be used at the release boundary while the Director crisis cooldown is active")
+	require.True(t, allowedAfterIdleOverwrite,
+		"a legacy idle low-yield cooldown is separate from the Director crisis cooldown and cannot erase the latch")
 }

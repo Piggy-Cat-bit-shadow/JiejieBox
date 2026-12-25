@@ -249,28 +249,35 @@ func (t *adaptiveTimer) memoryDirectorGateEvaluateLocked(state pressureState, tr
 	}
 	condition("release-interval-elapsed", false, fmt.Sprintf("elapsed=%s required=%s", elapsed, defaultReleaseInterval))
 
-	if now.Before(t.idleCooldownUntil) {
-		sameCrisisCooldown := t.memoryDirectorCrisisCompleted && t.memoryDirectorCrisisBaselineValid &&
-			t.idleCooldownUntil.Equal(t.memoryDirectorCrisisCooldownUntil)
-		rebound := sameCrisisCooldown && t.memoryDirectorCrisisRebound
-		receiptContinuation := sameCrisisCooldown && allowReceiptContinuation
+	// The Director waits for the CRISIS completion cooldown only. idleCooldownUntil is the
+	// legacy idle ladder's self-repeat cooldown: a legacy idle low-yield pass renews it for 30s
+	// to stop that ladder repeating, and it must not also renew this gate (a repeated drop
+	// could otherwise keep the Director shut out indefinitely). The legacy path keeps its own
+	// cooldown check in idleOpportunityLocked; the Director's own candidate cooldowns remain in
+	// the planner. Leaving Triggered or a new crisis clears memoryDirectorCrisisCooldownUntil.
+	if now.Before(t.memoryDirectorCrisisCooldownUntil) {
+		crisisCooldownActive := t.memoryDirectorCrisisCompleted && t.memoryDirectorCrisisBaselineValid
+		rebound := crisisCooldownActive && t.memoryDirectorCrisisRebound
+		receiptContinuation := crisisCooldownActive && allowReceiptContinuation
 		if record {
 			attempt.CooldownExceptionChecked = true
-			attempt.SameCrisisCooldown = sameCrisisCooldown
+			attempt.SameCrisisCooldown = crisisCooldownActive
 			attempt.CrisisRebound = rebound
 			attempt.ReceiptContinuation = receiptContinuation
 		}
-		detail := fmt.Sprintf("cooldownUntil=%s remaining=%s sameCrisisCooldown=%t crisisRebound=%t allowReceiptContinuation=%t receiptContinuation=%t",
-			t.idleCooldownUntil.UTC().Format(time.RFC3339Nano), t.idleCooldownUntil.Sub(now),
-			sameCrisisCooldown, rebound, allowReceiptContinuation, receiptContinuation)
+		detail := fmt.Sprintf("crisisCooldownUntil=%s remaining=%s crisisCooldownActive=%t crisisRebound=%t allowReceiptContinuation=%t receiptContinuation=%t legacyIdleCooldownUntil=%s legacyIdleCooldownIgnored=true",
+			t.memoryDirectorCrisisCooldownUntil.UTC().Format(time.RFC3339Nano), t.memoryDirectorCrisisCooldownUntil.Sub(now),
+			crisisCooldownActive, rebound, allowReceiptContinuation, receiptContinuation,
+			t.idleCooldownUntil.UTC().Format(time.RFC3339Nano))
 		if !rebound && !receiptContinuation {
 			condition("idle-cooldown-elapsed-or-exception", true, detail)
 			return deny(7, "idle-cooldown-elapsed-or-exception")
 		}
 		condition("idle-cooldown-elapsed-or-exception", false, detail)
 	} else {
-		condition("idle-cooldown-elapsed-or-exception", false, fmt.Sprintf("cooldownUntil=%s remaining=%s (cooldown elapsed; exception not evaluated)",
-			t.idleCooldownUntil.UTC().Format(time.RFC3339Nano), t.idleCooldownUntil.Sub(now)))
+		condition("idle-cooldown-elapsed-or-exception", false, fmt.Sprintf("crisisCooldownUntil=%s remaining=%s (no active crisis cooldown; exception not evaluated); legacyIdleCooldownUntil=%s legacyIdleCooldownIgnored=true",
+			t.memoryDirectorCrisisCooldownUntil.UTC().Format(time.RFC3339Nano), t.memoryDirectorCrisisCooldownUntil.Sub(now),
+			t.idleCooldownUntil.UTC().Format(time.RFC3339Nano)))
 	}
 
 	if record {
@@ -283,22 +290,25 @@ func (t *adaptiveTimer) memoryDirectorGateEvaluateLocked(state pressureState, tr
 // reads fields; it never calls the gate predicate again.
 func (t *adaptiveTimer) memoryDiagnosticGateContextLocked(now time.Time, triggered bool, ownerReceiptContinuation bool) *MemoryDiagnosticGateContext {
 	return &MemoryDiagnosticGateContext{
-		PolicyMode:                t.policyMode.String(),
-		State:                     t.state.String(),
-		Triggered:                 triggered,
-		LastRelease:               t.lastRelease,
-		ReleaseElapsed:            int64(now.Sub(t.lastRelease)),
-		ReleaseInterval:           int64(defaultReleaseInterval),
-		IdleCooldownUntil:         t.idleCooldownUntil,
-		IdleCooldownRemaining:     int64(t.idleCooldownUntil.Sub(now)),
-		CrisisCompleted:           t.memoryDirectorCrisisCompleted,
-		CrisisBaselineValid:       t.memoryDirectorCrisisBaselineValid,
-		CrisisRebound:             t.memoryDirectorCrisisRebound,
-		CrisisBaselineBytes:       t.memoryDirectorCrisisBaselineUsage,
-		CrisisLastBytes:           t.memoryDirectorCrisisLastUsage,
-		CrisisCompletedSequence:   t.memoryDirectorCrisisCompletedSeq,
-		CrisisCooldownUntil:       t.memoryDirectorCrisisCooldownUntil,
-		SameCrisisCooldown:        t.memoryDirectorCrisisCompleted && t.memoryDirectorCrisisBaselineValid && t.idleCooldownUntil.Equal(t.memoryDirectorCrisisCooldownUntil),
+		PolicyMode:              t.policyMode.String(),
+		State:                   t.state.String(),
+		Triggered:               triggered,
+		LastRelease:             t.lastRelease,
+		ReleaseElapsed:          int64(now.Sub(t.lastRelease)),
+		ReleaseInterval:         int64(defaultReleaseInterval),
+		IdleCooldownUntil:       t.idleCooldownUntil,
+		IdleCooldownRemaining:   int64(t.idleCooldownUntil.Sub(now)),
+		CrisisCompleted:         t.memoryDirectorCrisisCompleted,
+		CrisisBaselineValid:     t.memoryDirectorCrisisBaselineValid,
+		CrisisRebound:           t.memoryDirectorCrisisRebound,
+		CrisisBaselineBytes:     t.memoryDirectorCrisisBaselineUsage,
+		CrisisLastBytes:         t.memoryDirectorCrisisLastUsage,
+		CrisisCompletedSequence: t.memoryDirectorCrisisCompletedSeq,
+		CrisisCooldownUntil:     t.memoryDirectorCrisisCooldownUntil,
+		// The field name is kept for readers of the diagnostic JSON. It now says the Director's
+		// own crisis cooldown is active at this observation, not that the legacy idle deadline
+		// happens to equal the crisis deadline (those two are independent by design).
+		SameCrisisCooldown:        now.Before(t.memoryDirectorCrisisCooldownUntil) && t.memoryDirectorCrisisCompleted && t.memoryDirectorCrisisBaselineValid,
 		PendingReclaim:            t.pendingReclaim != nil,
 		InFlightReclaim:           reclaimKindName(t.inFlightReclaim),
 		CrisisInFlight:            t.crisisInFlight,
@@ -314,27 +324,34 @@ func (t *adaptiveTimer) memoryDiagnosticGateContextLocked(now time.Time, trigger
 
 // memoryDiagnosticOfferPreconditions is the ordered record of the outer candidate-offer
 // preconditions. It takes the already-evaluated booleans (not a second gate evaluation).
-func memoryDiagnosticOfferPreconditions(known bool, flowReturnClear bool, flowRetestClear bool) []MemoryDiagnosticCondition {
-	out := make([]MemoryDiagnosticCondition, 0, 3)
+// detailsSampled=false records that the poll deliberately skipped the detailed DNS/TUN/flow
+// owner reads (executor busy, gate closed, or a state that cannot offer); that is NOT an
+// owner-unavailable or no-candidate result.
+func memoryDiagnosticOfferPreconditions(known bool, detailsSampled bool, flowCandidatesWithheld bool, flowRetestClear bool) []MemoryDiagnosticCondition {
+	out := make([]MemoryDiagnosticCondition, 0, 4)
 	out = append(out, MemoryDiagnosticCondition{
 		Name: "sample-known", Evaluated: true, Blocked: !known,
 		Detail: fmt.Sprintf("known=%t", known),
 	})
 	if !known {
 		out = append(out,
-			MemoryDiagnosticCondition{Name: "flow-return-pending", Evaluated: false},
+			MemoryDiagnosticCondition{Name: "director-details-sampled", Evaluated: false},
+			MemoryDiagnosticCondition{Name: "flow-candidate-offer", Evaluated: false},
 			MemoryDiagnosticCondition{Name: "flow-retest-pending", Evaluated: false},
 		)
 		return out
 	}
 	out = append(out, MemoryDiagnosticCondition{
-		Name: "flow-return-pending", Evaluated: true, Blocked: !flowReturnClear,
-		Detail: fmt.Sprintf("flowReturnPendingClear=%t", flowReturnClear),
+		Name: "director-details-sampled", Evaluated: true, Blocked: !detailsSampled,
+		Detail: fmt.Sprintf("detailsSampled=%t", detailsSampled),
 	})
-	if !flowReturnClear {
-		out = append(out, MemoryDiagnosticCondition{Name: "flow-retest-pending", Evaluated: false})
+	if !detailsSampled {
 		return out
 	}
+	out = append(out, MemoryDiagnosticCondition{
+		Name: "flow-candidate-offer", Evaluated: true, Blocked: flowCandidatesWithheld,
+		Detail: fmt.Sprintf("flowReturnPendingWithholdsFlowCandidatesOnly=%t", flowCandidatesWithheld),
+	})
 	out = append(out, MemoryDiagnosticCondition{
 		Name: "flow-retest-pending", Evaluated: true, Blocked: !flowRetestClear,
 		Detail: fmt.Sprintf("flowRetestPendingClear=%t", flowRetestClear),

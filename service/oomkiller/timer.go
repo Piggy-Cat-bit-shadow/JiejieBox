@@ -597,6 +597,11 @@ type adaptiveTimer struct {
 	// was published while the poll still owned the lifecycle lock. Nil in production, where it
 	// costs one predictable branch per sample.
 	afterDecisionHook func()
+	// afterSampleHook is a test-only pause point immediately after readSample, before the
+	// lazy detailed-observation precheck and before t.access. It lets the stale-sample fence
+	// test park a poll after its sample was read without relying on a DNS/TUN owner callback
+	// that the lazy gate may legitimately skip. Nil in production.
+	afterSampleHook func()
 	// publishPressure, when set by the Service, runs while poll still owns the lifecycle lock,
 	// immediately after the pressure atom for THIS observation was stored. It publishes the
 	// observation's level/valid into the BudgetAuthority. It must be a pure ledger update (no
@@ -751,9 +756,11 @@ type adaptiveTimer struct {
 	// (JJB-TF-MEM-03/IOS-REBOUND). All fields are guarded by t.access.
 	//
 	// A completed crisis pass (reclaimCrisis) leaves the old ordinary idle cooldown in
-	// idleCooldownUntil. That cooldown still protects repeated ordinary passes, but it must
-	// not seal the director's untried cheap holders for the whole 30s when the same instance
-	// observes a NEW measured worsening after the action. The baseline is the measured sample
+	// idleCooldownUntil for the legacy idle ladder, and records the Director's own crisis
+	// cooldown in memoryDirectorCrisisCooldownUntil. The legacy idle low-yield pass may renew
+	// idleCooldownUntil later; the Director gate reads only its crisis field, so an ordinary
+	// idle pass cannot keep sealing independent Director candidates. The crisis cooldown still
+	// applies when the same instance observes a NEW measured worsening after the action. The baseline is the measured sample
 	// that submitted the crisis; a later valid sample at least defaultIdleBenefitFloor above
 	// that baseline, or above the previous valid sample, is substantive evidence under the
 	// timer's existing idle-benefit floor. A byte of drift, a repeated old sample or a
@@ -776,14 +783,28 @@ type adaptiveTimer struct {
 	memoryDirectorCrisisRebound       bool
 	memoryDirectorCrisisCooldownUntil time.Time
 	memoryDirectorRestoreRetryAt      time.Time
-	memoryDirectorLastDecision        MemoryDirectorDecision
-	memoryDirectorLastRecorded        MemoryDirectorDecision
-	memoryDirectorDecisions           [memoryDirectorDecisionHistorySize]MemoryDirectorDecision
-	memoryDirectorDecisionNext        int
-	memoryDirectorDecisionCount       uint64
-	memoryDirectorEvents              [memoryDirectorEventHistorySize]memoryDirectorEvent
-	memoryDirectorEventNext           int
-	memoryDirectorEventCount          uint64
+	// memoryDirectorDNSRestoreOwed and memoryDirectorTUNFreezeOwed are tiny carry-over bits
+	// that make the lazy observation gate safe while poll() skips the detailed owner reads:
+	//   - DNS restore is an exit-time obligation. Once a sampled ledger shows Limit<Configured,
+	//     the bit stays set until a sampled ledger shows Configured again, so an Armed poll still
+	//     asks for the stats needed to queue the existing restore after a busy/failed attempt.
+	//   - A successful Critical TUN trim applies FreezeReadGrowth in the same directive. The bit
+	//     keeps OBSERVATION of the TUN owner needed when pressure later leaves Triggered, so the
+	//     existing generation-checked ReleasePressureGate still runs. It clears only after that
+	//     release succeeds outside t.access.
+	memoryDirectorDNSRestoreOwed bool
+	memoryDirectorTUNFreezeOwed  bool
+	// memoryDirectorTUNFreezeSerial distinguishes a release that completed after a newer trim
+	// re-froze the same owner; only the serial captured under t.access may clear the owed bit.
+	memoryDirectorTUNFreezeSerial uint64
+	memoryDirectorLastDecision    MemoryDirectorDecision
+	memoryDirectorLastRecorded    MemoryDirectorDecision
+	memoryDirectorDecisions       [memoryDirectorDecisionHistorySize]MemoryDirectorDecision
+	memoryDirectorDecisionNext    int
+	memoryDirectorDecisionCount   uint64
+	memoryDirectorEvents          [memoryDirectorEventHistorySize]memoryDirectorEvent
+	memoryDirectorEventNext       int
+	memoryDirectorEventCount      uint64
 	// memoryDirectorFlowReturns tracks the real copy-owner batch and disposal handle returned by
 	// an accepted FlowRetireWithPermit. Its terminal completion/timeout is tied to the same
 	// ActionID as the planner receipt and the legacy powerreport reclaim event.
@@ -1157,6 +1178,9 @@ func (t *adaptiveTimer) poll() {
 	// than moving the state backwards.
 	observation := t.observationSeq.Add(1)
 	sample := t.readSample()
+	if hook := t.afterSampleHook; hook != nil {
+		hook()
+	}
 	goroutines := runtime.NumGoroutine()
 	var connections int
 	if t.connections != nil {
@@ -1169,34 +1193,39 @@ func (t *adaptiveTimer) poll() {
 		activity = t.connectionActivity()
 		activityBusy = t.connectionActivityBusy()
 	}
-	// Read the DNS owner's read-only ledger snapshot BEFORE taking the timer lock: the
-	// owner call must never run under t.access. The snapshot is used only by the pure
-	// planner step below; the executor re-reads it before the actual TrimMemoryCache.
+	// Detailed owner reads (DNS ledger, FlowObservations/FlowSummary, TUN observation) take
+	// owner locks and can allocate. Poll first checks – under a brief timer lock – whether the
+	// Director can actually offer or has an obligation that needs those snapshots; the reads
+	// happen outside t.access exactly as before. A poll that cannot offer carries the
+	// detailsSampled=false flag instead of mistaking a zero snapshot for an empty owner.
+	detailsKnown := !sample.footprintUnavailable && sample.usage > 0
+	dnsNeeded, flowsNeeded, tunNeeded := t.memoryDirectorDetailNeeds(detailsKnown)
 	var directorStats adapter.MemoryCacheStats
-	if t.memoryDirectorDNSStats != nil {
-		directorStats = t.memoryDirectorDNSStats()
-	}
 	var directorFlows []adapter.FlowObservation
 	var directorFlowSummary adapter.FlowReclaimSummary
-	directorFlowsSampled := false
-	// The candidate-offer gate requires a sustained Triggered state (published Critical).
-	// FlowObservations allocates a slice of every tracked connection and takes one copy-owner
-	// lock per connection; sampling it on every Armed/Warning poll (the 100 ms band cadence)
-	// pays that scan for candidates the gate cannot offer. The atom is the state published by
-	// the previous poll (or by the crisis/pressure Critical publication). A poll whose sample
-	// newly enters Triggered is the edge poll: the gate rejects it ('not-trigger-edge') and
-	// the next poll, whose atom is Critical, samples again.
-	if t.memoryDirectorFlowObservations != nil && tun.MemoryPressure(t.pressure.Load()) == tun.MemoryPressureCritical {
+	var directorTUN adapter.TUNMemoryObservation
+	// Read the owners' read-only snapshots BEFORE taking the timer lock: an owner call must
+	// never run under t.access. Each snapshot is read only when memoryDirectorDetailNeeds said
+	// this poll can use it (offer, receipt settlement, generation validation or an owed exit
+	// obligation); the step's executor still re-reads them before the actual owner action.
+	directorDNSStatsSampled := dnsNeeded && t.memoryDirectorDNSStats != nil
+	if directorDNSStatsSampled {
+		directorStats = t.memoryDirectorDNSStats()
+	}
+	directorFlowsSampled := flowsNeeded && t.memoryDirectorFlowObservations != nil
+	if directorFlowsSampled {
 		directorFlows = t.memoryDirectorFlowObservations()
 		if t.memoryDirectorFlowSummary != nil {
 			directorFlowSummary = t.memoryDirectorFlowSummary()
 		}
-		directorFlowsSampled = true
 	}
-	var directorTUN adapter.TUNMemoryObservation
-	if t.memoryDirectorTUNObservation != nil {
+	directorTUNSampled := tunNeeded && t.memoryDirectorTUNObservation != nil
+	if directorTUNSampled {
 		directorTUN = t.memoryDirectorTUNObservation()
 	}
+	directorDetailsSampled := (t.memoryDirectorDNSStats == nil || directorDNSStatsSampled) &&
+		(t.memoryDirectorFlowObservations == nil || directorFlowsSampled) &&
+		(t.memoryDirectorTUNObservation == nil || directorTUNSampled)
 
 	t.access.Lock()
 	if t.timer == nil || t.reclaimStopped {
@@ -1368,7 +1397,7 @@ func (t *adaptiveTimer) poll() {
 	// obligation submitted in this poll owns the single queue slot first. The step only calls
 	// the pure planner; a selected Action becomes a normal queued reclaimDirector request.
 	if (t.memoryDirectorDNSTrim != nil && t.memoryDirectorDNSStats != nil) || t.memoryDirectorFlowObservations != nil || t.memoryDirectorTUNObservation != nil {
-		t.memoryDirectorStepWithFlowsAndTUNLocked(sample, connections, state, triggered, directorStats, directorFlows, directorFlowSummary, directorTUN, observation, directorFlowsSampled)
+		t.memoryDirectorStepWithFlowsAndTUNLocked(sample, connections, state, triggered, directorStats, directorFlows, directorFlowSummary, directorTUN, observation, directorFlowsSampled, directorDNSStatsSampled, directorTUNSampled, directorDetailsSampled)
 	} else if t.memoryDiagnosticsEnabled() {
 		// Non-NetworkExtension policies (including the Windows memory_limit timer) have no
 		// memory-director step, but the generic action-end rebound watch must still see every
@@ -1424,12 +1453,20 @@ func (t *adaptiveTimer) poll() {
 	directorReclaimRecords := t.memoryDirectorPendingReclaimRecords
 	t.memoryDirectorPendingReclaimRecords = nil
 	tunGateRelease := uint64(0)
-	if t.memoryDirectorTUNReleaseGate != nil && directorTUN.Available &&
-		directorTUN.Generation != 0 && t.state != pressureStateTriggered {
+	tunGateReleaseSerial := t.memoryDirectorTUNFreezeSerial
+	if t.memoryDirectorTUNReleaseGate != nil && t.memoryDirectorTUNFreezeOwed && t.state != pressureStateTriggered {
 		// A Critical-pressure trim closed the owner's read gate. Leaving Triggered is the
 		// authority to reopen it; the owner call happens after this lock is released and the
 		// owner's own generation check keeps it away from a successor TUN.
-		tunGateRelease = directorTUN.Generation
+		observation := directorTUN
+		if !directorTUNSampled {
+			// The lazy precheck samples the TUN observation when freeze-owed and not Triggered;
+			// keep the last available owner identity as a safe fallback for a skipped poll.
+			observation = t.memoryDirectorTUNLastObservation
+		}
+		if observation.Available && observation.Generation != 0 {
+			tunGateRelease = observation.Generation
+		}
 	}
 	t.access.Unlock()
 	// Diagnostics delivery runs here, after t.access is released and before the poll's lifecycle
@@ -1438,7 +1475,13 @@ func (t *adaptiveTimer) poll() {
 	defer t.pressureCallbacks.Done()
 	t.deliverMemoryDirectorTUNCancel()
 	if tunGateRelease != 0 {
-		t.memoryDirectorTUNReleaseGate(tunGateRelease)
+		if t.memoryDirectorTUNReleaseGate(tunGateRelease) {
+			t.access.Lock()
+			if t.memoryDirectorTUNFreezeSerial == tunGateReleaseSerial {
+				t.memoryDirectorTUNFreezeOwed = false
+			}
+			t.access.Unlock()
+		}
 	}
 	for _, record := range directorReclaimRecords {
 		t.reclaim.forwardIdentity(record)

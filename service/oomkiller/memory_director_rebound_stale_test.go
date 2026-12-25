@@ -15,7 +15,6 @@ import (
 	"testing"
 	"time"
 
-	"github.com/sagernet/sing-box/adapter"
 	"github.com/stretchr/testify/require"
 )
 
@@ -44,16 +43,17 @@ func TestMemoryDirectorStalePreCompletionSampleMustNotAuthorizeRebound(t *testin
 	}
 
 	// This is the high footprint that will be sampled while the crisis is still in flight.
+	// The lazy observation gate correctly skips DNS/TUN owner reads while the crisis pass owns
+	// the executor, so park the next poll at the explicit after-sample seam: the sample is
+	// still captured before the crisis completes, which is the interleaving this fence covers.
 	host.usage.Store(46 << 20)
-	originalStats := timer.memoryDirectorDNSStats
 	statsEntered := make(chan struct{})
 	statsRelease := make(chan struct{})
 	var statsOnce sync.Once
 	var statsReleaseOnce sync.Once
-	timer.memoryDirectorDNSStats = func() adapter.MemoryCacheStats {
+	timer.afterSampleHook = func() {
 		statsOnce.Do(func() { close(statsEntered) })
 		<-statsRelease
-		return originalStats()
 	}
 
 	pollDone := make(chan struct{})
@@ -95,6 +95,7 @@ func TestMemoryDirectorStalePreCompletionSampleMustNotAuthorizeRebound(t *testin
 	case <-time.After(5 * time.Second):
 		t.Fatal("the delayed poll did not finish")
 	}
+	timer.afterSampleHook = nil
 	timer.access.Lock()
 	decision := timer.memoryDirectorLastDecision
 	last := timer.memoryDirectorCrisisLastUsage

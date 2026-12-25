@@ -6,6 +6,7 @@ import (
 	"time"
 
 	"github.com/sagernet/sing-box/adapter"
+	"github.com/sagernet/sing-box/common/resourceguard"
 	"github.com/sagernet/sing-tun"
 )
 
@@ -342,6 +343,13 @@ func (t *adaptiveTimer) finishMemoryDirectorTUNTrim(action MemoryDirectorAction,
 	t.memoryDirectorReceipts = append(t.memoryDirectorReceipts, receipt)
 	outcome := MemoryDirectorOutcomeNotExecuted
 	if fresh && receipt.Executed {
+		if permit.Level >= uint8(resourceguard.LevelCritical) {
+			// The successful Critical trim carried FreezeReadGrowth in the same engine
+			// directive. Record that the exit-time release is owed even though the lazy
+			// observation precheck may skip this owner on the pressure-exit poll.
+			t.memoryDirectorTUNFreezeOwed = true
+			t.memoryDirectorTUNFreezeSerial++
+		}
 		switch {
 		case receipt.ActualReleasedBytes > 0:
 			outcome = MemoryDirectorOutcomePartial

@@ -590,9 +590,12 @@ func TestMemoryDirectorWiringSupersededAndClaimMissAreNotCredited(t *testing.T) 
 //	(b) Replace memoryDirectorDNSReceipt's mapping with an Executed=false receipt (or zero the
 //	    ActualReleasedBytes mapping). The host test's ReceiptApplied/Outcome/CreditedBytes
 //	    assertions fail: the planner sees not-executed/low-yield instead of the real release.
-//	(c) Delete the old-idle cooldown gate in memoryDirectorCanOfferLocked. The resample after
-//	    the 41 MiB idle pass would queue a second DNS action; the `resampleReport`/actions==2
-//	    assertions fail.
+//	(c) The legacy-idle/crisis cooldown separation is pinned separately by
+//	    TestDirectorGateIgnoresLegacyIdleCooldownButKeepsCrisisCooldown and
+//	    TestDirectorOffersDNSCandidateInsideLegacyIdleCooldownAfterCrisisCooldown. Restoring the
+//	    old idleCooldownUntil comparison makes both fail (the legacy cooldown blocks the gate and
+//	    the 2 s-after-idle offer disappears); the legacy idle ladder still honours its own
+//	    cooldown through idleOpportunityLocked.
 //	(d) Delete the planner-pending cleanup at the end of memoryDirectorStepLocked or delete
 //	    the `receipt.Generation = ^action.Generation` stale mapping: either a cancelled queued
 //	    action still executes or an old-generation receipt is applied to the new generation.

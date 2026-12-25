@@ -126,6 +126,9 @@ const (
 	memoryDirectorSupplyReasonGenerationMismatch = "generation-mismatch"
 	memoryDirectorSupplyReasonNoIdleCapacity     = "no-idle-capacity"
 	memoryDirectorSupplyReasonNotSampled         = "not-sampled"
+	// A pending flow return withholds only the flow candidates that depend on that old flow's
+	// completion; the independent DNS/TUN holders stay offerable.
+	memoryDirectorSupplyReasonFlowReturnPending = "flow-return-pending"
 )
 
 // memoryDirectorFlowCandidateID encodes the owner instance and the flow's own (ID, generation)
@@ -709,14 +712,14 @@ func (t *adaptiveTimer) memoryDirectorConsumeCrisisReboundLocked(sampleUsage uin
 //   - the single queue/executor slot is free (no pending request, no running pass) and no
 //     explicit post-close obligation is armed or pending its late-return follow-up;
 //   - the release-interval throttle has expired;
-//   - the old crisis/low-yield cooldown has expired OR this is the one narrow exception for
-//     a completed crisis pass plus a fresh, substantively worse measurement from the same
+//   - the Director's own crisis completion cooldown has expired OR this is the narrow exception
+//     for a completed crisis pass plus a fresh, substantively worse measurement from the same
 //     instance (memoryDirectorCrisisRebound). The exception only reaches the planner; the
 //     planner's own per-candidate condition key / low-yield cooldown / exhausted latch still
-//     decides whether a candidate becomes an Action. It is additionally valid only while the
-//     active idleCooldownUntil is still the value that the crisis completion itself wrote:
-//     if an ordinary idle drop low-yield pass overwrites it, the ordinary 30s cooldown again
-//     blocks this gate (so the resample after an idle pass is still not a second action).
+//     decides whether a candidate becomes an Action. The legacy idle ladder's separate
+//     idleCooldownUntil (renewed by a low-yield legacy idle pass) does NOT gate this function;
+//     otherwise repeated drop evidence could suspend the Director's independent candidates
+//     indefinitely. idleOpportunityLocked still honours that legacy cooldown.
 //
 // The director's own post-success idle cooldown (memoryDirectorIdleCooldown) deliberately
 // does NOT gate this function: the planner must be able to continue from its receipt
@@ -732,8 +735,8 @@ func (t *adaptiveTimer) memoryDirectorCanOfferLocked(state pressureState, trigge
 // application remains the decision: a positive receipt may reopen a changed-declaration
 // continuation, while refusal/low-yield records its existing failure/low-yield cooldown and
 // rejects the candidate as cooling-down; a settle/release-pending receipt returns its wait.
-// Stale-generation/unmatchable receipts never set this allowance. The same crisis-cooldown
-// equality requirement still blocks an ordinary idle low-yield overwrite.
+// Stale-generation/unmatchable receipts never set this allowance. The Director's crisis
+// cooldown still blocks; a legacy idle low-yield cooldown does not.
 func (t *adaptiveTimer) memoryDirectorOwnerReceiptContinuationAllowedLocked(state pressureState, triggered bool, now time.Time, matchable bool) bool {
 	if !matchable {
 		return false
@@ -913,14 +916,78 @@ func (t *adaptiveTimer) memoryDirectorStepLocked(sample memorySample, connection
 	// Direct test/legacy callers do not go through poll's pre-sample observationSeq.Add(1);
 	// mark this call as its own sample so post-terminal retest ordering still works for them.
 	observationSequence := t.observationSeq.Add(1)
-	return t.memoryDirectorStepWithFlowsAndTUNLocked(sample, connections, state, triggered, stats, nil, adapter.FlowReclaimSummary{}, adapter.TUNMemoryObservation{}, observationSequence, true)
+	return t.memoryDirectorStepWithFlowsAndTUNLocked(sample, connections, state, triggered, stats, nil, adapter.FlowReclaimSummary{}, adapter.TUNMemoryObservation{}, observationSequence, true, true, true, true)
 }
 
 // memoryDirectorStepWithFlowsLocked is memoryDirectorStepLocked with the connection manager's
 // flow snapshot. The DNS-only wrapper above keeps the legacy call sites (and tests) unchanged.
 func (t *adaptiveTimer) memoryDirectorStepWithFlowsLocked(sample memorySample, connections int, state pressureState, triggered bool, stats adapter.MemoryCacheStats, flows []adapter.FlowObservation, flowSummary adapter.FlowReclaimSummary) MemoryDirectorDecision {
 	observationSequence := t.observationSeq.Add(1)
-	return t.memoryDirectorStepWithFlowsAndTUNLocked(sample, connections, state, triggered, stats, flows, flowSummary, adapter.TUNMemoryObservation{}, observationSequence, true)
+	return t.memoryDirectorStepWithFlowsAndTUNLocked(sample, connections, state, triggered, stats, flows, flowSummary, adapter.TUNMemoryObservation{}, observationSequence, true, true, true, true)
+}
+
+// memoryDirectorDetailNeeds is poll()'s cheap, lock-protected precheck before the detailed
+// owner reads (DNS stats, FlowObservations/FlowSummary, TUN observation). Those reads take the
+// owners' locks and allocate; the returned booleans say which ones this poll can actually use:
+//
+//   - a receipt is waiting: all three snapshots revalidate its generation even when the gate
+//     cannot open, and a positive receipt may itself be the continuation exception;
+//   - the first poll needs one DNS snapshot to seed the policy/network generation and to see
+//     a limit lowered before this timer instance existed (restore obligation);
+//   - after leaving Triggered, a DNS restore or a TUN read-gate release recorded as owed asks
+//     only that owner's snapshot; the other detailed reads stay skipped;
+//   - the previous state is sustained Triggered, a pending Director action needs its owner
+//     generation revalidated, a terminal flow return waits for its retest sample, or the
+//     cheap structural subset of the offer gate (no queue/executor/post-close blocker) passes.
+//
+// A previous Armed/Normal/Warning epoch can only enter Triggered as an EDGE on this poll, and
+// the edge belongs to the crisis pass (the gate rejects it), so skipping the detailed reads
+// here cannot lose an offer. Time-based gate blockers (release interval, crisis cooldown) are
+// left to the real gate: sampling in the Triggered band is bounded and keeps the diagnostic
+// gate-attempt record (blockedBy) intact; Armed/Warning and legacy-executor-busy polls skip.
+func (t *adaptiveTimer) memoryDirectorDetailNeeds(known bool) (dns bool, flows bool, tun bool) {
+	hasDNS := t.memoryDirectorDNSStats != nil
+	hasFlows := t.memoryDirectorFlowObservations != nil
+	hasTUN := t.memoryDirectorTUNObservation != nil
+	if !hasDNS && !hasFlows && !hasTUN {
+		return false, false, false
+	}
+	t.access.Lock()
+	defer t.access.Unlock()
+	all := func() (bool, bool, bool) { return hasDNS, hasFlows, hasTUN }
+	if len(t.memoryDirectorReceipts) > 0 {
+		return all()
+	}
+	dns = hasDNS && !t.memoryDirectorHaveDNSGeneration
+	if t.state != pressureStateTriggered {
+		if t.memoryDirectorDNSRestoreOwed && hasDNS {
+			dns = true
+		}
+		if t.memoryDirectorTUNFreezeOwed && hasTUN {
+			tun = true
+		}
+		return dns, false, tun
+	}
+	if !known {
+		return dns, false, false
+	}
+	if t.memoryDirectorPendingFlowReturnRetestLocked() != nil {
+		return all()
+	}
+	// A pending Director action needs its owner/generation revalidated while it is in flight;
+	// that is the one executor-busy case that still takes the detailed snapshots. Busy from a
+	// legacy pass (crisis/idle/pressure/postclose) does not.
+	if _, pending := t.memoryDirector.PendingAction(); pending {
+		return all()
+	}
+	// Cheap structural subset of memoryDirectorGateEvaluateLocked: a previous sustained
+	// Triggered band without an executor/obligation blocker can reach the gate this poll.
+	if t.pendingReclaim != nil || t.inFlightReclaim != reclaimNone ||
+		t.crisisInFlight || t.pressureInFlight || t.idleInFlight || t.postCloseInFlight ||
+		t.postCloseRequested || t.postCloseResume != nil || len(t.postCloseLateObservations) > 0 {
+		return dns, false, false
+	}
+	return all()
 }
 
 // flowsSampled reports whether this poll's caller actually took the flow observation (and
@@ -928,7 +995,9 @@ func (t *adaptiveTimer) memoryDirectorStepWithFlowsLocked(sample memorySample, c
 // because the offer gate cannot be open in that band; the direct wrappers above always pass
 // true because their caller supplied the flows explicitly. A false value must not be compared
 // with the stored flow owner/generation: a zero summary is "not observed", not a new owner.
-func (t *adaptiveTimer) memoryDirectorStepWithFlowsAndTUNLocked(sample memorySample, connections int, state pressureState, triggered bool, stats adapter.MemoryCacheStats, flows []adapter.FlowObservation, flowSummary adapter.FlowReclaimSummary, tunObservation adapter.TUNMemoryObservation, observationSequence uint64, flowsSampled bool) MemoryDirectorDecision {
+// detailsSampled is the same contract for the DNS stats and TUN observation: false means the
+// caller's lazy-observation precheck skipped them, so a zero value is not an unavailable owner.
+func (t *adaptiveTimer) memoryDirectorStepWithFlowsAndTUNLocked(sample memorySample, connections int, state pressureState, triggered bool, stats adapter.MemoryCacheStats, flows []adapter.FlowObservation, flowSummary adapter.FlowReclaimSummary, tunObservation adapter.TUNMemoryObservation, observationSequence uint64, flowsSampled bool, dnsSampled bool, tunSampled bool, detailsSampled bool) MemoryDirectorDecision {
 	now := t.clockNow()
 	t.memoryDirectorEnsureInstanceLocked()
 	crisisReboundWasLatched := t.memoryDirectorCrisisRebound
@@ -936,11 +1005,18 @@ func (t *adaptiveTimer) memoryDirectorStepWithFlowsAndTUNLocked(sample memorySam
 	crisisReboundArmedNow := !crisisReboundWasLatched && t.memoryDirectorCrisisRebound
 	t.memoryDirectorRefreshFlowReturnsLocked(now, observationSequence)
 	flowReturnPending := t.memoryDirectorPendingFlowReturnLocked()
-	if !t.memoryDirectorHaveDNSGeneration || stats.PolicyGeneration != t.memoryDirectorDNSPolicyGeneration || stats.NetworkGeneration != t.memoryDirectorDNSNetworkGeneration {
-		t.advanceMemoryDirectorDNSGeneration()
-		t.memoryDirectorHaveDNSGeneration = true
-		t.memoryDirectorDNSPolicyGeneration = stats.PolicyGeneration
-		t.memoryDirectorDNSNetworkGeneration = stats.NetworkGeneration
+	if dnsSampled {
+		if !t.memoryDirectorHaveDNSGeneration || stats.PolicyGeneration != t.memoryDirectorDNSPolicyGeneration || stats.NetworkGeneration != t.memoryDirectorDNSNetworkGeneration {
+			t.advanceMemoryDirectorDNSGeneration()
+			t.memoryDirectorHaveDNSGeneration = true
+			t.memoryDirectorDNSPolicyGeneration = stats.PolicyGeneration
+			t.memoryDirectorDNSNetworkGeneration = stats.NetworkGeneration
+		}
+		// Carry the exit-time restore obligation across polls where the lazy gate skips the
+		// detailed DNS snapshot. Only a sampled ledger may set or clear it.
+		if stats.Available && stats.ConfiguredLimitBytes > 0 {
+			t.memoryDirectorDNSRestoreOwed = stats.LimitBytes < stats.ConfiguredLimitBytes
+		}
 	}
 	if t.memoryDirectorFlowObservations != nil && flowsSampled {
 		if !t.memoryDirectorHaveFlowGeneration || flowSummary.OwnerID != t.memoryDirectorFlowOwner || flowSummary.Generation != t.memoryDirectorFlowGeneration {
@@ -950,9 +1026,15 @@ func (t *adaptiveTimer) memoryDirectorStepWithFlowsAndTUNLocked(sample memorySam
 			t.advanceMemoryDirectorDNSGeneration()
 		}
 	}
-	if t.memoryDirectorTUNObservation != nil {
+	if t.memoryDirectorTUNObservation != nil && tunSampled {
 		if !t.memoryDirectorHaveTUNGeneration || tunObservation.Generation != t.memoryDirectorTUNGeneration ||
 			tunObservation.Available != t.memoryDirectorTUNLastObservation.Available {
+			if t.memoryDirectorHaveTUNGeneration && tunObservation.Generation != t.memoryDirectorTUNGeneration {
+				// The binding has already released the retired owner's read gate (with its
+				// generation check). The successor has not been trimmed, so no freeze is owed
+				// from here; keeping the bit would make Armed polls read TUN forever.
+				t.memoryDirectorTUNFreezeOwed = false
+			}
 			t.memoryDirectorHaveTUNGeneration = true
 			t.memoryDirectorTUNGeneration = tunObservation.Generation
 			t.advanceMemoryDirectorDNSGeneration()
@@ -1028,7 +1110,11 @@ func (t *adaptiveTimer) memoryDirectorStepWithFlowsAndTUNLocked(sample memorySam
 	}
 	var candidates []MemoryDirectorCandidate
 	offerAllowed := false
-	if known && flowReturnPending == nil && flowRetestPending == nil {
+	// flowReturnPending withholds the flow candidates below (their completion would depend on
+	// the old flow's copy owners/disposal already returning). It is not a precondition for the
+	// independent DNS/TUN holders; only flowRetestPending, which lasts until the next valid
+	// post-terminal sample links the retest, still pauses the whole offer.
+	if known && flowRetestPending == nil {
 		if diagnosticOffer != nil {
 			diagnosticOffer.ReachedGate = true
 			diagnosticOffer.GateContext = t.memoryDiagnosticGateContextLocked(now, triggered, ownerReceiptContinuation)
@@ -1046,6 +1132,11 @@ func (t *adaptiveTimer) memoryDirectorStepWithFlowsAndTUNLocked(sample memorySam
 				t.memoryDirectorOwnerReceiptContinuationAllowedLocked(state, triggered, now, ownerReceiptContinuation)
 		}
 	}
+	// The gate evaluation itself is cheap predicates and stays visible in diagnostics even on a
+	// poll that deliberately skipped the detailed owner reads. Only a sampled poll may build a
+	// candidate from those snapshots.
+	gateAllowed := offerAllowed
+	offerAllowed = offerAllowed && detailsSampled
 	var supplies []MemoryDiagnosticSupply
 	if offerAllowed {
 		// The per-provider inventory mirrors exactly the candidate builders below; it is only
@@ -1068,26 +1159,33 @@ func (t *adaptiveTimer) memoryDirectorStepWithFlowsAndTUNLocked(sample memorySam
 		}
 
 		flowSupply := MemoryDiagnosticSupply{Provider: "flow", Wired: t.memoryDirectorFlowObservations != nil}
-		if flowSupply.Wired && !flowsSampled {
+		if !flowSupply.Wired {
+			flowSupply.Reason = memoryDirectorSupplyReasonNotWired
+		} else if !flowsSampled {
 			flowSupply.Reason = memoryDirectorSupplyReasonNotSampled
-		} else if flowSupply.Wired {
+		} else {
 			flowSupply.Observed = len(flows)
-			for _, flow := range flows {
-				if candidate, ok := memoryDirectorFlowCandidate(flow, obs.Generation); ok {
-					candidates = append(candidates, candidate)
-					flowSupply.Offered++
+			if flowReturnPending != nil {
+				// A second retire-flow while the previous flow's copy owners/disposal are still
+				// unwinding would depend on that old flow completion; keep it withheld. DNS and
+				// TUN are independent (own generations, permits, shared groups and ledgers).
+				flowSupply.Reason = memoryDirectorSupplyReasonFlowReturnPending
+			} else {
+				for _, flow := range flows {
+					if candidate, ok := memoryDirectorFlowCandidate(flow, obs.Generation); ok {
+						candidates = append(candidates, candidate)
+						flowSupply.Offered++
+					}
+				}
+				switch {
+				case flowSupply.Observed == 0:
+					flowSupply.Reason = memoryDirectorSupplyReasonEmpty
+				case flowSupply.Offered == 0:
+					flowSupply.Reason = memoryDirectorSupplyReasonInvalidObservation
+				default:
+					flowSupply.Reason = memoryDirectorSupplyReasonOffered
 				}
 			}
-			switch {
-			case flowSupply.Observed == 0:
-				flowSupply.Reason = memoryDirectorSupplyReasonEmpty
-			case flowSupply.Offered == 0:
-				flowSupply.Reason = memoryDirectorSupplyReasonInvalidObservation
-			default:
-				flowSupply.Reason = memoryDirectorSupplyReasonOffered
-			}
-		} else {
-			flowSupply.Reason = memoryDirectorSupplyReasonNotWired
 		}
 
 		tunSupply := MemoryDiagnosticSupply{Provider: "tun", Wired: t.memoryDirectorTUNObservation != nil}
@@ -1115,7 +1213,8 @@ func (t *adaptiveTimer) memoryDirectorStepWithFlowsAndTUNLocked(sample memorySam
 		}
 	}
 	if diagnosticOffer != nil {
-		diagnosticOffer.Preconditions = memoryDiagnosticOfferPreconditions(known, flowReturnPending == nil, flowRetestPending == nil)
+		flowCandidatesWithheld := t.memoryDirectorFlowObservations != nil && flowReturnPending != nil
+		diagnosticOffer.Preconditions = memoryDiagnosticOfferPreconditions(known, detailsSampled, flowCandidatesWithheld, flowRetestPending == nil)
 		diagnosticOffer.CandidatesBuilt = len(candidates)
 		diagnosticOffer.Offered = offerAllowed
 		diagnosticOffer.Supplies = supplies
@@ -1124,7 +1223,8 @@ func (t *adaptiveTimer) memoryDirectorStepWithFlowsAndTUNLocked(sample memorySam
 	// every provider that can yield one-shot flow candidates was sampled. A closed gate or an
 	// unsampled flow provider means "not offered this poll", not "the holder exited": the
 	// planner must not prune a live flow's failure/timeout/cancel backoff from such a poll.
-	obs.CandidatesIncomplete = !offerAllowed || (t.memoryDirectorFlowObservations != nil && !flowsSampled)
+	obs.CandidatesIncomplete = !offerAllowed ||
+		(t.memoryDirectorFlowObservations != nil && (!flowsSampled || flowReturnPending != nil))
 	obs.PendingReturnSharedGroups = t.memoryDirectorPendingFlowReturnSharedGroupsLocked()
 	decision := t.memoryDirector.Next(obs, candidates, receipts)
 	if decision.Sequence == 0 {
@@ -1140,7 +1240,13 @@ func (t *adaptiveTimer) memoryDirectorStepWithFlowsAndTUNLocked(sample memorySam
 	if decision.Outcome == MemoryDirectorOutcomeTimedOut {
 		t.memoryDirectorConsumeCrisisReboundLocked(sample.usage)
 	}
-	if flowReturnPending != nil && decision.Kind == MemoryDirectorDecisionStop {
+	if gateAllowed && !detailsSampled && state == pressureStateTriggered && decision.Kind == MemoryDirectorDecisionStop {
+		// Do not pass a skipped detailed observation off as "no candidate was offered": the gate
+		// was not evaluated this poll (executor/queue busy, cooldown or another gate condition).
+		decision.Kind = MemoryDirectorDecisionWait
+		decision.Reason = "director detailed observations deferred this poll: gate not evaluated; the next observation can offer"
+		decision.DeadlineSignal = MemoryDirectorSignalNextObservation
+	} else if flowReturnPending != nil && decision.Kind == MemoryDirectorDecisionStop {
 		decision.Kind = MemoryDirectorDecisionWait
 		decision.Reason = fmt.Sprintf("flow return pending action=%s: copyOwners=%d/%d disposalDone=%t; wait until %s",
 			flowReturnPending.ActionID, flowReturnPending.CopyOwnersRemaining, flowReturnPending.CopyOwnersTotal,
@@ -1162,7 +1268,14 @@ func (t *adaptiveTimer) memoryDirectorStepWithFlowsAndTUNLocked(sample memorySam
 	// PermissionVersion, and a request carries the exact permit that was published for it.
 	t.memoryDirectorRefreshFlowPermitLocked()
 	t.memoryDirectorApplyFlowPermitLocked()
-	t.memoryDirectorRefreshTUNPermitLocked(tunObservation)
+	if tunSampled {
+		t.memoryDirectorRefreshTUNPermitLocked(tunObservation)
+	} else if state != pressureStateTriggered {
+		// A state exit still revokes the published TUN permit without reading the owner; the
+		// observation is stale only for the "wants" decision, and Next has already revoked the
+		// pending action, so this can only close, never open, the gate.
+		t.memoryDirectorRefreshTUNPermitLocked(t.memoryDirectorTUNLastObservation)
+	}
 
 	if decision.Kind == MemoryDirectorDecisionAction {
 		request := &reclaimRequest{
@@ -1223,7 +1336,9 @@ func (t *adaptiveTimer) memoryDirectorStepWithFlowsAndTUNLocked(sample memorySam
 			t.pressureCallbacks.Done()
 		}
 	}
-	t.memoryDirectorMaybeRestoreLocked(state, known, stats, now)
+	if dnsSampled {
+		t.memoryDirectorMaybeRestoreLocked(state, known, stats, now)
+	}
 	if diagnosticOffer != nil {
 		diagnosticOffer.DecisionKind = decision.Kind.String()
 		diagnosticOffer.DecisionReason = decision.Reason
