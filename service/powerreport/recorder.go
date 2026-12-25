@@ -64,6 +64,11 @@ const (
 	maxProfiles        = 3
 	profileMinInterval = 2 * time.Minute
 	profileMaxDuration = 10 * time.Second
+
+	// profileSkipReasonMemoryPressureCritical is recorded when a profile opportunity would
+	// otherwise start/write but the existing pressure band is Critical. It deliberately does not
+	// consume the profile interval/quota: the next opportunity after pressure recovers may run.
+	profileSkipReasonMemoryPressureCritical = "memory-pressure-critical"
 )
 
 type Options struct {
@@ -105,6 +110,13 @@ type Options struct {
 	// injects the existing power archive retention policy here; the implementation may prune
 	// older archives and must not block the recorder. A panic is recovered and logged.
 	OnDraftBudgetSealed func(reportPath string)
+	// MemoryPressure is optional and reports the existing process pressure band. The recorder
+	// reads it at the gates below; a MemoryPressureCritical answer suppresses heavy diagnostic
+	// work (a CPU profile start, or the six-profile payload of an automatic budget seal) and
+	// records a reason. Normal/Warning/Unknown preserve the old behavior, as does a nil callback
+	// (a direct caller with no pressure signal). It is called from the recorder worker/close
+	// paths and must be a cheap, non-blocking read.
+	MemoryPressure func() MemoryPressure
 	// AuxiliarySnapshot is optional. When set, one dedicated sampler goroutine invokes it; the
 	// existing recording worker only waits a bounded 500 ms for a reply and wakes immediately on
 	// Close. It must return an immutable value. nil means the feature is absent, not zero.
@@ -114,6 +126,17 @@ type Options struct {
 	// data; a false result records an explicit stale gap, never the old values.
 	ValidateAuxiliarySnapshot func(AuxiliaryMemorySnapshot) bool
 }
+
+// MemoryPressure is the powerreport-side view of the existing OOM/Guard pressure band. It is not
+// a second pressure state machine: libbox maps oomkiller.Service.MemoryPressure() into it.
+type MemoryPressure uint8
+
+const (
+	MemoryPressureUnknown MemoryPressure = iota
+	MemoryPressureNormal
+	MemoryPressureWarning
+	MemoryPressureCritical
+)
 
 type Recorder struct {
 	draftPath           string
@@ -235,6 +258,14 @@ type Recorder struct {
 	closeDone         chan struct{}
 	closeErr          error
 	closeCompletedAt  time.Time
+	// Heavy-diagnostic admission state, guarded by access. profileSkips counts CPU profile
+	// opportunities that passed the existing cadence/burst/quota gates but were skipped because
+	// the pressure band was Critical. profilePayloadSkipped records that an automatic budget
+	// seal omitted the six-profile payload for the same reason.
+	memoryPressure           func() MemoryPressure
+	profileSkips             map[string]uint64
+	profilePayloadSkipped    bool
+	profilePayloadSkipReason string
 	// flushAccess serialises the file writes of one flushed batch. It is never held together with
 	// access, so a slow disk cannot block a producer.
 	flushAccess sync.Mutex
@@ -274,8 +305,8 @@ type profileEntry struct {
 }
 
 type profileRequest struct {
-	writePath  string
-	removePath string
+	writePath string
+	rate      float64
 }
 
 func NewRecorder(options Options) *Recorder {
@@ -348,6 +379,7 @@ func NewRecorder(options Options) *Recorder {
 		connectionStats:           options.ConnectionStats,
 		auxiliarySnapshot:         options.AuxiliarySnapshot,
 		validateAuxiliarySnapshot: options.ValidateAuxiliarySnapshot,
+		memoryPressure:            options.MemoryPressure,
 		auxRequests: func() chan chan AuxiliaryMemorySnapshot {
 			if options.AuxiliarySnapshot != nil {
 				return make(chan chan AuxiliaryMemorySnapshot, 1)
@@ -355,6 +387,7 @@ func NewRecorder(options Options) *Recorder {
 			return nil
 		}(),
 		burstTriggers:   make(map[string]uint64),
+		profileSkips:    make(map[string]uint64),
 		metricsSamples:  newMemoryMetrics(),
 		reportID:        diagnosticID("report"),
 		processEpochID:  processEpoch(),
@@ -403,6 +436,13 @@ func (r *Recorder) Start() error {
 }
 
 func (r *Recorder) Close() error {
+	return r.close(false)
+}
+
+// close is Close with one internal distinction: a budget seal is automatic diagnostic work, so
+// its six-profile bundle is skipped when the existing pressure band is Critical. An explicit
+// Close is the operator's request and keeps the full manual bundle.
+func (r *Recorder) close(sealAtBudget bool) error {
 	r.access.Lock()
 	if !r.started {
 		r.access.Unlock()
@@ -490,7 +530,38 @@ func (r *Recorder) Close() error {
 		metadataErr = err
 		closeErrors = append(closeErrors, E.Cause(err, "power report: write metadata"))
 	}
-	r.writeProfiles()
+	// An automatic budget seal is the one place a report used to write the six-profile bundle
+	// unconditionally. Recheck the existing pressure band at this actual work point: a Critical
+	// band skips the bundle and records why in samplingStats. The metadata is re-rendered so the
+	// archive says the profiles were skipped; timeline/events/final flush and the ordinary
+	// completion-marker checks are unchanged. Explicit Close keeps the full manual bundle (the
+	// operator asked for it); CPU profile starts are still gated at the actual start for both.
+	if sealAtBudget {
+		r.access.Lock()
+		if r.memoryPressure != nil && r.memoryPressure() == MemoryPressureCritical {
+			r.profilePayloadSkipped = true
+			r.profilePayloadSkipReason = profileSkipReasonMemoryPressureCritical
+		}
+		profilePayloadSkipped := r.profilePayloadSkipped
+		if profilePayloadSkipped && metadataErr == nil {
+			rendered, renderErr := r.metadataDocumentLocked()
+			r.access.Unlock()
+			if renderErr != nil {
+				metadataErr = renderErr
+				closeErrors = append(closeErrors, E.Cause(renderErr, "power report: render degraded metadata"))
+			} else if err := r.writeMetadataFile(rendered); err != nil {
+				metadataErr = err
+				closeErrors = append(closeErrors, E.Cause(err, "power report: write degraded metadata"))
+			}
+		} else {
+			r.access.Unlock()
+		}
+		if !profilePayloadSkipped {
+			r.writeProfiles()
+		}
+	} else {
+		r.writeProfiles()
+	}
 	r.writeLog()
 	r.access.Lock()
 	storageBroken := r.storageBroken
@@ -1012,7 +1083,7 @@ func (r *Recorder) checkDraftBudget() {
 	}
 	r.draftBytesAtSeal.Store(bytes)
 	go func() {
-		err := r.Close()
+		err := r.close(true)
 		if r.onDraftSealed != nil {
 			r.onDraftSealed(err)
 		}
@@ -1280,73 +1351,138 @@ func profileRate(energyNanojoules uint64, cpuMS int64, duration time.Duration) f
 }
 
 func (r *Recorder) requestProfileLocked(now time.Time, rate float64) *profileRequest {
-	if r.closed || rate == 0 || r.profileFile != nil {
+	eligible, skipReason := r.profileEligibleLocked(now, rate)
+	if !eligible {
+		if skipReason != "" {
+			r.recordProfileSkipLocked(skipReason)
+		}
 		return nil
+	}
+	return &profileRequest{
+		writePath: filepath.Join(r.draftPath, "cpu-"+now.UTC().Format("150405")+".pb"),
+		rate:      rate,
+	}
+}
+
+// profileEligibleLocked is the single profile gate: closed, an active profile, an open burst, a
+// zero rate, the bounded candidate list, the cadence and finally the existing pressure band. It
+// does not reserve anything; the request is only a candidate and startProfile re-runs this gate
+// immediately before the actual pprof.StartCPUProfile. A Critical pressure answer returns a
+// non-empty skip reason, and skipping consumes neither the interval nor a profile slot so the
+// next normal-pressure opportunity can run.
+func (r *Recorder) profileEligibleLocked(now time.Time, rate float64) (bool, string) {
+	if r.closed || r.profileFile != nil {
+		return false, ""
 	}
 	// A profile started during a burst would measure the burst's own sampling, and it costs far
 	// more than the sample it would accompany. Bursts are for the memory step, not for profiling.
 	if r.inBurstLocked(now) {
-		return nil
+		return false, ""
 	}
-	lowestIndex := -1
+	if rate == 0 {
+		return false, ""
+	}
 	if len(r.profiles) >= maxProfiles {
-		lowestIndex = 0
+		lowestIndex := 0
 		for index := 1; index < len(r.profiles); index++ {
 			if r.profiles[index].rate < r.profiles[lowestIndex].rate {
 				lowestIndex = index
 			}
 		}
 		if rate <= r.profiles[lowestIndex].rate {
-			return nil
+			return false, ""
 		}
 	}
 	if !r.lastProfileAt.IsZero() && now.Sub(r.lastProfileAt) < profileMinInterval {
-		return nil
+		return false, ""
 	}
-	request := &profileRequest{
-		writePath: filepath.Join(r.draftPath, "cpu-"+now.UTC().Format("150405")+".pb"),
+	if r.memoryPressure != nil && r.memoryPressure() == MemoryPressureCritical {
+		return false, profileSkipReasonMemoryPressureCritical
 	}
-	if lowestIndex >= 0 {
-		request.removePath = r.profiles[lowestIndex].path
-		r.profiles = slices.Delete(r.profiles, lowestIndex, lowestIndex+1)
+	return true, ""
+}
+
+func (r *Recorder) lowestProfileIndexLocked() int {
+	if len(r.profiles) < maxProfiles {
+		return -1
 	}
-	r.profiles = append(r.profiles, profileEntry{rate: rate, path: request.writePath})
-	r.lastProfileAt = now
-	return request
+	lowestIndex := 0
+	for index := 1; index < len(r.profiles); index++ {
+		if r.profiles[index].rate < r.profiles[lowestIndex].rate {
+			lowestIndex = index
+		}
+	}
+	return lowestIndex
+}
+
+func (r *Recorder) recordProfileSkipLocked(reason string) {
+	if reason == "" {
+		return
+	}
+	if r.profileSkips == nil {
+		r.profileSkips = make(map[string]uint64)
+	}
+	r.profileSkips[reason]++
 }
 
 func (r *Recorder) startProfile(request *profileRequest) {
-	if request.removePath != "" {
-		os.Remove(request.removePath)
+	if request == nil {
+		return
 	}
+	now := time.Now()
+	r.access.Lock()
+	eligible, skipReason := r.profileEligibleLocked(now, request.rate)
+	if !eligible {
+		if skipReason != "" {
+			r.recordProfileSkipLocked(skipReason)
+		}
+		r.access.Unlock()
+		return
+	}
+	r.access.Unlock()
+
 	file, err := os.OpenFile(request.writePath, os.O_CREATE|os.O_WRONLY|os.O_TRUNC, 0o666)
 	if err != nil {
 		return
 	}
 	r.chown(request.writePath)
+	now = time.Now()
 	r.access.Lock()
-	defer r.access.Unlock()
-	if r.closed || r.profileFile != nil {
-		file.Close()
-		os.Remove(request.writePath)
-		return
-	}
-	// The request was built before this lock was taken; a burst can have opened in between. A
+	// The request was built before this lock was taken; a burst, another profile or a pressure
+	// change can have happened in between. Re-run the whole gate at the actual start point. A
 	// profile that starts inside a burst would measure the burst's own sampling, which is exactly
 	// what the burst is for, so it must be refused here and not only where it was requested.
-	if r.inBurstLocked(time.Now()) {
+	eligible, skipReason = r.profileEligibleLocked(now, request.rate)
+	if !eligible {
+		if skipReason != "" {
+			r.recordProfileSkipLocked(skipReason)
+		}
+		r.access.Unlock()
 		file.Close()
 		os.Remove(request.writePath)
 		return
 	}
+	lowestIndex := r.lowestProfileIndexLocked()
 	err = pprof.StartCPUProfile(file)
 	if err != nil {
+		r.access.Unlock()
 		file.Close()
 		os.Remove(request.writePath)
 		return
 	}
+	oldPath := ""
+	if lowestIndex >= 0 {
+		oldPath = r.profiles[lowestIndex].path
+		r.profiles = slices.Delete(r.profiles, lowestIndex, lowestIndex+1)
+	}
+	r.profiles = append(r.profiles, profileEntry{rate: request.rate, path: request.writePath})
+	r.lastProfileAt = now
 	r.profileFile = file
 	r.profileTimer = time.AfterFunc(profileMaxDuration, r.stopProfile)
+	r.access.Unlock()
+	if oldPath != "" {
+		os.Remove(oldPath)
+	}
 }
 
 func (r *Recorder) stopProfile() {

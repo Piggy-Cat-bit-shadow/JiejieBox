@@ -8,12 +8,56 @@ import (
 
 	"github.com/sagernet/sing-box/daemon"
 	"github.com/sagernet/sing-box/log"
+	"github.com/sagernet/sing-box/service/oomkiller"
 	"github.com/sagernet/sing-box/service/powerreport"
+	"github.com/sagernet/sing-tun"
+	"github.com/sagernet/sing/service"
 )
 
 type powerReportMetadata struct {
 	reportMetadata
 	StartedAt string `json:"startedAt"`
+}
+
+// powerReportMemoryPressure maps the one existing OOM/Guard pressure band into the recorder's
+// small enum. It resolves the StartedService's CURRENT instance on every call: a reload replaces
+// the OOM Service, and a captured old Service could remain at its last-safe Critical forever.
+// No live instance/service (cold start before a Box exists, or a direct caller without one)
+// maps to Unknown, which preserves the pre-guard behavior; the recorder never invents a band.
+func powerReportMemoryPressure(startedService *daemon.StartedService) func() powerreport.MemoryPressure {
+	return func() powerreport.MemoryPressure {
+		if startedService == nil {
+			return powerreport.MemoryPressureUnknown
+		}
+		instance := startedService.Instance()
+		if instance == nil {
+			return powerreport.MemoryPressureUnknown
+		}
+		ctx := instance.Context()
+		if ctx == nil {
+			return powerreport.MemoryPressureUnknown
+		}
+		oomService := service.FromContext[*oomkiller.Service](ctx)
+		if oomService == nil {
+			return powerreport.MemoryPressureUnknown
+		}
+		return mapPowerReportMemoryPressure(oomService.MemoryPressure())
+	}
+}
+
+// mapPowerReportMemoryPressure is the one band mapping; it is not a second policy. Only Critical
+// suppresses heavy diagnostic work in the recorder; Warning/Normal keep the old behavior.
+func mapPowerReportMemoryPressure(pressure tun.MemoryPressure) powerreport.MemoryPressure {
+	switch pressure {
+	case tun.MemoryPressureCritical:
+		return powerreport.MemoryPressureCritical
+	case tun.MemoryPressureWarning:
+		return powerreport.MemoryPressureWarning
+	case tun.MemoryPressureNone:
+		return powerreport.MemoryPressureNormal
+	default:
+		return powerreport.MemoryPressureUnknown
+	}
 }
 
 func PowerReportOptions(startedService *daemon.StartedService) powerreport.Options {
@@ -48,6 +92,10 @@ func PowerReportOptions(startedService *daemon.StartedService) powerreport.Optio
 		// The tracker view is read through the captured instance, so a reload cannot mix the
 		// counts of two boxes, and the generation travels with the numbers.
 		ConnectionStats: startedService.ConnectionStats,
+		// The existing OOM/Guard pressure band is the only new admission signal. Critical skips
+		// a CPU profile start and the six-profile bundle of an automatic budget seal; a manual
+		// Close keeps the full bundle, and a later normal band lets the next opportunity run.
+		MemoryPressure: powerReportMemoryPressure(startedService),
 		// Optional owner/platform view is read by the recorder's one optional sampler goroutine,
 		// with a bounded worker wait and a post-read generation check. Absence is explicit.
 		AuxiliarySnapshot:         startedService.MemoryResourceSnapshot,

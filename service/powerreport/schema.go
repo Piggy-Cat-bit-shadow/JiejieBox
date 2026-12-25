@@ -37,6 +37,17 @@ type samplingStats struct {
 	// BurstProfileCut reports that a burst interrupted an already-running CPU profile. The profile
 	// is truncated, and a reader must not treat it as a full window.
 	BurstProfileCut bool `json:"burstProfileCut,omitempty"`
+	// ProfileSkips counts CPU-profile opportunities that passed the cadence/burst/quota gates
+	// but were skipped because the existing pressure band was Critical. The map key is the
+	// reason. A skip consumes neither the profile interval nor a candidate slot, so a later
+	// opportunity after pressure recovers can start normally.
+	ProfileSkips map[string]uint64 `json:"profileSkips,omitempty"`
+	// ProfilePayloadSkipped records that an automatic draft-budget seal omitted the profile
+	// payload (in libbox the six pprof files) because the pressure band was Critical. Explicit
+	// Close keeps the manual full payload and leaves this false. The report's timeline/events and
+	// completion marker are unaffected; the reason is explicit rather than claiming profiles ran.
+	ProfilePayloadSkipped    bool   `json:"profilePayloadSkipped,omitempty"`
+	ProfilePayloadSkipReason string `json:"profilePayloadSkipReason,omitempty"`
 	// BurstTriggers counts every trigger received, including the merged and suppressed ones, by
 	// reason.
 	BurstTriggers map[string]uint64 `json:"burstTriggers,omitempty"`
@@ -85,6 +96,10 @@ func (r *Recorder) samplingStatsDocument() samplingStats {
 	for reason, count := range r.burstTriggers {
 		triggers[reason] = count
 	}
+	profileSkips := make(map[string]uint64, len(r.profileSkips))
+	for reason, count := range r.profileSkips {
+		profileSkips[reason] = count
+	}
 	queueDropped := r.diagnosticQueueDropped.Load()
 	overflowDropped := r.diagnosticOverflowDropped.Load()
 	accepted := r.diagnosticAccepted.Load()
@@ -99,6 +114,9 @@ func (r *Recorder) samplingStatsDocument() samplingStats {
 		BurstSamples:               r.burstSamples,
 		BurstProfileCut:            r.burstProfileCut,
 		BurstTriggers:              triggers,
+		ProfileSkips:               profileSkips,
+		ProfilePayloadSkipped:      r.profilePayloadSkipped,
+		ProfilePayloadSkipReason:   r.profilePayloadSkipReason,
 		RecordsDropped:             r.recordsDropped,
 		DraftBudgetBytes:           r.draftBudgetBytes,
 		DraftBudgetReached:         r.draftBudgetSealed.Load(),
