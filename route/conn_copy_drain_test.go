@@ -255,7 +255,7 @@ func TestRejectedPacketCopyDirectionStillCallsOnCloseOnce(t *testing.T) {
 	defer destination.Close()
 	state := managedConnStateOf(sourceTracked)
 	require.NotNil(t, state)
-	state.detachCopyOwners()
+	state.detachCopyOwners(manager)
 	calls := atomic.Int32{}
 	done := new(atomic.Bool)
 	packetSource := B.NewPacketConn(sourceTracked)

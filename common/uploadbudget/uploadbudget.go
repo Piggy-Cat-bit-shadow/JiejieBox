@@ -57,6 +57,10 @@ type Budget struct {
 	// a non-zero value means a release path is double-counting, which a total alone would hide.
 	overReleases uint64
 	waiters      waitList
+	// waiting/waitingBytes mirror the wait list so Snapshot is O(1). The previous Snapshot walked
+	// the whole list, which made a diagnostic read linear in the number of blocked writers.
+	waiting      int
+	waitingBytes int
 }
 
 // Snapshot is a consistent view of one budget, for diagnostics and for the wiring tests.
@@ -141,6 +145,8 @@ func (b *Budget) Acquire(ctx context.Context, n int) (Lease, error) {
 	}
 	waiter := &waitEntry{bytes: n, ready: make(chan struct{})}
 	element := b.waiters.PushBack(waiter)
+	b.waiting++
+	b.waitingBytes += n
 	b.access.Unlock()
 
 	select {
@@ -154,6 +160,8 @@ func (b *Budget) Acquire(ctx context.Context, n int) (Lease, error) {
 			granted = true
 		default:
 			b.waiters.Remove(element)
+			b.waiting--
+			b.waitingBytes -= n
 		}
 		b.access.Unlock()
 		if granted {
@@ -199,12 +207,15 @@ func (b *Budget) grantLocked() {
 			return
 		}
 		b.waiters.Remove(front)
+		b.waiting--
+		b.waitingBytes -= waiter.bytes
 		b.chargeLocked(waiter.bytes)
 		close(waiter.ready)
 	}
 }
 
-// Snapshot reports the budget's accounting. A nil budget reports its zero snapshot.
+// Snapshot reports the budget's accounting. A nil budget reports its zero snapshot. Waiting and
+// WaitingBytes are maintained counters, so this read is O(1) and never walks the waiter list.
 func (b *Budget) Snapshot() Snapshot {
 	if b == nil {
 		return Snapshot{}
@@ -218,11 +229,8 @@ func (b *Budget) Snapshot() Snapshot {
 		GrantedBytes: b.grantedTotal,
 		OverReleases: b.overReleases,
 	}
-	for element := b.waiters.Front(); element != nil; element = element.Next() {
-		waiter := element.Value()
-		snapshot.Waiting++
-		snapshot.WaitingBytes += waiter.bytes
-	}
+	snapshot.Waiting = b.waiting
+	snapshot.WaitingBytes = b.waitingBytes
 	return snapshot
 }
 

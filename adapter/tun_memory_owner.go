@@ -99,6 +99,22 @@ func (o *TUNMemoryOwnerHandle) TUNMemoryObservation() TUNMemoryObservation {
 	return o.observation()
 }
 
+// TUNMemoryPassiveObservation is the report's read path: it returns the same pinned engine
+// snapshot without calling reapTUNOutstandingLocked. TUNMemoryObservation keeps its existing
+// behavior for the oomkiller (where a terminal receipt may release an abandoned trim's exclusive
+// conflict); a periodic report must not advance that state as a side effect of being read.
+func (o *TUNMemoryOwnerHandle) TUNMemoryPassiveObservation() TUNMemoryObservation {
+	if o == nil || o.control == nil {
+		return TUNMemoryObservation{}
+	}
+	snapshot := o.control.TUNMemorySnapshot()
+	return TUNMemoryObservation{
+		Available:  snapshot.Running,
+		Generation: o.generation,
+		Snapshot:   snapshot,
+	}
+}
+
 func (o *TUNMemoryOwnerHandle) PublishTUNMemoryPermit(permit TUNMemoryExecutionPermit) {
 	if o == nil || permit.Generation != o.generation || permit.PermissionVersion == 0 {
 		return

@@ -237,9 +237,14 @@ func managedConnStateOf(conn any) *managedConnState {
 	return nil
 }
 
-func (s *managedConnState) detachCopyOwners() {
+func (s *managedConnState) detachCopyOwners(manager *ConnectionManager) {
 	s.copyAccess.Lock()
 	s.detached = true
+	if manager != nil {
+		for _, owner := range s.copyOwners {
+			manager.markCopyOwnerDetachedLocked(owner)
+		}
+	}
 	s.copyOwners = nil
 	s.copyAccess.Unlock()
 }
@@ -431,6 +436,10 @@ func (m *ConnectionManager) Reclaim(reason ReclaimReason) int {
 		if eligible {
 			closers = append(closers, conn)
 			m.connections.Remove(element)
+			// The flow is no longer tracked from this point; an already-running copy must be
+			// visible as detached immediately, not only when the disposal worker later enters
+			// the connection's Close. This is the same detachment boundary CloseAll uses.
+			state.detachCopyOwners(m)
 		} else if policy.drain && state.generation < staleGeneration {
 			retained++
 		}
@@ -473,8 +482,13 @@ func (m *ConnectionManager) reclaimAll() int {
 	closers := make([]managedConn, 0, m.connections.Len())
 	for element := m.connections.Front(); element != nil; {
 		nextElement := element.Next()
-		closers = append(closers, element.Value)
+		conn := element.Value
+		state := conn.reclaimState()
+		closers = append(closers, conn)
 		m.connections.Remove(element)
+		if state != nil {
+			state.detachCopyOwners(m)
+		}
 		element = nextElement
 	}
 	if m.disposalStageHook != nil {
@@ -589,7 +603,7 @@ func (m *ConnectionManager) rejectAdmissionLocked(ticket *admissionTicket, close
 	d := &m.disposal
 	d.mu.Lock()
 	d.pending++
-	d.queue = append(d.queue, &shutdownSocket{closer: closer})
+	d.queue = append(d.queue, disposalEntry{closer: &shutdownSocket{closer: closer}, enqueuedAt: time.Now()})
 	if !d.worker {
 		d.worker = true
 		go m.disposalWorker()
@@ -662,6 +676,15 @@ const disposalConcurrency = 1
 // close-all reclaim of thousands of sockets.
 const disposalBacklogBudget = 64
 
+// disposalEntry is one owned physical-close object plus the exact time it entered the disposal
+// ledger. enqueuedAt is diagnostic only: policy, ordering and the queue budget never read it. The
+// timestamp travels with a condemned entry when the worker promotes it, so a promoted entry's
+// wait still starts when the manager first owned it for closing.
+type disposalEntry struct {
+	closer     managedConn
+	enqueuedAt time.Time
+}
+
 // disposalState is the ownership ledger for physical closes.
 type disposalState struct {
 	once sync.Once
@@ -669,7 +692,7 @@ type disposalState struct {
 	// cond signals both the worker (work arrived, shutdown) and budget/shutdown waiters.
 	cond *sync.Cond
 	// queue holds the exact connections whose close has been commissioned but not started.
-	queue []managedConn
+	queue []disposalEntry
 	// pending counts every commissioned connection that has not been physically closed yet,
 	// including the one the worker is inside right now. Shutdown waits for it to reach zero.
 	pending int
@@ -686,7 +709,13 @@ type disposalState struct {
 	// still owned by the manager (CloseAll and Close see them), but they are not tracked and
 	// not admissible; the worker promotes them as physical closes free room. This is what
 	// keeps the queue bounded without making the network-change body wait.
-	condemned []managedConn
+	condemned []disposalEntry
+	// inFlightAt is the enqueuedAt of the one entry the worker is closing right now. Zero when
+	// no close call is in flight. It is read only by the diagnostic snapshot, never by policy.
+	inFlightAt time.Time
+	// completed is the lifetime count of physical Close calls that returned (queue worker and
+	// synchronous CloseAll closes). It is a call-completion count, not a page-return claim.
+	completed uint64
 	// roomSignal is the cancelable form of cond for admission: WaitForConnectionRoom selects
 	// on it AND the caller's context, which a sync.Cond cannot do. It is closed and replaced
 	// on every ledger change (broadcast).
@@ -774,8 +803,9 @@ func (m *ConnectionManager) promoteCondemnedLocked() {
 	room := m.disposalBudget() - d.pending
 	promoted := false
 	for room > 0 && len(d.condemned) > 0 {
-		d.queue = append(d.queue, d.condemned[0])
-		d.condemned[0] = nil
+		entry := d.condemned[0]
+		d.queue = append(d.queue, entry)
+		d.condemned[0] = disposalEntry{}
 		d.condemned = d.condemned[1:]
 		d.pending++
 		room--
@@ -822,8 +852,8 @@ func (m *ConnectionManager) condemnedDisposals() int {
 }
 
 // takeCondemnedLocked removes and returns the whole condemned set for a synchronous close.
-// Caller holds d.mu.
-func (m *ConnectionManager) takeCondemnedLocked() []managedConn {
+// Caller holds d.mu. The entries keep their ledger timestamps; the caller uses only .closer.
+func (m *ConnectionManager) takeCondemnedLocked() []disposalEntry {
 	condemned := m.disposal.condemned
 	m.disposal.condemned = nil
 	// The caller is about to close these inline; count them so the final Close can see them.
@@ -852,11 +882,14 @@ func (m *ConnectionManager) stageDisposals(closers []managedConn) {
 	d := &m.disposal
 	d.mu.Lock()
 	m.initDisposalLocked()
+	now := time.Now()
 	if d.shutdown {
 		// Shutdown owns the remainder: queue everything (the worker still drains after
 		// shutdown) so Close's pending wait covers it. Nothing may be condemned after the
 		// flag is set, or CloseAll could take an empty condemned set and still return.
-		d.queue = append(d.queue, closers...)
+		for _, closer := range closers {
+			d.queue = append(d.queue, disposalEntry{closer: closer, enqueuedAt: now})
+		}
 		d.pending += len(closers)
 		if !d.worker {
 			d.worker = true
@@ -872,11 +905,15 @@ func (m *ConnectionManager) stageDisposals(closers []managedConn) {
 		room = len(closers)
 	}
 	if room > 0 {
-		d.queue = append(d.queue, closers[:room]...)
+		for _, closer := range closers[:room] {
+			d.queue = append(d.queue, disposalEntry{closer: closer, enqueuedAt: now})
+		}
 		d.pending += room
 	}
 	if room < len(closers) {
-		d.condemned = append(d.condemned, closers[room:]...)
+		for _, closer := range closers[room:] {
+			d.condemned = append(d.condemned, disposalEntry{closer: closer, enqueuedAt: now})
+		}
 	}
 	if !d.worker {
 		d.worker = true
@@ -902,15 +939,18 @@ func (m *ConnectionManager) disposalWorker() {
 			d.mu.Unlock()
 			return
 		}
-		closer := d.queue[0]
-		d.queue[0] = nil
+		entry := d.queue[0]
+		d.queue[0] = disposalEntry{}
 		d.queue = d.queue[1:]
 		if len(d.queue) == 0 {
 			d.queue = nil
 		}
+		d.inFlightAt = entry.enqueuedAt
 		d.mu.Unlock()
-		common.Close(closer)
+		common.Close(entry.closer)
 		d.mu.Lock()
+		d.inFlightAt = time.Time{}
+		d.completed++
 		d.pending--
 		m.promoteCondemnedLocked()
 		m.signalRoomLocked()
@@ -941,6 +981,7 @@ func (m *ConnectionManager) endSynchronousCloses(count int) {
 	d := &m.disposal
 	d.mu.Lock()
 	d.syncing -= count
+	d.completed += uint64(count)
 	m.signalRoomLocked()
 	d.cond.Broadcast()
 	d.mu.Unlock()
@@ -1045,6 +1086,7 @@ func (m *ConnectionManager) sweepStaleConnections() bool {
 			if idle, known := state.idleFor(now); known && idle >= m.drainGrace() {
 				closers = append(closers, conn)
 				m.connections.Remove(element)
+				state.detachCopyOwners(m)
 				element = nextElement
 				continue
 			}

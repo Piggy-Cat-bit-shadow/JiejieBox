@@ -166,6 +166,12 @@ type ConnectionManager struct {
 	// (bounded) for real completion and to justify at most one follow-up for that operation.
 	copyActive    atomic.Int64
 	copyCompleted atomic.Uint64
+	// copyDiagnostics is the bounded aggregate read by ConnectionMemoryDiagnostics. It is updated
+	// only at copy-owner lifecycle and growth-grant boundaries (never per byte or per packet) and
+	// is guarded by copyDiagnosticsAccess. copyActive/copyCompleted remain the atomics existing
+	// callers read; the two are updated in the same critical sections.
+	copyDiagnosticsAccess sync.Mutex
+	copyDiagnostics       copyDiagnosticState
 	// copyOwnersAccess guards the live copy-owner set and each CloseAll's captured batch. A
 	// batch is only counts/owner tokens: it does not hold a connection or a buffer. CloseAll
 	// captures the active owners at the same detachment point as its tracked connections, so a
@@ -344,8 +350,8 @@ func (m *ConnectionManager) CloseAllAndCaptureCopyOwners() adapter.CopyOwnerBatc
 	condemned := m.takeCondemnedLocked()
 	m.signalRoomLocked()
 	m.disposal.mu.Unlock()
-	for _, closer := range condemned {
-		common.Close(closer)
+	for _, entry := range condemned {
+		common.Close(entry.closer)
 	}
 	m.endSynchronousCloses(len(condemned))
 	m.waitForTrackedCloses()
@@ -1414,7 +1420,7 @@ func (m *ConnectionManager) connectionCopyOwned(owner *copyOwner, ctx context.Co
 			if state := managedConnStateFrom(source, destination); state != nil {
 				// Same seam and the same weight-resolution point; the wrapper only
 				// attributes the granted units to this flow for candidate estimation.
-				permit, flowGrowth = observeFlowGrowth(state, m.growth, plan, weight)
+				permit, flowGrowth = m.observeFlowGrowth(owner, state, m.growth, plan, weight)
 			} else {
 				permit = m.growth.GrowthBoundaryFor(plan.class, plan.geometry, func() int {
 					return growthBuffersForDirection(source, copyWriter)
@@ -1808,6 +1814,18 @@ type copyOwner struct {
 	// owners are never recaptured by later empty closes; their batch record stays bounded.
 	captured bool
 	state    *managedConnState
+	// estimateBytes is this copy direction's current estimated read-buffer footprint. It is
+	// guarded by state.copyAccess when state is non-nil (the growth seam, capture and finish all
+	// take that lock), so a detach cannot move a half-updated estimate between the two ledgers.
+	// A plain read buffer and a granted grown direction are distinct shapes; see
+	// estimateFlowCopyBytes for the same accounting the per-flow view uses.
+	estimateBytes     int64
+	baseEstimateBytes int64
+	// detached is set when the tracked state stopped exposing this owner but the copy goroutine
+	// is still running. captured is a stronger statement (a CloseAll returned this owner in its
+	// credential); an ordinary Close detaches without capturing, and that owner must remain
+	// visible to the diagnostic snapshot too.
+	detached bool
 }
 
 type copyOwnerBatch struct {
@@ -1819,24 +1837,54 @@ func (b *copyOwnerBatch) Total() int     { return b.total }
 func (b *copyOwnerBatch) Remaining() int { return int(b.remaining.Load()) }
 
 func (m *ConnectionManager) copyStarted() *copyOwner {
+	return m.newCopyOwner(nil)
+}
+
+// newCopyOwner registers one real copy owner in the manager ledger. state is nil for the legacy
+// un-attached copy entry points; those owners are counted separately rather than silently folded
+// into the attached estimate.
+func (m *ConnectionManager) newCopyOwner(state *managedConnState) *copyOwner {
 	m.copyOwnersAccess.Lock()
 	if m.copyOwners == nil {
 		m.copyOwners = make(map[*copyOwner]struct{})
 	}
-	owner := &copyOwner{}
+	owner := &copyOwner{state: state}
+	baseEstimate := int64(buf.BufferSize)
+	if state != nil && state.packet {
+		baseEstimate = int64(buf.UDPBufferSize)
+	}
+	owner.baseEstimateBytes = baseEstimate
+	owner.estimateBytes = baseEstimate
 	m.copyOwners[owner] = struct{}{}
 	m.copyOwnersAccess.Unlock()
 	m.copyActive.Add(1)
+	m.copyDiagnosticsAccess.Lock()
+	diagnostics := &m.copyDiagnostics
+	diagnostics.active++
+	diagnostics.started++
+	if state != nil {
+		diagnostics.attached++
+		diagnostics.attachedEstimate += baseEstimate
+	} else {
+		diagnostics.unattributed++
+		diagnostics.unattributedEstimate += baseEstimate
+	}
+	diagnostics.recordPeaksLocked()
+	m.copyDiagnosticsAccess.Unlock()
 	return owner
 }
 
 func (m *ConnectionManager) copyFinished(owner *copyOwner) {
 	state := owner.state
+	estimate := owner.estimateBytes
+	detached := owner.detached
 	if state != nil {
 		// The same lock that capture uses while it appends owner.batches and adds the owner's
 		// unit protects this decrement. A copy finishing while capture is still walking later
 		// connections therefore cannot lose its decrement to a final whole-count store.
 		state.copyAccess.Lock()
+		estimate = owner.estimateBytes
+		detached = owner.detached
 	}
 	m.copyOwnersAccess.Lock()
 	for _, batch := range owner.batches {
@@ -1856,22 +1904,41 @@ func (m *ConnectionManager) copyFinished(owner *copyOwner) {
 	}
 	m.copyCompleted.Add(1)
 	m.copyActive.Add(-1)
+	m.copyDiagnosticsAccess.Lock()
+	diagnostics := &m.copyDiagnostics
+	diagnostics.active--
+	diagnostics.completed++
+	switch {
+	case state == nil:
+		diagnostics.unattributed--
+		diagnostics.unattributedEstimate -= estimate
+	case detached:
+		diagnostics.detached--
+		diagnostics.detachedEstimate -= estimate
+	default:
+		diagnostics.attached--
+		diagnostics.attachedEstimate -= estimate
+	}
+	m.copyDiagnosticsAccess.Unlock()
 }
 
 // copyStartedFor attaches owner to the actual tracked connection state before the copy goroutine
 // is launched. If that connection was already detached, no copy is launched and false is returned.
 func (m *ConnectionManager) copyStartedFor(state *managedConnState) (*copyOwner, bool) {
-	owner := m.copyStarted()
 	if state == nil {
-		return owner, true
+		return m.copyStarted(), true
 	}
+	// The state is the attachment boundary: newCopyOwner publishes the direction as attached
+	// with its real shape (packet or stream), and the same state lock capture/detach use decides
+	// whether it may be listed. A refused direction leaves through copyFinished, which subtracts
+	// its attached estimate; it is never guessed into a flow.
+	owner := m.newCopyOwner(state)
 	state.copyAccess.Lock()
 	if state.detached {
 		state.copyAccess.Unlock()
 		return owner, false
 	}
 	state.copyOwners = append(state.copyOwners, owner)
-	owner.state = state
 	state.copyAccess.Unlock()
 	return owner, true
 }
@@ -1909,7 +1976,7 @@ func (m *ConnectionManager) captureCopyOwners(closers []managedConn) *copyOwnerB
 		}
 		state.copyAccess.Lock()
 		state.detached = true
-		captureCopyOwnersLocked(state, batch)
+		m.captureCopyOwnersLocked(state, batch)
 		state.copyAccess.Unlock()
 	}
 	return batch
@@ -1917,8 +1984,13 @@ func (m *ConnectionManager) captureCopyOwners(closers []managedConn) *copyOwnerB
 
 // captureCopyOwnersLocked moves the state's still-attached copy owners into batch. Caller holds
 // state.copyAccess, the same lock copyStartedFor and copyFinished use for this attachment.
-func captureCopyOwnersLocked(state *managedConnState, batch *copyOwnerBatch) {
+func (m *ConnectionManager) captureCopyOwnersLocked(state *managedConnState, batch *copyOwnerBatch) {
 	for _, owner := range state.copyOwners {
+		if !owner.detached {
+			// A CloseAll/RetireFlow detach must leave the owner visible as detached while its copy
+			// goroutine is still running, exactly like an ordinary Close does.
+			m.markCopyOwnerDetachedLocked(owner)
+		}
 		if owner.captured {
 			continue
 		}
@@ -2035,7 +2107,7 @@ func (c *trackedConn) Detach() {
 }
 
 func (c *trackedConn) Close() error {
-	c.managedConnState.detachCopyOwners()
+	c.managedConnState.detachCopyOwners(c.manager)
 	c.manager.access.Lock()
 	c.manager.connections.Remove(c.element)
 	c.manager.access.Unlock()
@@ -2080,7 +2152,7 @@ func (c *trackedPacketConn) Detach() {
 }
 
 func (c *trackedPacketConn) Close() error {
-	c.managedConnState.detachCopyOwners()
+	c.managedConnState.detachCopyOwners(c.manager)
 	c.manager.access.Lock()
 	c.manager.connections.Remove(c.element)
 	c.manager.access.Unlock()

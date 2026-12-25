@@ -99,6 +99,9 @@ func TestTheHeadWaiterIsAdmittedFirstAndTheSumIsBounded(t *testing.T) {
 		admitted <- "small"
 	}()
 	waitForWaiting(t, budget, 2)
+	if waitingBytes := budget.Snapshot().WaitingBytes; waitingBytes != 1200 {
+		t.Fatalf("waitingBytes = %d, want 1200", waitingBytes)
+	}
 
 	// 600 held; releasing 900 leaves room for the head (600) and nothing else, so the second
 	// waiter must not overtake it.
@@ -140,6 +143,9 @@ func TestACancelledWaitLeavesNoCharge(t *testing.T) {
 	if waiting := budget.Snapshot().Waiting; waiting != 1 {
 		t.Fatalf("waiting = %d, want 1", waiting)
 	}
+	if waitingBytes := budget.Snapshot().WaitingBytes; waitingBytes != 400 {
+		t.Fatalf("waitingBytes = %d, want 400", waitingBytes)
+	}
 	cancel()
 	result := <-done
 	if result.err == nil {
@@ -151,6 +157,9 @@ func TestACancelledWaitLeavesNoCharge(t *testing.T) {
 	snapshot := budget.Snapshot()
 	if snapshot.Waiting != 0 || snapshot.Used != 900 {
 		t.Fatalf("after cancel: waiting=%d used=%d, want 0/900", snapshot.Waiting, snapshot.Used)
+	}
+	if snapshot.WaitingBytes != 0 {
+		t.Fatalf("after cancel: waitingBytes = %d, want 0", snapshot.WaitingBytes)
 	}
 	head.Release()
 	if used := budget.Snapshot().Used; used != 0 {

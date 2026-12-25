@@ -292,7 +292,7 @@ func (m *ConnectionManager) retireFlow(id, generation uint64, permit *adapter.Fl
 		m.flowRetirePermitAcceptedTestHook()
 	}
 	state.detached = true
-	captureCopyOwnersLocked(state, batch)
+	m.captureCopyOwnersLocked(state, batch)
 	state.copyAccess.Unlock()
 
 	m.connections.Remove(target)
@@ -328,13 +328,24 @@ func (d *flowDisposal) Close() error {
 // flow. It observes the same growth-boundary seam the budget already returns; it does not reserve,
 // refuse or release anything itself. The budget owns correctness, this owns attribution only.
 type flowGrowthObservation struct {
+	manager *ConnectionManager
+	owner   *copyOwner
 	state   *managedConnState
 	granted bool
 	buffers int64
 }
 
-func observeFlowGrowth(state *managedConnState, budget *resourceguard.GrowthBudget, plan growthPlan, weight func() int) (bufio.IncreaseBufferPermit, *flowGrowthObservation) {
-	observation := &flowGrowthObservation{state: state}
+// copyGrownBufferEstimateBytes is the same ~64 KiB unit the growth budget and
+// estimateFlowCopyBytes document. It is an estimate unit, not a measured allocation.
+const copyGrownBufferEstimateBytes = 64 * 1024
+
+// observeFlowGrowth attributes the enlarged-buffer units a copy direction was granted to its flow
+// AND to the manager's bounded copy ledger. The state.copyAccess lock is the same one capture and
+// detach use: a detach either transfers the pre-growth estimate before this grant adds the delta
+// to the detached bucket, or it transfers the grown estimate after. No delta can be counted twice
+// or lost between the two ledgers.
+func (m *ConnectionManager) observeFlowGrowth(owner *copyOwner, state *managedConnState, budget *resourceguard.GrowthBudget, plan growthPlan, weight func() int) (bufio.IncreaseBufferPermit, *flowGrowthObservation) {
+	observation := &flowGrowthObservation{manager: m, owner: owner, state: state}
 	permit := func() (func(), bool) {
 		var buffers int
 		seam := budget.GrowthBoundaryFor(plan.class, plan.geometry, func() int {
@@ -348,8 +359,34 @@ func observeFlowGrowth(state *managedConnState, budget *resourceguard.GrowthBudg
 			}
 			observation.granted = true
 			observation.buffers = int64(buffers)
+			state.copyAccess.Lock()
+			var oldEstimate int64
+			if owner != nil {
+				oldEstimate = owner.estimateBytes
+				owner.estimateBytes = observation.buffers * copyGrownBufferEstimateBytes
+			}
 			state.copyGrownDirections.Add(1)
 			state.copyGrownBuffers.Add(observation.buffers)
+			m.copyDiagnosticsAccess.Lock()
+			diagnostics := &m.copyDiagnostics
+			diagnostics.growthGrants++
+			diagnostics.growthBuffers += uint64(observation.buffers)
+			diagnostics.growthCurrentDirections++
+			diagnostics.growthCurrentBuffers += observation.buffers
+			if owner != nil {
+				delta := owner.estimateBytes - oldEstimate
+				switch {
+				case owner.state == nil:
+					diagnostics.unattributedEstimate += delta
+				case owner.detached:
+					diagnostics.detachedEstimate += delta
+				default:
+					diagnostics.attachedEstimate += delta
+				}
+			}
+			diagnostics.recordPeaksLocked()
+			m.copyDiagnosticsAccess.Unlock()
+			state.copyAccess.Unlock()
 		}
 		return release, granted
 	}
@@ -361,8 +398,30 @@ func (o *flowGrowthObservation) finish() {
 		return
 	}
 	o.granted = false
+	o.state.copyAccess.Lock()
+	if o.manager != nil {
+		o.manager.copyDiagnosticsAccess.Lock()
+		diagnostics := &o.manager.copyDiagnostics
+		diagnostics.growthCurrentDirections--
+		diagnostics.growthCurrentBuffers -= o.buffers
+		if o.owner != nil {
+			oldEstimate := o.owner.estimateBytes
+			o.owner.estimateBytes = o.owner.baseEstimateBytes
+			delta := o.owner.estimateBytes - oldEstimate
+			switch {
+			case o.owner.state == nil:
+				diagnostics.unattributedEstimate += delta
+			case o.owner.detached:
+				diagnostics.detachedEstimate += delta
+			default:
+				diagnostics.attachedEstimate += delta
+			}
+		}
+		o.manager.copyDiagnosticsAccess.Unlock()
+	}
 	o.state.copyGrownDirections.Add(-1)
 	o.state.copyGrownBuffers.Add(-o.buffers)
+	o.state.copyAccess.Unlock()
 }
 
 // estimateFlowCopyBytes turns the flow's current copy owners and the growth grants attributed to
