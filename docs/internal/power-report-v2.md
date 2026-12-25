@@ -50,6 +50,24 @@ v2 不试图给出一个"精确 native 值"。它把 **Go 自己的分类账**�
 
 以上为**加性**块；旧 v2 读者仍按原字段读取，缺新块一律 unknown。写诊断最多持有一个短 recorder 锁，不做 I/O、不等待平台桥、不触发 GC/回收或改变冷却/latch。关键事件设置 urgent，仅唤醒现有 worker 提前 flush；普通事件仍由现有 cadence/容量/Close 落盘。
 
+`memory-diagnostic.kind` 为 `oom.offer` / `oom.gc-gate` / `oom.gc-run` / `oom.reclaim` / `oom.rebound`，`payload` 是 `service/oomkiller` 的冻结类型：真实准入尝试与未求值条件、GC 入口已读值/额度、每次回收的 `reclaim.steps[]`（每步 executed/reason/outcome/前后读数）、动作/回执/retest 关联及 bounded rebound watch。其 `generation`/`instanceId` 是 oomkiller 的数值预算生命周期标识，**不是**外层 Box UUID，故留在 payload 内不写外层 `generation`。该流默认 nil 时不建 observer/不产生事件；开启后只写 bounded ring/待投递队列，sink 在策略锁外调用。`daemon.oomMemoryDiagnosticSink` 把事件交给 recorder 的非阻塞有界队列（512 项），由既有 worker 在取得 access 前 drain；队列满计 `samplingStats.diagnosticsDropped`，不等待策略线程。`payload` 中的 `known`/`evaluated` 标志才决定字段是否可计算。
+
+## 3.2 resourceSnapshot：真实持有者账面
+
+每个成功的周期/窗口采样可带 `resourceSnapshot`（v1）：同 `reportId/processEpoch/sampleSeq` 绑定到同一内存样本，另有 `provider`、`observedAt/observedMonoMs`、`capturedToSampleMs`（在内存读之前取值）、`completeness/missing`、`data`。它仅在现有 worker 判断采样到期后，**在取得 recorder.access 之前**通过可选 `Options.AuxiliarySnapshot` 读取；Swift 的 `queue.sync` 不在 recorder/策略锁内。回调超 64 KiB 只留 `truncated/originalBytes` 并标 partial。旧包/未提供 provider 时字段缺席，不等于空账清零。
+
+libbox/boxdd 的 `PowerReportOptions` 绑定 `StartedService.MemoryResourceSnapshot`；后者在 service 读锁内只采 Box 本地账，随后释放再读可选 PacketFlow。`data.box`（`Box.MemoryResourceDiagnostics`）包含（单位/可见范围各自保留，**不可加总**）：
+
+- `Connection.CopyBufferStats`：真实 copy owner 数（active/attached/detached/unattributed、started/completed、峰值）及增长许可；`Attached/Detached/Unattributed/InUseEstimateBytes` 是按 `buf.BufferSize`/`buf.UDPBufferSize`/64 KiB 增长的**估算**，同时 `ActualCapacityObserved=false`、`KernelSpliceObserved=false`、`ProtocolQueuesObserved=false`、`PoolRetentionObserved=false`、`WriteBuffersIncluded=false` 和 `EstimateBasis` 明示边界。`TrackedFlows=0` 而 detached>0 仍显示持有，是此字段存在的原因。
+- `Connection.ConnectionDisposalStats`：`Pending/Queue/InFlight/Condemned/Syncing/Admitted/PriorityAdmitted/Backlog/AdmissionLimit/Shutdown/WorkerRunning/CloseReturnedTotal`，queue/condemned/in-flight oldest 仅在 `Known` 时可用；`CloseReturnedTotal` 仅证明 Close 调用返回，不是页归还。
+- `DNS`：原 `Router.MemoryCacheStats` 与 `HistoryStats` 值，`CacheAvailable`/`HistoryAvailable`/`HistoryUnavailableReason`/`HistoryBusDropped` 分列；缓存不可用不是 0。历史与 policy/网络代关系未伪造。
+- `TUN.Holders[]`：仅 provider-capable 的真实 inbound holder 各一条；`OwnerFound=false` 或 `Available=false` 时数字字段不可用，绝不冒称零；读 `TUNMemoryPassiveObservation`，不 reap 未完成 trim。`owner generation/directive/version`、读槽字节/已交接字节、slabs逻辑/映射字节、flow 数与高水/重建均为 pinned sing-tun 的逻辑账，不是 RSS。
+- `XHTTPUpload`（Box 共享上传预算客户数 + 既有 `UploadBudgetSnapshot`，容量/在用/峰值/alloc 分列）与 `DatagramUpload`（`uploadbudget.Snapshot` Capacity/Used/Peak/Waiting/WaitingBytes/Granted/OverReleases，O(1) 读）；预算/charge 是逻辑额度，不是 quic-go 私有队列实际容量。
+- `Catalog`（records/bytes/refs/created/released/store/closed）、`ResidencyOwners`（多少 owner 可问，不是对象数）、`ResidencyObjects`（按 owner 类型/单位的状态对象计数及未知）与 `DeferredInUse`；只读既有账本，不激活 Lazy。
+- `data.packetFlow`：仅 Apple 可选 bridge 生产者存在时读 `ReadPacketFlowMemorySnapshot(0)`。`available=true` 才带 generation/policy generation/限制/`pendingPackets/pendingBytes`、`retainedPendingFrames/retainedPendingBytes`、`pendingArrayCapacityFrames/bytes`、`receiveBufferBytes`、回调与接受/应用次数；`pendingBytes`（逻辑待发）与 `retainedPendingBytes`（数组仍持有，含已发前缀）不可相加，容量不是 payload。`available=false/reason` 时不携数值；无该可选能力时 `capabilityNotPresent` 是“不适用”，不是零。Swift 实际 `queue.sync`/遍历仍存在，真机与高积压成本未验证。
+
+`data.oom` 不由该回调采集；A1 的调度门/GC/逐层/回执/rebound 作为 §3.1 的 `memory-diagnostic` 事件单独归档，通过 actionId、generation、observationSeq、eventId 和时间消费。
+
 **没有 `nativeBytes` 字段**。这不是遗漏：在 iOS 上没有任何已验证的方法能把 Darwin footprint 拆成 Go 与 native 两部分，派生一个数会被当成测量值。
 
 ## 4. events 的类型
