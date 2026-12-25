@@ -364,6 +364,11 @@ type deferredReclaimState struct {
 	// became Expanded after the in-flight sweep's snapshot (heavy endpoints do not
 	// call NoteExpansionPublished).
 	idleWalkBatches int
+	// idleWalkSweepCredit is how many still-open idle-walk bodies overlapped a sweep that has
+	// since completed. Their per-object reports were batched away while the sweep was running,
+	// so each completed boundary may bypass MinInterval once: a walk that started during the
+	// sweep can finish after it and still cover an expansion the sweep's snapshot missed.
+	idleWalkSweepCredit int
 	// pending is the number of expansions the objects have reported and not yet reported releasing.
 	// It is a TRIGGER only - the sweep counts the published objects itself - but it is kept exact by
 	// construction (one increment per publish, one decrement per release), so the demand trigger fires
@@ -544,19 +549,20 @@ func (m *Manager) NoteExpansionPublished(ctx context.Context) {
 	m.RequestDeferredReclaim(ctx, ReclaimCauseBudget)
 }
 
-// demandCountThreshold is the smallest configured count cap a newly published expansion could put a
-// unit over.
+// demandCountThreshold is the count bound the shared pending counter is compared with.
 //
-// The pending counter is a TOTAL while the caps are per unit, so the trigger has to use the minimum:
-// firing at the total is the conservative direction (a sweep that finds nothing over its cap evicts
-// nothing), while a threshold of MaxExpanded alone never fires for a unit whose own cap is smaller -
-// or at all when the global cap is disabled - and the over-cap unit then waits for the idle walk and
-// its MinInterval debounce.
+// The pending counter is a TOTAL over the deferred objects that report a publish, so a cap for an
+// unrelated unit must not be applied to it. ProductionDeferredReclaimPolicy carries a heavy-endpoint
+// cap of 4 beside the global cap of 64. Using the minimum put every light default-unit publish past
+// the fourth above the threshold and launched a full sweep that could find nothing; a sequential
+// probe round then paid O(N^2) observations and a fresh candidate slice per publish. The heavy cap
+// is still enforced by every sweep and by the idle-walk boundary.
 //
-// A cap of zero is a real cap ("this unit must stay unexpanded"), so it is part of the minimum; a
-// negative entry and a negative MaxExpanded mean "not capped" and are skipped. hasCountCap=false
-// means no count bound exists, which is the only configuration where publishing must not ask for a
-// sweep at all.
+// The global cap and an explicit default-unit cap both describe the objects that increment pending,
+// so they set the threshold. A policy that configures ONLY per-unit caps keeps the smallest declared
+// cap as its demand threshold: without a global or default-unit bound that is the only count bound
+// the trigger can honour. A cap of zero is a real cap; negative entries mean "not capped" and are
+// skipped. hasCountCap=false means no count bound exists.
 func (p DeferredReclaimPolicy) demandCountThreshold() (int, bool) {
 	threshold, found := 0, false
 	consider := func(countCap int) {
@@ -569,13 +575,18 @@ func (p DeferredReclaimPolicy) demandCountThreshold() (int, bool) {
 		}
 	}
 	// MaxExpanded == 0 disables the global count cap (it does not mean "cap at zero"), so only a
-	// positive value is a count bound. A per-unit entry is different by contract: 0 is a real cap
-	// there (the sweep's unitCap applies it), so every non-negative entry participates.
+	// positive value is a count bound. A per-unit entry is different by contract: 0 is a real cap.
 	if p.MaxExpanded > 0 {
 		consider(p.MaxExpanded)
 	}
-	for _, unitCap := range p.MaxExpandedPerUnit {
-		consider(unitCap)
+	defaultCap, hasDefaultCap := p.MaxExpandedPerUnit[ResidencyUnitDefault]
+	if hasDefaultCap {
+		consider(defaultCap)
+	}
+	if !found && !hasDefaultCap {
+		for _, unitCap := range p.MaxExpandedPerUnit {
+			consider(unitCap)
+		}
 	}
 	return threshold, found
 }
@@ -662,8 +673,12 @@ func (m *Manager) RequestDeferredReclaim(ctx context.Context, cause ReclaimCause
 	}
 	if (cause == ReclaimCauseIdleWalk || cause == ReclaimCauseIdleWalkReport) &&
 		!state.lastSweep.IsZero() && time.Since(state.lastSweep) < state.policy.MinInterval {
-		state.access.Unlock()
-		return
+		if cause == ReclaimCauseIdleWalk && state.idleWalkSweepCredit > 0 {
+			state.idleWalkSweepCredit--
+		} else {
+			state.access.Unlock()
+			return
+		}
 	}
 	state.sweeping = true
 	state.access.Unlock()
@@ -673,6 +688,10 @@ func (m *Manager) RequestDeferredReclaim(ctx context.Context, cause ReclaimCause
 			m.ReclaimDeferredExpansions(ctx, currentCause)
 			state.access.Lock()
 			state.lastSweep = time.Now()
+			// These walks are still open when the sweep returns, so they began before its snapshot
+			// could see their demand. Each gets one boundary through MinInterval above; assigning
+			// (not adding) also clears credit for a walk whose boundary already ran.
+			state.idleWalkSweepCredit = state.idleWalkBatches
 			if state.rerun && state.enabled {
 				state.rerun = false
 				currentCause = state.rerunCause

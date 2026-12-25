@@ -487,7 +487,18 @@ func (m *ReferenceManager) update() {
 			continue
 		}
 		referencedOutbounds[tag] = true
-		transportQueue = append(transportQueue, m.domainResolvers[tag])
+		resolverTag := m.domainResolvers[tag]
+		// A provider-published object is not in the static option table above, and a replacement
+		// can carry a different resolver under the same tag. The object's own Adapter captured the
+		// dialer options it actually uses, so its published resolver is the live edge and replaces
+		// the construction-time table entry. Keep that entry as the fallback for objects that do
+		// not expose this capability.
+		if resolver, isResolver := outbound.(interface{ DomainResolverReference() string }); isResolver {
+			if current := resolver.DomainResolverReference(); current != "" {
+				resolverTag = current
+			}
+		}
+		transportQueue = append(transportQueue, resolverTag)
 		_, splitReferrer := outbound.(adapter.SplitReferrer)
 		_, legacyReferrer := outbound.(adapter.Referrer)
 		outbounds, dnsServers := adapter.ReferencesOf(outbound)
