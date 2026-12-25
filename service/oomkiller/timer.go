@@ -134,8 +134,7 @@ const (
 	// reclaimDirector is the sustained-high continuation selected by MemoryDirectorPlanner.
 	// It is below the explicit obligations (post-close, pressure, crisis) - they can supersede
 	// it - and above the drop-triggered idle inference. It uses the same queue, the same
-	// reclaimLoop and the same shared claim; it is not a second executor. Its only side effect
-	// in this batch is the DNS in-memory cache trim.
+	// reclaimLoop and the same shared claim; it is not a second executor.
 	// Its owner effects are the DNS cache trim, Flow retirement and TUN memory-owner trim; the
 	// specific candidate and receipt semantics live in memory_director_wiring.go and
 	// memory_director_tun.go. Restoring a trimmed DNS budget uses the separate kind below.
