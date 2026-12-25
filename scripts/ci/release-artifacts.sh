@@ -3811,6 +3811,7 @@ $(printf '      %s\n' "${missing[@]}")
 # verify-public-release --repo <owner/name> --tag <tag> --version <version>
 #   [--dir <upload dir>] [--notes-file <reviewed notes>] [--expect-draft true|false]
 #   [--allow-missing] [--expected-assets-file <file>] [--tag-sha <40-hex>] [--title <title>]
+#   [--release-id <numeric id>]
 #
 # Reads one release back from the API and proves the whole publication contract, not only the
 # names: tag, title, draft/prerelease state, body against the reviewed notes, the exact asset
@@ -3818,11 +3819,14 @@ $(printf '      %s\n' "${missing[@]}")
 # file. Both the draft (before promotion) and the public release (after promotion) go through
 # this one check. The publisher and a tagged recovery call the same command.
 #
+# `--release-id` is how a draft is read. GitHub's by-tag endpoint returns only a published
+# release, so the publisher pins the unique matching release's numeric id and uses the id
+# endpoint for every draft read (and for the public read of that same release).
 # `--allow-missing` exists only for the pre-upload read of an unfinished draft: extras and
 # digest conflicts are still fatal, and a missing asset on a PUBLIC release is always fatal.
 cmd_verify_public_release() {
   local repo="" tag="" version="" dir="" notes_file="" expect_draft="false" allow_missing="false"
-  local expected_file="" tag_sha="" title=""
+  local expected_file="" tag_sha="" title="" release_id=""
   while [ "$#" -gt 0 ]; do
     case "$1" in
       --repo) repo="${2:-}"; shift 2 ;;
@@ -3835,6 +3839,7 @@ cmd_verify_public_release() {
       --expected-assets-file) expected_file="${2:-}"; shift 2 ;;
       --tag-sha) tag_sha="${2:-}"; shift 2 ;;
       --title) title="${2:-}"; shift 2 ;;
+      --release-id) release_id="${2:-}"; shift 2 ;;
       *) die "verify-public-release: unknown argument '$1'" ;;
     esac
   done
@@ -3845,11 +3850,19 @@ cmd_verify_public_release() {
   if [ -n "$tag_sha" ] && [[ ! "$tag_sha" =~ ^[0-9a-f]{40}$ ]]; then
     die "verify-public-release: --tag-sha must be a full lowercase commit id"
   fi
+  if [ -n "$release_id" ] && [[ ! "$release_id" =~ ^[1-9][0-9]*$ ]]; then
+    die "verify-public-release: --release-id must be a positive integer"
+  fi
   [ -n "$title" ] || title="$tag"
 
   local release_json
-  release_json="$(gh api "repos/$repo/releases/tags/$tag")" || die \
-    "verify-public-release: could not read the release $tag from $repo."
+  if [ -n "$release_id" ]; then
+    release_json="$(gh api "repos/$repo/releases/$release_id")" || die \
+      "verify-public-release: could not read release id $release_id ($tag) from $repo."
+  else
+    release_json="$(gh api "repos/$repo/releases/tags/$tag")" || die \
+      "verify-public-release: could not read the release $tag from $repo."
+  fi
   printf '%s' "$release_json" | jq -e 'type == "object"' >/dev/null 2>&1 || die \
     "verify-public-release: the API answer for $tag is not a release object"
 

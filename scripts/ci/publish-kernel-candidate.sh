@@ -171,23 +171,36 @@ actual="$(git rev-parse "$tag^{commit}")"
 
 # Find a draft as well as a public release. Only add absent assets to a draft; conflicting assets
 # are never overwritten and unexpected existing assets are never deleted.
-gh api --paginate --slurp "repos/$repo/releases?per_page=100" |
-  jq -e --arg tag "$tag" '[.[][] | select(.tag_name == $tag)]' > "$tmpdir/release-matches.json"
-[ "$(jq 'length' "$tmpdir/release-matches.json")" -le 1 ] ||
-  fail "more than one release already carries $tag; a duplicate cannot be resolved automatically"
-jq '.[0] // {}' "$tmpdir/release-matches.json" > "$tmpdir/release.json"
+find_releases() {
+  gh api --paginate --slurp "repos/$repo/releases?per_page=100" |
+    jq -e --arg tag "$tag" '[.[][] | select(.tag_name == $tag)]' > "$tmpdir/release-matches.json"
+  [ "$(jq 'length' "$tmpdir/release-matches.json")" -le 1 ] ||
+    fail "more than one release already carries $tag; a duplicate cannot be resolved automatically"
+  jq '.[0] // {}' "$tmpdir/release-matches.json" > "$tmpdir/release.json"
+}
+find_releases
+created=false
 if [ "$(jq -r '.id // empty' "$tmpdir/release.json")" = "" ]; then
   echo "creating draft release $tag"
   gh release create "$tag" --verify-tag --draft --title "$tag" --notes-file "$notes_file"
-  draft=true
-else
-  draft="$(jq -r '.draft // false' "$tmpdir/release.json")"
-  case "$draft" in
-    true) echo "reusing existing draft release $tag" ;;
-    false) echo "release $tag already exists and is public; reading it back without writing" ;;
-    *) fail "existing release $tag has no boolean draft state" ;;
-  esac
+  created=true
+  # The by-tag REST endpoint only returns published releases. Resolve the draft through the
+  # paginated list and pin its numeric id; every read below then uses that id.
+  for _ in 1 2 3 4 5; do
+    find_releases
+    [ -n "$(jq -r '.id // empty' "$tmpdir/release.json")" ] && break
+    sleep 2
+  done
 fi
+release_id="$(jq -r '.id // empty' "$tmpdir/release.json")"
+[[ "$release_id" =~ ^[1-9][0-9]*$ ]] || fail "could not resolve the numeric id of the release $tag"
+draft="$(jq -r '.draft // false' "$tmpdir/release.json")"
+case "$draft" in
+  true)
+    if [ "$created" = false ]; then echo "reusing existing draft release $tag (id $release_id)"; fi ;;
+  false) echo "release $tag already exists and is public; reading it back without writing" ;;
+  *) fail "existing release $tag has no boolean draft state" ;;
+esac
 
 readback() {
   local expect_draft="$1"
@@ -195,11 +208,12 @@ readback() {
   "$evidence_gate" verify-public-release \
     --repo "$repo" --tag "$tag" --version "$version" \
     --dir upload --notes-file "$notes_file" --expect-draft "$expect_draft" \
-    --expected-assets-file "$expected_file" --tag-sha "$sha" "$@"
+    --expected-assets-file "$expected_file" --tag-sha "$sha" \
+    --release-id "$release_id" "$@"
 }
 
 refresh_release() {
-  gh api "repos/$repo/releases/tags/$tag" > "$tmpdir/release-current.json"
+  gh api "repos/$repo/releases/$release_id" > "$tmpdir/release-current.json"
   jq -e 'type == "object"' "$tmpdir/release-current.json" >/dev/null
 }
 
@@ -231,6 +245,6 @@ fi
 
 # Public readback: non-draft, stable, title/body, full asset set and SHA256 digests, tag target.
 readback false
-gh api "repos/$repo/releases/tags/$tag" | jq -r '.html_url // empty' > release-url
+gh api "repos/$repo/releases/$release_id" | jq -r '.html_url // empty' > release-url
 test -s release-url || fail "the public release $tag has no html_url"
 echo "Published $tag at $sha: $(cat release-url)" >> "${GITHUB_STEP_SUMMARY:-/dev/null}"

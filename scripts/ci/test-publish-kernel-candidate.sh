@@ -110,9 +110,15 @@ if args and args[0] == "api":
         emit([releases] if slurp else {"total_count": len(releases)}, jq_filter)
     if "/releases/tags/" in path:
         tag = path.rsplit("/releases/tags/", 1)[1]
-        if tag not in doc["releases"]:
+        if tag not in doc["releases"] or doc["releases"][tag].get("draft"):
             fail("release %s not found" % tag)
         emit(wire(doc["releases"][tag]), jq_filter)
+    if "/releases/" in path and path.rsplit("/releases/", 1)[1].isdigit():
+        rid = int(path.rsplit("/releases/", 1)[1])
+        rel = next((r for r in doc["releases"].values() if r["id"] == rid), None)
+        if rel is None:
+            fail("release id %s not found" % rid)
+        emit(wire(rel), jq_filter)
     if "/git/ref/tags/" in path:
         tag = path.rsplit("/git/ref/tags/", 1)[1]
         try:
@@ -740,7 +746,8 @@ PY
   out="$(cd "$FIXTURE" && env -u RELEASE_EXTRA_PLATFORMS -u RELEASE_SFA_APK PATH="$FIXTURE/bin:$PATH" E10_STATE="$STATE" E10_GH_CALLS="$GHCALLS" \
     RELEASE_SELF_SIGN_IPA=false \
     bash scripts/ci/release-artifacts-real.sh verify-public-release --repo owner/repo --tag v0.1.59 \
-      --version 0.1.59 --dir upload --notes-file notes.md --expect-draft false --tag-sha "$SHA" 2>&1)" || rc=$?
+      --version 0.1.59 --dir upload --notes-file notes.md --expect-draft false --tag-sha "$SHA" \
+      --release-id "$(jq -r '.releases["v0.1.59"].id' "$STATE/state.json")" 2>&1)" || rc=$?
   if [ "$rc" -eq 0 ]; then bad_case "$name" "it SUCCEEDED; must fail"; return; fi
   if [[ "$out" != *"$text"* ]]; then
     printf '%s\n' "$out" | tail -3 >&2

@@ -57,6 +57,10 @@ on:
         description: 'Validate only: resolve, wait for CI, download and verify artifacts, but do NOT publish'
         type: boolean
         default: false
+      staged_artifact_id:
+        description: 'Opt-in recovery: use the exact staged-release artifact from the original successful kernel stage instead of selecting standalone product runs'
+        type: string
+        default: ''
       apple_run_id:
         description: 'Apple client run used by the Mac TestFlight publish (required for new Apple artifacts)'
         type: string
@@ -487,6 +491,7 @@ jobs:
       # a bound; a missing, failed, cancelled or skipped one fails here, with the
       # run URLs.
       - name: select the CI runs for this commit
+        if: ${{ inputs.staged_artifact_id == '' }}
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         run: |
@@ -546,6 +551,7 @@ jobs:
       # ship. The allowlist in `release-artifacts.sh verify` is unchanged and still deliberately
       # narrow: widening it was never the fix.
       - name: download the verified artifacts
+        if: ${{ inputs.staged_artifact_id == '' }}
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         run: |
@@ -570,6 +576,7 @@ jobs:
       # including the build record, which the verify step reads to prove the installer's
       # core SHA. The record is not published; check-upload is what keeps it out.
       - name: stage the Windows desktop installer
+        if: ${{ inputs.staged_artifact_id == '' }}
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         run: |
@@ -594,10 +601,76 @@ jobs:
       # trusting the internal record's prose. build-tools supplies both aapt2 and apksigner; the
       # verifier itself finds them under ANDROID_HOME even when PATH is minimal.
       - name: install Android build-tools for the SFA APK check
-        if: steps.sfa_contract.outputs.enabled == 'true'
+        if: ${{ inputs.staged_artifact_id == '' && steps.sfa_contract.outputs.enabled == 'true' }}
         uses: android-actions/setup-android@v4
         with:
           packages: "build-tools;36.0.0"
+
+      # The original kernel run already verified and staged the complete public bundle. A retry of
+      # its failed publisher cannot use corrected tooling (a workflow run is pinned to its original
+      # commit). This opt-in path lets a fresh tagged-recovery run consume that SAME frozen bytes,
+      # after proving their artifact identity, source run/SHA, successful stage job and ZIP digest.
+      # It replaces only artifact selection/download; the tag's contract, evidence gates and shared
+      # publisher with its recovery-approval check remain in force below.
+      - name: recover the original staged bundle for tagged recovery
+        if: ${{ inputs.staged_artifact_id != '' }}
+        env:
+          GH_TOKEN: ${{ github.token }}
+          ARTIFACT_ID: ${{ inputs.staged_artifact_id }}
+        run: |
+          set -euo pipefail
+          [[ "$ARTIFACT_ID" =~ ^[1-9][0-9]*$ ]] || {
+            echo "FAIL: staged_artifact_id must be a positive integer." >&2
+            exit 1
+          }
+          artifact=staged-recovery-artifact.json
+          gh api "repos/$GITHUB_REPOSITORY/actions/artifacts/$ARTIFACT_ID" > "$artifact"
+          source_run="$(jq -r '.workflow_run.id // empty' "$artifact")"
+          [[ "$source_run" =~ ^[1-9][0-9]*$ ]] || {
+            echo "FAIL: artifact $ARTIFACT_ID does not identify a numeric source workflow run." >&2
+            exit 1
+          }
+          gh api "repos/$GITHUB_REPOSITORY/actions/runs/$source_run" > recovery-source-run.json
+          if ! jq -e --arg sha "$PRODUCT_SHA" --arg name "staged-release-$PRODUCT_SHA" '
+            .name == $name
+            and .expired == false
+            and (.size_in_bytes // 0) > 0
+            and ((.digest // "") | test("^sha256:[0-9a-f]{64}$"))
+            and .workflow_run.head_sha == $sha
+          ' "$artifact" >/dev/null; then
+            echo "FAIL: artifact $ARTIFACT_ID is not the unexpired staged-release bundle for $PRODUCT_SHA." >&2
+            exit 1
+          fi
+          if ! jq -e --arg sha "$PRODUCT_SHA" --arg repo "$GITHUB_REPOSITORY" '
+            .path == ".github/workflows/kernel-release.yml"
+            and .event == "workflow_dispatch"
+            and .head_sha == $sha
+            and .status == "completed"
+            and .repository.full_name == $repo
+            and .head_repository.full_name == $repo
+            and .repository.id == .head_repository.id
+          ' recovery-source-run.json >/dev/null; then
+            echo "FAIL: artifact $ARTIFACT_ID was not staged by a completed kernel release run for $PRODUCT_SHA in $GITHUB_REPOSITORY." >&2
+            exit 1
+          fi
+          [ "$(jq -r '.workflow_run.repository_id' "$artifact")" = "$(jq -r '.repository.id' recovery-source-run.json)" ] || {
+            echo "FAIL: artifact $ARTIFACT_ID and source run $source_run belong to different repositories." >&2
+            exit 1
+          }
+          attempt="$(jq -r '.run_attempt' recovery-source-run.json)"
+          gh api "repos/$GITHUB_REPOSITORY/actions/runs/$source_run/attempts/$attempt/jobs?per_page=100" > recovery-source-jobs.json
+          if ! jq -e --arg sha "$PRODUCT_SHA" '
+            any(.jobs[]; .name == "stage" and .status == "completed" and .conclusion == "success" and .head_sha == $sha)
+          ' recovery-source-jobs.json >/dev/null; then
+            echo "FAIL: source run $source_run has no successful stage job for $PRODUCT_SHA." >&2
+            exit 1
+          fi
+          gh api "repos/$GITHUB_REPOSITORY/actions/artifacts/$ARTIFACT_ID/zip" > recovery-bundle.zip
+          expected_digest="$(jq -r '.digest' "$artifact")"
+          printf '%s  recovery-bundle.zip\n' "${expected_digest#sha256:}" | sha256sum -c -
+          unzip -q recovery-bundle.zip -d upload
+          echo "recovered staged bundle from source run $source_run artifact $ARTIFACT_ID"
+          echo "source SHA: $PRODUCT_SHA"
 
       # Per platform: the binary, its .sha256, its BUILD-INFO, a real
       # `sha256sum -c`, the platform read out of the file's own header, and the
@@ -605,6 +678,7 @@ jobs:
       # other. The desktop installer is verified from its own build record for the
       # same reason: a filename containing the version is not provenance.
       - name: verify the downloaded artifacts
+        if: ${{ inputs.staged_artifact_id == '' }}
         env:
           RELEASE_VERSION: ${{ steps.version.outputs.version }}
           # The Android payload is the frozen producer's bytes; tagged recovery rebuilds at the
@@ -632,6 +706,7 @@ jobs:
       # that sentence is the point - the alternative is a release that silently omits an asset the
       # contract says it carries.
       - name: stage the self-sign IPA
+        if: ${{ inputs.staged_artifact_id == '' }}
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
           RELEASE_VERSION: ${{ steps.version.outputs.version }}
@@ -671,6 +746,7 @@ jobs:
             release-selfsign/jiejiebox-selfsign-full.ipa
 
       - name: flatten the release assets
+        if: ${{ inputs.staged_artifact_id == '' }}
         env:
           # check-tag already proved this is a validated release tag and the previous step
           # proved the checkout's release/JIEJIE_VERSION matches it; both are passed through
