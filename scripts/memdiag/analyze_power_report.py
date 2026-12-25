@@ -48,14 +48,26 @@ def read_jsonl(archive: zipfile.ZipFile, name: str) -> list[dict[str, Any]]:
     return rows
 
 
-def read_jsonl_audit(archive: zipfile.ZipFile, name: str, allow_incomplete: bool) -> tuple[list[dict[str, Any]], dict[str, Any]]:
+def read_jsonl_audit(archive: zipfile.ZipFile, name: str, allow_incomplete: bool,
+                     allow_missing: bool = False) -> tuple[list[dict[str, Any]], dict[str, Any]]:
     """Read JSONL records, retaining only the complete prefix for an EXPLICIT incomplete draft.
 
     Normal/legacy archives keep the strict all-or-nothing contract. A draft carrying report.status.json
     with an incomplete state may end mid-record: parse up to the first malformed line, report its
     line/offset and discard the rest instead of failing the whole package or emitting a partial row.
+    An early-stopped draft may also not have created one of the two JSONL files at all (the first
+    urgent flush has events.jsonl but no timeline.jsonl yet). Only that explicitly marked
+    incomplete draft may omit a single JSONL member; normally absent/malformed members still raise.
     Callers must label this result as a trusted prefix only, never a normal complete report.
     """
+    members = [key for key in archive.namelist() if key.split("/")[-1] == name]
+    if not members and allow_incomplete and allow_missing:
+        return [], {
+            "file": name, "bytes": 0, "valid": False, "missing": True,
+            "lastValidLine": 0, "trustedPrefixBytes": 0,
+            "gaps": [f"{name}: member is absent from an explicitly marked incomplete draft; "
+                     "the records it would have held are unknown, not zero"],
+        }
     data = read_member(archive, name)
     rows: list[dict[str, Any]] = []
     audit: dict[str, Any] = {"file": name, "bytes": len(data), "valid": True,
@@ -635,8 +647,12 @@ def inspect_archive(path: Path) -> dict[str, Any]:
             not has_completion_marker and isinstance(status_document, dict)
             and status_document.get("complete") is False
             and status_document.get("hasCompletionMarker") is False)
-        timeline, timeline_audit = read_jsonl_audit(archive, "timeline.jsonl", allow_incomplete)
-        events, event_audit = read_jsonl_audit(archive, "events.jsonl", allow_incomplete)
+        timeline, timeline_audit = read_jsonl_audit(
+            archive, "timeline.jsonl", allow_incomplete, allow_missing=allow_incomplete)
+        events, event_audit = read_jsonl_audit(
+            archive, "events.jsonl", allow_incomplete, allow_missing=allow_incomplete)
+        missing_jsonl = [audit["file"] for audit in (timeline_audit, event_audit)
+                         if audit.get("missing")]
         if not timeline and not allow_incomplete:
             raise ValueError("timeline.jsonl has no rows")
     if (any(isinstance(row.get("memoryV2"), dict) for row in timeline)
@@ -665,6 +681,10 @@ def inspect_archive(path: Path) -> dict[str, Any]:
         detail["answers"] += list(detail.get("answers") or [])
         detail["cannotAnswer"] = [
             "explicitly marked incomplete draft: the missing/malformed tail is not zero, complete, or evidence of absence"] + list(detail.get("cannotAnswer") or [])
+        for name in missing_jsonl:
+            detail["cannotAnswer"].append(
+                f"{name} is absent from this explicitly marked incomplete draft; its records are "
+                "unknown, not zero, and the other JSONL file is only a trusted prefix")
     if allow_incomplete:
         report_state = str(status_document.get("state") or "incompleteDraft") if status_document else "incompleteDraft"
     elif detail.get("schema") == "legacy-memoryV1-timeline":
@@ -684,6 +704,7 @@ def inspect_archive(path: Path) -> dict[str, Any]:
             "trustedPrefixOnly": allow_incomplete,
             "timeline": timeline_audit,
             "events": event_audit,
+            "missingJsonl": missing_jsonl,
             "identityIssues": identity_issues,
             "gaps": gaps,
         },
@@ -797,6 +818,64 @@ def self_test() -> None:
         assert partial["integrity"]["events"]["invalidLine"] == 2
         assert partial["integrity"]["events"]["lastValidLine"] == 1
         assert partial["integrity"]["events"]["trustedPrefixBytes"] == len(json.dumps(event) + "\n")
+        # Early stop after the first urgent flush can leave events.jsonl on disk before
+        # timeline.jsonl was ever created. The explicit status document permits the single
+        # missing JSONL and keeps the events that exist; the gap is named, never zero-filled.
+        missing_timeline = root / "missing-timeline-incomplete.zip"
+        with zipfile.ZipFile(missing_timeline, "w") as archive:
+            archive.writestr("metadata.json", json.dumps(meta))
+            archive.writestr("events.jsonl", json.dumps(event) + "\n")
+            archive.writestr("report.status.json", json.dumps(status))
+        partial = inspect_archive(missing_timeline)
+        assert partial["reportState"] == "incompleteDraft"
+        assert partial["timelineRows"] == 0 and partial["eventRows"] == 1
+        assert partial["integrity"]["timeline"]["missing"] is True
+        assert partial["integrity"]["missingJsonl"] == ["timeline.jsonl"]
+        assert any("timeline.jsonl" in gap for gap in partial["integrity"]["gaps"])
+        assert any("timeline.jsonl" in item for item in partial["cannotAnswer"])
+        missing_events = root / "missing-events-incomplete.zip"
+        with zipfile.ZipFile(missing_events, "w") as archive:
+            archive.writestr("metadata.json", json.dumps(meta))
+            archive.writestr("timeline.jsonl", json.dumps(rows[0]) + "\n")
+            archive.writestr("report.status.json", json.dumps(status))
+        partial = inspect_archive(missing_events)
+        assert partial["reportState"] == "incompleteDraft"
+        assert partial["timelineRows"] == 1 and partial["eventRows"] == 0
+        assert partial["integrity"]["events"]["missing"] is True
+        assert partial["integrity"]["missingJsonl"] == ["events.jsonl"]
+        assert any("events.jsonl" in gap for gap in partial["integrity"]["gaps"])
+        assert any("events.jsonl" in item for item in partial["cannotAnswer"])
+        # Negative controls: a JSONL member absent from a normal/unmarked archive is still fatal,
+        # with or without report.complete. Only an explicit incomplete status grants this tolerance.
+        normal_missing_timeline = root / "missing-timeline-normal.zip"
+        with zipfile.ZipFile(normal_missing_timeline, "w") as archive:
+            archive.writestr("metadata.json", json.dumps(meta))
+            archive.writestr("events.jsonl", json.dumps(event) + "\n")
+            archive.writestr("report.complete", "complete")
+        try:
+            inspect_archive(normal_missing_timeline)
+            raise AssertionError("normal archive without timeline.jsonl must be rejected")
+        except ValueError:
+            pass
+        normal_missing_events = root / "missing-events-normal.zip"
+        with zipfile.ZipFile(normal_missing_events, "w") as archive:
+            archive.writestr("metadata.json", json.dumps(meta))
+            archive.writestr("timeline.jsonl", json.dumps(rows[0]) + "\n")
+            archive.writestr("report.complete", "complete")
+        try:
+            inspect_archive(normal_missing_events)
+            raise AssertionError("normal archive without events.jsonl must be rejected")
+        except ValueError:
+            pass
+        unmarked_missing_timeline = root / "missing-timeline-unmarked.zip"
+        with zipfile.ZipFile(unmarked_missing_timeline, "w") as archive:
+            archive.writestr("metadata.json", json.dumps(meta))
+            archive.writestr("events.jsonl", json.dumps(event) + "\n")
+        try:
+            inspect_archive(unmarked_missing_timeline)
+            raise AssertionError("unmarked archive without timeline.jsonl must be rejected")
+        except ValueError:
+            pass
         normal_truncated = root / "truncated-normal.zip"
         with zipfile.ZipFile(normal_truncated, "w") as archive:
             archive.writestr("metadata.json", json.dumps(meta))
