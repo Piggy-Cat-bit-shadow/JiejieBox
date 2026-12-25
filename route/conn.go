@@ -172,6 +172,13 @@ type ConnectionManager struct {
 	// callers read; the two are updated in the same critical sections.
 	copyDiagnosticsAccess sync.Mutex
 	copyDiagnostics       copyDiagnosticState
+	// copyCapacityObservation is the opt-in for the sing buffer-capacity hook. It is false by
+	// default; Box.MemoryResourceDiagnostics enables it when the report sampler runs, so a
+	// process that never uses the report pays no per-buffer observer callbacks. The generation
+	// buckets below hold only scalar atomics and are keyed by the copy's own network generation.
+	copyCapacityObservation atomic.Bool
+	copyCapacityAccess      sync.Mutex
+	copyCapacityGenerations map[uint64]*copyCapacityGeneration
 	// copyOwnersAccess guards the live copy-owner set and each CloseAll's captured batch. A
 	// batch is only counts/owner tokens: it does not hold a connection or a buffer. CloseAll
 	// captures the active owners at the same detachment point as its tracked connections, so a
@@ -1431,7 +1438,13 @@ func (m *ConnectionManager) connectionCopyOwned(owner *copyOwner, ctx context.Co
 	if flowGrowth != nil {
 		defer flowGrowth.finish()
 	}
-	_, err := bufio.CopyWithIncreateBufferPermit(copyWriter, source, increaseBufferAfter, bufio.DefaultBatchSize, permit)
+	var bufferObserver *buf.BufferObserver
+	if m.copyCapacityObservation.Load() {
+		if capacity := m.copyCapacityForOwner(owner); capacity != nil {
+			bufferObserver = capacity.observer
+		}
+	}
+	_, err := bufio.CopyWithIncreateBufferPermitObserved(copyWriter, source, increaseBufferAfter, bufio.DefaultBatchSize, permit, bufferObserver)
 	if err != nil {
 		common.Close(source, destination)
 	} else {
@@ -1826,6 +1839,10 @@ type copyOwner struct {
 	// credential); an ordinary Close detaches without capturing, and that owner must remain
 	// visible to the diagnostic snapshot too.
 	detached bool
+	// copyCapacity is this direction's generation bucket when the optional buffer-capacity
+	// observer is enabled. It holds only scalar atomics and is released after the copy returns
+	// and every observed buffer's final Release has succeeded.
+	copyCapacity *copyCapacityGeneration
 }
 
 type copyOwnerBatch struct {
@@ -1928,6 +1945,7 @@ func (m *ConnectionManager) copyFinished(owner *copyOwner) {
 		diagnostics.attachedEstimate -= estimate
 	}
 	m.copyDiagnosticsAccess.Unlock()
+	m.copyCapacityFinished(owner)
 }
 
 // copyStartedFor attaches owner to the actual tracked connection state before the copy goroutine

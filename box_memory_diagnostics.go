@@ -46,6 +46,10 @@ func (s *Box) MemoryResourceDiagnostics() BoxMemoryResourceDiagnostics {
 		return result
 	}
 	if s.connection != nil {
+		// The report's existing auxiliary sampler is the opt-in boundary for the sing
+		// buffer-capacity hook: only after this point do new stream copies attach the
+		// observer. A process that never samples the report pays no per-buffer callbacks.
+		s.connection.EnableCopyBufferObservation()
 		result.Connection = s.connection.ConnectionMemoryDiagnostics()
 	}
 	if s.outbound != nil {

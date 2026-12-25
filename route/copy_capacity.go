@@ -1,0 +1,194 @@
+package route
+
+import (
+	"sort"
+	"sync/atomic"
+
+	"github.com/sagernet/sing-box/adapter"
+	"github.com/sagernet/sing/common/buf"
+)
+
+// copyCapacityGeneration is one network generation's observed stream-copy capacity ledger.
+//
+// The observer callbacks run on copy goroutines at each acquired/released buffer boundary and
+// update only atomics in this small bucket. There is no per-buffer map, pointer retention or
+// lock: buffers retain the *BufferObserver (and therefore this bucket) only while they are
+// alive. A bucket is created only when observation is enabled and a stream copy starts.
+type copyCapacityGeneration struct {
+	generation uint64
+	manager    *ConnectionManager
+	observer   *buf.BufferObserver
+
+	activeCopies atomic.Int64
+	outstanding  atomic.Int64
+	acquireCount atomic.Uint64
+	releaseCount atomic.Uint64
+	currentReq   atomic.Int64
+	currentBack  atomic.Int64
+	peakReq      atomic.Int64
+	peakBack     atomic.Int64
+	grantedReq   atomic.Uint64
+	grantedBack  atomic.Uint64
+	returnedReq  atomic.Uint64
+	returnedBack atomic.Uint64
+}
+
+func newCopyCapacityGeneration(manager *ConnectionManager, generation uint64) *copyCapacityGeneration {
+	bucket := &copyCapacityGeneration{generation: generation, manager: manager}
+	bucket.observer = &buf.BufferObserver{
+		OnAcquire: bucket.acquired,
+		OnRelease: bucket.released,
+	}
+	return bucket
+}
+
+func copyCapacityUpdateMax(target *atomic.Int64, value int64) {
+	for {
+		current := target.Load()
+		if value <= current {
+			return
+		}
+		if target.CompareAndSwap(current, value) {
+			return
+		}
+	}
+}
+
+func (b *copyCapacityGeneration) acquired(requested, backing int) {
+	b.grantedReq.Add(uint64(requested))
+	b.grantedBack.Add(uint64(backing))
+	b.acquireCount.Add(1)
+	b.outstanding.Add(1)
+	copyCapacityUpdateMax(&b.peakReq, b.currentReq.Add(int64(requested)))
+	copyCapacityUpdateMax(&b.peakBack, b.currentBack.Add(int64(backing)))
+}
+
+func (b *copyCapacityGeneration) released(requested, backing int) {
+	b.returnedReq.Add(uint64(requested))
+	b.returnedBack.Add(uint64(backing))
+	b.releaseCount.Add(1)
+	b.currentReq.Add(-int64(requested))
+	b.currentBack.Add(-int64(backing))
+	if b.outstanding.Add(-1) == 0 {
+		b.manager.maybePruneCopyCapacity(b)
+	}
+}
+
+// EnableCopyBufferObservation turns on the optional sing buffer-capacity hook for stream copies
+// started by this manager from now on. It is one atomic store and does nothing to copies already
+// running (they have no buffer observer attached). Box.MemoryResourceDiagnostics calls it on its
+// existing auxiliary sampling path, so a process that never uses the report pays no per-buffer
+// observer callbacks; disabled/legacy callers also keep the sing API's nil-observer default.
+func (m *ConnectionManager) EnableCopyBufferObservation() {
+	m.copyCapacityObservation.Store(true)
+}
+
+// CopyBufferObservationEnabled reports whether new stream copies will attach the observer.
+func (m *ConnectionManager) CopyBufferObservationEnabled() bool {
+	return m.copyCapacityObservation.Load()
+}
+
+func (m *ConnectionManager) copyCapacityForOwner(owner *copyOwner) *copyCapacityGeneration {
+	if owner == nil {
+		return nil
+	}
+	if owner.copyCapacity != nil {
+		return owner.copyCapacity
+	}
+	generation := m.generation.Load()
+	if owner.state != nil {
+		generation = owner.state.generation
+	}
+	m.copyCapacityAccess.Lock()
+	if m.copyCapacityGenerations == nil {
+		m.copyCapacityGenerations = make(map[uint64]*copyCapacityGeneration)
+	}
+	bucket := m.copyCapacityGenerations[generation]
+	if bucket == nil {
+		bucket = newCopyCapacityGeneration(m, generation)
+		m.copyCapacityGenerations[generation] = bucket
+	}
+	bucket.activeCopies.Add(1)
+	m.copyCapacityAccess.Unlock()
+	owner.copyCapacity = bucket
+	return bucket
+}
+
+func (m *ConnectionManager) copyCapacityFinished(owner *copyOwner) {
+	if owner == nil || owner.copyCapacity == nil {
+		return
+	}
+	bucket := owner.copyCapacity
+	m.copyCapacityAccess.Lock()
+	if bucket.activeCopies.Load() > 0 {
+		bucket.activeCopies.Add(-1)
+	}
+	if bucket.activeCopies.Load() == 0 && bucket.outstanding.Load() == 0 &&
+		bucket.generation != m.generation.Load() {
+		if m.copyCapacityGenerations[bucket.generation] == bucket {
+			delete(m.copyCapacityGenerations, bucket.generation)
+		}
+	}
+	m.copyCapacityAccess.Unlock()
+}
+
+func (m *ConnectionManager) maybePruneCopyCapacity(bucket *copyCapacityGeneration) {
+	if bucket == nil || bucket.generation == m.generation.Load() {
+		return
+	}
+	m.copyCapacityAccess.Lock()
+	if bucket.activeCopies.Load() == 0 && bucket.outstanding.Load() == 0 &&
+		bucket.generation != m.generation.Load() {
+		if m.copyCapacityGenerations[bucket.generation] == bucket {
+			delete(m.copyCapacityGenerations, bucket.generation)
+		}
+	}
+	m.copyCapacityAccess.Unlock()
+}
+
+func copyCapacityStatsFor(bucket *copyCapacityGeneration) adapter.CopyBufferCapacityStats {
+	return adapter.CopyBufferCapacityStats{
+		Generation:             bucket.generation,
+		Observed:               true,
+		Scope:                  adapter.CopyBufferCapacityScope,
+		ActiveCopies:           int(bucket.activeCopies.Load()),
+		CurrentRequestedBytes:  bucket.currentReq.Load(),
+		CurrentBackingBytes:    bucket.currentBack.Load(),
+		PeakRequestedBytes:     bucket.peakReq.Load(),
+		PeakBackingBytes:       bucket.peakBack.Load(),
+		GrantedRequestedBytes:  bucket.grantedReq.Load(),
+		GrantedBackingBytes:    bucket.grantedBack.Load(),
+		ReturnedRequestedBytes: bucket.returnedReq.Load(),
+		ReturnedBackingBytes:   bucket.returnedBack.Load(),
+		AcquireCount:           bucket.acquireCount.Load(),
+		ReleaseCount:           bucket.releaseCount.Load(),
+		OutstandingBuffers:     bucket.outstanding.Load(),
+	}
+}
+
+// copyCapacitySnapshot returns the current generation's ledger and any older generations that
+// still hold observed buffers. It never folds an older generation into the current one. An empty
+// old bucket is pruned; a current-generation bucket is kept for the lifetime of the manager so
+// its cumulative returned totals remain readable after a copy finishes.
+func (m *ConnectionManager) copyCapacitySnapshot(currentGeneration uint64) (adapter.CopyBufferCapacityStats, []adapter.CopyBufferCapacityStats) {
+	current := adapter.CopyBufferCapacityStats{Generation: currentGeneration}
+	var draining []adapter.CopyBufferCapacityStats
+	m.copyCapacityAccess.Lock()
+	for generation, bucket := range m.copyCapacityGenerations {
+		stats := copyCapacityStatsFor(bucket)
+		if generation == currentGeneration {
+			current = stats
+			continue
+		}
+		if bucket.activeCopies.Load() == 0 && bucket.outstanding.Load() == 0 {
+			delete(m.copyCapacityGenerations, generation)
+			continue
+		}
+		draining = append(draining, stats)
+	}
+	m.copyCapacityAccess.Unlock()
+	sort.Slice(draining, func(left, right int) bool {
+		return draining[left].Generation < draining[right].Generation
+	})
+	return current, draining
+}

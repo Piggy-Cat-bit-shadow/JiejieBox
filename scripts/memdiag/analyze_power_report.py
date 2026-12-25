@@ -192,7 +192,8 @@ def resource_snapshot_summary(snapshot: dict[str, Any]) -> dict[str, Any]:
         summary["copyBuffer"] = {key: copy.get(key) for key in
                                  ("TrackedFlows", "ActiveCopies", "AttachedCopies", "DetachedCopies",
                                   "CompletedCopies", "InUseEstimateBytes", "PeakDetachedEstimateBytes",
-                                  "ActualCapacityObserved", "CopyOwnersObserved", "EstimateBasis") if key in copy}
+                                  "ActualCapacityObserved", "CopyOwnersObserved", "EstimateBasis",
+                                  "ObservedCapacity", "DrainingCapacity") if key in copy}
         summary["disposal"] = {key: disposal.get(key) for key in
                                ("Pending", "Queue", "InFlight", "Condemned", "Syncing", "Admitted",
                                 "Backlog", "CloseReturnedTotal", "WorkerRunning") if key in disposal}

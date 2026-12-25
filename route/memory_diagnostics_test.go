@@ -43,7 +43,7 @@ func TestConnectionMemoryDiagnosticsDetachedCopyAndRelease(t *testing.T) {
 	require.Equal(t, 1, before.CopyBufferStats.PeakActiveCopies)
 	require.True(t, before.CopyBufferStats.CopyOwnersObserved)
 	require.False(t, before.CopyBufferStats.ActualCapacityObserved,
-		"estimated read buffers must never be labelled measured capacity")
+		"a default manager has not opted into the sing observer; estimates are not measured capacity")
 	require.False(t, before.CopyBufferStats.ProtocolQueuesObserved)
 	require.Contains(t, before.CopyBufferStats.EstimateBasis, "not measured capacity")
 

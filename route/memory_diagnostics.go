@@ -9,7 +9,9 @@ import (
 // copyDiagnosticState is the bounded aggregate behind CopyBufferStats. It is updated only at
 // copy-owner lifecycle and growth-grant boundaries, never per byte or per packet, so observing it
 // adds no work to the forwarding path. Every field is a scalar: no connection, buffer, slice or
-// owner pointer is retained here.
+// owner pointer is retained here. Actual backing-capacity observations live in the opt-in
+// copyCapacityGeneration buckets (copy_capacity.go); their per-buffer callbacks run only after
+// EnableCopyBufferObservation and never touch this state.
 type copyDiagnosticState struct {
 	active       int
 	attached     int
@@ -79,16 +81,18 @@ func (m *ConnectionManager) markCopyOwnerDetachedLocked(owner *copyOwner) {
 // copyBufferEstimateBasis names both the constants and the deliberately excluded memory. The
 // constants are sing's own buf.BufferSize/buf.UDPBufferSize (build-tag dependent, so the estimate
 // moves with the build) and the ~64 KiB unit the growth budget documents.
-const copyBufferEstimateBasis = "read-buffer estimate only: one buf.BufferSize per plain stream copy direction, one buf.UDPBufferSize per packet direction, 64 KiB per granted grown-buffer unit; not measured capacity; excludes batch multiples, writer hand-offs, sync.Pool retention, kernel splice pages and every protocol queue"
+const copyBufferEstimateBasis = "read-buffer estimate only: one buf.BufferSize per plain stream copy direction, one buf.UDPBufferSize per packet direction, 64 KiB per granted grown-buffer unit; not measured capacity; excludes batch multiples, writer hand-offs, sync.Pool retention, kernel splice pages and every protocol queue; separately observed actual capacities are in ObservedCapacity/DrainingCapacity"
 
 func (m *ConnectionManager) copyBufferStats(now time.Time) adapter.CopyBufferStats {
 	m.copyDiagnosticsAccess.Lock()
 	diagnostics := m.copyDiagnostics
 	m.copyDiagnosticsAccess.Unlock()
+	generation := m.generation.Load()
+	observedCapacity, drainingCapacity := m.copyCapacitySnapshot(generation)
 	inUse := diagnostics.attachedEstimate + diagnostics.detachedEstimate + diagnostics.unattributedEstimate
 	return adapter.CopyBufferStats{
 		OwnerID:                   m.ownerInstanceID(),
-		Generation:                m.generation.Load(),
+		Generation:                generation,
 		CapturedAt:                now,
 		ActiveCopies:              diagnostics.active,
 		AttachedCopies:            diagnostics.attached,
@@ -108,8 +112,10 @@ func (m *ConnectionManager) copyBufferStats(now time.Time) adapter.CopyBufferSta
 		InUseEstimateBytes:        inUse,
 		PeakInUseEstimateBytes:    diagnostics.peakInUseEstimate,
 		PeakDetachedEstimateBytes: diagnostics.peakDetachedEstimate,
+		ObservedCapacity:          observedCapacity,
+		DrainingCapacity:          drainingCapacity,
 		CopyOwnersObserved:        true,
-		ActualCapacityObserved:    false,
+		ActualCapacityObserved:    observedCapacity.Observed || len(drainingCapacity) > 0,
 		KernelSpliceObserved:      false,
 		ProtocolQueuesObserved:    false,
 		PoolRetentionObserved:     false,

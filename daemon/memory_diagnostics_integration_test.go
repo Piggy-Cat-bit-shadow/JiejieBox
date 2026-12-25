@@ -273,7 +273,10 @@ func TestProductionStartStopPowerDiagnosticsSurviveArchive(t *testing.T) {
 					require.Contains(t, boxData, key)
 				}
 				require.Contains(t, string(boxData["DatagramUpload"]), `"Capacity":2097152`)
-				require.Contains(t, string(boxData["Connection"]), `"ActualCapacityObserved":false`, "copy bytes must stay labelled estimates")
+				require.Contains(t, string(boxData["Connection"]), `"EstimateBasis":"read-buffer estimate only`,
+					"copy bytes must stay labelled estimates")
+				require.Contains(t, string(boxData["Connection"]), `"ObservedCapacity":{`)
+				require.Contains(t, string(boxData["Connection"]), `"KernelSpliceObserved":false`)
 				require.Contains(t, string(boxData["CarrierLeases"]), `"Available":true`,
 					"the real Box report must walk its outbound owner set for carrier leases")
 				require.Contains(t, string(boxData["DNS"]), `"ReverseMapping"`)

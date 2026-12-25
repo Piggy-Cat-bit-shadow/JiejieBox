@@ -2,6 +2,40 @@ package adapter
 
 import "time"
 
+// CopyBufferCapacityScope describes exactly what CopyBufferCapacityStats covers. It is
+// narrower than the estimate fields: only userspace stream read buffers allocated through sing's
+// ReadWaitOptions and finalized at Buffer.Release are observed. Kernel splice/direct, packet
+// copy, protocol/writer-private buffers and sync.Pool retention remain outside this scope.
+const CopyBufferCapacityScope = "observed userspace stream read buffers allocated via sing ReadWaitOptions (extended/wait/vectorised) and finalized at Buffer.Release; Requested is the buf.NewSize request, Backing is cap(data); excludes kernel splice/direct, packet copy, protocol/writer-private buffers and sync.Pool retention"
+
+// CopyBufferCapacityStats is one network generation's observed read-buffer capacity ledger.
+//
+// Requested bytes are the sizes the copy engine passed to buf.NewSize; backing bytes are the
+// real Go cap(data) of the returned slices (not buf.Buffer.Cap()/RawCap()). Current and peak
+// are sums of all live observed buffers, including buffers a writer still holds after
+// WriteBuffer returned. Granted/Returned are cumulative across this generation's lifetime;
+// Returned moves only at the successful final Buffer.Release. OutstandingBuffers is
+// AcquireCount-ReleaseCount and ActiveCopies counts observed copy calls still running. A
+// generation's buckets are separate: an old buffer's late release debits only its own bucket.
+type CopyBufferCapacityStats struct {
+	Generation uint64
+	Observed   bool
+	Scope      string
+
+	ActiveCopies           int
+	CurrentRequestedBytes  int64
+	CurrentBackingBytes    int64
+	PeakRequestedBytes     int64
+	PeakBackingBytes       int64
+	GrantedRequestedBytes  uint64
+	GrantedBackingBytes    uint64
+	ReturnedRequestedBytes uint64
+	ReturnedBackingBytes   uint64
+	AcquireCount           uint64
+	ReleaseCount           uint64
+	OutstandingBuffers     int64
+}
+
 // CopyBufferStats is a read-only snapshot of the connection manager's copy-owner ledger.
 //
 // # What is a real count
@@ -64,6 +98,15 @@ type CopyBufferStats struct {
 	InUseEstimateBytes        int64
 	PeakInUseEstimateBytes    int64
 	PeakDetachedEstimateBytes int64
+
+	// ObservedCapacity is the actual requested/backing-capacity ledger for the current
+	// network generation's observed stream copies. It is separate from the estimate bytes
+	// above. DrainingCapacity lists older generations that still hold observed buffers:
+	// a late release from such a generation must never reduce the current generation's
+	// numbers. ActualCapacityObserved is true only when at least one of these blocks exists;
+	// it does not change the kernel/splice/pool/write-buffer limits below.
+	ObservedCapacity CopyBufferCapacityStats
+	DrainingCapacity []CopyBufferCapacityStats
 
 	// Coverage limits. True means this snapshot actually observes that part of the memory.
 	CopyOwnersObserved     bool
