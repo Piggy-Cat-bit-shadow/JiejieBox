@@ -80,6 +80,19 @@ func (s *Service) EnableMemoryDiagnostics(sink MemoryDiagnosticSink) *MemoryDiag
 	return observer
 }
 
+// DisableMemoryDiagnostics removes the optional feed from this Service and its current timer.
+// It exists for a runtime Power Report switch-off: closing the recorder alone must also stop
+// the producer-side staging (the per-poll offer snapshot and the bounded ring/pending copy)
+// instead of leaving it feeding a recorder that is no longer there. A later
+// EnableMemoryDiagnostics installs a fresh observer; a timer that starts in between does not
+// inherit one. It schedules no work and changes no policy.
+func (s *Service) DisableMemoryDiagnostics() {
+	s.diagnostics.Store(nil)
+	if timer := s.adaptiveTimer.Load(); timer != nil {
+		timer.diagnostics.Store(nil)
+	}
+}
+
 // MemoryDiagnostics returns the observer installed by EnableMemoryDiagnostics, or nil. A nil
 // observer is the default (off) state; it can be distinguished from an enabled empty snapshot.
 func (s *Service) MemoryDiagnostics() *MemoryDiagnosticObserver {

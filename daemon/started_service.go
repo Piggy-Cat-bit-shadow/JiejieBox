@@ -964,8 +964,10 @@ func (s *StartedService) applyServiceChange(ctx context.Context, requestID strin
 	s.updateStatus(ServiceStatus_STARTED)
 	s.serviceAccess.Unlock()
 	runtimeDebug.FreeOSMemory()
-	s.recordPowerCheckpoint("service-ready", instance.instanceIdentity, "daemon.StartedService.Apply",
-		map[string]any{"planStarted": plan.Started}, true)
+	if s.powerReportRecorder() != nil {
+		s.recordPowerCheckpoint("service-ready", instance.instanceIdentity, "daemon.StartedService.Apply",
+			map[string]any{"planStarted": plan.Started}, true)
+	}
 	// What the caller asked for is now running; the plan says whether a rebuild was required to
 	// get there or whether the document change was one the running Box could have absorbed.
 	report = &ServiceChangeReport{Plan: plan, Status: ServiceChangeStatusRestarted, RestartRequired: plan.RestartRequired, ActiveRevision: targetRevision}
@@ -1071,8 +1073,10 @@ func (s *StartedService) buildAndStart(ctx context.Context, targetOptions option
 	s.serviceAccess.Lock()
 	s.setInstanceLocked(instance)
 	s.serviceAccess.Unlock()
-	s.recordPowerCheckpoint("instance-start-begin", instance.instanceIdentity, "daemon.StartedService.buildAndStart",
-		map[string]any{"reload": reloading}, true)
+	if s.powerReportRecorder() != nil {
+		s.recordPowerCheckpoint("instance-start-begin", instance.instanceIdentity, "daemon.StartedService.buildAndStart",
+			map[string]any{"reload": reloading}, true)
+	}
 	if s.beforeInstanceStart != nil {
 		s.beforeInstanceStart()
 	}
@@ -1109,8 +1113,10 @@ func (s *StartedService) buildAndStart(ctx context.Context, targetOptions option
 		return nil, err, cleanup
 	}
 	s.serviceAccess.Unlock()
-	s.recordPowerCheckpoint("instance-started", instance.instanceIdentity, "daemon.StartedService.buildAndStart",
-		map[string]any{"reload": reloading}, true)
+	if s.powerReportRecorder() != nil {
+		s.recordPowerCheckpoint("instance-started", instance.instanceIdentity, "daemon.StartedService.buildAndStart",
+			map[string]any{"reload": reloading}, true)
+	}
 	return instance, nil, nil
 }
 
@@ -1148,8 +1154,10 @@ func (s *StartedService) tryRecoverToLastGood(ctx context.Context, reloading boo
 	s.updateStatus(ServiceStatus_STARTED)
 	s.serviceAccess.Unlock()
 	runtimeDebug.FreeOSMemory()
-	s.recordPowerCheckpoint("service-ready", instance.instanceIdentity, "daemon.StartedService.recoverLastGood",
-		map[string]any{"recovered": true}, true)
+	if s.powerReportRecorder() != nil {
+		s.recordPowerCheckpoint("service-ready", instance.instanceIdentity, "daemon.StartedService.recoverLastGood",
+			map[string]any{"recovered": true}, true)
+	}
 	return lastGoodRevision, true, nil
 }
 
@@ -1196,15 +1204,19 @@ func (s *StartedService) closeInstanceForTeardown(instance *Instance) error {
 	if instance == nil {
 		return nil
 	}
-	s.recordPowerCheckpoint("instance-closing", instance.instanceIdentity, "daemon.StartedService.closeInstanceForTeardown",
-		map[string]any{"revision": instance.revision}, true)
+	if s.powerReportRecorder() != nil {
+		s.recordPowerCheckpoint("instance-closing", instance.instanceIdentity, "daemon.StartedService.closeInstanceForTeardown",
+			map[string]any{"revision": instance.revision}, true)
+	}
 	closeInstance := s.closeInstance
 	if closeInstance == nil {
 		closeInstance = (*Instance).Close
 	}
 	err := closeInstance(instance)
-	s.recordPowerCheckpoint("instance-closed", instance.instanceIdentity, "daemon.StartedService.closeInstanceForTeardown",
-		map[string]any{"closeFailed": err != nil}, true)
+	if s.powerReportRecorder() != nil {
+		s.recordPowerCheckpoint("instance-closed", instance.instanceIdentity, "daemon.StartedService.closeInstanceForTeardown",
+			map[string]any{"closeFailed": err != nil}, true)
+	}
 	return err
 }
 
@@ -2254,17 +2266,29 @@ func connectionStatsFrom(instance *Instance, instanceID string) powerreport.Conn
 	}
 }
 
-// recordPowerCheckpoint forwards a real lifecycle edge to the optional Power Report manager.
-// It never creates a manager, retains an instance, or changes the lifecycle result.
-func (s *StartedService) recordPowerCheckpoint(name string, generation string, source string, details any, urgent bool) {
+// powerReportRecorder returns the active Power Report recorder, or nil when recording is off.
+// Lifecycle call sites consult it BEFORE building their details map: the map is an argument, so
+// a check made only inside recordPowerCheckpoint would run after the map had already been
+// allocated and discarded. A service with no context (unit fixtures) simply has no recorder.
+func (s *StartedService) powerReportRecorder() *powerreport.Recorder {
 	if s == nil || s.ctx == nil {
-		return
+		return nil
 	}
 	powerManager := service.FromContext[*powerreport.Manager](s.ctx)
 	if powerManager == nil {
+		return nil
+	}
+	return powerManager.Recorder()
+}
+
+// recordPowerCheckpoint forwards a real lifecycle edge to the optional Power Report manager.
+// It never creates a manager, retains an instance, or changes the lifecycle result.
+func (s *StartedService) recordPowerCheckpoint(name string, generation string, source string, details any, urgent bool) {
+	recorder := s.powerReportRecorder()
+	if recorder == nil {
 		return
 	}
-	powerManager.RecordMemoryCheckpoint(powerreport.MemoryCheckpoint{
+	recorder.RecordMemoryCheckpoint(powerreport.MemoryCheckpoint{
 		Name: name, Source: source, Generation: generation, Details: details,
 		Urgent: urgent,
 	})
@@ -2282,18 +2306,28 @@ func (s *StartedService) CloseAllConnections(ctx context.Context, empty *emptypb
 		// recorder that is not running makes every call a no-op.
 		// A service constructed without a context (unit fixtures) has no registry to consult; the
 		// recorder is optional, so that case simply records nothing.
-		var powerManager *powerreport.Manager
+		//
+		// The recorder is resolved ONCE for the whole traversal. With recording off, everything
+		// below that exists only to feed the report (the two connection counts and the
+		// observation payload map) used to be built anyway and then dropped by the manager's nil
+		// check. The captured recorder also keeps the requested/traversal pair in the same
+		// report when recording stops or starts while the traversal runs.
+		var powerRecorder *powerreport.Recorder
 		if s.ctx != nil {
-			powerManager = service.FromContext[*powerreport.Manager](s.ctx)
+			if powerManager := service.FromContext[*powerreport.Manager](s.ctx); powerManager != nil {
+				powerRecorder = powerManager.Recorder()
+			}
 		}
+		// The operation ID is NOT report-only: the same value is carried into the reclaim
+		// request and its late-return follow-up, so it is minted whether recording is on or not.
 		operationID := uuid.Must(uuid.NewV4()).String()
 		var connectionsBefore *int
-		if stats := connectionStatsFrom(nowService, nowInstanceID); stats.Available {
-			active := stats.Active
-			connectionsBefore = &active
-		}
-		if powerManager != nil {
-			powerManager.RecordCloseAllRequested(operationID, connectionsBefore)
+		if powerRecorder != nil {
+			if stats := connectionStatsFrom(nowService, nowInstanceID); stats.Available {
+				active := stats.Active
+				connectionsBefore = &active
+			}
+			powerRecorder.RecordCloseAllRequested(operationID, connectionsBefore)
 		}
 		traversalStarted := time.Now()
 		// The reclaim context is selected TOGETHER with the instance, before either close pass runs.
@@ -2331,17 +2365,17 @@ func (s *StartedService) CloseAllConnections(ctx context.Context, empty *emptypb
 				reclaimAccepted = &accepted
 			}
 		}
-		if powerManager != nil {
+		if powerRecorder != nil {
 			var connectionsAfter *int
 			if stats := connectionStatsFrom(nowService, nowInstanceID); stats.Available {
 				active := stats.Active
 				connectionsAfter = &active
 			}
-			powerManager.RecordCloseAllTraversal(operationID, connectionsAfter, time.Since(traversalStarted), reclaimAccepted)
+			powerRecorder.RecordCloseAllTraversal(operationID, connectionsAfter, time.Since(traversalStarted), reclaimAccepted)
 			// The traversal has returned. This is a fresh process reading with the captured
 			// connection generation and operation identity; it is not the asynchronous reclaim
 			// completion and does not wait for it.
-			powerManager.RecordMemoryObservation(powerreport.MemoryObservation{
+			powerRecorder.RecordMemoryObservation(powerreport.MemoryObservation{
 				Name: "close-all-settled", Source: "daemon.StartedService.CloseAllConnections",
 				Generation: nowInstanceID, OperationID: operationID, ObservationSeq: 0, Urgent: true,
 				Payload: map[string]any{"connectionsAfter": connectionsAfter, "reclaimAccepted": reclaimAccepted},

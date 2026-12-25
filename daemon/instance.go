@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"context"
 	"net/netip"
+	"sync"
 
 	"github.com/sagernet/sing-box"
 	"github.com/sagernet/sing-box/adapter"
@@ -68,6 +69,18 @@ type Instance struct {
 	// so a recovery can pin the exact versions it ran.
 	artifactRefs *artifact.ReferenceSet
 	logFactory   log.Factory
+	// The optional Power Report consumers wired for THIS Box: the oomkiller reclaim sink and
+	// memory-diagnostics observer. They follow the settings switch without a Box rebuild, so
+	// the manager's recording-state listener calls syncPowerReportWiring after Start/Close.
+	// powerReportAccess serialises that rewiring with Instance.Close, which removes the listener.
+	powerReportAccess     sync.Mutex
+	powerReportManager    *powerreport.Manager
+	powerReportOOM        *oomkiller.Service
+	powerReportUnregister func()
+	// powerReportWiredRecorder is the recorder the oomkiller consumers are currently attached
+	// to. Keeping it makes sync idempotent when two state notifications race and arrive
+	// after the state has already reached the same recorder again.
+	powerReportWiredRecorder *powerreport.Recorder
 }
 
 func (s *StartedService) CheckConfig(ctx context.Context, configContent string) error {
@@ -390,6 +403,16 @@ func (i *Instance) Start() error {
 }
 
 func (i *Instance) Close() error {
+	i.powerReportAccess.Lock()
+	unregister := i.powerReportUnregister
+	i.powerReportUnregister = nil
+	i.powerReportManager = nil
+	i.powerReportOOM = nil
+	i.powerReportWiredRecorder = nil
+	i.powerReportAccess.Unlock()
+	if unregister != nil {
+		unregister()
+	}
 	i.cancel()
 	if i.pauseCallback != nil {
 		i.pauseManager.UnregisterCallback(i.pauseCallback)
@@ -418,18 +441,17 @@ func (i *Instance) registerPowerReport(ctx context.Context, reloading bool) {
 	}
 	// The reclaim executor's completed actions are forwarded to the same recorder, so one report
 	// carries the action that ran and the memory curve it ran on. The wiring is per instance and
-	// idempotent: a reload replaces the sink with the same recorder.
+	// follows recording state: the settings switch can close and reopen the recorder without
+	// rebuilding this Box, so the listener below re-attaches (or detaches) the oomkiller sink and
+	// diagnostics observer whenever the manager starts or stops recording.
+	i.powerReportAccess.Lock()
+	i.powerReportManager = powerManager
 	if oomService := service.FromContext[*oomkiller.Service](ctx); oomService != nil {
-		var sink oomkiller.ReclaimEventSink
-		if recorder != nil {
-			sink = recorder
-		}
-		oomService.SetReclaimSink(sink)
-		if recorder != nil {
-			diagnosticSink := &oomMemoryDiagnosticSink{manager: powerManager, generation: i.instanceIdentity}
-			diagnosticSink.observer = oomService.EnableMemoryDiagnostics(diagnosticSink)
-		}
+		i.powerReportOOM = oomService
 	}
+	i.powerReportUnregister = powerManager.AddRecordingStateListener(i.syncPowerReportWiring)
+	i.powerReportAccess.Unlock()
+	i.syncPowerReportWiring()
 	if i.pauseManager == nil {
 		return
 	}
@@ -439,6 +461,38 @@ func (i *Instance) registerPowerReport(ctx context.Context, reloading bool) {
 			recorder.RecordPauseEvent(event)
 		}
 	})
+}
+
+// syncPowerReportWiring attaches the oomkiller consumers to the active recorder, or detaches
+// them when recording is off. The state listener calls it after every Start/Close with the
+// manager lock released; it re-reads Recorder(), so the last state always wins. With recording
+// off the observer must be removed from the Service AND its timer: leaving it installed keeps
+// staging the per-poll offer snapshot, ring entries and pending copies for a sink that can
+// only discard them (the recorder is gone). The reclaim sink would otherwise keep calling the
+// closed recorder. Both are restored by the next Start without a Box rebuild.
+func (i *Instance) syncPowerReportWiring() {
+	i.powerReportAccess.Lock()
+	defer i.powerReportAccess.Unlock()
+	if i.powerReportManager == nil || i.powerReportOOM == nil {
+		return
+	}
+	recorder := i.powerReportManager.Recorder()
+	// A nil recorder always goes through the detach path (idempotent): the constructor-time
+	// "off" state must still clear a sink an earlier wiring may have left. Only a repeated
+	// notification for the SAME live recorder can skip the work.
+	if recorder != nil && recorder == i.powerReportWiredRecorder {
+		return
+	}
+	if recorder == nil {
+		i.powerReportOOM.SetReclaimSink(nil)
+		i.powerReportOOM.DisableMemoryDiagnostics()
+		i.powerReportWiredRecorder = nil
+		return
+	}
+	i.powerReportOOM.SetReclaimSink(recorder)
+	diagnosticSink := &oomMemoryDiagnosticSink{manager: i.powerReportManager, generation: i.instanceIdentity}
+	diagnosticSink.observer = i.powerReportOOM.EnableMemoryDiagnostics(diagnosticSink)
+	i.powerReportWiredRecorder = recorder
 }
 
 func (i *Instance) Box() *box.Box {

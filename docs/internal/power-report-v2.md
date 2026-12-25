@@ -115,3 +115,10 @@ libbox/boxdd 的 `PowerReportOptions` 绑定 `StartedService.MemoryResourceSnaps
 - 持有者分项、调度门/GC 原因、反弹归因等扩展以对应实现的字段字典为准；没有接入的字段必须缺席并说明，不能用本页的身份/周期诊断代替；
 - Apple 控制面的"停止录制并保存"未实现；Go 侧 `StopPowerReport` 已可用；
 - 真机上的采样开销与 Swift 读取兼容需单独验证。
+
+## 8. 设置开关语义（用户可见）
+
+- 默认：普通构建（含 App Store、Debug）默认关；仅 iPhone 的 TestFlight 与自签（SELFSIGN）构建默认开（Apple 侧 `DiagnosticDefaults.powerReportEnabled`）。用户显式保存的开关值优先，不被构建默认覆盖。
+- 关：不创建 Recorder，不起 recording worker、采样 timer 或 auxiliary sampler goroutine，不读 runtime/metrics 或进程内存，不写 power_draft，不产生 CPU/heap profile，也不向 oomkiller 安装 memory-diagnostics observer。每个实例仍保留最少的空转接线：DNS、连接、Touch、pause 事件只有一次 atomic nil 检查，`CloseAllConnections` 仍生成与 reclaim 共用的 operationId。运行中由开切到关：`Manager.Close()` 归档报告并卸载 oomkiller observer、清空 reclaim sink；由关切到开：`Manager.Start()` 重新装上，不需要重建 Box；draft 预算续段也会把 sink/observer 跟到新 recorder。
+- 开：Recorder 每分钟采一次；close-all/reclaim 后 5 秒 × 120 秒 burst（每小时最多 12 窗口、5 分钟冷却）；非 burst 的周期采样在距上次 CPU profile ≥2 分钟时可起一次最长 10 秒的 pprof CPU profile；每次到期采样带一次 auxiliary resource snapshot（daemon 只读遍历 Box 持有者账，Apple 还可能经 queue.sync 读 PacketFlow，worker 最多等 500ms）；oomkiller 的 memory-diagnostics observer 在每个 director poll 构建 diagnostic offer 快照并 stage 一条诊断事件（有界 512 队列、8192 events 上限）。flush 每 15 分钟或由事件/容量触发；每次成功 flush 后遍历 power_draft 的普通文件统计字节（32MiB 封存判断）。Close 追加最终 sample、metadata、六个 pprof 快照（allocs/block/goroutine/heap/mutex/threadcreate）和已保存日志。开启还会给每连接加 traffic counter（dialer/wireguard/DNS 钩子 + bufio counter），并因 Power Report 是流量观察消费者而让 route fast-path 拒绝 bypass；关闭时这两处都是 nil/atomic 检查，不装 counter，不阻止 bypass。
+- 重启：Apple 设置切换调用 `restartService()`，下次扩展启动读取偏好（tunnel 重启）；Windows Desktop 保存偏好后调用 service start，boxdd 的 `startServiceLocked` 在同一次 start 里 Close/Start manager，开关在原隧道生效，不需要手动重启。Go `StopPowerReport` 立即归档而 tunnel 继续运行。以上是当前源码契约；真机未验。

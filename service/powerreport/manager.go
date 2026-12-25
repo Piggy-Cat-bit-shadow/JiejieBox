@@ -13,19 +13,82 @@ type Manager struct {
 	// at its budget is followed by a fresh recorder using these options, a new reportId and an
 	// explicit continuationOf link to the sealed report.
 	options Options
+	// recordingStateListeners is the per-instance wiring that follows the settings switch. The
+	// switch calls Start/Close without rebuilding the Box, so a recorder going from nil to
+	// non-nil (or back) must also attach or detach the oomkiller observer and reclaim sink the
+	// daemon wired at instance construction. Guarded by access; listeners are called without it.
+	recordingStateListeners []recordingStateListener
+	nextListenerID          uint64
+}
+
+type recordingStateListener struct {
+	id uint64
+	fn func()
 }
 
 func NewManager() *Manager {
 	return &Manager{}
 }
 
-func (m *Manager) Start(options Options) error {
+// AddRecordingStateListener registers fn to be called after recording starts, stops, or moves
+// to a replacement recorder (a draft-budget continuation). The callback runs with the manager
+// lock released and receives no argument: it must re-read Recorder(), because two transitions
+// can be delivered back to back. It returns a function that removes the listener. The callback
+// may use lock-free accessors such as Recorder() but must not call Start/Close or add listeners.
+func (m *Manager) AddRecordingStateListener(fn func()) (remove func()) {
+	if fn == nil {
+		return func() {}
+	}
 	m.access.Lock()
-	defer m.access.Unlock()
-	if m.recorder.Load() != nil {
+	m.nextListenerID++
+	id := m.nextListenerID
+	m.recordingStateListeners = append(m.recordingStateListeners, recordingStateListener{id: id, fn: fn})
+	m.access.Unlock()
+	return func() {
+		m.access.Lock()
+		for index := range m.recordingStateListeners {
+			if m.recordingStateListeners[index].id == id {
+				m.recordingStateListeners = append(m.recordingStateListeners[:index], m.recordingStateListeners[index+1:]...)
+				break
+			}
+		}
+		m.access.Unlock()
+	}
+}
+
+// recordingStateListenersLocked snapshots the callbacks so they can run after the lock is
+// released. Caller holds access.
+func (m *Manager) recordingStateListenersLocked() []func() {
+	if len(m.recordingStateListeners) == 0 {
 		return nil
 	}
-	return m.startLocked(options, "", 0)
+	listeners := make([]func(), 0, len(m.recordingStateListeners))
+	for _, listener := range m.recordingStateListeners {
+		listeners = append(listeners, listener.fn)
+	}
+	return listeners
+}
+
+func notifyRecordingStateListeners(listeners []func()) {
+	for _, listener := range listeners {
+		listener()
+	}
+}
+
+func (m *Manager) Start(options Options) error {
+	m.access.Lock()
+	if m.recorder.Load() != nil {
+		m.access.Unlock()
+		return nil
+	}
+	err := m.startLocked(options, "", 0)
+	var listeners []func()
+	if err == nil {
+		listeners = m.recordingStateListenersLocked()
+	}
+	m.access.Unlock()
+	notifyRecordingStateListeners(listeners)
+	return err
 }
 
 // startLocked creates and starts a recorder. Caller holds access. The Manager is the only owner
@@ -55,11 +118,14 @@ func (m *Manager) startLocked(options Options, continuationOf string, continuati
 // (never on the recording worker). It receives the exact archived path, which is not "newest by
 // mtime": OOM promotion names from draft mtime and rotated power segments can share a second.
 // A panic in the callback is recovered and logged so retention can never stop recording.
+// Recording-state listeners are also snapshotted under the lock and notified after unlocking;
+// they re-read Recorder() and therefore see the newly installed continuation (or nil on stop).
 func (m *Manager) continueAfterDraftBudget(sealed *Recorder, sealErr error) {
-	archivePath, retention, startErr := m.continueAfterDraftBudgetLocked(sealed, sealErr)
+	archivePath, retention, listeners, startErr := m.continueAfterDraftBudgetLocked(sealed, sealErr)
 	if startErr != nil {
 		sealed.logger.Error("power report: start continuation segment: ", startErr)
 	}
+	notifyRecordingStateListeners(listeners)
 	if archivePath == "" || retention == nil {
 		return
 	}
@@ -73,38 +139,42 @@ func (m *Manager) continueAfterDraftBudget(sealed *Recorder, sealErr error) {
 	}()
 }
 
-func (m *Manager) continueAfterDraftBudgetLocked(sealed *Recorder, sealErr error) (string, func(string), error) {
+func (m *Manager) continueAfterDraftBudgetLocked(sealed *Recorder, sealErr error) (archivePath string, retention func(string), listeners []func(), startErr error) {
 	m.access.Lock()
 	defer m.access.Unlock()
 	if m.recorder.Load() != sealed {
-		return "", nil, nil
+		return "", nil, nil, nil
 	}
 	if sealErr != nil {
 		m.recorder.Store(nil)
 		sealed.logger.Error("power report: draft budget seal failed; recording stopped: ", sealErr)
-		return "", nil, nil
+		return "", nil, m.recordingStateListenersLocked(), nil
 	}
 	options := m.options
 	// A continuation begins while the service is already running; it is not a cold start.
 	options.StartClassification = StartClassificationMidSession
 	gapMS := time.Since(sealed.closeCompletedAt).Milliseconds()
-	archivePath := sealed.archivePath
-	retention := options.OnDraftBudgetSealed
-	startErr := m.startLocked(options, sealed.reportID, gapMS)
+	archivePath = sealed.archivePath
+	retention = options.OnDraftBudgetSealed
+	startErr = m.startLocked(options, sealed.reportID, gapMS)
 	if startErr != nil {
 		m.recorder.Store(nil)
 	}
-	return archivePath, retention, startErr
+	return archivePath, retention, m.recordingStateListenersLocked(), startErr
 }
 
 func (m *Manager) Close() error {
 	m.access.Lock()
-	defer m.access.Unlock()
 	recorder := m.recorder.Swap(nil)
 	if recorder == nil {
+		m.access.Unlock()
 		return nil
 	}
-	return recorder.Close()
+	err := recorder.Close()
+	listeners := m.recordingStateListenersLocked()
+	m.access.Unlock()
+	notifyRecordingStateListeners(listeners)
+	return err
 }
 
 func (m *Manager) Recorder() *Recorder {
