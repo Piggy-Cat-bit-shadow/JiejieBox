@@ -1,10 +1,10 @@
 # 值得保留的架构边界（Architecture boundaries worth preserving）
 
-## v0.1.69 候选：中央决策与只读诊断（未发布，`a5b15be0b5`）
+## v0.1.69 候选：中央决策、分层权限与只读诊断（未发布，`04831755a9`）
 
-[内存回收闭环](modules/memory-reclaim-closed-loop-0169.md)记录 v0.1.68→a5 的边界：MemoryDirector 在已接线的 NE 路径选择 ordinary 分层回收，adaptiveTimer 仍提供采样、legacy/危机入口和唯一执行器；owner 许可、generation、receipt 与代次结算不因决策权转移而取消。sing-tun 管理 TUN 引擎安全点与读增长，sing 的 opt-in BufferObserver 只报告用户态 stream buffer 的最终归还；它们与 DNS 账、Flow 对象、进程 footprint 分层记账。[Power Report 与内存诊断](modules/power-report-diagnostics-0169.md)是只读观察者，不能触发回收或把逻辑量当 RSS；报告预算/危急降级和关闭态成本仍受用户复审 P0/P1 待修约束。历史 v0.1.68 边界见下节与 [链式代理与内存回收](modules/chain-and-memory-0168.md)。
+[内存回收闭环](modules/memory-reclaim-closed-loop-0169.md)记录 v0.1.68→048 的边界：MemoryDirector 在已接线的 NE 路径选择 ordinary 分层回收，adaptiveTimer 仍提供采样、legacy/危机入口和唯一执行器；owner 许可、generation、receipt 与代次结算不因决策权转移而取消。sing-tun 管理 TUN 引擎安全点与读增长，sing 的 opt-in BufferObserver 只报告用户态 stream buffer 的最终归还；它们与 DNS 账、Flow 对象、进程 footprint 分层记账。[Power Report 与内存诊断](modules/power-report-diagnostics-0169.md)是只读观察者，不能触发回收或把逻辑量当 RSS。用户裁决的 26 MiB ordinary 线、23 MiB zeroIdle/quiet 例外、Armed 下 DNS/TUN 明确空闲权限、Flow/危机动作仍 Critical、TUN 仅 Critical 可 FreezeReadGrowth，以及 P1 的 pending 保留/失效规则见内存专题 §1A、§2A、§4。P0 gate 分配和 P1 已修，但 host 残余成本、`zeroIdle`/quiet、dormant kinds、原生归因与设备收益边界仍保留。历史 v0.1.68 边界见下节与 [链式代理与内存回收](modules/chain-and-memory-0168.md)。
 
-用户 2026-12-26 最终审核的长期边界也必须保留：**决策权移交伴随结果责任**（机会处置、失败换手段、低收益升级、完成后继续、恢复压力）；**紧急越权执行后归还控制权**，交还资源变化、预算变化、未完成义务和下一步问题，旧状态失效后再由 Director 接管；**子系统是资源管理第一责任人**，避免不必要创建并承担正常生命周期释放，Director 只做跨系统调度，ResourceGuard 管全局增长，危机路径做紧急保全，各机制对自己的开销负责；**架构/权责、实现完整性、运行效率、内存收益、长期稳定分开报告**。工程实现为“有条件通过”，不等于 P0/P1 免修，也不证明本版内存收益。
+用户 2026-12-26 最终审核的长期边界也必须保留：**决策权移交伴随结果责任**（机会处置、失败换手段、低收益升级、完成后继续、恢复压力）；**紧急越权执行后归还控制权**，交还资源变化、预算变化、未完成义务和下一步问题，旧状态失效后再由 Director 接管；**子系统是资源管理第一责任人**，避免不必要创建并承担正常生命周期释放，Director 只做跨系统调度，ResourceGuard 管全局增长，危机路径做紧急保全，各机制对自己的开销负责；**架构/权责、实现完整性、运行效率、内存收益、长期稳定分开报告**。用户复审 P0/P1 已在候选有修复与 host 复验，不等于设备内存收益已证明；最终复验、真实 CI 与正式发布回读仍待完成。
 
 ## v0.1.68 链路与内存调度
 

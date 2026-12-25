@@ -1,8 +1,8 @@
 # v0.1.69 Power Report 与内存诊断（未发布候选）
 
-> **范围固定点：`a5b15be0b556551c4ae524d8d4acb26ca0f5fabc`，2026-12-26。** 本页只记录候选源码行为与宿主证据，不是 v0.1.69 已发布的事实。最终 tag、发布树、附件、运行与下游回执待回读；最终 root 还可能在 a5 后新增观察/Android bind 提交。
+> **范围固定点：`04831755a97ae0483d4ba6410d7a42cf9984bf1f`，2026-12-26。** 本页只记录候选源码行为与宿主证据，不是 v0.1.69 已发布的事实。最终 tag、发布树、附件、运行与下游回执待回读；最终 root 还可能在 048 后新增观察/Android bind 提交。
 >
-> **审阅状态（2026-12-26）：** 用户最终审核为**架构方向通过、工程实现有条件通过**；用户复审 8d 新发现 **P0——诊断关闭后仍有字符串格式化开销待修**，另有 [内存回收专题](memory-reclaim-closed-loop-0169.md) 所列 P1 普通机会证据时序问题。下面“关闭后停止工作”是 a5 已做部分的源码说明，不能据此称 P0 已关闭或全量成本闭环完成。诊断/报告是只读辅助，不能以架构通过或 host 证据宣称设备内存收益、长期稳定。
+> **审阅状态（2026-12-26）：** 用户最终审核为**架构方向通过、工程实现有条件通过**，不改顶层架构、只做小范围收尾。8d 复审的 P0（诊断关闭后 gate details 仍格式化）已由 `dde4f599c4` 修复并在 delta7 独立复验：gate 在 `attempt==nil` 只做 predicate，各分支 **0 alloc/0 B**；diagnostics-on 条件文本/顺序不变。P1 见 [内存回收专题](memory-reclaim-closed-loop-0169.md) 的已修说明（`cc80cd1448`、`7650e9edcd`、`6d5e8671b3`）。**P0 修复不等于全路径零分配或零成本**：实际 no-observer poll 仍有 planner 的 3 alloc/312 B；4 MiB 是磁盘预算不是 RSS。诊断/报告只读，架构与 host 证据不能证明设备内存收益或长期稳定；最终签收/CI仍待回读。
 
 ## 1. 从 v0.1.68 的报告到本版加性诊断
 
@@ -35,9 +35,10 @@ v0.1.68 已有 Power Report v2、OOM timeline 和初步 MemoryDirector 记录；
 
 - **草稿有预算并能续段。** 单份草稿普通文件字节达到默认 32 MiB 阈值时，走正常 Close 路径封存；成功后 Manager 开新 `reportId`，写入 `continuationOf` / `continuationGapMs`，不是改写旧段。[service/powerreport/recorder.go](../../service/powerreport/recorder.go)、[service/powerreport/manager.go](../../service/powerreport/manager.go)。每次成功封存后由 libbox 在数量 20、年龄 30 天、目录软上限 64 MiB 的既有策略下清理旧段，并始终保留刚归档的段（`experimental/libbox/power_report.go`、`report.go`）。64 MiB 是软预算，不是任意配置硬上限；封存失败不写完成标记、不续段；并发 Close 等同一结果。离线 reader 对前驱缺失的 continuationChain 标 `truncated=true` 并说明不等于完整血缘。锚点 `e5d545e94f`、`320f975f95`、`01b89ef50f`。
 - **危急压力不加重型报告。** `PowerReportOptions` 读现有 `oomkiller.Service.MemoryPressure()`，不是第二套压力状态机。`Critical` 时尚未开始的 CPU profile 机会被跳过且不占 interval/候选槽，`pprof.StartCPUProfile` 前再次读压力；自动预算续段的六份 profile 也可跳过并记录 `profilePayloadSkipped/profilePayloadSkipReason`，manual `Close()` 保留完整 bundle，压力恢复后才恢复自动采集。锚点 `eda3071ebb`、`01b89ef50f`；[experimental/libbox/power_report.go](../../experimental/libbox/power_report.go)。
-- **关闭要卸下活绑定，重开要重接。** Manager 启停诊断时在锁外同步安装/卸载 `oomkiller` observer 和 reclaim sink；关闭后不再提供诊断数据，重启/续段重绑当前 recorder。普通 poll 的关闭态检查点 details map、report-only statistics/map 不再构造，必要动作 ID 仍留。**P0 未关闭**：用户复审 8d 指出关闭后的字符串格式化仍发生；a5 已有的降耗测试不能覆盖该缺口，不能把“关闭态零开销”写成已验。
+- **关闭要卸下活绑定，重开要重接；gate details 只在真正 record 时构造。** Manager 启停诊断时在锁外同步安装/卸载 `oomkiller` observer 和 reclaim sink；关闭后不再提供诊断数据，重启/续段重绑当前 recorder。`dde4f599c4` 把 `memoryDirectorGateEvaluateLocked` 的所有 condition/detail 参数构造移入 `if record` 分支（Go 会先求值闭包实参），保留原 predicate 顺序、短路和 diagnostics-on 文本；`TestMemoryDirectorGateWithoutDiagnosticsDoesNotAllocate` / benchmark 覆盖 nil-attempt 各 gate 分支 **0 alloc/0 B**，diagnostics-on golden 文本/顺序用例与 delta7 的旧/新 JSON 逐字 diff（11 条）均一致。**不能推广成“诊断关闭全路径零分配”**：delta7 的 no-observer 真实 poll 为 **3 alloc/312 B**（约 169 B 在 planner `clonePrivate` 复制 attempts，124 B 在 Normal Stop 的 `fmt.Sprintf` 原因），仍在 planner 而非 gate；observer 已装但 nil sink / discard 的探针更高（约 22 alloc/2,704 B、23 alloc/2,865 B），这些是已披露 host 成本，不证明 device 零成本。见 [memory_diagnostics_wiring.go](../../service/oomkiller/memory_diagnostics_wiring.go)、[memory_director.go](../../service/oomkiller/memory_director.go)、`memory-verify/RETURN-delta7.md`。
 - **事件环形/队列有界。** events 所有入口共享 8192 硬上限，关键事件满时可驱逐最旧普通事件并计 `recordsDropped`；普通事件不能驱逐；队列 512，drain 保留一个槽给配套 after-reclaim；Close 需队列清空且 pending=0 才签完成标记。溢出、队列丢、observer 丢分别计数并标 partial/missing，不标成完整零缺口。锚点 `de1b9b9057`、`80bdede019`、`01b89ef50f`、`4377d5e3bb`。
 - **OOM 危机 reset 不再同步全堆转储。** 自动 crisis-reset 只记 `heapDumpSkip`（`crisis-reset-sync-dump-disabled`）和既有 reset/snapshot，不再在唯一回收执行器里 STW `WriteHeapDump`；用户手动 `WriteReport` 仍可做完整 dump。每次成功 dump 使用独立 `heap.dump` 名称并记录字节/耗时/结果/淘汰，保留最近 2 份且合计 ≤56 MiB，新 dump 不淘汰；失败不覆盖旧成功文件。自动 pressure/reset snapshot 改为轻量 goroutine/runtime 信息并受报告已有字节的 4 MiB 预算，手动仍含六类 profile、连接/配置副本；周期采样计划不变。锚点 `ab4f8c2820`、`d59d6e0cb5`。[experimental/libbox/oom_report.go](../../experimental/libbox/oom_report.go)、[service/oomkiller/recorder.go](../../service/oomkiller/recorder.go)。
+- **4 MiB 只是磁盘预算，不是瞬时分配/RSS 上限。** delta7 重跑 light snapshot（host、GC-off、TotalAlloc）约 **369 B/goroutine**（8000 goroutines 约 3.06 MB 增量；与 A1-DIAG 同量级），而 budget 约束的是 `snapshot-*` 落盘字节；goroutine profile 的瞬时分配、metadata/log 均不在这 4 MiB 内，更不是 device RSS/STW/Jetsam。详见 `memory-verify/RETURN-delta7.md` §D、`A1-DIAG/RETURN-runtime-cost.md`。
 
 ## 4. 读取、预览、导出与不完整草稿
 
@@ -45,8 +46,10 @@ v0.1.68 已有 Power Report v2、OOM timeline 和初步 MemoryDirector 记录；
 - **隔离残稿要可见且诚实。** 无 `report.complete` 且 `report.status.json` 明确 `complete=false,hasCompletionMarker=false` 的隔离草稿，在普通/Hako 的列表、预览、导出、删除入口可见，标非完整；导出只在临时目录生成带真实状态文件的副本，不改源目录、不补完成标记，只有 Power Report 写此状态，OOM/Crash 不写。[experimental/boxdd/power_report.go](../../experimental/boxdd/power_report.go)、Apple `Library/Shared/PowerReportArchive.swift`（pin `e16ed4e`）。完成标记仍只由真实 Close 成功签发。
 - **离线读取器区分残稿和损坏。** 只有上述显式隔离残稿才按每个 JSONL 的可信前缀读取，输出状态/有效行/最后有效位置/gaps，缺失一个 JSONL 时保留另一个文件前缀并标明缺失，两个都缺仍拒绝；正常报告或没有明确残稿状态的包仍对半行、重复 eventId、倒退、身份冲突和缺成员严格失败。多包输入加 `continuationChain`，单包或前驱已清理时明确 `truncated`。见 [scripts/memdiag/analyze_power_report.py](../../scripts/memdiag/analyze_power_report.py)、[memdiag README](../../scripts/memdiag/README.md)；锚点 `15cd5c824b`、`b419b0de5b`、`2f47705490`、`78c452dc37`、`3f6efa7c36`。
 
-## 5. 默认值与平台边界
+## 5. 默认值、策略与平台边界
 
 **iPhone TestFlight 与自签 IPA** 的 Power Report 默认从关闭改为开启（Apple `Library/Shared/DiagnosticDefaults.swift`，`#if TESTFLIGHT || SELFSIGN`），使全新安装可直接采到首次启动；普通/App Store/Debug 仍默认 false，所有已保存的显式选择（包括 false）优先且不被覆盖。OOMKiller/Recorder 的既有开关是另一项，不能混同。默认值改在 Apple 客户端 pin `e16ed4ed5a48`，不是 Go `SetupOptions` 字段改名；周期采样、内存水位、强制 GC 规则和 `MemProfileRate` 均未因该默认值改变。源提交 Apple `7743bd2`；另见 [apple-selfsign-loopback.md](apple-selfsign-loopback.md) 与 [child-repositories.md](child-repositories.md)。
+
+**策略归属：** 26 MiB ordinary 评估线、zeroIdle/quiet 的 23 MiB 例外、30 MiB Armed 下允许 DNS/TUN 明确空闲候选、关键 `FreezeReadGrowth` 仅 Critical 等实现边界详见 [内存回收专题](memory-reclaim-closed-loop-0169.md) §1A/§4。它们是用户最终裁决的本版策略，不是只读诊断调整；仍不改变 Power Report 的 OOM/诊断默认之外的用户配置默认。
 
 **未验边界（DEVICE-01）**：以上是 Windows/Go host 测试、Swift shim 或静态验证能覆盖的范围；没有 Apple SDK/Xcode/真机，未证明 iPhone NetworkExtension 的 PacketFlow 真正 apply/freeze/cap/drain/resume、Jetsam/footprint、24/72/7 日墙钟、真实断电/ENOSPC/短写、OS 物理退页或长期功耗。Power Report 开启后的采样/aux/Swift 队列成本仍需真机测量；host 成本数字不是设备功耗。Android v0.1.69 AAR/绑定也尚未完成，[child-repositories.md](child-repositories.md) 和发布草稿保留此缺口。验收应把架构/权责、实现完整性、运行效率、内存收益与长期稳定分开；诊断能帮助定位不等于回收有净收益。

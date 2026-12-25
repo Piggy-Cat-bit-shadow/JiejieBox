@@ -45,7 +45,7 @@ v0.1.65 tag 树的发布锁**（发布时 10 条 Go pin；当前 13 条，另 3 
 
 ### v0.1.69 候选当前消费 pin（13 Go + 3 clients，另列嵌套 Dashboard；未发布）
 
-> **2026-12-26：** 下表已按当前 `0.1.69` 候选 `a5b15be0b556551c4ae524d8d4acb26ca0f5fabc` 的 `release/source-lock.json` 更新 sing、sing-tun 与 Apple 三行；它是候选消费，不是 `v0.1.68` 正式 tag 的发布锁。v0.1.68 的发布 pin 以 `v0.1.68^{}:release/source-lock.json` 为准。最终 `v0.1.69` tag 回读后，仍须核对发布锁并推进相应入口。
+> **2026-12-26：** 下表已按当前 `0.1.69` 候选 `04831755a97ae0483d4ba6410d7a42cf9984bf1f` 的 `release/source-lock.json` 更新 sing、sing-tun 与 Apple 三行；它是候选消费，不是 `v0.1.68` 正式 tag 的发布锁。v0.1.68 的发布 pin 以 `v0.1.68^{}:release/source-lock.json` 为准。最终 `v0.1.69` tag 回读后，仍须核对发布锁并推进相应入口。
 
 | 模块 | pin | 说明 |
 |---|---|---|

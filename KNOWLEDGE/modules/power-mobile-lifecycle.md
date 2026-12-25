@@ -2,7 +2,7 @@
 
 ## v0.1.69 候选作用域（2026-12-26，未发布）
 
-固定源码快照为 `a5b15be0b556551c4ae524d8d4acb26ca0f5fabc`（`0.1.69` 候选；最终 tag/发布事实待回读）。本版把 NE ordinary drop/shrink 的选择权交给已接线的 MemoryDirector，但保留危机、单执行器、owner 许可与 legacy `zeroIdle`/`quiet`；TUN 高压冻结读增长、DNS 512 KiB 量子、延迟构建重试和真实 copy capacity 观测另见 [内存回收闭环](memory-reclaim-closed-loop-0169.md)。Power Report 的加性诊断、预算续段、紧迫时降级、残稿读写与 iPhone TestFlight/自签默认开启见 [Power Report 与内存诊断](power-report-diagnostics-0169.md)。下文 0.1.45/0.1.39 等章节保留各自固定目标的历史口径，不代表 v0.1.69 全量重审。用户复审 8d 指出的 P0/P1 仍待修，本版尚不能写成全部闭环；host 测试不等于真机 DEVICE-01。
+固定源码快照为 `04831755a97ae0483d4ba6410d7a42cf9984bf1f`（`0.1.69` 候选；最终 tag/发布事实待回读）。本版把 NE ordinary drop/shrink 的选择权交给已接线的 MemoryDirector，但保留危机、单执行器、owner 许可与 legacy `zeroIdle`/`quiet`；用户最终裁决为 **26 MiB ordinary 评估线（仅 canonical NE）**、zeroIdle 持续空载 10s + quiet 的 **23 MiB 生命周期例外**，30 MiB Armed 下允许 DNS/TUN 明确空闲候选，而 Flow retire/carrier/network reset/runtime GC 仍 Critical；TUN Armed 仅 `ReadSlotBytes+SlabsCached*32KiB`、不含 handed/in-use 且不 FreezeReadGrowth；旧 Critical permit 不得在 Armed 执行 freeze，单 executor/许可/撤销/代际不变。阈值 30/35/40 MiB、GOMEMLIMIT 40 MiB、512 KiB、30s 冷却不变，不新增 manager/executor/状态机。详见 [内存回收闭环](memory-reclaim-closed-loop-0169.md) §1A/§4、[Power Report 与内存诊断](power-report-diagnostics-0169.md)。P0/P1 已在候选修复并保留 host 成本残余；最终复验/真实 CI/设备效果仍待读回，host 测试不等于 DEVICE-01。
 
 ## 0.1.45 按需隧道与回收反馈（2026-11-13 scoped delta）
 

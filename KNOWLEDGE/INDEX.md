@@ -1,10 +1,10 @@
 # 知识索引：按任务查找文档（Knowledge index — route first, read narrowly）
 
-## 2026-12-26 v0.1.69 候选专题入口（未发布，`a5b15be0b5`）
+## 2026-12-26 v0.1.69 候选专题入口（未发布，`04831755a9`）
 
 - [内存回收闭环（未发布候选）](modules/memory-reclaim-closed-loop-0169.md)：Director ordinary 决策权、单执行器与四层计量、DNS 512 KiB 量子、TUN 生命周期/增长门、Flow/carrier/reference 与 sing BufferObserver 边界。
 - [Power Report 与内存诊断（未发布候选）](modules/power-report-diagnostics-0169.md)：启动/动作/反弹事件、资源快照、报告预算续段、压力降级、残稿读取/导出与 iPhone TF/自签默认开启。
-- 这不是公开版入口；用户复审 8d 后的 P0/P1 两项仍未关闭，最终 tag/发布事实待回读。正式发布仍以 [v0.1.68 页](releases/v0.1.68.md) 和 [发布索引](releases/README.md) 为准。
+- 这不是公开版入口；8d 复审的 P0/P1 与用户 26 MiB/Armed 策略裁决已进入候选，仍须保留 host 残余成本与无设备收益证据的边界，最终 tag/发布事实待回读。正式发布仍以 [v0.1.68 页](releases/v0.1.68.md) 和 [发布索引](releases/README.md) 为准。
 
 ## 2026-12-25 v0.1.68 正式发布入口
 

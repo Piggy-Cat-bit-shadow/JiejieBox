@@ -13,7 +13,7 @@
 
 ### v0.1.69 未发布候选专题（2026-12-26）
 
-当前源码候选 `a5b15be0b556551c4ae524d8d4acb26ca0f5fabc` 已做本版范围模块刷新：[内存回收闭环](modules/memory-reclaim-closed-loop-0169.md) · [Power Report 与内存诊断](modules/power-report-diagnostics-0169.md)。草稿保留在发布证据目录而不进正式索引；本页公开版仍为 `v0.1.68`。用户复审 8d 新发现 P0/P1 仍待修，最终 root、tag、lock、CI、附件与下游回执尚未回读，不得把该候选专题当成已发布事实。
+当前源码候选 `04831755a97ae0483d4ba6410d7a42cf9984bf1f` 已做本版范围模块刷新：[内存回收闭环](modules/memory-reclaim-closed-loop-0169.md) · [Power Report 与内存诊断](modules/power-report-diagnostics-0169.md)。草稿保留在发布证据目录而不进正式索引；本页公开版仍为 `v0.1.68`。8d 复审的 P0/P1 及用户 26 MiB/Armed 策略裁决已进入候选（`dde4f599c4`、`cc80cd1448`、`7650e9edcd`、`6d5e8671b3`、`6bf29adc2e`），但仍有 host 残余成本与设备收益边界，最终 root、tag、lock、CI、附件与下游回执尚未回读，不得把该候选专题当成已发布或收益已证。
 
 **明确未验**（不得据本知识库推断为已验）：Apple 客户端 pin `aaa52c0f6103` 的真机行为（`IOS-FI-01`/`IOS-FI-04` 保持 `NEEDS_DEVICE`，用户已明确批准该边界发布）、macOS native-TUN 设备行为、arm64 真机与 Doze、官方服务端互通、TestFlight 的 App Store Connect 处理完成与内部测试组可用；
 Android 客户端的真实设备安装/VPNService 行为，以及 Desktop/dashboard 的真机/打包运行行为。
