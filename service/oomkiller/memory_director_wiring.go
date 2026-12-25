@@ -1,55 +1,47 @@
 package oomkiller
 
 // Wiring of the pure MemoryDirectorPlanner into the adaptive timer and its single reclaim
-// executor (JJB-IOS-MEM-02 M04/M11/M14 first real holder: DNS in-memory cache).
+// executor. The first holder was the DNS in-memory cache; the same planner now also receives
+// Flow retire candidates and dynamically discovered TUN memory-owner candidates.
 //
 // # Shape of the slice
 //
 //   - adaptiveTimer.poll() calls MemoryDirectorPlanner.Next() UNDER t.access, but Next is
-//     pure: it has no owner call, no clock read and no side effect. The planner's input
-//     observation comes from the same real sample/state that poll just decided on, and its
-//     single candidate is derived from a read-only DNS MemoryCacheStats snapshot. That
-//     snapshot is taken OUTSIDE the timer lock, before poll takes t.access.
+//     pure: it has no owner call, no clock read and no side effect. Inputs come from the same
+//     real sample/state poll just decided on: DNS MemoryCacheStats, Flow observations when
+//     the previous published band is Critical, and the current TUN owner observation. The
+//     offer gate only opens in sustained Triggered state. A gate-open empty result records
+//     per-provider diagnostic supplies (wired/offered/observed/reason) instead of making
+//     "no candidate" indistinguishable from "not sampled" or "owner unavailable".
 //   - A planner Action becomes one new reclaim request kind (reclaimDirector) queued through
 //     the existing enqueueReclaimLocked -> reclaimLoop -> claimReclaimPass path. There is no
 //     second worker. Crisis, pressure and post-close keep their existing priority: they can
 //     supersede a queued director request, and the superseded action is reported back to the
 //     planner as Executed=false (never as a release). Explicit obligations are never
 //     swallowed by the continuation.
-//   - The real DNS TrimMemoryCache call happens on the reclaim executor goroutine, under
-//     releaseAccess and OUTSIDE t.access (the owner takes its own ledger lock). Its
-//     MemoryCacheTrimReceipt is mapped to a MemoryDirectorReceipt and stored for the next
-//     poll. Next poll feeds it to Next() together with the new observation: credit, outcome
-//     and the next decision all come from the planner, not from this file.
-//     Immediately before the owner call the executor re-checks the planner's pending
-//     ActionID/generation and the Triggered state under t.access; when the owner implements
-//     adapter.MemoryCacheGenerationTrimmer (production *dns.Router does), the expected DNS
-//     (policy, network) generation pair is also compared inside the owner's own locks
-//     (policyStoreGuard -> dnsEnvironmentAccess -> client.cacheBudgetAccess) with the
-//     limit/entry change, so a stale action evicts nothing (stale-generation receipt).
-//   - M15 DNS execution permit: the scheduler publishes one value per permission state
-//     (instance ID, permission version, pressure level, authority version, DNS policy/network
-//     generations). Trim and Restore both carry the value they were queued with; the owner
-//     compares it to the currently published atomic permit AND checks the current resource
-//     generations/operation level inside the same owner locks as the mutation. Publishing is a
-//     lock-free atomic store after t.access is released, so revocation never takes a timer or
-//     Authority lock. Revoked first -> not executed and nothing changes; owner check already
-//     passed -> the action started, the real receipt is recorded and the next poll re-measures.
-//   - When the planner cancels its pending action (level drop / generation change), a still
-//     queued director request is removed from the queue before the executor can run it.
-//   - Restore after pressure falls (H1): once the real nextState leaves Triggered (Armed or
-//     Normal) and the owner reports LimitBytes < ConfiguredLimitBytes, a reclaimDirectorRestore
-//     request goes through the same queue/executor; runDirectorRestore calls
-//     RestoreMemoryCacheBudget(WithPermit when available) outside t.access and records the
-//     complete owner receipt. It is
-//     only scheduled when the queue is free, never while a trim is pending/in flight, and a
-//     successful restore (Limit==Configured) is not repeated on later polls.
+//   - The real owner calls happen on the existing reclaim executor goroutine, under
+//     releaseAccess and OUTSIDE t.access: DNS TrimMemoryCache/RestoreMemoryCacheBudget with
+//     its policy/network generation permit; ConnectionManager retire-with-permit and copy-owner
+//     return; and TUNMemoryOwnerHandle's permit-gated directive into the sing-tun Go engine
+//     safe point. Receipts are mapped to MemoryDirectorReceipt for the next poll; only an
+//     owner's executed actual release is credited. Estimates, object retirement and a
+//     footprint change are not actual bytes released.
+//   - Before each owner call the executor re-checks action ID/generation/permit and state.
+//     Generation fences and owner-local locks decide the final claim: stale or revoked work
+//     does not mutate a successor. DNS limits are restored after pressure leaves Triggered.
+//     Flow retirement records release-pending until copy owners/disposal finish and its retest
+//     is observational only. A Critical TUN trim freezes further read growth through the same
+//     directive and releases that gate only after leaving Triggered, on stop, or on retirement
+//     of its generation; it never closes an active flow or discards an already-read packet.
+//     The DNS candidate rounds sub-floor band steps up to one meaningful quantum (small
+//     ledgers are taken whole) so repeated declaration changes cannot spin micro-actions.
 //
 // # What is NOT here
 //
-// Candidates for holders other than DNS, device validation, and a separate old-generation
-// return ledger are out of this batch. This file does not change reclaimActionRecord or the
-// meaning of any existing kind.
+// Not here: there is no second planner, executor, pressure machine or budget. Per-owner
+// generation/reference ownership remains in the owner packages. Host tests and diagnostics
+// are not device validation; allocator bytes and OS page return remain unknown unless the
+// owner supplies a truthful receipt.
 
 import (
 	"fmt"

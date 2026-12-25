@@ -936,6 +936,9 @@ func (m *ConnectionManager) disposalWorker() {
 		}
 		if len(d.queue) == 0 {
 			d.worker = false
+			// waitForDisposals now includes worker exit in Close's completion contract. Wake
+			// waiters that observed pending==0 before this goroutine reacquired d.mu.
+			d.cond.Broadcast()
 			d.mu.Unlock()
 			return
 		}
@@ -1000,12 +1003,15 @@ func (m *ConnectionManager) waitForTrackedCloses() {
 }
 
 // waitForDisposals is shutdown's completion contract: it returns only when every commissioned
-// connection has been physically closed and every authorized dial has settled.
+// connection has been physically closed, every authorized dial has settled, and the disposal
+// worker has actually left its loop. pending reaching zero alone is not enough: the worker
+// decrements it before reacquiring the lock to publish worker=false, so Close could otherwise
+// return while ConnectionDisposalStats still reports WorkerRunning=true.
 func (m *ConnectionManager) waitForDisposals() {
 	d := &m.disposal
 	d.mu.Lock()
 	m.initDisposalLocked()
-	for d.pending > 0 || d.syncing > 0 || d.admitted > 0 {
+	for d.pending > 0 || d.syncing > 0 || d.admitted > 0 || d.worker {
 		d.cond.Wait()
 	}
 	d.mu.Unlock()
