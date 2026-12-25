@@ -1,5 +1,9 @@
 # 验收索引（Acceptance index）
 
+## v0.1.68 专项核验（d684aa66）
+
+[版本页](releases/v0.1.68.md) 记录发布树及跨仓核验。[机制页](modules/chain-and-memory-0168.md) 列出关联选路、订阅恢复、内存水位和低收益退避的回归入口。原专项的宿主测试和 Apple 构建记录可用于相应路径，iPhone 长时间运行、跨平台设备与真实订阅未在本次文档更新中重验。TestFlight 状态见 [发布事实](modules/ci-release.md)。
+
 ## 2026-12-21 v0.1.66 正式发布验收（`1d02244078`）
 
 > **公开版 v0.1.66**：tag object `fced0a9816ad40e7441543ff93926f5421da440b` → peeled `1d022440784ca5c19917b4c08907950f2a0dd052`，发布 `2026-12-21T11:14:32Z`，11 项附件；Kernel release run 50782264159 success；final:10 签收、最终 CI/产品 gates/Android/Cronet 发布事实见 [ci-release.md](modules/ci-release.md) 与报告 05/06。Satelite v0.1.66 已公开发布并回读（tag 6b87cff…→client 67c3b9e…；Release run 50788976756 success；5 附件；app 0.1.66/code78；published 2026-12-21T11:39:02Z）；TestFlight preflight 50790918802 + upload 50791347628 success（iOS/macOS build 202612211133，仅上传层；Apple-side processing/内部测试组未确认）。下表保留候选/专题的证据命令与边界，不是整专项全部已验的声明。

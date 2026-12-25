@@ -1,6 +1,18 @@
 > **当前操作入口（2026-12-24）**：先用 [Release 构建指引](../../docs/RELEASE-WINDOWS.md) §1–§5 执行；两个 TestFlight 来源见 [GitHub TF 指引](../../docs/TESTFLIGHT-GITHUB.md)，正式来源的本机回退见 [TF 构建指引](../../docs/TESTFLIGHT-MAC.md)。本页的旧章节是历史证据，不能把其中当时的 job 名、手工顺序或失败状态当作今天流程。
 
-## 当前发布入口与证据语义（2026-12-24；E04–E11 本地集成候选，待源码签收）
+## v0.1.68 发布事实（2026-12-25）
+
+| 项 | 核对结果 |
+|---|---|
+| 公开身份 | [v0.1.68](https://github.com/Piggy-Cat-bit-shadow/JiejieBox/releases/tag/v0.1.68) · Release ID `496912977`，2026-12-25T04:33:15Z，正式公开，非草稿、非预发布。tag 对象 `42c2a312231b248f4ec8e147d3ab2c0e9caa5b4b` → `d684aa66b436b0537abc4add23edcf69c2b2e425`。 |
+| 候选审批 | `release-approval/v0.1.68` 对象 `1f9b67f690eb43de9b8195cdc645db02afdcd67e` 指向发布提交。Verify `51715174178`、Release contract `51715174223`、native-macos `51715190514`。 |
+| 正式发布 | [Kernel release](https://github.com/Piggy-Cat-bit-shadow/JiejieBox/actions/runs/51719091907) 的 stage 成功，publish 读取公开版时遇到 404，整次运行失败。[恢复发布](https://github.com/Piggy-Cat-bit-shadow/JiejieBox/actions/runs/51725009103) 成功，工具提交 `572329b73888`，发布代码仍为 `d684aa66`。 |
+| 11 项附件 | Linux amd64、Windows amd64、macOS arm64、Android arm64 内核包，Windows x64 安装器，Apple Libbox、自签 IPA，SFA 双 ABI APK，版本元数据与 SHA256SUMS。无 DMG。SHA256SUMS 的 API digest 为 `sha256:f7f250ad96614bd7c1df88fb0e3f32db3c438f19446d8649341a51471d603e53`。 |
+| 客户端 | SFA `0.1.68/756`，Android pin `319ec9bc`，双 ABI 生产者 `69a53b78`，绑定记录见 [版本页](../releases/v0.1.68.md)。Satelite 按审批 `client_plan.satelite=excluded` 排除。 |
+| TestFlight | 审批计划为 iOS 和 macOS 同版。正式来源预检 `51726875768` 已取消，[预检 51727827185](https://github.com/Piggy-Cat-bit-shadow/JiejieBox/actions/runs/51727827185) 成功，[上传运行 51728821892](https://github.com/Piggy-Cat-bit-shadow/JiejieBox/actions/runs/51728821892) 待回读。独立 iOS 候选、上传、ASC 处理与测试组可用性分别取证。 |
+| 正文 | 正式发布时正文与 tag 树的 `CHANGELOG.md` 本版节一致，原文 1,753 字符。2026-12-25 按用户要求修订公开正文与 testing 日志，补链式代理、内存调度及实际提交统计。核对发布时原文用 `git show v0.1.68:CHANGELOG.md`，当前文案见 [更新日志](../../CHANGELOG.md)。 |
+
+## 历史候选记录（2026-12-24；E04–E11 当时的状态）
 
 - **发布状态与边界：** 最新公开正式版是 `v0.1.67`（`da0687ff6ce7`，2026-12-21T20:57:55Z，11 项附件、无 DMG，Satelite 严格 excluded；TF 仅上传层，ASC 处理未回读）。当前 `release/JIEJIE_VERSION`=`0.1.68` **尚未发布**；v0.1.68 发布正文节已加入本候选 `CHANGELOG.md`，`release-notes.py` 预览可提取（非空），但加入正文改变了候选 SHA，发布前仍须随最终候选重新冻结、重取同 SHA 证据/批准。不要预写发布事实或把它当成已上线。本地候选尚未推送/源码签收；本轮没有真实 GitHub Actions 或 ASC 成功证据。当前操作入口见 [RELEASE-WINDOWS](../../docs/RELEASE-WINDOWS.md)、[GitHub TF](../../docs/TESTFLIGHT-GITHUB.md) 与 [TF Mac 回退](../../docs/TESTFLIGHT-MAC.md)。
 - **E04/E09（Q42、当前 run 恢复与 live evidence）：** Verify 前置是 `check-pin-runs.py --preflight`（仅新 pin 无完成覆盖是结构化 PENDING，实际编译/race/消费继续）。非 dry-run `kernel-release` 的 `freeze` 先核准入批准并按最新 attempt 决定是否复用；已有有效批准但 Verify/contract 最新失败/缺失/在途时，允许本 run 的 reusable child 留下真实 job/step/reference 证据恢复。**E04 严格 pin 覆盖在 `stage` 最前**：standalone 复用仍 `pin-evidence` + `check-pin-runs --at`，in-run Verify 按候选的 `PIN_COVERAGE_JOBS` 做同等全 job/step 核验；dry-run 也过该门。无批准的新候选不能靠 in-run 绕过，native-macos 没有 in-run producer（须最新成功）。后续更新的失败/取消/在途会撤销旧绿；不补 `release/pin-runs.json` 回填。详见 [RELEASE-WINDOWS §1/§3/A.4](../../docs/RELEASE-WINDOWS.md)。

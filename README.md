@@ -1,6 +1,6 @@
 # JiejieBox
 
-> 最新正式发布为 [`v0.1.67`](https://github.com/Piggy-Cat-bit-shadow/JiejieBox/releases/tag/v0.1.67)（2026-12-22）。[下载与升级](#客户端与命令行内核) · [更新日志](CHANGELOG.md) · [版本知识页](KNOWLEDGE/releases/v0.1.67.md)
+> [最新正式发布](https://github.com/Piggy-Cat-bit-shadow/JiejieBox/releases/latest) · [下载与升级](#客户端与命令行内核) · [更新日志](CHANGELOG.md) · [版本知识页](KNOWLEDGE/releases/README.md)
 
 JiejieBox 是基于 [sing-box](https://github.com/SagerNet/sing-box) 开发的跨平台代理内核，面向桌面、移动设备和 Linux 服务端。项目把协议实现、DNS、策略组、链式拨号、TUN 和客户端接入同一套运行时，让一条连接从选路、握手到换网、排空和关闭都有明确的生命周期。双栈网络下，内核结合解析进度、接口能力和近期建连结果安排 IPv4 与 IPv6 的尝试顺序。多协议共享解析、探测与连接资源，转发时尽量移交已有缓冲区，并分别控制突发建连的峰值和设备空闲时的常驻内存。
 
@@ -22,7 +22,7 @@ JiejieBox 是基于 [sing-box](https://github.com/SagerNet/sing-box) 开发的�
 | Linux amd64 | [服务端命令行包](https://github.com/Piggy-Cat-bit-shadow/JiejieBox/releases/latest) · [部署指南](docs/JIEJIE-SERVER.md) |
 | 开发集成 | [Android arm64 内核包与 Apple Libbox](https://github.com/Piggy-Cat-bit-shadow/JiejieBox/releases/latest) · [构建档位](docs/BUILD-PROFILES.md) |
 
-**Android 应用内更新。** SFA 在「设置 → 应用 → 应用版本」显示新版提示时，单击可打开更新窗口，长按可复制版本信息。旧版下载卡在 100% 时，可从[发布页](https://github.com/Piggy-Cat-bit-shadow/JiejieBox/releases/tag/v0.1.67)下载对应架构的 APK，直接覆盖安装。
+**Android 应用内更新。** SFA 在「设置 → 应用 → 应用版本」显示新版提示时，单击可打开更新窗口，长按可复制版本信息。旧版下载卡在 100% 时，可从[发布页](https://github.com/Piggy-Cat-bit-shadow/JiejieBox/releases/latest)下载对应架构的 APK，直接覆盖安装。
 
 从 0.1.67 起，关闭静默安装时由 Android 弹出安装确认，即使启用了 Xposed 模块也会遵循这一选择。若系统要求允许安装未知应用，授权后返回 SFA 即可继续。开启静默安装后，SFA 按所选的系统安装器、Root 或 Shizuku 检查授权。提交后若迟迟收不到安装结果，应用会提示用户确认上次安装的状态，避免重复提交。
 

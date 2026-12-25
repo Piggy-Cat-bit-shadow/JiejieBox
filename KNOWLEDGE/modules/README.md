@@ -1,8 +1,12 @@
 # 模块地图 —— 哪个任务该读哪个文件（Module map — which file to read for which task）
 
+## v0.1.68 机制入口
+
+[链式代理与内存回收](chain-and-memory-0168.md) 说明 UDP 关联的节点租约、订阅局部失败恢复、内存调度、移动端缓冲区与普通 Box 的空闲整理。[版本差异](../releases/v0.1.68.md) · [发布事实](ci-release.md)
+
 ## 2026-12-21 P3-TUN 施工快照（`605d24e228`；历史模块章节）
 
-> 这一节的固定目标是当时 `testing` 候选 `605d24e228`，不是当前发布。最新公开版与现行入口先看 [知识索引](../INDEX.md) 的 v0.1.67 段、[ci-release.md](ci-release.md) 顶部与 [Release 构建指引](../../docs/RELEASE-WINDOWS.md)。下文保留的是那轮施工的模块落点，不用它判断当前 pin 或发布状态。
+> 这一节的固定目标是当时 `testing` 候选 `605d24e228`，不是当前发布。最新公开版与现行入口先看 [知识索引](../INDEX.md) 的最新发布段、[ci-release.md](ci-release.md) 顶部与 [Release 构建指引](../../docs/RELEASE-WINDOWS.md)。下文保留的是那轮施工的模块落点，不用它判断当前 pin 或发布状态。
 
 | 如果你正在修改…… | 阅读 |
 |---|---|

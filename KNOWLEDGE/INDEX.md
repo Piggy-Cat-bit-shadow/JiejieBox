@@ -1,8 +1,13 @@
 # 知识索引：按任务查找文档（Knowledge index — route first, read narrowly）
 
-## 2026-12-24 v0.1.67 最新正式发布入口（`da0687ff6ce7`）
+## 2026-12-25 v0.1.68 正式发布入口
 
-> **当前公开版是 v0.1.67（`published_at=2026-12-21T20:57:55Z`，11 项附件、无 DMG）**：annotated tag `v0.1.67` object `2e46bfe5dd7a9ebdce283ce511e588951111d6f8` → peeled `da0687ff6ce7c7f8354a716b40de57b593930471`；Kernel release run `50889276403` success；Satelite **严格排除**（`client_plan.satelite=excluded`）；TF upload `50898033074` success，build `202612212102`（仅上传层，ASC 处理/内部测试组未证实）。v0.1.68 是当前工作树版本，**尚未发布**，不要为它预写发布事实。完整发布事实见 [ci-release.md](modules/ci-release.md) v0.1.67 节与 [v0.1.67 版本页](releases/v0.1.67.md)。
+- [本版变化与跨仓统计](releases/v0.1.68.md) · [发布事实与下游状态](modules/ci-release.md) · [正式发布索引](releases/README.md)
+- [链式代理与内存管理](modules/chain-and-memory-0168.md) 覆盖 SOCKS5 UDP 关联、策略组选路、Provider 依赖重建、iOS 水位、危急反弹、TUN、PacketFlow 和桌面空闲整理。
+
+## 2026-12-24 v0.1.67 历史发布入口（`da0687ff6ce7`）
+
+> **当时的公开版是 v0.1.67（`published_at=2026-12-21T20:57:55Z`，11 项附件、无 DMG）**：annotated tag `v0.1.67` object `2e46bfe5dd7a9ebdce283ce511e588951111d6f8` → peeled `da0687ff6ce7c7f8354a716b40de57b593930471`；Kernel release run `50889276403` success；Satelite **严格排除**（`client_plan.satelite=excluded`）；TF upload `50898033074` success，build `202612212102`（仅上传层，ASC 处理/内部测试组未证实）。完整发布事实见 [ci-release.md](modules/ci-release.md) v0.1.67 节与 [v0.1.67 版本页](releases/v0.1.67.md)。
 
 | 你的问题 | 去哪 |
 |---|---|

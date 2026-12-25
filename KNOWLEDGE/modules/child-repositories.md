@@ -1,5 +1,9 @@
 # 子仓库与分叉依赖（Child repositories and forked dependencies）
 
+## v0.1.68 正式消费（2026-12-25）
+
+[本版跨仓核验](../releases/v0.1.68.md) §5 记录两端 pin 和实际新增提交。[基线](../BASELINE.md) 列出全部锁定依赖。相对上一版，sing 与 sing-tun 更新，Cronet 的 root / all 及五个受控原生模块前移，Apple 与 Android 客户端更新。Desktop、Dashboard 不变。Cronet 原生模块按实际 replace 取值，五个模块只计一次生成提交。
+
 ## v0.1.66 发布 pin（2026-12-21 公开；source-lock 来自 tag `v0.1.66^{}`）
 
 **这一节是当前候选事实**；`605d24e22869da6e3a89a828444c6bc05b3a5bc2` 的
