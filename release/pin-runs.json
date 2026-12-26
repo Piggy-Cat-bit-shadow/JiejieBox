@@ -3304,11 +3304,11 @@
       "repo": "Piggy-Cat-bit-shadow/sing-tun",
       "branch": "dev",
       "tip": "6a832a205f7d53a3a5e870bf92565a14bfcab988",
-      "pin": "9b2d94171635",
+      "pin": "4de628471148",
       "relation": "ahead",
       "policy": "update",
       "observed_at": "2026-12-23",
-      "note": "2026-12-25 JJB-MEMORY-RECLAIM-CLOSED-LOOP: tracked dev tip observation remains 6a832a205f7d. Candidate pin v0.9.7-0.20261225143307-9b2d94171635 is two local review commits ahead (ce19ae3 lifecycle/receipt bounds, 9b2d941 read-window reset; source tests pass); not pushed yet, remote CI/review pending. Device not verified."
+      "note": "2026-12-26 v0.1.71 M-01 source independently re-reviewed PASS on sing-tun 4de6284711 (v0.9.7-0.20261226165323-4de628471148); accepted for root consumption/publication; tracked dev observation remains 6a832a205f7d, pin ahead. R7 excludes active/pending splice flows from application-drainable detach so RST during blocked splice upload cannot strand GoConn/slabs; fork memory owners retained. No dev ref push or release approved."
     },
     {
       "repo": "Piggy-Cat-bit-shadow/sing-quic",
