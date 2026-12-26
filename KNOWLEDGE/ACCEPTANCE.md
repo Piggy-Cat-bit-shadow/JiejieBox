@@ -6,7 +6,7 @@
 
 - **host/源码验收（固定 `fb760e7b` / `959b88c7`）：** delta6 的 no-layer 17/17 host PASS 与同一归档 18 事件；delta7 的 gate off 分支 0 alloc/0 B、on 文本/顺序一致、pending 12/12+race；delta8 的 below-resume flake 定位于 host goroutine/quiet 噪声并由 b07a test-only 消噪（非产品回退）；delta10/11 的实测授权（38 forecast 不授权 reset/Flow，40 实测至多一次，35 保持/34 退出）、Guard cover 只读一次及 `Finish` 清账、Armed DNS 5s 冷却/512KiB 保留均 PASS；Codex r8 在 `fb760e7b` 签收，r10 签收 M。26 MiB ordinary、23 MiB zeroIdle/quiet 例外，Armed DNS/TUN，Armed TUN 只 idle 不 freeze，旧 Critical permit 不入 Armed；`eligible-not-selected`/own in-flight 等 P1 规则保留。
 - **运行成本/边界：** P0 gate 已修但有残余——no-observer 真实 poll 约 3 alloc/312 B 在 planner，observer-on 约 22 alloc/2.7KB，PowerReport sample ~21µs/3.7KB/49 alloc，Critical 只抑制 CPU profile/自动六 profile 而不阻止周期采样；light snapshot host GC-off ~369B/goroutine TotalAlloc（4MiB 是磁盘预算非 RSS）。早期 22 键台账的 16 `PASS_HOST`/5 `PARTIAL`/1 `BLOCKED_DEVICE` 不透支到本版全项；最终 release CI/审批与公开回读为 `VERIFIED_CI`，不是设备验收。
-- **下游/未验：** Satelite excluded；iPhone TestFlight source=release preflight `51876497328` attempt1 success（仅 probe）、upload `51876701617` attempt1 success（build `202612260920`，authorize 与 sign/export/upload 成功）；durable receipt `f448511c…` 最终 `ios.state=uploaded`、upload_exit=0、uploaded_at `2026-12-26T01:30:08Z`，**已上传，Apple transport 接受；ASC processing/内部测试组 `asc.state=not-checked`，不能写 processed/测试者可用**；macOS TestFlight 本轮未执行（审批覆盖但未运行）。`DEVICE-01` 仍 `BLOCKED_DEVICE`：无 Apple SDK/真机，未证明物理退页、原生堆归因、长期稳定或内存净收益。
+- **下游/未验：** Satelite excluded；iPhone TestFlight source=release preflight `51876497328` attempt1 success（仅 probe）、upload `51876701617` attempt1 success（build `202612260920`，authorize 与 sign/export/upload 成功）；durable receipt `f448511c…` 最终 `ios.state=uploaded`、upload_exit=0、uploaded_at `2026-12-26T01:30:08Z`，**已上传，Apple transport 接受；ASC processing/内部测试组 `asc.state=not-checked`，不能写 processed/测试者可用**；macOS TestFlight 本轮未执行（审批覆盖但未运行）。`DEVICE-01` 仍 `BLOCKED_DEVICE`：最终 M 的 Apple CI 已在真实 macOS runner 用 Xcode 成功编译/打包（非发布 `51869910018`、正式 `51873321192`），但没有真机运行证据，未证明物理退页、原生堆归因、长期稳定或内存净收益。
 
 **验收分栏（用户 2026-12-26 最终意见）：** 架构与权责设计方向通过；工程实现“有条件通过”，发布前要求已按最终候选闭合；运行效率只部分证明，内存收益与长期稳定仍待真机运行数据。不得用架构升级、静态/host 证据或统一 ActionID 替代设备内存效果证明；验收分别回答 Director 对机会处置/失败换手段/低收益升级/完成后继续/压力恢复的责任，以及危机执行后归还控制、资源预算变化、未完成义务与下一步问题的边界。
 
@@ -83,7 +83,7 @@ Apple `KNOWLEDGE` 索引/订正 `422af46`、`1ed649e`、`13fd0dc`、`7931887`）
 | CI 编译与自签 IPA | 父仓 `client-apple.yml` 的 iOS selfsign / macOS+单测运行；结果与产物读回记入本专项台账 | 未在本节前写成 PASS；以台账实际 run 与制品契约回读为准 |
 | 真机/文件提供方/系统打开 | 重签安装、Files/iCloud 回调、系统“文件”打开 BPF、保存后重启加载 | `NEEDS_DEVICE`；`IOS-FI-01`/`IOS-FI-04` 外部缺口 |
 
-宿主没有 Apple 设备、Xcode 或签名身份；静态门禁、结构解析和宿主 Swift 检查不得提升为
+当时本地宿主没有 Apple 设备、Xcode 或签名身份（最终 v0.1.69 的真实 macOS CI 编译/打包另见顶部；本地检查仍不得替代）；静态门禁、结构解析和宿主 Swift 检查不得提升为
 真机或 Swift 类型检查结果。
 
 ## 0.1.64 定向复检（Scoped acceptance）

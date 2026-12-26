@@ -572,7 +572,7 @@ External repositories
 | refs 文件不能静默恢复双来源固定 | VERIFIED_SOURCE + VERIFIED_UNIT | `sed -n '88,105p' scripts/ci/apple-client-source.sh`；断言它 grep 的是**文件**而非环境 —— `ece0fb9d2` |
 | 固定修订处的 ABI 调用点兼容性 | Android 静态探针本地通过；Swift 名义扫描因符号链接物化/缺失目标而不完整，且确切目标的 CI ABI 结果为 PARTIAL | 对每个客户端运行 `probe-accessors.py`；完整门禁需要 `gobind` 与有效检出 |
 | Android AAR 来源与架构 | **UNVERIFIED（仅声明）** | `android-core-arm64.yml` |
-| 任一平台上的设备行为 | **UNVERIFIED** —— 无设备、无 SDK、无 Xcode | — |
+| 任一平台上的设备行为 | **UNVERIFIED** —— 无真机设备行为证据；最终 v0.1.69 已有真实 macOS CI Xcode 编译/打包（非发布 `51869910018`、正式 `51873321192`） | — |
 
 ---
 

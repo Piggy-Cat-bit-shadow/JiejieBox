@@ -29,7 +29,7 @@
 
 - Android 客户端 **`f39c96c3d4f280a359c5627eb15601fbde0ab465`** = `0.1.69/757`。相对前 pin 仅 `version.properties` 的 `VERSION_CODE 756→757`、`VERSION_NAME 0.1.68→0.1.69`；SFA signed APK 首次 kernel run 因版本与内核不符真实失败，修正后通过。lock 字节、sing-ffi Kotlin 源/AAR 未改；AAR 的源码/runtime 仍是 `fb760e7be`。
 - producer kernel `fb760e7be`：ARM64 run `51849047710` attempt1；x86_64 run `51849077760` attempt1。最终 `release/android-libbox-binding.json`：ARM64 libbox 32,638,433 B/`15161164…`、legacy 28,036,222 B/`1e0deec7…`；x86_64 libbox 34,850,353 B/`a8939726…`、legacy 30,159,796 B/`82d6a0fc…`。consumer lock_sha256 `7924c8e8…`；build_inputs source 2973/`3149f21b…`，含版本 2974/`300420a7…`；selector proof/candidate 证据已记录。公开 SFA 双 APK 见 Release 资产；真机 VPNService/Doze 未验。
-- 自签 IPA：`jiejie-ios-selfsign-unsigned-0.1.69.ipa`，52,103,797 B，sha256 `e31cfd3aa243ea10f208aad0881668d1342e18e7db01340082ceddf8e748ef96`；ZIP 901 entries/testzip None；Info `CFBundleIdentifier=io.jiejiebox.app`、`CFBundleShortVersionString=0.1.69`、`CFBundleVersion=169`；无 `embedded.mobileprovision`/`CodeSignature`，符合 unsigned 设计。`jiejie-libbox-apple-0.1.69.tar.gz` 同公开；Apple pin `e16ed4ed5a48959af049e1724661a5d66a0bb896` 未变，无 Apple SDK/真机结论。
+- 自签 IPA：`jiejie-ios-selfsign-unsigned-0.1.69.ipa`，52,103,797 B，sha256 `e31cfd3aa243ea10f208aad0881668d1342e18e7db01340082ceddf8e748ef96`；ZIP 901 entries/testzip None；Info `CFBundleIdentifier=io.jiejiebox.app`、`CFBundleShortVersionString=0.1.69`、`CFBundleVersion=169`；无 `embedded.mobileprovision`/`CodeSignature`，符合 unsigned 设计。`jiejie-libbox-apple-0.1.69.tar.gz` 同公开；Apple pin `e16ed4ed5a48959af049e1724661a5d66a0bb896` 未变；真实 Apple CI 用 Xcode 编译/打包通过（非发布 `51869910018`、正式 `51873321192`），仍无真机结论。
 
 ## 四、TestFlight 与 Satelite
 

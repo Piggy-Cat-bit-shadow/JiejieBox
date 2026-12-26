@@ -23,7 +23,7 @@
 | Mieru 旧 UDP 默认禁用、`allow_insecure_legacy_udp`、低层绕过范围 | [mieru.md](mieru.md) |
 | Hysteria1/H2/TUIC fragment 预算与 TTL | [receive-budget-and-memory-gate.md](receive-budget-and-memory-gate.md) |
 | 零长度 UDP waiter、guard copy/waiter/batch 所有权、XHTTP 池轮换 | [buffer-ownership.md](buffer-ownership.md) |
-| 当前候选 pin、新 fork、Cronet 四层身份 | [child-repositories.md](child-repositories.md) |
+| 当前正式版 v0.1.69 pin、新 fork、Cronet 四层身份 | [child-repositories.md](child-repositories.md) |
 | 该历史候选的 CI/测试状态（不是当前发布事实） | [ci-release.md](ci-release.md) 当前入口/历史事实与 [报告 05](../reports/p3-tun-integration-2026-12-21/05-verification-and-ci-evidence.md) |
 | 本会话 Debug 方法、时间线、证据与开放门禁 | [P3-TUN 报告目录](../reports/p3-tun-integration-2026-12-21/README.md) |
 
