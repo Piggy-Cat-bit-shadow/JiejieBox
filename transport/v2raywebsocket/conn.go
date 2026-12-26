@@ -74,6 +74,9 @@ func (c *WebsocketConn) Close() error {
 			// A peer Close handler already owns the terminal exchange. It
 			// consumes our peer's payload and writes the single reply; wait
 			// for that winner to finish instead of truncating its frame.
+			// If the peer sent only a Close header and stalled, expire the
+			// owner's payload read so this Close remains bounded too.
+			_ = c.Conn.SetReadDeadline(time.Now())
 			<-c.terminalDone
 			return
 		}
@@ -175,6 +178,15 @@ func (c *WebsocketConn) handlePeerClose(header ws.Header, reader io.Reader) erro
 	// peer begin draining our partial frame, which could turn the blocked
 	// write into a success before it observes the deadline.
 	c.Writer.writeAccess.Lock()
+	// Bound the peer payload read. A peer that sent only the Close header
+	// must not be able to keep the owned terminal state open indefinitely.
+	if err := c.Conn.SetReadDeadline(time.Now().Add(C.TCPTimeout)); err != nil {
+		c.Writer.abortClose.Store(true)
+		c.Writer.writeAccess.Unlock()
+		_ = c.closeRaw()
+		c.closeErr = err
+		return terminalPeerClosed()
+	}
 	payload := make([]byte, int(header.Length))
 	if len(payload) > 0 {
 		if _, err := io.ReadFull(reader, payload); err != nil {
@@ -185,6 +197,7 @@ func (c *WebsocketConn) handlePeerClose(header ws.Header, reader io.Reader) erro
 			return err
 		}
 	}
+	_ = c.Conn.SetReadDeadline(time.Time{})
 	if c.Writer.abortClose.Load() {
 		// A partial frame has an unknown boundary or setting its interrupt
 		// deadline failed. Finish raw without appending another frame.

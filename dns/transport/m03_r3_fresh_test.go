@@ -113,3 +113,49 @@ func TestM03FreshSerialIdleCanceled(t *testing.T) {
 		t.Fatalf("canceled serial acquire got idle=%v err=%v", got == c, err)
 	}
 }
+
+// A canceled first collector must not consume the new connection's
+// sharedClaimed marker. The next caller has to receive created=true so its
+// exchange starts the shared recvLoop; otherwise replies sit unread.
+func TestM03R4CanceledFirstCollectorKeepsCreatedClaim(t *testing.T) {
+	pool := NewConnPool(ConnPoolOptions[*m03PoolConn]{
+		Mode:    ConnPoolSingle,
+		IsAlive: func(conn *m03PoolConn) bool { return conn != nil },
+		Close:   func(*m03PoolConn, error) {},
+	})
+	t.Cleanup(func() { _ = pool.Close() })
+	dialed := &m03PoolConn{id: 1}
+	done := &connPoolConnect[*m03PoolConn]{done: make(chan struct{})}
+	close(done.done)
+	pool.access.Lock()
+	current := pool.state
+	current.hasShared = true
+	current.shared = dialed
+	current.sharedCtx = context.Background()
+	current.all[dialed] = struct{}{}
+	current.sharedClaimed = false
+	current.sharedWaiters = 1
+	pool.access.Unlock()
+	canceled, cancel := context.WithCancel(context.Background())
+	cancel()
+	if _, _, _, _, err := pool.collectSharedContext(canceled, current, done, true); !errors.Is(err, context.Canceled) {
+		t.Fatalf("canceled first collector err=%v", err)
+	}
+	pool.access.Lock()
+	claimedAfterCancel := current.sharedClaimed
+	pool.access.Unlock()
+	if claimedAfterCancel {
+		t.Fatal("canceled first collector consumed sharedClaimed")
+	}
+	pool.access.Lock()
+	current.sharedWaiters++
+	pool.access.Unlock()
+	next, _, created, retry, err := pool.collectSharedContext(context.Background(), current, done, false)
+	if err != nil || retry {
+		t.Fatalf("next collector err=%v retry=%v", err, retry)
+	}
+	if next != dialed || !created {
+		t.Fatalf("next caller conn match=%v created=%v, want true/true", next == dialed, created)
+	}
+	pool.Release(next, true)
+}

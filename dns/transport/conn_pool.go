@@ -814,18 +814,9 @@ func (p *ConnPool[T]) acquireShared(ctx context.Context, dial func(context.Conte
 
 		select {
 		case <-state.done:
-			conn, connCtx, created, retry, err := p.collectShared(current, state, startDial)
+			conn, connCtx, created, retry, err := p.collectSharedContext(ctx, current, state, startDial)
 			if retry {
 				continue
-			}
-			if err == nil {
-				if ctxErr := ctx.Err(); ctxErr != nil {
-					// state.done and ctx.Done may both be ready when the
-					// dial completes; a canceled waiter must not receive a
-					// lease merely because the select chose state.done.
-					p.Release(conn, true)
-					return zero, nil, false, ctxErr
-				}
 			}
 			return conn, connCtx, created, err
 		case <-ctx.Done():
@@ -919,9 +910,25 @@ func (p *ConnPool[T]) connectSingle(current *connPoolState[T], state *connPoolCo
 }
 
 func (p *ConnPool[T]) collectShared(current *connPoolState[T], state *connPoolConnect[T], startDial bool) (T, context.Context, bool, bool, error) {
+	return p.collectSharedContext(context.Background(), current, state, startDial)
+}
+
+func (p *ConnPool[T]) collectSharedContext(ctx context.Context, current *connPoolState[T], state *connPoolConnect[T], startDial bool) (T, context.Context, bool, bool, error) {
 	var zero T
 
 	p.access.Lock()
+	// state.done and ctx.Done may both be ready when a dial completes. Check
+	// cancellation before decrementing the waiter or claiming sharedClaimed:
+	// otherwise the canceled first collector leaves created=false for the next
+	// caller, which would then skip starting recvLoop for the new connection.
+	if err := ctx.Err(); err != nil {
+		retiredConn, cause, shouldRetire := p.releaseSharedWaiterLocked(current)
+		p.access.Unlock()
+		if shouldRetire {
+			p.options.Close(retiredConn, cause)
+		}
+		return zero, nil, false, false, err
+	}
 	current.sharedWaiters--
 	if state.err != nil {
 		err := state.err

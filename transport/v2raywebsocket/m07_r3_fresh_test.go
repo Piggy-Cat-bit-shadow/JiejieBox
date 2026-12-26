@@ -117,3 +117,41 @@ func TestM07FreshPeerTerminal(t *testing.T) {
 		}
 	}
 }
+
+// A peer that sends only the Close frame header and stalls must not keep a
+// concurrent local Close waiting forever. Local Close expires the owner's
+// payload read and both operations finish with one raw close.
+func TestM07R4PeerCloseHeaderStallBoundedByLocalClose(t *testing.T) {
+	raw, peer := net.Pipe()
+	defer peer.Close()
+	base := &reviewRaw{Conn: raw}
+	c := NewConn(base, nil, ws.StateClientSide)
+	defer c.Close()
+	_ = peer.SetDeadline(time.Now().Add(2 * time.Second))
+	readDone := make(chan error, 1)
+	go func() {
+		_, err := c.Read(make([]byte, 16))
+		readDone <- err
+	}()
+	frame := ws.NewCloseFrame(ws.NewCloseFrameBody(ws.StatusNormalClosure, ""))
+	// Only the header reaches the wrapper; the two payload bytes are withheld.
+	if err := ws.WriteHeader(peer, frame.Header); err != nil {
+		t.Fatal(err)
+	}
+	time.Sleep(20 * time.Millisecond)
+	closeDone := make(chan error, 1)
+	go func() { closeDone <- c.Close() }()
+	select {
+	case <-closeDone:
+	case <-time.After(time.Second):
+		t.Fatal("local Close stayed blocked behind stalled peer Close payload")
+	}
+	select {
+	case <-readDone:
+	case <-time.After(time.Second):
+		t.Fatal("Read stayed blocked behind stalled peer Close payload")
+	}
+	if got := base.closes.Load(); got != 1 {
+		t.Fatalf("raw closes=%d, want 1", got)
+	}
+}
