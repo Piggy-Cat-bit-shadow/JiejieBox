@@ -15,7 +15,7 @@
 | 范围 | `v0.1.68^{}..v0.1.69^{}`：114 提交（first-parent 114、merge 0），218 文件 / +28,299 −1,121 |
 | 发布运行 | `Kernel release` **51873321192 attempt 1 completed/success**；freeze、windows、desktop、apple resolve/libbox/ios/ios-selfsign、linux、SFA signed APKs、macos arm64、android frozen、stage、publish 等必需 job 全部成功 |
 | 附件 | **11 项，总 472,060,999 B**：4 个 sing-box tarball（linux-amd64、windows-amd64、macos-arm64、android-arm64）、`jiejie-libbox-apple-0.1.69.tar.gz`、`jiejie-ios-selfsign-unsigned-0.1.69.ipa`、`Jiejiebox-v0.1.69-windows-x64.exe`、`JiejieBox-0.1.69-arm64-v8a.apk`、`JiejieBox-0.1.69-x86_64.apk`、`JiejieBox-version-metadata.json`、`SHA256SUMS`；无 DMG、无 Satelite 资产 |
-| 摘要/正文 | 11 个资产全量下载，API 11 个 SHA-256 digest 全匹配，`SHA256SUMS` 10 条本地复核全过；`SHA256SUMS` 1,035 B、sha256 `14e81b613292e4ac6d8ec3fa3db7433bef1035c65e0a00559592fe4043ef9b67`。API 正文 13,547 UTF-8 bytes，sha256 `272e3f493c20ffcfbec009b016aa00a325d365375598c4890b3e25711941a4d0`；与 tag `CHANGELOG.md` v0.1.69 节经 `release-notes.py` 提取一致（CRLF 规范化后） |
+| 摘要/正文 | 11 个资产全量下载，API 11 个 SHA-256 digest 全匹配，`SHA256SUMS` 10 条本地复核全过；`SHA256SUMS` 1,035 B、sha256 `14e81b613292e4ac6d8ec3fa3db7433bef1035c65e0a00559592fe4043ef9b67`。发布时 API 正文 13,547 UTF-8 bytes，sha256 `272e3f493c20ffcfbec009b016aa00a325d365375598c4890b3e25711941a4d0`；与 tag `CHANGELOG.md` v0.1.69 节经 `release-notes.py` 提取一致（CRLF 规范化后）。发布后正文修订见[发布事实](../../KNOWLEDGE/modules/ci-release.md) |
 
 **最终 runtime 与发布输入分开。** Codex r8 签收 runtime `fb760e7bef6c57f1be7369a755c7eddb60481d6d`；其后 `clients/android@f39c96c` 只机械改版本属性（0.1.68/756→0.1.69/757），`J=34fdaef4a7` 为 pin、`K=0cf44f8823` 为 selector proof、root L/M 仅 `.github/workflows/client-apple.yml` 给 Apple regression tests 传 resolved `APPLE_CLIENT_SHA` 并在 signing suite 后 `unset APPLE_CLIENT_SHA APPLE_CLIENT_REF`，避免污染 source-selection 临时仓。r9 发现该泄漏，r10 签收 M；**不是运行时源码变化**。更早被否候选 I/K 的 approval 从未对应公开 tag/Release，最终只保留有效审批。
 
@@ -27,7 +27,7 @@
 
 ## 三、Android/SFA 与自签
 
-- Android 客户端 **`f39c96c3d4f280a359c5627eb15601fbde0ab465`** = `0.1.69/757`。相对前 pin 仅 `version.properties` 的 `VERSION_CODE 756→757`、`VERSION_NAME 0.1.68→0.1.69`；SFA signed APK 首次 kernel run 因版本与内核不符真实失败，修正后通过。lock 字节、sing-ffi Kotlin 源/AAR 未改；AAR 的源码/runtime 仍是 `fb760e7be`。
+- Android 客户端 **`f39c96c3d4f280a359c5627eb15601fbde0ab465`** = `0.1.69/757`。相对上一正式版 pin 先由 `801365de` 更新双 ABI 绑定，再由 `f39c96c` 修改 `version.properties` 的 `VERSION_CODE 756→757`、`VERSION_NAME 0.1.68→0.1.69`；SFA signed APK 首次 kernel run 因版本与内核不符真实失败，修正后通过。相对直接父提交，lock 与 AAR 未改。相对上一正式版，lock 与双 ABI AAR 摘要均有变化，sing-ffi Kotlin 源码未改。AAR 生产者为 `fb760e7be`。
 - producer kernel `fb760e7be`：ARM64 run `51849047710` attempt1；x86_64 run `51849077760` attempt1。最终 `release/android-libbox-binding.json`：ARM64 libbox 32,638,433 B/`15161164…`、legacy 28,036,222 B/`1e0deec7…`；x86_64 libbox 34,850,353 B/`a8939726…`、legacy 30,159,796 B/`82d6a0fc…`。consumer lock_sha256 `7924c8e8…`；build_inputs source 2973/`3149f21b…`，含版本 2974/`300420a7…`；selector proof/candidate 证据已记录。公开 SFA 双 APK 见 Release 资产；真机 VPNService/Doze 未验。
 - 自签 IPA：`jiejie-ios-selfsign-unsigned-0.1.69.ipa`，52,103,797 B，sha256 `e31cfd3aa243ea10f208aad0881668d1342e18e7db01340082ceddf8e748ef96`；ZIP 901 entries/testzip None；Info `CFBundleIdentifier=io.jiejiebox.app`、`CFBundleShortVersionString=0.1.69`、`CFBundleVersion=169`；无 `embedded.mobileprovision`/`CodeSignature`，符合 unsigned 设计。`jiejie-libbox-apple-0.1.69.tar.gz` 同公开；Apple pin `e16ed4ed5a48959af049e1724661a5d66a0bb896` 未变；真实 Apple CI 用 Xcode 编译/打包通过（非发布 `51869910018`、正式 `51873321192`），仍无真机结论。
 
