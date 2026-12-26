@@ -3383,12 +3383,12 @@
     {
       "repo": "Piggy-Cat-bit-shadow/sing-vmess",
       "branch": "dev",
-      "tip": "0fd6b4954fb2e87b64b44844a6aa1cf921e0edc6",
-      "pin": "0fd6b4954fb2",
+      "tip": "35c50919dc4a53b706fc5d019fd47f33d7a89f72",
+      "pin": "35c50919dc4a",
       "relation": "identical",
       "policy": "update",
-      "observed_at": "2026-12-21",
-      "note": "2026-12-21 round26 new fork consume: sing-vmess dev tip 0fd6b4954fb2, pin v0.2.9-0.20261220202826-0fd6b4954fb2 (VLESS Vision short header caching, VMess AEAD/legacy short reads, AEAD nonce exhaustion at 65537)."
+      "observed_at": "2026-12-26",
+      "note": "2026-12-26 v0.1.71 M-07 candidate: sing-vmess dev tip 35c50919dc4a, pin v0.2.9-0.20261226144938-35c50919dc4a (Round26 Vision/EOF fixes retained; MuxConnWrapper StatusEnd closes per-dial transport exactly once, EOF is stable, sibling streams unaffected). Fork dev promotion pending independent review; candidate currently on fork branch v171/m07-eof."
     },
     {
       "repo": "Piggy-Cat-bit-shadow/mieru",

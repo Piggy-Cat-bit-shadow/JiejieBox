@@ -90,8 +90,8 @@ github.com/Piggy-Cat-bit-shadow/sing-shadowsocks2 v0.0.0-20261220220941-0683bfcb
 github.com/Piggy-Cat-bit-shadow/sing-shadowsocks2 v0.0.0-20261220220941-0683bfcbab71/go.mod h1:RnXS0lExcDAovvDeniJ4IKa2IuChrdipolPYWBv9hWQ=
 github.com/Piggy-Cat-bit-shadow/sing-tun v0.9.7-0.20261225143307-9b2d94171635 h1:h8/BhDjab0Qwk2xeGo4B/A7ZY/XilJOQbfQ8RIC7dB8=
 github.com/Piggy-Cat-bit-shadow/sing-tun v0.9.7-0.20261225143307-9b2d94171635/go.mod h1:4zbFh2PyjeJikVCvcjdOC+wL71Jg6Kw+z5OKrLRdfOk=
-github.com/Piggy-Cat-bit-shadow/sing-vmess v0.2.9-0.20261220202826-0fd6b4954fb2 h1:SVkDOMfhefUIA3TUVzGGk9I+m2sCiR2eoHfWhk22YaQ=
-github.com/Piggy-Cat-bit-shadow/sing-vmess v0.2.9-0.20261220202826-0fd6b4954fb2/go.mod h1:P11scgTxMxVVQ8dlM27yNm3Cro40mD0+gHbnqrNGDuY=
+github.com/Piggy-Cat-bit-shadow/sing-vmess v0.2.9-0.20261226144938-35c50919dc4a h1:6CVWaLVCg0W4Pz/OYtQdc7RcUwAg0H4HfiZrUS3r824=
+github.com/Piggy-Cat-bit-shadow/sing-vmess v0.2.9-0.20261226144938-35c50919dc4a/go.mod h1:P11scgTxMxVVQ8dlM27yNm3Cro40mD0+gHbnqrNGDuY=
 github.com/Piggy-Cat-bit-shadow/utls v1.8.8-0.20261220160810-c6684e030883 h1:gs1sK2gvaNgOmlVULq5XZ5NFwz3tPLG3qsQFZ49lJls=
 github.com/Piggy-Cat-bit-shadow/utls v1.8.8-0.20261220160810-c6684e030883/go.mod h1:kncGGVhFaoGn5M3pFe3SXhZCzsbCJayNOH4UEqTKTko=
 github.com/Piggy-Cat-bit-shadow/wireguard-go v0.8.0-awg.4.0.20261220201525-20c14314dacf h1:oAPZrK9AzoGsyeHtFcJUSZVnkGFreSuyeQQrHa1SD/4=

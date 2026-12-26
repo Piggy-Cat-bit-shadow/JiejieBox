@@ -105,7 +105,7 @@
       "slug": "Piggy-Cat-bit-shadow/sing-vmess",
       "branch": "dev",
       "policy": "update",
-      "note": "Round26 new fork replace: upstream module github.com/sagernet/sing-vmess now routes to Piggy-Cat-bit-shadow/sing-vmess dev (pushed tip 0fd6b4954fb2e87b64b44844a6aa1cf921e0edc6, v0.2.9-0.20261220202826-0fd6b4954fb2). Fixes VLESS Vision short fragmented initial header caching, VMess AEAD/legacy short header reads, and rejects AEAD nonce wrap after 65,536 chunks while preserving clean EOF."
+      "note": "Round26 new fork replace: upstream module github.com/sagernet/sing-vmess routes to Piggy-Cat-bit-shadow/sing-vmess. 2026-12-26 v0.1.71 M-07 candidate replace tip 35c50919dc4a53b706fc5d019fd47f33d7a89f72, v0.2.9-0.20261226144938-35c50919dc4a; retains VLESS Vision short fragmented initial header caching, VMess AEAD/legacy short header reads, AEAD nonce wrap rejection and adds MuxConnWrapper StatusEnd close/Eof ownership fix. Fork dev promotion pending review."
     },
     {
       "module": "github.com/enfein/mieru/v3",
