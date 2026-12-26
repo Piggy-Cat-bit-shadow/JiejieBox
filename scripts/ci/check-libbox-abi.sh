@@ -60,13 +60,13 @@ CONTRACT_CHECK="$script_dir/libbox-ffi-contract.py"
 # 801365de2f02 is the binding-generated v0.1.69 client commit on verified 319ec9bca2bd.
 # It changed only the 12 libbox.lock.properties fields to record the new ARM64/x86_64
 # producers at fb760e7bef6c (runs 51849047710 and 51849077760).
-# f39c96c3d4f2 was the v0.1.69 release version pin. For v0.1.70 two commits were added:
-# 3edf0cee94df is the binding-generated lock-only commit for the new real ARM64 run
-# 51914505718 and x86_64 run 51914509720 at kernel 7c62e7e5f5e1; its direct child
-# 4f4113eb1286 changes only version.properties (VERSION_CODE 757 -> 758, VERSION_NAME
-# 0.1.69 -> 0.1.70). Neither moves sing-ffi Kotlin sources; the real AAR bytes are bound
-# in release/android-libbox-binding.json. selector proof still requires the real workflow.
-VERIFIED_ANDROID_SHA="4f4113eb128695f5cb9b6579f61768759a3541ec"
+# f39c96c3d4f2 was the v0.1.69 release version pin. v0.1.70 adds the version bump
+# 4f4113eb1286 (VERSION_CODE 757 -> 758, VERSION_NAME 0.1.69 -> 0.1.70), then
+# ed0a251201bb is the binding-generated lock-only commit for the repaired candidate's real
+# ARM64 run 51925178913 and x86_64 run 51925183790 at kernel fbcaa819efb4. The lock only
+# updates the frozen producer bytes; sing-ffi Kotlin sources are unchanged and the proof is
+# recorded by the binding workflow.
+VERIFIED_ANDROID_SHA="ed0a251201bb6b56ab90c76e33f68118433d8071"
 # e16ed4ed is the v0.1.69 Apple pin on top of verified 3cd7d437. b6781677 is its v0.1.70
 # child: local subscriptions suspend in background, foreground cadence is ordinary3s/live1s,
 # and live demand is view-owned. It does not move Frameworks/Libbox, Sources/Libbox or

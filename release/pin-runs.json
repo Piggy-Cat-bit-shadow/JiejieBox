@@ -3423,12 +3423,12 @@
     {
       "repo": "Piggy-Cat-bit-shadow/sing-box-for-android",
       "branch": "main",
-      "tip": "4f4113eb128695f5cb9b6579f61768759a3541ec",
-      "pin": "4f4113eb128695f5cb9b6579f61768759a3541ec",
+      "tip": "ed0a251201bb6b56ab90c76e33f68118433d8071",
+      "pin": "ed0a251201bb6b56ab90c76e33f68118433d8071",
       "relation": "identical",
       "policy": "update",
       "observed_at": "2026-12-26",
-      "note": "2026-12-26 v0.1.70: dual-ABI producers at kernel 7c62e7e5f5e1 (ARM64 run51914505718 attempt1; x86_64 run51914509720 attempt1) bound through real artifacts; lock-only client 3edf0cee94df pushed to main, then direct child 4f4113eb1286 bumps version.properties to 0.1.70/758. selector_proof stale pending the real binding workflow."
+      "note": "2026-12-26 v0.1.70 repaired candidate: dual-ABI producers at kernel fbcaa819efb4 (ARM64 run51925178913 attempt1; x86_64 run51925183790 attempt1) bound through real artifacts; lock-only client ed0a251201bb pushed to main on version bump commit 4f4113eb1286 (0.1.70/758). selector_proof stale pending the real binding workflow."
     },
     {
       "repo": "Piggy-Cat-bit-shadow/sing-box-for-desktop",
