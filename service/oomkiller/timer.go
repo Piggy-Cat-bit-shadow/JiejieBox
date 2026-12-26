@@ -477,6 +477,9 @@ type adaptiveTimer struct {
 	// diagnostics is the optional additive read-only event feed (memory_diagnostics.go). It is
 	// nil unless a MemoryDiagnosticObserver is installed; nil keeps every old path cost-free.
 	diagnostics atomic.Pointer[MemoryDiagnosticObserver]
+	// powerReport points at the owning Service's observer atomic; nil in bare timer fixtures.
+	// It is read lock-free, and callbacks run only after t.access has been released.
+	powerReport *atomic.Pointer[powerReportHooks]
 	// memoryDiagnosticReboundWatch is the read-only post-retest rebound tracker. It is only
 	// touched under t.access and has no effect on any scheduling decision.
 	memoryDiagnosticReboundWatch memoryDiagnosticReboundWatch
@@ -1381,6 +1384,7 @@ func (t *adaptiveTimer) poll() {
 		t.pendingPressureBaseline = false
 	}
 	previousState := t.state
+	previousPressure := tun.MemoryPressure(t.pressure.Load())
 	t.state = t.nextState(sample)
 	if t.state != pressureStateTriggered {
 		t.crisisOwed = false
@@ -1473,6 +1477,7 @@ func (t *adaptiveTimer) poll() {
 	// stop() had already published None; doing it here makes "the last published state of a stopped
 	// instance" a statement the lock guarantees rather than one the scheduler happens to preserve.
 	t.pressure.Store(uint32(state.memoryPressure()))
+	pressureChanged := state.memoryPressure() != previousPressure
 	if publish := t.publishPressure; publish != nil {
 		// Authority publication is pure accounting (single short mutex, no owner code). It is
 		// inside this lock so snapshot Version order is the same as the state/atom publication
@@ -1631,6 +1636,9 @@ func (t *adaptiveTimer) poll() {
 	// barrier is Done, so a stop cannot return while an old timer is still inside the sink.
 	t.flushMemoryDiagnostics()
 	defer t.pressureCallbacks.Done()
+	if pressureChanged {
+		t.notifyPowerReportPressureChanged()
+	}
 	t.deliverMemoryDirectorTUNCancel()
 	if tunGateRelease != 0 {
 		if t.memoryDirectorTUNReleaseGate(tunGateRelease) {
@@ -1859,6 +1867,7 @@ func (t *adaptiveTimer) releaseIdleMemory(sample memorySample, connections int) 
 	t.pressureCallbacks.Add(1)
 	t.access.Unlock()
 
+	t.notifyPowerReportBeforeReclaim()
 	t.runIdleReclaimLocked(&reclaimRequest{kind: reclaimIdle, sample: sample, connections: connections})
 
 	t.access.Lock()
@@ -2749,6 +2758,11 @@ func (t *adaptiveTimer) runReclaim(request *reclaimRequest) {
 	if stopped {
 		return
 	}
+	// The queued executor has acquired the shared claim and crossed the lifecycle boundary. Report
+	// the before-reclaim edge on this goroutine, with t.access released, immediately before the
+	// actual owner/GC work. The callback is a cheap coalesced request and never waits for a
+	// provider, so it cannot delay a crisis pass.
+	t.notifyPowerReportBeforeReclaim()
 	completed = true
 	switch request.kind {
 	case reclaimIdle:
@@ -5012,7 +5026,9 @@ func (t *adaptiveTimer) releaseMemory() {
 // timers keep their pre-existing behavior: atom Critical, no Guard advance from this path.
 func (t *adaptiveTimer) publishReclaimCriticalPressure() (coverArmed bool) {
 	t.access.Lock()
+	previousPressure := tun.MemoryPressure(t.pressure.Load())
 	t.pressure.Store(uint32(tun.MemoryPressureCritical))
+	pressureChanged := previousPressure != tun.MemoryPressureCritical
 	publish := t.publishCriticalPressure
 	if publish != nil {
 		wasTriggered := t.state == pressureStateTriggered
@@ -5108,6 +5124,9 @@ func (t *adaptiveTimer) publishReclaimCriticalPressure() (coverArmed bool) {
 		if hook := t.afterPressurePublished; hook != nil {
 			hook()
 		}
+	}
+	if pressureChanged {
+		t.notifyPowerReportPressureChanged()
 	}
 	return coverArmed
 }

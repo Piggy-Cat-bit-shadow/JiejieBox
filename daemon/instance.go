@@ -413,11 +413,15 @@ func (i *Instance) Close() error {
 		i.instance.DisableCopyBufferObservation()
 	}
 	unregister := i.powerReportUnregister
+	oomService := i.powerReportOOM
 	i.powerReportUnregister = nil
 	i.powerReportManager = nil
 	i.powerReportOOM = nil
 	i.powerReportWiredRecorder = nil
 	i.powerReportAccess.Unlock()
+	if oomService != nil {
+		oomService.SetPowerReportHooks(nil, nil)
+	}
 	if unregister != nil {
 		unregister()
 	}
@@ -503,12 +507,14 @@ func (i *Instance) syncPowerReportWiring() {
 	if recorder == nil {
 		i.powerReportOOM.SetReclaimSink(nil)
 		i.powerReportOOM.DisableMemoryDiagnostics()
+		i.powerReportOOM.SetPowerReportHooks(nil, nil)
 		i.powerReportWiredRecorder = nil
 		return
 	}
 	i.powerReportOOM.SetReclaimSink(recorder)
 	diagnosticSink := &oomMemoryDiagnosticSink{manager: i.powerReportManager, generation: i.instanceIdentity}
 	diagnosticSink.observer = i.powerReportOOM.EnableMemoryDiagnostics(diagnosticSink)
+	i.installPowerReportPressureHooksLocked()
 	i.powerReportWiredRecorder = recorder
 }
 

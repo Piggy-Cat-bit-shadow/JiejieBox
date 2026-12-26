@@ -65,6 +65,9 @@ type Service struct {
 	// diagnostics is the optional additive memory-diagnostics feed. It is nil until
 	// EnableMemoryDiagnostics installs one; nil means every old path stays cost-free.
 	diagnostics atomic.Pointer[MemoryDiagnosticObserver]
+	// powerReportHooks is the optional Power Report observer pair installed by daemon wiring.
+	// It is shared by the current and future adaptiveTimers; nil keeps every old path unchanged.
+	powerReportHooks atomic.Pointer[powerReportHooks]
 }
 
 // EnableMemoryDiagnostics installs (or replaces) the optional read-only diagnostics feed for this
@@ -658,6 +661,9 @@ func (s *Service) startTimer() error {
 	}
 	timer := newAdaptiveTimer(s.logger, s.network, s.connections, service.FromContext[adapter.CacheFile](s.ctx), s.recorder, &s.pressure, s.timerConfig)
 	timer.memoryDirectorLifecycleGeneration = s.lifecycleGeneration
+	// The timer reads the Service-owned atomic hook pointer directly. Recording-state rewiring and
+	// timer start/stop can then race without copying stale callbacks into a new timer.
+	timer.powerReport = &s.powerReportHooks
 	if observer := s.diagnostics.Load(); observer != nil {
 		timer.diagnostics.Store(observer)
 	}
