@@ -104,3 +104,28 @@ Codex `review:3`（请求 `31af06e4-344a-4860-8268-7eaa198f7e5b`，回执 `codex
 - WSL Linux Go 1.27.4 `CGO_ENABLED=1` `go test -mod=readonly -tags with_quic -race ./transport/sip003 ./transport/v2raywebsocket ./transport/v2rayquic ./protocol/shadowsocks/... -count=1` → PASS (`m07b/FINAL-WS-WSL-RACE.log`)。此前 `WS-R2-ALL.log` 默认包回归也 exit0。
 
 **状态：** `M-07-WSCLOSE` 为 `READY_FOR_REVIEW`；连同已整改 M-07b（sing-vmess `2a72617bfd39`，root 候选已含 pin）新固定源码候选 `JieJieBox@436de5fb6a944d1d18e3bc6253d0023f2b5ae164` 待提交 Codex 下一轮复审。M-04 已被 Codex 签收且仅授权并完成 sing 两条正式引用快进；该授权不包含 M-07，sing-vmess dev 仍 `0fd6b4954fb2`、kernel `testing` 仍 `cf47e89a87`。无签收前不推主线、不触发 Actions。
+
+## 9. review:4 policy-blocked 回合的额外探针与 R3 整改（`88961ed282` / sing-vmess `1cd23119eab9`）
+
+review:4（请求 `c05acdfd-f04f-4442-916f-c12408ae5d67`，candidate 436de）在回合末尾因 `cyber_policy` 被拦，无正式 reply/RECHECK，**不是签收也不是退回**；但回合已生成并运行了新的真实探针（证据 `codex/M07-M03-RECHECK-c05acdfd/{ws-peer.log,vmess-timeout.log,vmess-race.log}` 和 `C:/Deepseek/.tmp/v171-recheck-c05acdfd/`）。主窗口已将探针适配进 repo 并修复：
+
+### M-07-WSCLOSE R3 — peer Close 统一终态（kernel `88961ed282`）
+
+失败三例（`codex_peer_close_test.go` → `transport/v2raywebsocket/m07_ws_peer_close_r3_test.go`，只改前缀 TestM07R3）：
+1. `PeerCloseBlockedWriter`：数据 Write 被 net.Pipe 阻塞占住 writeAccess，Read 收到对端 Close 后应答写等锁直至对端断开（500ms 红）。修：对端 Close 先消耗完整 Close payload（让同步对端 WriteFrame 完成），`closed=true`，若未 abort 且 CAS 获得唯一 Close 帧权，则 `SetWriteDeadline(now)` 打断数据写并获取 writeAccess 确认其退场，再设置未来 deadline、允许一次 reply、解锁后由 default control handler 经同一 write gate 写应答，最后 raw once。`Read` 0ms 左右返回 terminal，原 Write 得到错误。
+2. `PeerCloseAfterPartialWrite`：数据写被 deadline 打断后 raw 边界未知，Read 仍追加 8 字节 Close。修：`abortClose` 置位时 handlePeerClose 直接 raw 终止，不授予 allowCloseReply；`WriteRaw` 在 closed 下额外检查 abortClose，绝不为控制应答放行。wire 读到 0 字节。
+3. `PeerCloseBetweenFragments`：对端在非 FIN 数据片后插入 Close 经 wsutil `OnIntermediate` 调默认 control handler，绕过 WebsocketConn closed/所有权，之后 Write 成功且出现第二帧。修：`NewConn` 将 reader 的 `OnIntermediate` 也指向同一 `controlHandler`；OpClose 一律走 `handlePeerClose`，普通 NextFrame 与分片中间路径行为一致。`closed`/`closeSent`/`allowCloseReply` 终态后写拒绝、只 8 字节一帧 reply、显式 Close 不重发。正常 `ClosedError` 由 wrap 映射 EOF；读 fragment 首字节仍返回 nil。
+
+验证 exit0：`m07b/R3-WS-FIXED.log`（Round3 测试全 PASS）、`R3-WS-COUNT3.log`（TestM07 全部三轮）、`R3-WS-RACE.log`（WSL Go1.27.4 CGO `-race ./transport/v2raywebsocket -run TestM07`）、`R3-WS-TAGGED-FULL.log`（DEFAULT_BUILD_TAGS_WINDOWS：sip003/v2raywebsocket/v2rayquic/shadowsocks）、`R3-WS-VET-TAGGED.log`；早前 `FINAL-WS-WSL-RACE.log` 的 `-tags with_quic -race` 四包也保持 PASS（本轮新改仅 websocket 及新增 R3 用例，最终改后无 tag race 已重跑；带 tags 全量 race 仍在复验清单）。
+
+### M-07b R3 — deadline 落在 frame header/length 时可续读（sing-vmess `1cd23119eab9`）
+
+`vmess-timeout.log` 三例（`codex_partial_timeout_test.go` → repo `m07b_partial_timeout_test.go`，TestM07bR3TimeoutAtFrameOffset）：在 frame 6-byte header 第3字节或延伸 header/length 第7字节读完前半后 raw deadline 到期，旧 wrapper 丢弃 `io.ReadFull` 已读计数，重试从剩余字节当新 header → `unexpected frame: 5/108` 红；payload 第9字节路径旧新均 PASS。修 `mux_wrapper.go`：
+
+- 增加可续读状态 `readState`、`header[6]/headerRead`、`frameOption/discardRemaining`、`lengthBuf[2]/lengthRead`。header `io.ReadFull` 的部分 n 先累计；timeout 后下次从 offset 继续，丢弃 length-4 额外 header 按已消耗 n 递减，2 字节 data length 同样累计。payload 仍按 `remaining` 增量消耗，原 n>0+timeout 保留已交付 n。
+- 终态 EOF/UnexpectedEOF/OptionError/StatusEnd+OptionError/异常 status 的 once-Close/latch 与 timeout retryable 语义保持；普通 StatusEnd 仍 EOF。
+- 旧候选 2/3 FAIL（header,length；payload PASS）→ 新候选 **3/3 PASS**（`R3-M07B-FIXED.log`）；sing-vmess 全包/vet PASS（`R3-M07B-ALL.log`, `R3-M07B-VET.log`）；WSL Linux race 全 `./...` PASS（`R3-SINGVMESS-RACE.log`）。分支 `v171/m07-eof` 已 push 至 `1cd23119eab9`，真实 dev 仍 `0fd6b4954fb2`。
+
+### root 消费新 pin
+
+kernel `88961ed282` 更新 go.mod/test replace → `v0.2.9-0.20261226161123-1cd23119eab9`、go.sum/test go.sum、release/source-lock、pin-runs/dependencies note、Vision tripwire replacement 与注释（require 仍 b26a… 不变；仅 mux_wrapper.go + 新 timeout test 相对上次审计 2a72617 变化，source-shape/runtime tripwire 保持）。实跑 `R3-ROOT-SINGVMESS.log`：M07b 9/9（含 R3 3）+ 原 M07 3/3 PASS；`R3-VISION.log` 7/7 无 SKIP；`R3-MODULE.log` 解析新伪版本；`R3-MOD-VERIFY.log`、`R3-TIDY-DIFF.log` exit0。最终固定候选为 `JieJieBox@88961ed2828fac1603da4f61fac76770d4b5ca59`；等待中性措辞 Codex review:5，未签收不推 dev/testing。
