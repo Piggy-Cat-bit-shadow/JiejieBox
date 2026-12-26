@@ -1,0 +1,152 @@
+# JiejieBox v0.1.71 全仓库债务清理与选择性上游融合 — 唯一实时执行台账
+
+> **唯一任务 ID：** `JJB-0.1.71-FUSION-20261226`　**更新时间：** 2026-12-26T22:13:35+08:00　**唯一写入者：** DSH 主窗口 `lead`（`session-2823d6aa-0249-4710-afbb-4343cb7bdc1b`）
+> 配套任务书：`C:\Deepseek\.codex-collab\JiejieBox-0.1.71-全仓库债务清理与选择性上游融合施工计划书.md` 及配套 Debug 计划书（同目录）。本台账是两份计划共享的唯一状态账；**子代理只写自己的证据目录，不写本台账**。
+
+## 1. 任务身份、绑定与 Goal 回显
+
+| 项 | 值 |
+| --- | --- |
+| 统一任务 ID | `JJB-0.1.71-FUSION-20261226` |
+| 目标版本 | `v0.1.71`（当前基线 `release/JIEJIE_VERSION=0.1.70`，尚未升版） |
+| 主执行窗口 | DSH 主窗口 `session-2823d6aa-0249-4710-afbb-4343cb7bdc1b` |
+| 唯一任务级 Goal | `goal-72c37449-cd94-48f1-821b-59f06dfe7f12`；revision `1`；phase `active`；roundsStarted `0`；maxGoalRounds `256`（2026-12-26T22:13:35+08:00 读回） |
+| Codex 技术领航/独立审核绑定 | 桥接 `C:/Deepseek/.tools/dsh-codex-relay/codex-bridge.py`；本会话已核对并登记 -> `01a2b25c-26c8-73f1-94fc-8478b91a2518`（由本轮审计线程核实，绑定备份 bindings.json.bak-before-jjb-0.1.71）。已接受请求：无。 |
+| 正式施工基线 | JiejieBox `origin/testing@1e91214a8190e060f733dd72f92796438f132351`（= 审计提交；`git ls-remote` 实时读回，2026-12-26 22:06 +08:00）。集成工作树 `C:/Deepseek/.worktrees/v171-integration`，本地分支 `v171/integration`（未推）。 |
+| 唯一状态账 | 本文件（工作树 `KNOWLEDGE/reports/0.1.71-upstream-fusion/EXECUTION-LEDGER.md`，由主窗口提交/推送） |
+| 本地证据根 | `C:\Deepseek\.codex-collab\0.1.71-upstream-fusion-evidence\`（脚本、快照、日志、派工单、回传） |
+| 原始审计材料（只读） | 提交 `1e91214a8190e060f733dd72f92796438f132351` 的 `KNOWLEDGE/reports/JiejieBox-全仓库债务清理与选择性上游融合审计报告.md` 与 `full-audit-2026-12-26-evidence/`（本地只读克隆 `C:\Deepseek\.tmp\jjb-audit\kernel\`）；已读 census/cross-verification/source-lock/host-test 与报告核心条款。 |
+
+### 1.1 验收分母与计划文本差异（必须保留）
+
+- 施工计划 §0.2 第 6 步与 §4.1 写“**30 个主验收键**”，但两份计划的验收矩阵、DBG 映射和全文唯一可枚举的主验收键只有 **27 个**：`BR-01, BR-02, UP-01, HD-01, PT-01, M-01…M-16（16 个）, WIN-01, INT-01, REL-01, REL-02, REL-03, KB-01`。本台账按 27 个可枚举键完整初始化，**不虚增 3 个无名键**；差额登记为 `PLAN-COUNT-001`，待随首次 Codex 对账请澄清（若补出 3 个明确键，原样追加，不替换）。另有 `DBG-01…DBG-24` 共 24 个 Debug 验收键，与主键映射；主键 + DBG 键 = 51 个追踪行。
+- `REL-01～REL-03` 在原文是范围写法的 3 个键；`DBG-23` 是独立复验键；`DBG-24` 覆盖 `REL-01..03/KB-01`。完整分母不等于审计视图数量（509/253/180/431 不得相加）。
+
+## 2. 开工现场：实时 refs、工作树与消费（不是历史结论）
+
+**快照：** `snapshots/live-refs-20261226-220643.json`、`snapshots/worktree-audit.json`、`snapshots/branch-classification.json`（实时 origin `ls-remote` 与本地 `for-each-ref`/`worktree list`/`status`）。自有远端 21 仓，实时 **27 个 heads**；JiejieBox `testing` 由审计时 `ba52d037600a` 前进到 `1e91214a8190e060f733dd72f92796438f132351`（审计文档提交，源码树/锁未变）。其余 20 个自有远端 head 与审计冻结一致，未发现新增/删除/移动 own-origin 分支。全部 21 仓实时 heads 已落盘，外部 23 仓无自有 origin 分支（沿用审计冻结上游坐标，仅作消费/上游复核，不做分支删除对象）。
+
+| 自有仓 | 实时 origin heads（前 12 位） | 本地主克隆 HEAD（branch） | 本地分支数 | 注册 worktree | 主克隆 dirty 行 |
+| --- | --- | --- | --- | --- | --- |
+| JiejieBox | `jjb-tf-receipt/v1/0.1.70-202612261905@989627fc9258, testing@1e91214a8190` | `f8edfbe50d27` (testing) | 190 | 123 | 2 |
+| cronet-go | `go@2b465c6aa954, main@3fc684b5354b` | `650e9d70f514` (main) | 30 | 3 | 0 |
+| JiejieBoxFlutter | `main@e8292ca847e5` | `a3dc00ac4aca` (main) | 1 | 1 | 0 |
+| mieru | `main@834596bf16f7` | `5f60842f44d4` (l05) | 12 | 4 | 0 |
+| naiveproxy | `cronet-go-dev-v154-patch5@fd822b95363c` | `0ca66a007655` (cronet-go-dev-v154-patch5) | 7 | 1 | 0 |
+| quic-go | `sagernet@0614fe229ad0` | `61b6144fd83e` (sagernet) | 4 | 3 | 0 |
+| satelite-one | `main@1a985d12c1b8` | `1a985d12c1b8` (main) | 5 | 2 | 0 |
+| sing | `chain/session-association@c6bc970f27b0, dev@c9c5041cf36b, mem-reclaim/sing@696f5d21c77e` | `ba6f3196f2f8` (dev) | 17 | 3 | 0 |
+| sing-anytls | `main@71fe2dcbcf16` | `63e840ef247f` (main) | 5 | 2 | 0 |
+| sing-box-dashboard | `main@1822cfc4f591` | `63a68d8cb2a7` (main) | 3 | 1 | 0 |
+| sing-box-drover | `main@0ebf3793b8c3, testing@9ae305304cdc` | `0ebf3793b8c3` (main) | 1 | 1 | 0 |
+| sing-box-for-android | `main@ed0a251201bb` | `860f717414d4` (main) | 23 | 5 | 0 |
+| sing-box-for-apple | `main@3cd7d43744ca` | `3cb43097f084` (mac-gui-lifecycle-rebase) | 14 | 2 | 0 |
+| sing-box-for-desktop | `main@15ba7327a661` | `7b682595fa98` (main) | 6 | 1 | 0 |
+| sing-quic | `main@e70ba9003b00` | `b1bdd25bdc71` (main) | 7 | 3 | 0 |
+| sing-shadowsocks | `dev@22b76cd75792` | `22b76cd75792` (r26-audit-fix) | 2 | 1 | 0 |
+| sing-shadowsocks2 | `dev@0683bfcbab71` | `` () | 0 | 0 | 0 |
+| sing-tun | `dev@6a832a205f7d, mem-reclaim/sing-tun@9b2d94171635` | `23065a929505` (dev) | 42 | 5 | 1 |
+| sing-vmess | `dev@0fd6b4954fb2` | `0fd6b4954fb2` (r26-audit-fix) | 2 | 3 | 0 |
+| utls | `main@c6684e030883` | `66ffa90de8c2` (main) | 3 | 1 | 0 |
+| wireguard-go | `awg3-inject@20c14314dacf` | `7e0ef173eeba` (awg3-inject) | 3 | 1 | 0 |
+
+- **缺失/特殊本地克隆：** `sing-shadowsocks2` 无 `C:\Deepseek\sing-shadowsocks2`（审计使用 `.tmp/jjb-audit/repos/sing-shadowsocks2` 读对象，非用户工作树；无本地 heads）；`sing-shadowsocks`、`sing-vmess` 的主克隆在 `C:\Deepseek\forks\`。`forks/mieru`、`forks/sing-quic`、`sing-box` 是审计列明的旧副本（另见旧克隆 4 行），未混入主克隆 worktree 计数。
+- **主克隆异常（审计已记录）：** `C:\Deepseek\JiejieBox` 主工作树停在 `f8edfbe50d27`（behind 1592），其 `.git/config` `core.worktree=/mnt/c/Deepseek/.worktrees/ffi-kernel-migration` 是失效 WSL 路径；`git -C` 若不设 `GIT_WORK_TREE` 会失败。此为主克隆本地配置缺陷，不修改历史、不当作源码缺陷；本轮只读快照通过 `--git-dir/--work-tree` 与链接工作树读取。修复前不覆盖旧工作树。
+- **实时消费 pin（基线源码锁，未变）：** `release/source-lock.json` blob `f37e00c722cdb367463534ee914c31af09081a7a`；13 Go 模块/3 clients/nested Dashboard/29 native module 映射；审计 source-lock 副本与本基线一致（见审计 source-lock-0.1.70.json）。本里程碑不把开发主线消费视为发布；v0.1.71 尚未构造候选。
+- **dirty 工作树（保全，不删除）：** JiejieBox 主克隆 2 子模块指针、`chain-session`（1 untracked probe）、`chain-socks`（3 untracked probe）、`mem-reclaim-adversarial`（3 untracked probe）、`mem03-tf-entry/build/old-ctx-debug`（6 modified +1 untracked）、`mem04-flakediag`（1 modified test）、外部 `C:/Users/Jie/.codex/worktrees/jjb068docs/JiejieBox`（README 1 modified）、`C:/Users/Jie/.codex/worktrees/kd61/JiejieBox`（4 modified）、`sing-tun` 主克隆（`?? stack_go_reassembly_order_test.go`）。其它 registered worktree 当前 `status --porcelain` 为清洁。详见 `registers/worktrees-live.tsv`。
+- **分支初步分类（read-only 快照，未执行删除）：** 本地 heads 377 个（含主克隆/分支）；相对 live mainline：祖先可安全候选/补丁等价/独有/受保护等分类在 `registers/branches-live.tsv`。原件 `snapshots/branch-classification.json` 保留每个分支 sha、subject、cherry +/-。任何删除须先回写删除前后 refs 与 worktree 处置。
+
+## 3. 主验收矩阵（27 个可枚举主键；状态为实时）
+
+| 主键 | 目标 / 入口 | 可观察通过条件与关键反例 | DBG | Owner | 状态 | 候选 / 证据 | 下一动作 |
+| --- | --- | --- | --- | --- | --- | --- | --- |
+| BR-01 | 全仓分支/worktree 清理与保全 | 先保全后删除；431 审计分支记录 + 当前 refs 均有处置；删除前后 refs、独有提交、worktree 清单可回读 | DBG-01 | lead | IN_PROGRESS | `1e91214a8190e060f733dd72f92796438f132351`; 待取证 | 当前 IN_PROGRESS：live refs/worktree/branch 分类快照已落盘，尚未删除 |
+| BR-02 | 受保护引用与最终仓库干净状态 | main/test/consume/generated/receipt/AWG 引用保留；每仓 git status 无意外输出；所有修改推送正式主线 | DBG-01 | lead | OPEN | `1e91214a8190e060f733dd72f92796438f132351`; 待取证 | OPEN：引用与最终清洁验证在清理执行后 |
+| UP-01 | 509 当前上游事件逐项复核与选择性处置 | 每一 current SHA 有分类、当前覆盖、行为和处置；不能只按标题/patch-id 核销；实施项有正反例 | DBG-02 | lead + triage | OPEN | `1e91214a8190e060f733dd72f92796438f132351`; 待取证 | OPEN：register 已建立；pending triage |
+| HD-01 | 253 历史债务原始键复核 | 253 唯一原始键一个不少；最终状态差集可重算；未验证/设备差额如实保留 | DBG-03 | lead + triage | OPEN | `1e91214a8190e060f733dd72f92796438f132351`; 待取证 | OPEN：register 已建立；pending 重核 |
+| PT-01 | 180 Fork 补丁退休候选复核 | 150 pairs + 30 specs 保留/退休需有后像、后继依赖与行为证据；不得批量删补丁 | DBG-04 | lead + triage | OPEN | `1e91214a8190e060f733dd72f92796438f132351`; 待取证 | OPEN：register 已建立；pending 复核 |
+| M-01 | sing-tun FIN/drain/linger/RST 与资源 owner | FIN 后已收尾字节不丢、最终退场、memory permits/arena/slab/flow owner 释放、Close/Reclaim 竞态与平台 poller 不回归 | DBG-07 | unassigned | OPEN | `1e91214a8190e060f733dd72f92796438f132351`; 待取证 | OPEN |
+| M-02 | sing relay + JiejieBox 多协议 half-close | 双向 data 后 half-close、尾流准确、活流不误杀、goroutine/tracker 归零、Windows TLS/SSH 单独验证 | DBG-08 | unassigned | OPEN | `1e91214a8190e060f733dd72f92796438f132351`; 待取证 | OPEN |
+| M-03 | DNS multiplexer query lease 与共享连接退役 | 单 query timeout 不误杀慢 sibling；最后 holder 退役；迟到 reply 不串新代；query table/socket/goroutine/pool entry 归零；保留 idle 语义 | DBG-06 | unassigned | OPEN | `1e91214a8190e060f733dd72f92796438f132351`; 待取证 | OPEN |
+| M-04 | bound UDP batch 零长度 datagram 与 buffer ownership | 零长度 datagram 真到达；partial delivered mask 准确；每 buffer 只释放一次；失败/关闭后释放 | DBG-09 | unassigned | OPEN | `1e91214a8190e060f733dd72f92796438f132351`; 待取证 | OPEN |
+| M-05 | QUIC H3 datagram receive queue 容量与所有权 | 测 active stream × queue depth、burst、丢包、peak/Close retained bytes；容量有数据支持；owned send/receive 不混淆 | DBG-10 | unassigned | OPEN | `1e91214a8190e060f733dd72f92796438f132351`; 待取证 | OPEN |
+| M-06 | Mieru DialContext / handshake / generation 核销候选 | 核对当前消费 pin 已覆盖 handshake 失败 Close、地址校验、generation sibling 保护；Stop/Dial 回归后核销 | DBG-11 | unassigned | OPEN | `1e91214a8190e060f733dd72f92796438f132351`; 待取证 | OPEN |
+| M-07 | sing-vmess MuxConnWrapper EOF/Close/sibling | 判定 wrapper 对 underlay 的 Close 权限；独占 Close 一次；共享流 EOF 不关闭健康 sibling；重复 Close/EOF 与计数归零 | DBG-05 | unassigned | OPEN | `1e91214a8190e060f733dd72f92796438f132351`; 待取证 | OPEN |
+| M-08 | Go 1.27.5 / Apple runtime overlay lane | 独立工具链提交；runtime source/overlay marker/ABI 一致；分配热点有基准/Profile；区分 live heap、idle/released、physical footprint | DBG-12 | unassigned | OPEN | `1e91214a8190e060f733dd72f92796438f132351`; 待取证 | OPEN |
+| M-09 | IPSet/ruleset invalid addr、mmap、reload、cold/warm | invalid addr 正确；mmap/文件/映射/解析缓冲/旧代引用最终释放；cold/warm 峰值与长期驻留；不破坏 persisted compiled artifact | DBG-13 | unassigned | OPEN | `1e91214a8190e060f733dd72f92796438f132351`; 待取证 | OPEN |
+| M-10 | Cronet / naiveproxy Go-only 与 native provenance | Go-only 与 native 生产链分开；五平台生成、29 native module SHA/provenance；未授权重建模块字节不变 | DBG-14 | unassigned | OPEN | `1e91214a8190e060f733dd72f92796438f132351`; 待取证 | OPEN |
+| M-11 | AnyTLS deadline / sibling / Idle/Retire | 控制帧写 deadline 不残留、不永久阻塞；sibling 不误关闭；Idle/Retire 的 generation/lease 语义；取消路径完整 | DBG-15 | unassigned | OPEN | `1e91214a8190e060f733dd72f92796438f132351`; 待取证 | OPEN |
+| M-12 | TUN memory/poller/GSO/flow map | readRetry wheel/事件驱动、device timer owner、GSO/offload 与真帧一致、pending trim 终态、flow/NAT owner 释放 | DBG-16 | unassigned | OPEN | `1e91214a8190e060f733dd72f92796438f132351`; 待取证 | OPEN |
+| M-13 | TLS/route DNS sniff 正确性与 buffer Release | 正常/非 DNS/截断/分片/QUIC fragments；成功失败 buffer 归还；不引入 TLS out-of-order segmentation 新功能 | DBG-17 | unassigned | OPEN | `1e91214a8190e060f733dd72f92796438f132351`; 待取证 | OPEN |
+| M-14 | Apple FFI / daemon / generation / 旧代引用 | callback 执行时 Stop、旧 instance 不强引用、generation identity、standalone lease/sibling、PacketFlow/NE 生命周期；设备差额单列 | DBG-18 | unassigned | OPEN | `1e91214a8190e060f733dd72f92796438f132351`; 待取证 | OPEN |
+| M-15 | MASQUE/H3/H2 handshake budget/deadline/fallback/generation/Close | setup timer 属正确 generation；fallback 产品语义；Close 不等待永不结束 stream；保留 queue ownership/abort | DBG-19 | unassigned | OPEN | `1e91214a8190e060f733dd72f92796438f132351`; 待取证 | OPEN |
+| M-16 | 全局 owner/实例/资源 20–50 轮回收 | 20–50 轮 reload→close→failed start→retry→quiet；activity/callback/lease/native handle 最终归零；无旧实例强引用；不靠强制 GC | DBG-20 | unassigned | OPEN | `1e91214a8190e060f733dd72f92796438f132351`; 待取证 | OPEN |
+| WIN-01 | Windows IPv6 privileged ReadICMP 专项 | 复现 3/3 根因；核对 WSARecvMsg 控制/负载 buffer/截断/长度；短/最大/超缓冲/ancillary 边界；保留管理员权限测试，不跳过规避 | DBG-21 | unassigned | OPEN | `1e91214a8190e060f733dd72f92796438f132351`; 待取证 | OPEN |
+| INT-01 | 跨仓集成/根与 test go.mod/客户端/build tag/ABI/source-lock | 真实消费链一致；Linux/Windows/macOS/iOS/Android 平台证据或环境差额；不把单测/编译当运行证据 | DBG-22 | lead + integration | OPEN | `1e91214a8190e060f733dd72f92796438f132351`; 待取证 | OPEN |
+| REL-01 | Kernel draft-first 发布 | 冻结候选身份一致，资产同次冻结，draft→upload→verify→publish→API 回读；不能以旧 run 代替 | DBG-24 | lead + release | OPEN | `1e91214a8190e060f733dd72f92796438f132351`; 待取证 | OPEN：目标 v0.1.71，当前基线仍 0.1.70 |
+| REL-02 | Satelite 同版双 ABI 发布 | 同版 tag/内核 SHA、双 ABI 签名 APK、build-info/apksigner/SHA256SUMS、Release API 回读 | DBG-24 | lead + release | OPEN | `1e91214a8190e060f733dd72f92796438f132351`; 待取证 | OPEN |
+| REL-03 | TestFlight iOS + macOS 正式上传 | 本轮审批/source=release/preflight/upload/tag/build/attempt 一致，durable receipt 链；ASC 未读回=not-checked | DBG-24 | lead + release | OPEN | `1e91214a8190e060f733dd72f92796438f132351`; 待取证 | OPEN |
+| KB-01 | 发布范围知识刷新 CHANGELOG/知识库/索引 | ci-release、releases/v0.1.71、版本索引、CHANGELOG、受影响模块与 baseline/child；不预写未发生发布事实；release 与知识刷新分开 | DBG-24 | lead + knowledge | OPEN | `1e91214a8190e060f733dd72f92796438f132351`; 待取证 | OPEN |
+
+### 3.1 Debug 验收矩阵（DBG-01…DBG-24，映射主键）
+
+| DBG 键 | 对应主键 | 必须提交的证据 | 状态 | 当前说明 |
+| --- | --- | --- | --- | --- |
+| DBG-01 | BR-01/BR-02 | refs 前后对照、worktree 清单、独有提交处置、删除回执、受保护 refs 正常 | OPEN | 待主验收键证据 |
+| DBG-02 | UP-01 | 509 项逐项来源、patch-id、行为差异和处置复核 | OPEN | 待主验收键证据 |
+| DBG-03 | HD-01 | 253 原始 ID 与最终状态差集；无漏项、重复、虚假关闭 | OPEN | 待主验收键证据 |
+| DBG-04 | PT-01 | 180 项补丁退休/保留理由和后像证据 | OPEN | 待主验收键证据 |
+| DBG-05 | M-07 | EOF、Close、sibling、重复关闭和资源归零 | OPEN | 待主验收键证据 |
+| DBG-06 | M-03 | query lease、shared sibling、timeout、迟到 reply、physical close | OPEN | 待主验收键证据 |
+| DBG-07 | M-01 | FIN drain、RST、reclaim、尾字节和 owner 归零 | OPEN | 待主验收键证据 |
+| DBG-08 | M-02 | relay、wrapper、half-close、SSH/Schannel 和 live peer | OPEN | 待主验收键证据 |
+| DBG-09 | M-04 | zero datagram、partial mask、buffer ownership | OPEN | 待主验收键证据 |
+| DBG-10 | M-05 | queue depth、burst、丢包、retained bytes | OPEN | 待主验收键证据 |
+| DBG-11 | M-06 | Mieru 当前覆盖和 Stop/Dial 负控 | OPEN | 待主验收键证据 |
+| DBG-12 | M-08 | Go 1.27.5、overlay、ABI、fingerprint、heap/footprint 区分 | OPEN | 待主验收键证据 |
+| DBG-13 | M-09 | IPSet invalid addr、mmap、reload、cold/warm | OPEN | 待主验收键证据 |
+| DBG-14 | M-10 | Cronet Go/native、五平台、29 module provenance | OPEN | 待主验收键证据 |
+| DBG-15 | M-11 | AnyTLS deadline、sibling、Idle/Retire | OPEN | 待主验收键证据 |
+| DBG-16 | M-12 | TUN poller、memory permits、GSO、flow owner | OPEN | 待主验收键证据 |
+| DBG-17 | M-13 | DNS sniff、非 DNS、分片、buffer Release | OPEN | 待主验收键证据 |
+| DBG-18 | M-14 | FFI callback、NE lifecycle、generation、旧代引用 | OPEN | 待主验收键证据 |
+| DBG-19 | M-15 | MASQUE deadline、fallback、timer generation、Close | OPEN | 待主验收键证据 |
+| DBG-20 | M-16 | 20--50 轮 reload/close 后全局 owner 和 native resource | OPEN | 待主验收键证据 |
+| DBG-21 | WIN-01 | Windows IPv6 ReadICMP 三次失败的根因和修复/环境结论 | OPEN | 待主验收键证据 |
+| DBG-22 | INT-01 | root/dependency/client/build tag/ABI/source-lock 消费链 | OPEN | 待主验收键证据 |
+| DBG-23 | DBG-01～DBG-22 | 独立上下文全局复核、完整 diff、原反例重跑、退回整改 | OPEN | 待主验收键证据 |
+| DBG-24 | REL-01～REL-03/KB-01 | Kernel/Satelite/TF/知识库发布证据逐面回读 | OPEN | 待主验收键证据 |
+
+## 4. 原始 ID / 上游事件 / 历史债务 / 补丁退休寄存器
+
+| 寄存器 | 行数 | 入口 | 初始状态 |
+| --- | --- | --- | --- |
+| 上游事件统一台账（含 history-only） | 793（其中 membership=current **509**，history-only 另列） | `registers/upstream-events.tsv` | 全部 `PENDING_TRIAGE / OPEN`；审计分类/覆盖仅为初判，非最终决策 |
+| 历史债务原始业务键 | **253**（唯一） | `registers/historical-debt.tsv` | 全部 `PENDING_TRIAGE / OPEN`；旧 CLOSED/OPEN 不自动继承 |
+| Fork 补丁退休候选 | **180**（150 pair + 30 spec） | `registers/retirement-candidates.tsv` | 全部 `PENDING_TRIAGE / OPEN`；不批量删补丁 |
+| 当前分支（remote-live + local） | 404 | `registers/branches-live.tsv` | 见分类；不盲删独有 |
+| 注册 worktree | 166 | `registers/worktrees-live.tsv` | 见分类；脏树保全 |
+
+寄存器字段：原始 ID、仓库、SHA/patch-id、审计初判（分类/覆盖/建议）、decision、owner、candidate、evidence、status、next_action。主窗口唯一更新；子代理只回传各自证据。`per-file-evidence.tsv.gz` 仅按具体路径/函数查阅，不整表灌入。
+
+## 5. 执行日志（本轮）
+
+- 2026-12-26T22:13:35+08:00 开工：`get_goal` 返回 null -> `create_goal` 建唯一任务级 Goal（含任务书/Debug 文件/完整验收/唯一台账/清理/发布/结案）并读回 `id/revision/phase/roundsStarted/maxGoalRounds`；修正本会话桥接绑定（备份 `bindings.json.bak-before-jjb-0.1.71`）并 `binding` 读回 `01a2b25c-26c8-73f1-94fc-8478b91a2518`。
+- 2026-12-26T22:13:35+08:00 完整读取两份计划书及本地通用/骨架/编写指南/桥接使用说明；读取审计 census/cross-verification/source-lock/host-test 及各仓阶段核心表；确认现场 `origin/testing = 1e91214a8190e060f733dd72f92796438f132351`、基线 source-lock 同审计（f37e00…）。
+- 2026-12-26T22:13:35+08:00 创建隔离集成工作树 `C:\Deepseek\.worktrees\v171-integration`（branch `v171/integration`，基于 `origin/testing`），未改源码/未推远端。此工作树用于本台账提交；旧的 122+ registered worktrees 与外部 Codex worktree 保留不动。
+- 2026-12-26T22:13:35+08:00 落盘 live-refs/worktree-audit/branch-classification 与上游/历史/补丁/分支/worktree 寄存器；见 §2。分支清理只在读阶段，待执行回执写回。
+
+## 6. 当前批次、在途、下一步
+
+- **当前批次 todo（同时用 `todo_write`）：** (1) 读现场/审计与建 Goal、绑定、台账；(2) 实时 refs/worktree/branch 快照与分类；(3) 执行低风险安全清理（清洁且 merged/patch-equivalent 的内部 worktree + 本地分支），保存删除前后证据；(4) 431 审计分支记录逐行对账与保护 refs 回读；(5) 写分支清理报告并更新 BR-01/02；(6) 进入首批 M-07/M-03/M-01/M-02 的负控与实现；(7) 更新接续卡。
+- **在途 subagent/后台作业：** 无（尚未派发；本窗口 `subagent` 可用，需先落盘自包含派工单）。
+- **已接受 Codex 请求：** 无。首次澄清计划计数时仅随首次技术/候选材料送审，不空转等待；绑定已核对。
+- **下一步（可立即执行第一条）：** 用 `scripts/plan_worktree_cleanup.py` 的保守白名单仅移除干净、无独有内容且属本仓 `.worktrees` 的 worktree 并删对应安全分支；先保存完整 SHA/refs/补丁等价证据；脏树、外部 worktree、独有提交、live remote 与消费/回执一律保留。随后刷新本台账与 BR-01/02。
+
+## 7. 未验证/环境差额（初始）
+
+- 真机 iPhone/macOS/Android OEM/Windows TUN 权限、ASC 处理、GitHub 发布、原生 Cronet 构建尚未开始；不得以静态审计、编译或旧成功 run 记为 PASS。
+- 本机当前宿主为 Windows；Linux/macOS/Apple/Android 交叉编译、race 与设备验证后续按平台/权限如实登记 ENV 差额。
+- 原始审计报告未完成全部 253 历史用例复跑与所有第三方传递依赖行为；本台账不继承任何“整体 PASS”。
+
+> 台账由生成脚本 `C:\Deepseek\.codex-collab\0.1.71-upstream-fusion-evidence\scripts\build_registers_and_ledger.py` 计算事实部分并允许 `state/acceptance-status.json` 覆盖状态；每轮/每批只由 lead 追加/更新，不另建第二份互相矛盾的状态账。

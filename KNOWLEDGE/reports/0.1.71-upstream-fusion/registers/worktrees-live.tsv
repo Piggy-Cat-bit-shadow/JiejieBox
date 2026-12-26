@@ -1,0 +1,167 @@
+repo	worktree	head	branch	status_count	dirty	ancestor_of_origin_main	commits_not_in_origin_main	classification	status	evidence
+JiejieBox	C:/Deepseek/JiejieBox	f8edfbe50d27750500dd66395b104db6dd7aa3b4	refs/heads/testing	2	True		None	RETAIN_DIRTY_UNCOMMITTED_EVIDENCE	OPEN	snapshots/worktree-audit.json
+JiejieBox	C:/Deepseek/.worktrees/chain-final-verify	5a39034e094e197303a00dde408aa7b4a996c243		0	False		0	CANDIDATE_REMOVE_CLEAN_MERGED	OPEN	snapshots/worktree-audit.json
+JiejieBox	C:/Deepseek/.worktrees/chain-provider	b48428c7e4828170b7b838beecac1875371c1cbb	refs/heads/chain/provider	0	False		5	REVIEW_UNMERGED_WORKTREE	OPEN	snapshots/worktree-audit.json
+JiejieBox	C:/Deepseek/.worktrees/chain-session	7eae45f21219b27bffcf4555a391bc295b20491a	refs/heads/chain/session	1	True		2	RETAIN_DIRTY_UNCOMMITTED_EVIDENCE	OPEN	snapshots/worktree-audit.json
+JiejieBox	C:/Deepseek/.worktrees/chain-socks	9b38555e2ad4443c19e796c5ed70e6776cada8cf	refs/heads/chain/socks-wire	3	True		5	RETAIN_DIRTY_UNCOMMITTED_EVIDENCE	OPEN	snapshots/worktree-audit.json
+JiejieBox	C:/Deepseek/.worktrees/ci-android-pin-bd7ae	533dbdc28fb3ccc2969499c8cf5de393bed74ef4	refs/heads/ci/android-pin-bd7ae	0	False		1	REVIEW_UNMERGED_WORKTREE	OPEN	snapshots/worktree-audit.json
+JiejieBox	C:/Deepseek/.worktrees/ci-docs	32ae9cf75fda0def2cd6ed448e9f15d043646e47		0	False		1	REVIEW_UNMERGED_WORKTREE	OPEN	snapshots/worktree-audit.json
+JiejieBox	C:/Deepseek/.worktrees/ci-docs-e08	60ff19e20f7eee5c93cafc8d857d49e771086e35		0	False		1	REVIEW_UNMERGED_WORKTREE	OPEN	snapshots/worktree-audit.json
+JiejieBox	C:/Deepseek/.worktrees/ci-docs-final	259de85fb3a666f5f9397c74b21150f20b313e10		0	False		1	REVIEW_UNMERGED_WORKTREE	OPEN	snapshots/worktree-audit.json
+JiejieBox	C:/Deepseek/.worktrees/ci-docs-final2	23808a58d0bf35dc346573afe030ec7a430b24bf		0	False		1	REVIEW_UNMERGED_WORKTREE	OPEN	snapshots/worktree-audit.json
+JiejieBox	C:/Deepseek/.worktrees/ci-docs-final3	be65d12f466ffa1603efb9da724d5a72a450dd40		0	False		1	REVIEW_UNMERGED_WORKTREE	OPEN	snapshots/worktree-audit.json
+JiejieBox	C:/Deepseek/.worktrees/ci-e03-r30	aba6caacfcadaf8f3111b7b949ec808efd053a3d		0	False		0	CANDIDATE_REMOVE_CLEAN_MERGED	OPEN	snapshots/worktree-audit.json
+JiejieBox	C:/Deepseek/.worktrees/ci-e04	441c4a94b11a508ad54c9058d3f60b848bcb0f6e		0	False		1	REVIEW_UNMERGED_WORKTREE	OPEN	snapshots/worktree-audit.json
+JiejieBox	C:/Deepseek/.worktrees/ci-e05	c50a65b48b4cb57dd3976c5023857876f4280f15		0	False		2	REVIEW_UNMERGED_WORKTREE	OPEN	snapshots/worktree-audit.json
+JiejieBox	C:/Deepseek/.worktrees/ci-e06	b1be84a18a4b91a6eb5c315aaca72cf06def0f7e		0	False		5	REVIEW_UNMERGED_WORKTREE	OPEN	snapshots/worktree-audit.json
+JiejieBox	C:/Deepseek/.worktrees/ci-e07-h2	cf3e3e83e0f4a403806bff9479bf8baac03621b5	refs/heads/ci/e07-h2-cronet	0	False		1	REVIEW_UNMERGED_WORKTREE	OPEN	snapshots/worktree-audit.json
+JiejieBox	C:/Deepseek/.worktrees/ci-e08-r2	260748288b88787df090957c3ee0889df0d79583		0	False		3	REVIEW_UNMERGED_WORKTREE	OPEN	snapshots/worktree-audit.json
+JiejieBox	C:/Deepseek/.worktrees/ci-e08-real-fix	2f258cf46ecd364255b8572c408cd672cffee4d3		0	False		1	REVIEW_UNMERGED_WORKTREE	OPEN	snapshots/worktree-audit.json
+JiejieBox	C:/Deepseek/.worktrees/ci-e09-r2	ec534f64037655bf70c128fa1db308cca8e073b0		0	False		6	REVIEW_UNMERGED_WORKTREE	OPEN	snapshots/worktree-audit.json
+JiejieBox	C:/Deepseek/.worktrees/ci-e09-r3	8f9d886fe0f774cb76e383ff36f0a432dacf617f		0	False		2	REVIEW_UNMERGED_WORKTREE	OPEN	snapshots/worktree-audit.json
+JiejieBox	C:/Deepseek/.worktrees/ci-e10	e24d25cf6f16297ac3c2d91129339a4fbdcfb673	refs/heads/fix/e10-review3	0	False		3	REVIEW_UNMERGED_WORKTREE	OPEN	snapshots/worktree-audit.json
+JiejieBox	C:/Deepseek/.worktrees/ci-e10-r2	6e7373ecc4fb258383a8761847ebaf2dfb6f6f73		0	False		6	REVIEW_UNMERGED_WORKTREE	OPEN	snapshots/worktree-audit.json
+JiejieBox	C:/Deepseek/.worktrees/ci-e10-r3	0bea66cc13a251dd54a96ac5199805639ea4ca55		0	False		2	REVIEW_UNMERGED_WORKTREE	OPEN	snapshots/worktree-audit.json
+JiejieBox	C:/Deepseek/.worktrees/ci-e11	63fceb1bc2e68c69bfa66234ea1469dd6354d7cf		0	False		3	REVIEW_UNMERGED_WORKTREE	OPEN	snapshots/worktree-audit.json
+JiejieBox	C:/Deepseek/.worktrees/ci-impact	fd904d4529c78974581a62b7926b0bb3501be340	refs/heads/ci-impact/e02-selector-final	0	False		1	REVIEW_UNMERGED_WORKTREE	OPEN	snapshots/worktree-audit.json
+JiejieBox	C:/Deepseek/.worktrees/ci-integ	d7489265a5b168b4c4008a2b215cd188e466bfa0		0	False		0	CANDIDATE_REMOVE_CLEAN_MERGED	OPEN	snapshots/worktree-audit.json
+JiejieBox	C:/Deepseek/.worktrees/ci-next	69a53b78ac934ca5be09aad15e05741e9f2b0f2b		0	False		0	CANDIDATE_REMOVE_CLEAN_MERGED	OPEN	snapshots/worktree-audit.json
+JiejieBox	C:/Deepseek/.worktrees/ci-notes	a186d58d2fab4ce2b7f7b6c02fb9f14332073283		0	False		1	REVIEW_UNMERGED_WORKTREE	OPEN	snapshots/worktree-audit.json
+JiejieBox	C:/Deepseek/.worktrees/ci-release	4a699c890f9d52970c94393a05f05a3ed97402d4		0	False		2	REVIEW_UNMERGED_WORKTREE	OPEN	snapshots/worktree-audit.json
+JiejieBox	C:/Deepseek/.worktrees/idle-integ	877961f3265a0093ce3c0645aefa16f8382d723d	refs/heads/idle/integ	0	False		0	CANDIDATE_REMOVE_CLEAN_MERGED	OPEN	snapshots/worktree-audit.json
+JiejieBox	C:/Deepseek/.worktrees/idle-wip	877961f3265a0093ce3c0645aefa16f8382d723d	refs/heads/idle/wip	0	False		0	CANDIDATE_REMOVE_CLEAN_MERGED	OPEN	snapshots/worktree-audit.json
+JiejieBox	C:/Deepseek/.worktrees/mem-reclaim-adversarial	fb760e7bef6c57f1be7369a755c7eddb60481d6d	refs/heads/mem04/adversarial-review	3	True		0	RETAIN_DIRTY_UNCOMMITTED_EVIDENCE	OPEN	snapshots/worktree-audit.json
+JiejieBox	C:/Deepseek/.worktrees/mem-reclaim-apple-go	a034c1471c5fd38ea61ef771dc2e8b209c44731b	refs/heads/mem-reclaim-apple-go	0	False		1	REVIEW_UNMERGED_WORKTREE	OPEN	snapshots/worktree-audit.json
+JiejieBox	C:/Deepseek/.worktrees/mem-reclaim-attempts	2206b9d1bec8b5e1024019f363d5dc8445f89f3a	refs/heads/mem-reclaim/attempts	0	False		1	REVIEW_UNMERGED_WORKTREE	OPEN	snapshots/worktree-audit.json
+JiejieBox	C:/Deepseek/.worktrees/mem-reclaim-carrier2	cacfe9df0f4fee1930188d02e1b0d2e48caab276	refs/heads/mem-reclaim/carrier2	0	False		1	REVIEW_UNMERGED_WORKTREE	OPEN	snapshots/worktree-audit.json
+JiejieBox	C:/Deepseek/.worktrees/mem-reclaim-carrier3	7ed26afa48d34bc44bb5dc76554fc1e064130f51	refs/heads/mem-reclaim/carrier3	0	False		1	REVIEW_UNMERGED_WORKTREE	OPEN	snapshots/worktree-audit.json
+JiejieBox	C:/Deepseek/.worktrees/mem-reclaim-copy	d4be99cc9542f89533573721fc1616336884b27f	refs/heads/mem-reclaim/copy	0	False		1	REVIEW_UNMERGED_WORKTREE	OPEN	snapshots/worktree-audit.json
+JiejieBox	C:/Deepseek/.worktrees/mem-reclaim-copy2	9783eb7ba4eee24abd197fc51461ea5981d86d4d	refs/heads/mem-reclaim/copy2	0	False		2	REVIEW_UNMERGED_WORKTREE	OPEN	snapshots/worktree-audit.json
+JiejieBox	C:/Deepseek/.worktrees/mem-reclaim-core	9ab9864a49dde2bb8a199046fa84b491a0d89b7a	refs/heads/mem-reclaim/core	0	False		2	REVIEW_UNMERGED_WORKTREE	OPEN	snapshots/worktree-audit.json
+JiejieBox	C:/Deepseek/.worktrees/mem-reclaim-diag	45396283f0ec0b0fd2c879ae6ac2b7b71a7f48c4	refs/heads/mem-reclaim/diagnostic-recorder	0	False		1	REVIEW_UNMERGED_WORKTREE	OPEN	snapshots/worktree-audit.json
+JiejieBox	C:/Deepseek/.worktrees/mem-reclaim-diagbudget	b9612f1240e39c75f00585a82eaf7eb60b835c79	refs/heads/mem-reclaim/diagbudget	0	False		1	REVIEW_UNMERGED_WORKTREE	OPEN	snapshots/worktree-audit.json
+JiejieBox	C:/Deepseek/.worktrees/mem-reclaim-diagoff	54e6e49f1152f22dec75d210875cdb2e3bdaae3b	refs/heads/mem-reclaim/diagoff	0	False		1	REVIEW_UNMERGED_WORKTREE	OPEN	snapshots/worktree-audit.json
+JiejieBox	C:/Deepseek/.worktrees/mem-reclaim-dnsarmed	2a10e6eb9efc3d6ee4105ea3754ff92790d6fa53	refs/heads/mem-reclaim/dnsarmed	0	False		1	REVIEW_UNMERGED_WORKTREE	OPEN	snapshots/worktree-audit.json
+JiejieBox	C:/Deepseek/.worktrees/mem-reclaim-draft	9534e3af6e56fd10115e29f13196ddde25856370	refs/heads/mem-reclaim/draft	0	False		1	REVIEW_UNMERGED_WORKTREE	OPEN	snapshots/worktree-audit.json
+JiejieBox	C:/Deepseek/.worktrees/mem-reclaim-draft2	eaeb0ffde8f3262de76583afe9fee66ec07e803e	refs/heads/mem-reclaim/draft2	0	False		1	REVIEW_UNMERGED_WORKTREE	OPEN	snapshots/worktree-audit.json
+JiejieBox	C:/Deepseek/.worktrees/mem-reclaim-growth	1eb4803fb6b477432d75205973abbc0bb98687e9	refs/heads/mem-reclaim/growth-recovery	0	False		1	REVIEW_UNMERGED_WORKTREE	OPEN	snapshots/worktree-audit.json
+JiejieBox	C:/Deepseek/.worktrees/mem-reclaim-loop	ae3d7dbb5b9b609c5a464df00f10b686d8ffee5c	refs/heads/mem-reclaim/loop-closure	0	False		6	REVIEW_UNMERGED_WORKTREE	OPEN	snapshots/worktree-audit.json
+JiejieBox	C:/Deepseek/.worktrees/mem-reclaim-opportunity	86012a6623209f67399c5388433d2f127c854044	refs/heads/mem-reclaim/opportunity	0	False		3	REVIEW_UNMERGED_WORKTREE	OPEN	snapshots/worktree-audit.json
+JiejieBox	C:/Deepseek/.worktrees/mem-reclaim-ordinary2	46b8336579dffe64d824c8b2a9e6d9ca4d1c97ba	refs/heads/mem-reclaim/ordinary2	0	False		3	REVIEW_UNMERGED_WORKTREE	OPEN	snapshots/worktree-audit.json
+JiejieBox	C:/Deepseek/.worktrees/mem-reclaim-owners	de84f4851a65c9338dbf1b5719839b0bf1139820	refs/heads/mem-reclaim/owners	0	False		2	REVIEW_UNMERGED_WORKTREE	OPEN	snapshots/worktree-audit.json
+JiejieBox	C:/Deepseek/.worktrees/mem-reclaim-perf	fcba79d2e4b99d22e232ec7904780837917e14fd	refs/heads/mem-reclaim/perf-off	0	False		1	REVIEW_UNMERGED_WORKTREE	OPEN	snapshots/worktree-audit.json
+JiejieBox	C:/Deepseek/.worktrees/mem-reclaim-policy169	26cf6589cb888d66003e8380b0acd929be2d5810	refs/heads/mem-reclaim/policy169	0	False		2	REVIEW_UNMERGED_WORKTREE	OPEN	snapshots/worktree-audit.json
+JiejieBox	C:/Deepseek/.worktrees/mem-reclaim-powerbudget	36e8aafdeaf4828cc534419e3fc2a933382261c6	refs/heads/mem-reclaim/powerbudget	0	False		1	REVIEW_UNMERGED_WORKTREE	OPEN	snapshots/worktree-audit.json
+JiejieBox	C:/Deepseek/.worktrees/mem-reclaim-rateauth	7d3e30494cef8ad34801f08ed78df9e9887bab4c	refs/heads/mem-reclaim/rateauth	0	False		2	REVIEW_UNMERGED_WORKTREE	OPEN	snapshots/worktree-audit.json
+JiejieBox	C:/Deepseek/.worktrees/mem-reclaim-runtimecost	a5b15be0b556551c4ae524d8d4acb26ca0f5fabc	refs/heads/mem-reclaim/runtimecost	0	False		0	CANDIDATE_REMOVE_CLEAN_MERGED	OPEN	snapshots/worktree-audit.json
+JiejieBox	C:/Deepseek/.worktrees/mem-reclaim-tunpolicy	e14b325bf487d4cbbf621819b8926e559a688640	refs/heads/mem-reclaim/tun-policy	0	False		1	REVIEW_UNMERGED_WORKTREE	OPEN	snapshots/worktree-audit.json
+JiejieBox	C:/Deepseek/.worktrees/mem-reclaim-verify	6e3275b1b22371bd6b5524ec196d3c94c203c100		0	False		0	CANDIDATE_REMOVE_CLEAN_MERGED	OPEN	snapshots/worktree-audit.json
+JiejieBox	C:/Deepseek/.worktrees/mem02-applefix	87ca3ed6d5deb19c999dfdc0fb1318006e6c9156	refs/heads/mem02/applefix	0	False		1	REVIEW_UNMERGED_WORKTREE	OPEN	snapshots/worktree-audit.json
+JiejieBox	C:/Deepseek/.worktrees/mem02-applego	b4178168d0b4ebeabaf6dea6b25c5d41619587dd	refs/heads/mem02/applego	0	False		1	REVIEW_UNMERGED_WORKTREE	OPEN	snapshots/worktree-audit.json
+JiejieBox	C:/Deepseek/.worktrees/mem02-applepolicy	38ff266d50163c549d2b1b63da0fa5cbee8bdf8a	refs/heads/mem02/applepolicy	0	False		1	REVIEW_UNMERGED_WORKTREE	OPEN	snapshots/worktree-audit.json
+JiejieBox	C:/Deepseek/.worktrees/mem02-applereceipt	cf34e615b22115ad2a76efe02e5e37207a419e07	refs/heads/mem02/applereceipt	0	False		1	REVIEW_UNMERGED_WORKTREE	OPEN	snapshots/worktree-audit.json
+JiejieBox	C:/Deepseek/.worktrees/mem02-budgetc	7f80bcfcaa821790f39beec63f21bd095f34f013	refs/heads/mem02/budgetc	0	False		1	REVIEW_UNMERGED_WORKTREE	OPEN	snapshots/worktree-audit.json
+JiejieBox	C:/Deepseek/.worktrees/mem02-crisis	348782ef5255339f8b070808ea1d50cb0afa3947	refs/heads/mem02/crisis	0	False		1	REVIEW_UNMERGED_WORKTREE	OPEN	snapshots/worktree-audit.json
+JiejieBox	C:/Deepseek/.worktrees/mem02-dns	3d7fc6a260be643c4744bca349f1e28d689f2606	refs/heads/mem02/dns	0	False		1	REVIEW_UNMERGED_WORKTREE	OPEN	snapshots/worktree-audit.json
+JiejieBox	C:/Deepseek/.worktrees/mem02-drift	9aaba7f5485930c4d8f9f9571f6a3abb81f959ff	refs/heads/mem02/drift	0	False		1	REVIEW_UNMERGED_WORKTREE	OPEN	snapshots/worktree-audit.json
+JiejieBox	C:/Deepseek/.worktrees/mem02-fix-ab	c8a60d07acbb03cf213aa9bcb302ba053ab3772c	refs/heads/mem02/fix-ab	0	False		1	REVIEW_UNMERGED_WORKTREE	OPEN	snapshots/worktree-audit.json
+JiejieBox	C:/Deepseek/.worktrees/mem02-flowbound	d13d63c390a848c3610e253b14c037ad6f841357	refs/heads/mem02/flowbound	0	False		1	REVIEW_UNMERGED_WORKTREE	OPEN	snapshots/worktree-audit.json
+JiejieBox	C:/Deepseek/.worktrees/mem02-flowpermit	890dfd4c5b4e86afab24cbf264044699ca788eb5	refs/heads/mem02/flowpermit	0	False		1	REVIEW_UNMERGED_WORKTREE	OPEN	snapshots/worktree-audit.json
+JiejieBox	C:/Deepseek/.worktrees/mem02-flowreceipt	6bdac11745f2e1706b44e19b894a2683a33e64b8	refs/heads/mem02/flowreceipt	0	False		1	REVIEW_UNMERGED_WORKTREE	OPEN	snapshots/worktree-audit.json
+JiejieBox	C:/Deepseek/.worktrees/mem02-flowretest	243837cb2649c2dcaee66bc4ee57a5c20dc58e64	refs/heads/mem02/flowretest	0	False		1	REVIEW_UNMERGED_WORKTREE	OPEN	snapshots/worktree-audit.json
+JiejieBox	C:/Deepseek/.worktrees/mem02-flowretest2	9ac8b4138fb4b6b8a4571d09b14923deca8b804c	refs/heads/mem02/flowretest2	0	False		1	REVIEW_UNMERGED_WORKTREE	OPEN	snapshots/worktree-audit.json
+JiejieBox	C:/Deepseek/.worktrees/mem02-gc	399878c007acaca6447748b78dd75106ce8bbe6f	refs/heads/mem02/gc	0	False		1	REVIEW_UNMERGED_WORKTREE	OPEN	snapshots/worktree-audit.json
+JiejieBox	C:/Deepseek/.worktrees/mem02-gc30	830e3b61ea156ab51b03b1755736ba7608c223d0	refs/heads/mem02/gc30	0	False		1	REVIEW_UNMERGED_WORKTREE	OPEN	snapshots/worktree-audit.json
+JiejieBox	C:/Deepseek/.worktrees/mem02-gc46	74c4450580551b6c1822c9d6defa5245459c1e2e	refs/heads/mem02/gc46	0	False		1	REVIEW_UNMERGED_WORKTREE	OPEN	snapshots/worktree-audit.json
+JiejieBox	C:/Deepseek/.worktrees/mem02-gcband	909a07adf54b45eed1027889fc5262b204a72151	refs/heads/mem02/gcband	0	False		1	REVIEW_UNMERGED_WORKTREE	OPEN	snapshots/worktree-audit.json
+JiejieBox	C:/Deepseek/.worktrees/mem02-gcconsumed	bcc798ca3ba22a2996f5c939ccfafc2df0f4811b	refs/heads/mem02/gcconsumed	0	False		1	REVIEW_UNMERGED_WORKTREE	OPEN	snapshots/worktree-audit.json
+JiejieBox	C:/Deepseek/.worktrees/mem02-gcdelta	3fec3a56344123af00e82d2d5f8164b532a72b88	refs/heads/mem02/gcdelta	0	False		1	REVIEW_UNMERGED_WORKTREE	OPEN	snapshots/worktree-audit.json
+JiejieBox	C:/Deepseek/.worktrees/mem02-gcmeasure	8b6eb70fba428b8fe12eb46cd80cffbfc9d85817	refs/heads/mem02/gcmeasure	0	False		1	REVIEW_UNMERGED_WORKTREE	OPEN	snapshots/worktree-audit.json
+JiejieBox	C:/Deepseek/.worktrees/mem02-gcmissingbase	933b1ce026416952e63babea0aa015541e61894c	refs/heads/mem02/gcmissingbase	0	False		1	REVIEW_UNMERGED_WORKTREE	OPEN	snapshots/worktree-audit.json
+JiejieBox	C:/Deepseek/.worktrees/mem02-gcnoise	a19c78137e1881f80f82f51b8d6a1e88c3bb5f5c	refs/heads/mem02/gcnoise	0	False		1	REVIEW_UNMERGED_WORKTREE	OPEN	snapshots/worktree-audit.json
+JiejieBox	C:/Deepseek/.worktrees/mem02-gcpage	bec0994eec897dcfc5a9164b56bf431317c2acce	refs/heads/mem02/gcpage	0	False		1	REVIEW_UNMERGED_WORKTREE	OPEN	snapshots/worktree-audit.json
+JiejieBox	C:/Deepseek/.worktrees/mem02-gcpeak	d4d711c42921ca88080208dd261aae8bcf5c4314	refs/heads/mem02/gcpeak	0	False		1	REVIEW_UNMERGED_WORKTREE	OPEN	snapshots/worktree-audit.json
+JiejieBox	C:/Deepseek/.worktrees/mem02-idlewalk	1e166e69df4a11cd0c6d50641162610925870d74	refs/heads/mem02/idlewalk	0	False		1	REVIEW_UNMERGED_WORKTREE	OPEN	snapshots/worktree-audit.json
+JiejieBox	C:/Deepseek/.worktrees/mem02-integ	c51b2fd3eb9f3168cb07277b058b8222600513b2	refs/heads/mem02/integ	0	False		0	CANDIDATE_REMOVE_CLEAN_MERGED	OPEN	snapshots/worktree-audit.json
+JiejieBox	C:/Deepseek/.worktrees/mem02-m1	413babb630810e69550c042deeed6df7abbc2fc4	refs/heads/mem02/m1	0	False		1	REVIEW_UNMERGED_WORKTREE	OPEN	snapshots/worktree-audit.json
+JiejieBox	C:/Deepseek/.worktrees/mem02-m15dns	abc0de6eee9247f18063d026c4404849d7addc93	refs/heads/mem02/m15-dns	0	False		1	REVIEW_UNMERGED_WORKTREE	OPEN	snapshots/worktree-audit.json
+JiejieBox	C:/Deepseek/.worktrees/mem02-m15p	c370cd4626fe2528c5a28256e9d0d7c23afce2e2	refs/heads/mem02/m15-pressure	0	False		1	REVIEW_UNMERGED_WORKTREE	OPEN	snapshots/worktree-audit.json
+JiejieBox	C:/Deepseek/.worktrees/mem02-m3	00f6abebfc4efa46f1e744f006df98acf47715a1	refs/heads/mem02/m3	0	False		1	REVIEW_UNMERGED_WORKTREE	OPEN	snapshots/worktree-audit.json
+JiejieBox	C:/Deepseek/.worktrees/mem02-m5	f0a35e9ef3d262a02a39fcf9d41933cc36faa53a	refs/heads/mem02/m5	0	False		1	REVIEW_UNMERGED_WORKTREE	OPEN	snapshots/worktree-audit.json
+JiejieBox	C:/Deepseek/.worktrees/mem02-m5b	1f98603abb2d328b74d22beb9274308c1c13a98b	refs/heads/mem02/m5-active	0	False		1	REVIEW_UNMERGED_WORKTREE	OPEN	snapshots/worktree-audit.json
+JiejieBox	C:/Deepseek/.worktrees/mem02-permit2	3124fd549eef2b261c94a2b56f9bec7ac20f5820	refs/heads/mem02/permit2	0	False		1	REVIEW_UNMERGED_WORKTREE	OPEN	snapshots/worktree-audit.json
+JiejieBox	C:/Deepseek/.worktrees/mem02-restore	84851b98f531eaf3f9e4f798d8adab25653c9eff	refs/heads/mem02/restore	0	False		1	REVIEW_UNMERGED_WORKTREE	OPEN	snapshots/worktree-audit.json
+JiejieBox	C:/Deepseek/.worktrees/mem02-stop	417b7e7ea6f63061bc24e43c48d2b2bdc65b3abe	refs/heads/mem02/stop	0	False		1	REVIEW_UNMERGED_WORKTREE	OPEN	snapshots/worktree-audit.json
+JiejieBox	C:/Deepseek/.worktrees/mem02-trace	82348fc7a29178f6fac6bc29c85cb4835db7ef51	refs/heads/mem02/trace	0	False		1	REVIEW_UNMERGED_WORKTREE	OPEN	snapshots/worktree-audit.json
+JiejieBox	C:/Deepseek/.worktrees/mem02-tun0	6baa54af713f0804c685293f0c8b212e085f6734	refs/heads/mem02/tun0	0	False		1	REVIEW_UNMERGED_WORKTREE	OPEN	snapshots/worktree-audit.json
+JiejieBox	C:/Deepseek/.worktrees/mem02-tun2	45bbae639fee0c56b32ad7708f4ce1585f90bb72	refs/heads/mem02/tun2	0	False		1	REVIEW_UNMERGED_WORKTREE	OPEN	snapshots/worktree-audit.json
+JiejieBox	C:/Deepseek/.worktrees/mem02-tunreceipt2	742eaee1838338ab3a8119cce0686e1a41c1dc61	refs/heads/mem02/tunreceipt2	0	False		1	REVIEW_UNMERGED_WORKTREE	OPEN	snapshots/worktree-audit.json
+JiejieBox	C:/Deepseek/.worktrees/mem02-tuntimeout	20649e492c88bd6ee7f031d345f2e6d4083121f0	refs/heads/mem02/tuntimeout	0	False		1	REVIEW_UNMERGED_WORKTREE	OPEN	snapshots/worktree-audit.json
+JiejieBox	C:/Deepseek/.worktrees/mem02-tunurgent	72aeb20f67e97e92f8bee5ae1405e1f42745ae5f	refs/heads/mem02/tunurgent	0	False		1	REVIEW_UNMERGED_WORKTREE	OPEN	snapshots/worktree-audit.json
+JiejieBox	C:/Deepseek/.worktrees/mem02-watcher	e1f9a7852fe64a7535f6076dccba339c03781d21	refs/heads/mem02/watcher	0	False		1	REVIEW_UNMERGED_WORKTREE	OPEN	snapshots/worktree-audit.json
+JiejieBox	C:/Deepseek/.worktrees/mem03-debug	9863fa246e072812fc4ab1b5940d22992b657bc9		0	False		4	REVIEW_UNMERGED_WORKTREE	OPEN	snapshots/worktree-audit.json
+JiejieBox	C:/Deepseek/.worktrees/mem03-memory	fbc92331918dc2c92a29f80600c1982a3d4a66ca		0	False		3	REVIEW_UNMERGED_WORKTREE	OPEN	snapshots/worktree-audit.json
+JiejieBox	C:/Deepseek/.worktrees/mem03-rebound	07ffe7572a3d2961bd9cf4061901006b26b9a8da		0	False		7	REVIEW_UNMERGED_WORKTREE	OPEN	snapshots/worktree-audit.json
+JiejieBox	C:/Deepseek/.worktrees/mem03-tf-entry	301fcd7d8082ca227cadc0857a584d5383887111		0	False		2	REVIEW_UNMERGED_WORKTREE	OPEN	snapshots/worktree-audit.json
+JiejieBox	C:/Deepseek/.worktrees/mem03-tf-entry/build/old-ctx-debug	9d8b38751b78f3de88616bfc5e5769474698455c		7	True		0	RETAIN_DIRTY_UNCOMMITTED_EVIDENCE	OPEN	snapshots/worktree-audit.json
+JiejieBox	C:/Deepseek/.worktrees/mem04-a1	7e6bb939c64b120dfb379d64aeb329f522898685	refs/heads/mem04/a1	0	False		1	REVIEW_UNMERGED_WORKTREE	OPEN	snapshots/worktree-audit.json
+JiejieBox	C:/Deepseek/.worktrees/mem04-a2	de2a3cbd077016ef4483a688d6285b007871e26f	refs/heads/mem04/a2	0	False		1	REVIEW_UNMERGED_WORKTREE	OPEN	snapshots/worktree-audit.json
+JiejieBox	C:/Deepseek/.worktrees/mem04-a3	9c2a3d53fffe3b7d71ce6b230519ecd4c4b680e3	refs/heads/mem04/a3	0	False		1	REVIEW_UNMERGED_WORKTREE	OPEN	snapshots/worktree-audit.json
+JiejieBox	C:/Deepseek/.worktrees/mem04-base-bench	175e9c1cdefda7bc1afdedd2d6173ecc63056758		0	False		0	CANDIDATE_REMOVE_CLEAN_MERGED	OPEN	snapshots/worktree-audit.json
+JiejieBox	C:/Deepseek/.worktrees/mem04-d-a	b8d60850b313bc6a529e97d22fd279438eb2347f	refs/heads/mem04/d-a	0	False		1	REVIEW_UNMERGED_WORKTREE	OPEN	snapshots/worktree-audit.json
+JiejieBox	C:/Deepseek/.worktrees/mem04-d-b	d71281aedb0fd10cadea69cf110619b6ed056317	refs/heads/mem04/d-b	0	False		1	REVIEW_UNMERGED_WORKTREE	OPEN	snapshots/worktree-audit.json
+JiejieBox	C:/Deepseek/.worktrees/mem04-d-c	dab80401fb604525e20babf484c0a498ed07700f	refs/heads/mem04/d-c	0	False		1	REVIEW_UNMERGED_WORKTREE	OPEN	snapshots/worktree-audit.json
+JiejieBox	C:/Deepseek/.worktrees/mem04-d-v	79563ffb52581444779a314f9ffb8296aa2624b9	refs/heads/mem04/d-v	0	False		0	CANDIDATE_REMOVE_CLEAN_MERGED	OPEN	snapshots/worktree-audit.json
+JiejieBox	C:/Deepseek/.worktrees/mem04-d21-o	21bd6f022872da735ad7b22c071795c5e4492172	refs/heads/mem04/d21-o	0	False		1	REVIEW_UNMERGED_WORKTREE	OPEN	snapshots/worktree-audit.json
+JiejieBox	C:/Deepseek/.worktrees/mem04-d21-r	5ecf081f5b04d44a52d571d9ba742c827cacf778	refs/heads/mem04/d21-r	0	False		3	REVIEW_UNMERGED_WORKTREE	OPEN	snapshots/worktree-audit.json
+JiejieBox	C:/Deepseek/.worktrees/mem04-flakediag	b07a38e24057d2a44db1630183d6ece9c2c31ad9		1	True		0	RETAIN_DIRTY_UNCOMMITTED_EVIDENCE	OPEN	snapshots/worktree-audit.json
+JiejieBox	C:/Deepseek/.worktrees/mem04-release-knowledge	545628278bd8f148f3b6d476735a01306286d6c1	refs/heads/mem04/release-knowledge	0	False		0	CANDIDATE_REMOVE_CLEAN_MERGED	OPEN	snapshots/worktree-audit.json
+JiejieBox	C:/Deepseek/.worktrees/v171-integration	1e91214a8190e060f733dd72f92796438f132351	refs/heads/v171/integration	0	False		0	CANDIDATE_REMOVE_CLEAN_MERGED	OPEN	snapshots/worktree-audit.json
+JiejieBox	C:/Users/Jie/.codex/worktrees/jjb068docs/JiejieBox	0cfa9f109b6e6bd8b54447dca2dbd90e91749283		1	True		0	RETAIN_DIRTY_UNCOMMITTED_EVIDENCE	OPEN	snapshots/worktree-audit.json
+JiejieBox	C:/Users/Jie/.codex/worktrees/jjb070docs/JiejieBox	26a9d74ea9a520acb82ab03893eb979e9002d56c		0	False		0	RETAIN_EXTERNAL_OR_OTHER_TOOL_OWNER	OPEN	snapshots/worktree-audit.json
+JiejieBox	C:/Users/Jie/.codex/worktrees/kd61/JiejieBox	ca62453575457ae03a046867bfcce69ff35e4a4c		4	True		0	RETAIN_DIRTY_UNCOMMITTED_EVIDENCE	OPEN	snapshots/worktree-audit.json
+JiejieBox	C:/Users/Jie/.codex/worktrees/readme-refresh/JiejieBox	a3e8fc0ab093c5580d52152b30a3c29479d26dcb	refs/heads/docs/readme-refresh	0	False		1	RETAIN_EXTERNAL_OR_OTHER_TOOL_OWNER	OPEN	snapshots/worktree-audit.json
+JiejieBox	C:/Users/Jie/.codex/worktrees/release-kb-recheck/JiejieBox	f275693be7dfe44ae74d5fe7d02daf065e9eee5f		0	False		0	RETAIN_EXTERNAL_OR_OTHER_TOOL_OWNER	OPEN	snapshots/worktree-audit.json
+cronet-go	C:/Deepseek/cronet-go	650e9d70f5141f867343aaea7865f89b3787f572	refs/heads/main	0	False		0	RETAIN_EXTERNAL_OR_OTHER_TOOL_OWNER	OPEN	snapshots/worktree-audit.json
+cronet-go	C:/Deepseek/.worktrees/ci-e07-cronet	5b3fd96c6431e4756f73cd86b8012995c5f1f34c	refs/heads/ci/e07-native-input-identity	0	False		1	REVIEW_UNMERGED_WORKTREE	OPEN	snapshots/worktree-audit.json
+cronet-go	C:/Deepseek/.worktrees/ci-e07-native-refresh	3fc684b5354b7d4838eed11e056467ad31060864	refs/heads/ci/e07-native-refresh	0	False		0	CANDIDATE_REMOVE_CLEAN_MERGED	OPEN	snapshots/worktree-audit.json
+JiejieBoxFlutter	C:/Deepseek/JiejieBoxFlutter	a3dc00ac4aca77bc6aaa439736796906549c0b20	refs/heads/main	0	False		0	RETAIN_EXTERNAL_OR_OTHER_TOOL_OWNER	OPEN	snapshots/worktree-audit.json
+mieru	C:/Deepseek/mieru	5f60842f44d48fb24291f469c08a352cfbafa5ac	refs/heads/l05	0	False		0	RETAIN_EXTERNAL_OR_OTHER_TOOL_OWNER	OPEN	snapshots/worktree-audit.json
+mieru	C:/mieru-cc	d89f0af1f92c2632648995f1f534d80dc405df09	refs/heads/continuity/mieru-idle	0	False		0	RETAIN_EXTERNAL_OR_OTHER_TOOL_OWNER	OPEN	snapshots/worktree-audit.json
+mieru	C:/mj-mieru-sdk	68aa038ab5823cc4038f6048eae90083f9673666	refs/heads/fix/quota-close-admission	0	False		0	RETAIN_EXTERNAL_OR_OTHER_TOOL_OWNER	OPEN	snapshots/worktree-audit.json
+mieru	C:/wt-mieru	efe3cf8a234323cb424955f8deabc56549f8b703	refs/heads/merge/upstream-2026-12-02	0	False		0	RETAIN_EXTERNAL_OR_OTHER_TOOL_OWNER	OPEN	snapshots/worktree-audit.json
+naiveproxy	C:/Deepseek/naiveproxy	0ca66a00765564593eb4d2e6d061fe950ac7cce2	refs/heads/cronet-go-dev-v154-patch5	0	False		0	RETAIN_EXTERNAL_OR_OTHER_TOOL_OWNER	OPEN	snapshots/worktree-audit.json
+quic-go	C:/Deepseek/quic-go	61b6144fd83e7c9d50a97c23ac3f0fd8d7a8cb30	refs/heads/sagernet	0	False		0	RETAIN_EXTERNAL_OR_OTHER_TOOL_OWNER	OPEN	snapshots/worktree-audit.json
+quic-go	C:/Deepseek/research/go1274-independent-review-20261117/quic-review	d51ec71bf0dddf9faf2c7b15c9d9582f2b6ad36e		0	False		0	RETAIN_EXTERNAL_OR_OTHER_TOOL_OWNER	OPEN	snapshots/worktree-audit.json
+quic-go	C:/wt-quic-go	5dcec28705e3ad88b3cb66c27d9f4b5f2214eea5	refs/heads/merge/upstream-2026-12-02	0	False		0	RETAIN_EXTERNAL_OR_OTHER_TOOL_OWNER	OPEN	snapshots/worktree-audit.json
+satelite-one	C:/Deepseek/satelite-one	1a985d12c1b81bbd33fb9ab873e2ae848b7a65e4	refs/heads/main	0	False		0	RETAIN_EXTERNAL_OR_OTHER_TOOL_OWNER	OPEN	snapshots/worktree-audit.json
+satelite-one	C:/satelite-cand	ca19473e0d65e04bc9e3ee77ac2e1ff92060977f		0	False		0	RETAIN_EXTERNAL_OR_OTHER_TOOL_OWNER	OPEN	snapshots/worktree-audit.json
+sing	C:/Deepseek/sing	ba6f3196f2f80d074638ce8449c986ebe43799db	refs/heads/dev	0	False		0	RETAIN_EXTERNAL_OR_OTHER_TOOL_OWNER	OPEN	snapshots/worktree-audit.json
+sing	C:/Deepseek/.worktrees/chain-session-sing	c6bc970f27b0d892f80e7a0f4e7975c948dcafae	refs/heads/chain/session-association	0	False		2	REVIEW_UNMERGED_WORKTREE	OPEN	snapshots/worktree-audit.json
+sing	C:/Deepseek/.worktrees/mem-reclaim-sing	696f5d21c77e23b900702ddd18f96d0f40de96d1	refs/heads/mem-reclaim/sing	0	False		3	REVIEW_UNMERGED_WORKTREE	OPEN	snapshots/worktree-audit.json
+sing-anytls	C:/Deepseek/sing-anytls	63e840ef247fd5a40914152883427bd13a76c821	refs/heads/main	0	False		0	RETAIN_EXTERNAL_OR_OTHER_TOOL_OWNER	OPEN	snapshots/worktree-audit.json
+sing-anytls	C:/wt-sing-anytls	5400ffb6636839f6238b217b56487e7cc611787f	refs/heads/merge/upstream-2026-12-02	0	False		0	RETAIN_EXTERNAL_OR_OTHER_TOOL_OWNER	OPEN	snapshots/worktree-audit.json
+sing-box-dashboard	C:/Deepseek/sing-box-dashboard	63a68d8cb2a7e18494b4022c70bbef2e5753014e	refs/heads/main	0	False		0	RETAIN_EXTERNAL_OR_OTHER_TOOL_OWNER	OPEN	snapshots/worktree-audit.json
+sing-box-drover	C:/Deepseek/sing-box-drover	0ebf3793b8c337c113cb5c6847f0e726b35e53db	refs/heads/main	0	False		0	RETAIN_EXTERNAL_OR_OTHER_TOOL_OWNER	OPEN	snapshots/worktree-audit.json
+sing-box-for-android	C:/Deepseek/sing-box-for-android	860f717414d4d298ec1172c421847dcdba915df1	refs/heads/main	0	False		0	RETAIN_EXTERNAL_OR_OTHER_TOOL_OWNER	OPEN	snapshots/worktree-audit.json
+sing-box-for-android	C:/Deepseek/.worktrees/android-ci-fix	c84975995bbbaad3c512d62cca6cca8eec88dae3	refs/heads/fix/android-install-lifecycle-tests	0	False		0	CANDIDATE_REMOVE_CLEAN_MERGED	OPEN	snapshots/worktree-audit.json
+sing-box-for-android	C:/Deepseek/.worktrees/android-ci-fix2	bd7ae7d5349b59d8e68a63f6ea88cc42cc667419	refs/heads/fix/subscription-tls-test-race	0	False		0	CANDIDATE_REMOVE_CLEAN_MERGED	OPEN	snapshots/worktree-audit.json
+sing-box-for-android	C:/Deepseek/.worktrees/chain-android-binding	b0151248e807b5ec47503c2850b0971e87c15b09	refs/heads/chain/jjb-udp-provider	0	False		0	CANDIDATE_REMOVE_CLEAN_MERGED	OPEN	snapshots/worktree-audit.json
+sing-box-for-android	C:/Deepseek/.worktrees/chain-integ/clients/android	b0151248e807b5ec47503c2850b0971e87c15b09			False			REVIEW	OPEN	snapshots/worktree-audit.json
+sing-box-for-apple	C:/Deepseek/sing-box-for-apple	3cb43097f084bcfb8222e8d852b81a599e7fe326	refs/heads/mac-gui-lifecycle-rebase	0	False		1	RETAIN_EXTERNAL_OR_OTHER_TOOL_OWNER	OPEN	snapshots/worktree-audit.json
+sing-box-for-apple	C:/Deepseek/.worktrees/mem02-apple	3cd7d43744cac3affe1aee56b28d920786535daa	refs/heads/mem02/apple-control	0	False		0	CANDIDATE_REMOVE_CLEAN_MERGED	OPEN	snapshots/worktree-audit.json
+sing-box-for-desktop	C:/Deepseek/sing-box-for-desktop	7b682595fa982d1393cba14fb2edf24bf04eda4b	refs/heads/main	0	False		0	RETAIN_EXTERNAL_OR_OTHER_TOOL_OWNER	OPEN	snapshots/worktree-audit.json
+sing-quic	C:/Deepseek/sing-quic	b1bdd25bdc71b90ac430bef4246be34c9196c539	refs/heads/main	0	False		0	RETAIN_EXTERNAL_OR_OTHER_TOOL_OWNER	OPEN	snapshots/worktree-audit.json
+sing-quic	C:/wt-sing-quic	08d3812472b69168476f98f2db25f740fe08fd25	refs/heads/merge/upstream-2026-12-02	0	False		0	RETAIN_EXTERNAL_OR_OTHER_TOOL_OWNER	OPEN	snapshots/worktree-audit.json
+sing-quic	C:/wt-sing-quic-dep	aff66bf5ed99f8b344eb3711ad55bb68ab8df8e2	refs/heads/dep/sing-quic-ffca1ff8	0	False		0	RETAIN_EXTERNAL_OR_OTHER_TOOL_OWNER	OPEN	snapshots/worktree-audit.json
+sing-shadowsocks	C:/Deepseek/forks/sing-shadowsocks	22b76cd757929c0d5a9e42bb5889a19acb1ec7f0	refs/heads/r26-audit-fix	0	False		1	RETAIN_EXTERNAL_OR_OTHER_TOOL_OWNER	OPEN	snapshots/worktree-audit.json
+sing-tun	C:/Deepseek/sing-tun	23065a929505bf72d31cd48dfe1799c3b58e869a	refs/heads/dev	1	True		0	RETAIN_DIRTY_UNCOMMITTED_EVIDENCE	OPEN	snapshots/worktree-audit.json
+sing-tun	C:/Deepseek/.worktrees/mem-reclaim-sing-tun	9b2d94171635d4a77aae91ae242d8468038c571a	refs/heads/mem-reclaim/sing-tun	0	False		2	REVIEW_UNMERGED_WORKTREE	OPEN	snapshots/worktree-audit.json
+sing-tun	C:/Deepseek/.worktrees/mem02-singtun	6a832a205f7d53a3a5e870bf92565a14bfcab988	refs/heads/mem02/tun-control	0	False		0	CANDIDATE_REMOVE_CLEAN_MERGED	OPEN	snapshots/worktree-audit.json
+sing-tun	C:/singtun-cc	f13bd4869eaba7d7dc6be2e93ce120dadda002bd	refs/heads/continuity/tun-teardown	0	False		0	RETAIN_EXTERNAL_OR_OTHER_TOOL_OWNER	OPEN	snapshots/worktree-audit.json
+sing-tun	C:/Users/Jie/.codex/worktrees/kernel-debt-tun-0.1.61/sing-tun	359c43697058109dccf3a0b137dcc7854bb8240b		0	False		0	RETAIN_EXTERNAL_OR_OTHER_TOOL_OWNER	OPEN	snapshots/worktree-audit.json
+sing-vmess	C:/Deepseek/forks/sing-vmess	0fd6b4954fb2e87b64b44844a6aa1cf921e0edc6	refs/heads/r26-audit-fix	0	False		4	RETAIN_EXTERNAL_OR_OTHER_TOOL_OWNER	OPEN	snapshots/worktree-audit.json
+sing-vmess	C:/Deepseek/.worktrees/lr-vmess-r26	0fd6b4954fb2e87b64b44844a6aa1cf921e0edc6			False			REVIEW	OPEN	snapshots/worktree-audit.json
+sing-vmess	C:/Deepseek/.worktrees/lr-vmess-r26-base	b26a184b5b73947d146049ef63d3a30ab30c9625			False			REVIEW	OPEN	snapshots/worktree-audit.json
+utls	C:/Deepseek/utls	66ffa90de8c2a77142b372d0cb021d61d9e582bd	refs/heads/main	0	False		0	RETAIN_EXTERNAL_OR_OTHER_TOOL_OWNER	OPEN	snapshots/worktree-audit.json
+wireguard-go	C:/Deepseek/wireguard-go	7e0ef173eeba47607404aea33de01ae647ea61e0	refs/heads/awg3-inject	0	False		0	RETAIN_EXTERNAL_OR_OTHER_TOOL_OWNER	OPEN	snapshots/worktree-audit.json
