@@ -4,6 +4,18 @@
 
 `v0.1.70` 正式发布于 2026-12-26T10:50:49Z。tag 对象 `a418ad9407f3664b84e26579b10508651565a309` → `0c4deb5a138c780146108c062b4039da3b068372`。发布锁 `f37e00c722cdb367463534ee914c31af09081a7a`，主仓 30 个提交，Apple 1 个，Android 3 个。见 [版本页](releases/v0.1.70.md) · [发布事实](modules/ci-release.md) · [子仓库](modules/child-repositories.md)。
 
+### 当前工作树消费快照（2026-12-27，非发布）
+
+以下只记录当前 `release/source-lock.json` 中相对 v0.1.69/v0.1.70 已前进的 Go pins；用于避免模块表把历史发布 pin 当成当前消费，不表示 v0.1.71 已发布或完整验收。其他模块与 clients 仍以当前 source-lock 及下方历史表为准。
+
+| 模块 | 当前 pin（非发布 tag 锁） | 当前消费说明 |
+|---|---|---|
+| `github.com/sagernet/sing` | `05b87adf9973` | `v0.9.7-0.20261226150603-05b87adf9973`，当前工作树测试消费。 |
+| `github.com/sagernet/sing-tun` | `a04f7d006464` | `v0.9.7-0.20261226220432-a04f7d006464`，WIN-01 Windows IPv6 privileged ReadICMP 读取修复 pin；当前工作树消费。 |
+| `github.com/sagernet/quic-go` | `c3023fb469ec` | `v0.61.1-0.20261226175649-c3023fb469ec`，M-05 H3 datagram per-stream queue pin；当前工作树消费。 |
+| `github.com/sagernet/sing-anytls` | `73917437d02b` | `v0.0.0-20261226183345-73917437d02b`，M-11 deadline/retire pin；当前工作树消费。 |
+| `github.com/sagernet/sing-vmess` | `1cd23119eab9` | `v0.2.9-0.20261226161123-1cd23119eab9`，当前工作树测试消费。 |
+
 ### v0.1.70 正式依赖 pin（13 Go + 3 clients，另列嵌套 Dashboard）
 
 Go、Cronet 原生层、Desktop 与嵌套 Dashboard 沿用下方 v0.1.69 表的相同值。两项变化如下。
