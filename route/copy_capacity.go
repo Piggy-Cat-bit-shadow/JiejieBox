@@ -22,15 +22,12 @@ type copyCapacityGeneration struct {
 	activeCopies atomic.Int64
 	outstanding  atomic.Int64
 	acquireCount atomic.Uint64
-	releaseCount atomic.Uint64
 	currentReq   atomic.Int64
 	currentBack  atomic.Int64
 	peakReq      atomic.Int64
 	peakBack     atomic.Int64
 	grantedReq   atomic.Uint64
 	grantedBack  atomic.Uint64
-	returnedReq  atomic.Uint64
-	returnedBack atomic.Uint64
 }
 
 func newCopyCapacityGeneration(manager *ConnectionManager, generation uint64) *copyCapacityGeneration {
@@ -64,9 +61,9 @@ func (b *copyCapacityGeneration) acquired(requested, backing int) {
 }
 
 func (b *copyCapacityGeneration) released(requested, backing int) {
-	b.returnedReq.Add(uint64(requested))
-	b.returnedBack.Add(uint64(backing))
-	b.releaseCount.Add(1)
+	// Returned bytes/count are exactly granted minus current after every completed
+	// operation. Deriving them in copyCapacityStatsFor saves three atomic RMWs on every
+	// final buffer release while keeping all exported fields and their quiescent values.
 	b.currentReq.Add(-int64(requested))
 	b.currentBack.Add(-int64(backing))
 	if b.outstanding.Add(-1) == 0 {
@@ -154,22 +151,38 @@ func (m *ConnectionManager) maybePruneCopyCapacity(bucket *copyCapacityGeneratio
 }
 
 func copyCapacityStatsFor(bucket *copyCapacityGeneration) adapter.CopyBufferCapacityStats {
+	currentReq := bucket.currentReq.Load()
+	currentBack := bucket.currentBack.Load()
+	grantedReq := bucket.grantedReq.Load()
+	grantedBack := bucket.grantedBack.Load()
+	acquireCount := bucket.acquireCount.Load()
+	outstanding := bucket.outstanding.Load()
+	var returnedReq, returnedBack, releaseCount uint64
+	if currentReq >= 0 && uint64(currentReq) <= grantedReq {
+		returnedReq = grantedReq - uint64(currentReq)
+	}
+	if currentBack >= 0 && uint64(currentBack) <= grantedBack {
+		returnedBack = grantedBack - uint64(currentBack)
+	}
+	if outstanding >= 0 && uint64(outstanding) <= acquireCount {
+		releaseCount = acquireCount - uint64(outstanding)
+	}
 	return adapter.CopyBufferCapacityStats{
 		Generation:             bucket.generation,
 		Observed:               true,
 		Scope:                  adapter.CopyBufferCapacityScope,
 		ActiveCopies:           int(bucket.activeCopies.Load()),
-		CurrentRequestedBytes:  bucket.currentReq.Load(),
-		CurrentBackingBytes:    bucket.currentBack.Load(),
+		CurrentRequestedBytes:  currentReq,
+		CurrentBackingBytes:    currentBack,
 		PeakRequestedBytes:     bucket.peakReq.Load(),
 		PeakBackingBytes:       bucket.peakBack.Load(),
-		GrantedRequestedBytes:  bucket.grantedReq.Load(),
-		GrantedBackingBytes:    bucket.grantedBack.Load(),
-		ReturnedRequestedBytes: bucket.returnedReq.Load(),
-		ReturnedBackingBytes:   bucket.returnedBack.Load(),
-		AcquireCount:           bucket.acquireCount.Load(),
-		ReleaseCount:           bucket.releaseCount.Load(),
-		OutstandingBuffers:     bucket.outstanding.Load(),
+		GrantedRequestedBytes:  grantedReq,
+		GrantedBackingBytes:    grantedBack,
+		ReturnedRequestedBytes: returnedReq,
+		ReturnedBackingBytes:   returnedBack,
+		AcquireCount:           acquireCount,
+		ReleaseCount:           releaseCount,
+		OutstandingBuffers:     outstanding,
 	}
 }
 

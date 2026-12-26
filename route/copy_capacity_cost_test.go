@@ -23,7 +23,7 @@ func BenchmarkCopyCapacityObserverPair(b *testing.B) {
 		acquire(buf.BufferSize, buf.BufferSize)
 		release(buf.BufferSize, buf.BufferSize)
 	}
-	if bucket.outstanding.Load() != 0 || bucket.acquireCount.Load() != bucket.releaseCount.Load() {
+	if bucket.outstanding.Load() != 0 {
 		b.Fatal("copy observer ledger did not settle")
 	}
 }
@@ -41,7 +41,7 @@ func BenchmarkCopyCapacityObserverPairParallel(b *testing.B) {
 			release(buf.BufferSize, buf.BufferSize)
 		}
 	})
-	if bucket.outstanding.Load() != 0 || bucket.acquireCount.Load() != bucket.releaseCount.Load() {
+	if bucket.outstanding.Load() != 0 {
 		b.Fatal("copy observer ledger did not settle")
 	}
 }
@@ -70,7 +70,7 @@ func BenchmarkObservedStreamCopy(b *testing.B) {
 				b.Fatal(err)
 			}
 		}
-		if bucket.outstanding.Load() != 0 || bucket.acquireCount.Load() != bucket.releaseCount.Load() {
+		if bucket.outstanding.Load() != 0 {
 			b.Fatal("copy observer ledger did not settle")
 		}
 	})
