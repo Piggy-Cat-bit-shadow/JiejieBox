@@ -30,6 +30,7 @@ type WebsocketConn struct {
 	remoteAddr     net.Addr
 	terminalOnce   sync.Once
 	terminalDone   chan struct{}
+	readInterrupt  atomic.Bool
 	closeOnce      sync.Once
 	closeErr       error
 	rawCloseOnce   sync.Once
@@ -76,7 +77,13 @@ func (c *WebsocketConn) Close() error {
 			// for that winner to finish instead of truncating its frame.
 			// If the peer sent only a Close header and stalled, expire the
 			// owner's payload read so this Close remains bounded too.
-			_ = c.Conn.SetReadDeadline(time.Now())
+			c.readInterrupt.Store(true)
+			if err := c.Conn.SetReadDeadline(time.Now()); err != nil {
+				// Some wrappers accept the peer handler's first read deadline
+				// but reject a later interrupt. Closing raw is the remaining
+				// bounded way to release the owner's payload read.
+				_ = c.closeRaw()
+			}
 			<-c.terminalDone
 			return
 		}
@@ -180,12 +187,24 @@ func (c *WebsocketConn) handlePeerClose(header ws.Header, reader io.Reader) erro
 	c.Writer.writeAccess.Lock()
 	// Bound the peer payload read. A peer that sent only the Close header
 	// must not be able to keep the owned terminal state open indefinitely.
-	if err := c.Conn.SetReadDeadline(time.Now().Add(C.TCPTimeout)); err != nil {
-		c.Writer.abortClose.Store(true)
-		c.Writer.writeAccess.Unlock()
-		_ = c.closeRaw()
-		c.closeErr = err
-		return terminalPeerClosed()
+	if !c.readInterrupt.Load() {
+		if err := c.Conn.SetReadDeadline(time.Now().Add(C.TCPTimeout)); err != nil {
+			c.Writer.abortClose.Store(true)
+			c.Writer.writeAccess.Unlock()
+			_ = c.closeRaw()
+			c.closeErr = err
+			return terminalPeerClosed()
+		}
+		if c.readInterrupt.Load() {
+			// A concurrent local Close raced between the check and the long
+			// deadline. The read may already be blocked on the overwritten
+			// deadline; closing raw is the one remaining bounded release.
+			c.Writer.abortClose.Store(true)
+			c.Writer.writeAccess.Unlock()
+			_ = c.closeRaw()
+			c.closeErr = net.ErrClosed
+			return terminalPeerClosed()
+		}
 	}
 	payload := make([]byte, int(header.Length))
 	if len(payload) > 0 {
