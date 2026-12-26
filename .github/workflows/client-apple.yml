@@ -403,6 +403,10 @@ jobs:
         run: |
           set -euo pipefail
           ./scripts/ci/test-apple-signing.sh
+          # Only the signing suite inherits the run's resolved SHA from the step env above.
+          # The source-selection suite builds temporary fixture repositories and asserts the
+          # resolver's default behavior; an inherited pin would override those fixtures.
+          unset APPLE_CLIENT_SHA APPLE_CLIENT_REF
           ./scripts/ci/test-apple-beta-publish.sh
           ./scripts/ci/check-apple-source-selection.sh
           ./scripts/ci/test-apple-macos-name.sh
