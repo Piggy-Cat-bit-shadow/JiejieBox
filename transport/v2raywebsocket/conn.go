@@ -28,6 +28,8 @@ type WebsocketConn struct {
 	remoteAddr     net.Addr
 	closeOnce      sync.Once
 	closeErr       error
+	rawCloseOnce   sync.Once
+	rawCloseErr    error
 }
 
 func NewConn(conn net.Conn, remoteAddr net.Addr, state ws.State) *WebsocketConn {
@@ -58,27 +60,51 @@ func NewConn(conn net.Conn, remoteAddr net.Addr, state ws.State) *WebsocketConn 
 
 func (c *WebsocketConn) Close() error {
 	c.closeOnce.Do(func() {
-		// Reject new data/control writes before waiting. An already-running
-		// write may be blocked on the socket: expire its write deadline so it
-		// returns and releases writeAccess instead of holding Close forever.
+		// Reject new data/control writes before waiting.
 		c.Writer.closed.Store(true)
-		_ = c.Conn.SetWriteDeadline(time.Now())
+		// An already-running write may be blocked on the socket: expire its
+		// write deadline so it returns and releases writeAccess. If the raw
+		// conn cannot set a deadline, force the raw close before waiting so
+		// Close remains bounded; that path cannot risk a graceful handshake.
+		if err := c.Conn.SetWriteDeadline(time.Now()); err != nil {
+			c.Writer.abortClose.Store(true)
+			_ = c.closeRaw()
+		}
 		c.Writer.writeAccess.Lock()
 		defer c.Writer.writeAccess.Unlock()
-		// The expired deadline only interrupted the previous owner. Give the
-		// close frame its own bounded write window.
-		_ = c.Conn.SetWriteDeadline(time.Now().Add(C.TCPTimeout))
-		frame := ws.NewCloseFrame(ws.NewCloseFrameBody(
-			ws.StatusNormalClosure, "",
-		))
-		if c.state == ws.StateClientSide {
-			frame = ws.MaskFrameInPlace(frame)
+		var writeErr error
+		// Only append a graceful Close frame if every earlier frame reached a
+		// known boundary and no other path has already emitted the single
+		// allowed Close frame. After a partial/failed write, appending Close
+		// bytes would be parsed as payload of the broken binary frame.
+		if !c.Writer.abortClose.Load() && c.Writer.closeSent.CompareAndSwap(false, true) {
+			if err := c.Conn.SetWriteDeadline(time.Now().Add(C.TCPTimeout)); err != nil {
+				writeErr = err
+				c.Writer.abortClose.Store(true)
+			} else {
+				frame := ws.NewCloseFrame(ws.NewCloseFrameBody(
+					ws.StatusNormalClosure, "",
+				))
+				if c.state == ws.StateClientSide {
+					frame = ws.MaskFrameInPlace(frame)
+				}
+				writeErr = ws.WriteFrame(c.Conn, frame)
+				if writeErr != nil {
+					c.Writer.abortClose.Store(true)
+				}
+			}
 		}
-		writeErr := ws.WriteFrame(c.Conn, frame)
-		closeErr := c.Conn.Close()
+		closeErr := c.closeRaw()
 		c.closeErr = errors.Join(wrapWsError(writeErr), closeErr)
 	})
 	return c.closeErr
+}
+
+func (c *WebsocketConn) closeRaw() error {
+	c.rawCloseOnce.Do(func() {
+		c.rawCloseErr = c.Conn.Close()
+	})
+	return c.rawCloseErr
 }
 
 func (c *WebsocketConn) Read(b []byte) (n int, err error) {
@@ -98,6 +124,23 @@ func (c *WebsocketConn) Read(b []byte) (n int, err error) {
 			return
 		}
 		if header.OpCode.IsControl() {
+			if header.OpCode == ws.OpClose {
+				// A peer Close is terminal for writes too. Only one Close
+				// frame may ever be emitted on this conn: claim it here, or
+				// let a concurrent local Close retain the claim it already has.
+				c.Writer.closed.Store(true)
+				if c.Writer.closeSent.CompareAndSwap(false, true) {
+					c.Writer.allowCloseReply.Store(true)
+					err = wrapWsError(c.controlHandler(header, c.reader))
+					_ = c.closeRaw()
+					if err != nil {
+						return 0, err
+					}
+					return 0, io.EOF
+				}
+				_ = c.closeRaw()
+				return 0, io.EOF
+			}
 			err = wrapWsError(c.controlHandler(header, c.reader))
 			if err != nil {
 				return

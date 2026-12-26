@@ -20,6 +20,13 @@ type Writer struct {
 	isServer    bool
 	writeAccess sync.Mutex
 	closed      atomic.Bool
+	// abortClose records that an outgoing frame did not complete (or its
+	// control reply failed). Appending a WebSocket Close frame after a partial
+	// frame would be parsed by the peer as payload of that broken frame, so
+	// Close must abort the raw transport instead when this is set.
+	abortClose      atomic.Bool
+	closeSent       atomic.Bool
+	allowCloseReply atomic.Bool
 }
 
 func NewWriter(writer io.Writer, state ws.State) *Writer {
@@ -47,6 +54,7 @@ func (w *Writer) WriteMessage(p []byte) (int, error) {
 		return 0, net.ErrClosed
 	}
 	if err := wrapWsError(wsutil.WriteMessage(w.writer, w.state(), ws.OpBinary, p)); err != nil {
+		w.abortClose.Store(true)
 		return 0, err
 	}
 	return len(p), nil
@@ -59,9 +67,15 @@ func (w *Writer) WriteRaw(p []byte) (int, error) {
 	w.writeAccess.Lock()
 	defer w.writeAccess.Unlock()
 	if w.closed.Load() {
-		return 0, net.ErrClosed
+		if !w.allowCloseReply.CompareAndSwap(true, false) {
+			return 0, net.ErrClosed
+		}
 	}
-	return w.writer.Write(p)
+	n, err := w.writer.Write(p)
+	if err != nil {
+		w.abortClose.Store(true)
+	}
+	return n, err
 }
 
 type rawFrameWriter struct {
@@ -121,7 +135,11 @@ func (w *Writer) WriteBuffer(buffer *buf.Buffer) error {
 		ws.Cipher(data, [4]byte(header[1+payloadBitLength:]), 0)
 	}
 
-	return wrapWsError(w.writer.WriteBuffer(buffer))
+	err := wrapWsError(w.writer.WriteBuffer(buffer))
+	if err != nil {
+		w.abortClose.Store(true)
+	}
+	return err
 }
 
 func (w *Writer) FrontHeadroom() int {
