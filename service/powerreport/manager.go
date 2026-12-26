@@ -18,7 +18,15 @@ type Manager struct {
 	// non-nil (or back) must also attach or detach the oomkiller observer and reclaim sink the
 	// daemon wired at instance construction. Guarded by access; listeners are called without it.
 	recordingStateListeners []recordingStateListener
-	nextListenerID          uint64
+	// recorderClosePreparers are leaf callbacks for per-recorder producers which keep data
+	// outside the recorder until a finalization boundary (for example the oomkiller
+	// diagnostics observer's open aggregate). They run before the active recorder is hidden
+	// and closed, while Manager.Recorder() still names it, so their sink can enqueue the
+	// final events. These callbacks must not call Manager.Start/Close or add/remove
+	// listeners: Manager.access is held across them. State listeners still run after the
+	// recorder is closed, as before.
+	recorderClosePreparers []recordingStateListener
+	nextListenerID         uint64
 }
 
 type recordingStateListener struct {
@@ -54,6 +62,45 @@ func (m *Manager) AddRecordingStateListener(fn func()) (remove func()) {
 		}
 		m.access.Unlock()
 	}
+}
+
+// AddRecorderClosePreparer registers fn to run while the active recorder is still installed
+// and Manager.Close owns the stop transition. It is the narrow seam for a producer with a
+// trailing in-memory aggregate: fn seals/flushes it to the still-live recorder, then Close
+// hides the recorder, closes it, and only afterwards notifies state listeners. A prepared
+// callback must be bounded and leaf-only; it must not call Manager.Start/Close or modify
+// listeners (Manager.access is held), wait for a platform provider, or perform I/O. It may
+// use Recorder() and forward non-blocking records to that recorder. Returns a removal func.
+func (m *Manager) AddRecorderClosePreparer(fn func()) (remove func()) {
+	if fn == nil {
+		return func() {}
+	}
+	m.access.Lock()
+	m.nextListenerID++
+	id := m.nextListenerID
+	m.recorderClosePreparers = append(m.recorderClosePreparers, recordingStateListener{id: id, fn: fn})
+	m.access.Unlock()
+	return func() {
+		m.access.Lock()
+		for index := range m.recorderClosePreparers {
+			if m.recorderClosePreparers[index].id == id {
+				m.recorderClosePreparers = append(m.recorderClosePreparers[:index], m.recorderClosePreparers[index+1:]...)
+				break
+			}
+		}
+		m.access.Unlock()
+	}
+}
+
+func (m *Manager) recorderClosePreparersLocked() []func() {
+	if len(m.recorderClosePreparers) == 0 {
+		return nil
+	}
+	preparers := make([]func(), 0, len(m.recorderClosePreparers))
+	for _, preparer := range m.recorderClosePreparers {
+		preparers = append(preparers, preparer.fn)
+	}
+	return preparers
 }
 
 // recordingStateListenersLocked snapshots the callbacks so they can run after the lock is
@@ -165,19 +212,24 @@ func (m *Manager) continueAfterDraftBudgetLocked(sealed *Recorder, sealErr error
 
 func (m *Manager) Close() error {
 	m.access.Lock()
-	recorder := m.recorder.Swap(nil)
+	recorder := m.recorder.Load()
 	if recorder == nil {
 		m.access.Unlock()
 		return nil
 	}
+	// This replaces the former notify-before-close order. A state listener re-enters the
+	// daemon's powerReportAccess wiring, while a sample can hold serviceAccess and wait for
+	// that same wiring; notifying it first introduced a lock cycle. The leaf preparers only
+	// finalize producers into the still-installed recorder and never acquire those locks.
+	for _, prepare := range m.recorderClosePreparersLocked() {
+		prepare()
+	}
+	m.recorder.Store(nil)
 	listeners := m.recordingStateListenersLocked()
 	m.access.Unlock()
-	// Detach producers before closing their recorder. In particular the oomkiller diagnostics
-	// observer flushes its trailing aggregation when the state listener disables it; closing the
-	// recorder first would leave that final aggregate outside the archive. The manager slot is
-	// already nil, so listener code observes "recording off" without taking access again.
+	err := recorder.Close()
 	notifyRecordingStateListeners(listeners)
-	return recorder.Close()
+	return err
 }
 
 func (m *Manager) Recorder() *Recorder {

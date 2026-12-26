@@ -20,16 +20,20 @@ import (
 
 func copyCapacityPowerReportOptions(t *testing.T, started *StartedService, basePath string) powerreport.Options {
 	t.Helper()
+	// These tests exercise authorization by calling MemoryResourceSnapshot as the sample.
+	// Do not also install it as the recorder's automatic full-resource provider: the tiered
+	// recorder now requests a startup capture immediately, which would invoke the same
+	// test-only barrier from its worker and legitimately make a new recording observed
+	// before the test's own sample. Provider scheduling is covered by the powerreport tier
+	// tests; here the explicit sample below remains the only authorization edge.
 	return powerreport.Options{
-		BasePath:                  basePath,
-		Logger:                    log.NewNOPFactory().Logger(),
-		GateInterval:              time.Hour,
-		SampleInterval:            time.Hour,
-		BurstInterval:             time.Hour,
-		FlushInterval:             time.Hour,
-		FallbackInterval:          time.Hour,
-		AuxiliarySnapshot:         started.MemoryResourceSnapshot,
-		ValidateAuxiliarySnapshot: started.AuxiliarySnapshotStillCurrent,
+		BasePath:         basePath,
+		Logger:           log.NewNOPFactory().Logger(),
+		GateInterval:     time.Hour,
+		SampleInterval:   time.Hour,
+		BurstInterval:    time.Hour,
+		FlushInterval:    time.Hour,
+		FallbackInterval: time.Hour,
 	}
 }
 

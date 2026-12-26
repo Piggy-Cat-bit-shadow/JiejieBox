@@ -77,6 +77,11 @@ type Instance struct {
 	powerReportManager    *powerreport.Manager
 	powerReportOOM        *oomkiller.Service
 	powerReportUnregister func()
+	// powerReportCloseUnregister removes the leaf preparer which finalizes and detaches the
+	// diagnostics observer before Manager.Close hides and closes the active recorder. It is
+	// separate from the state listener: that listener re-enters powerReportAccess wiring,
+	// whereas a blocked sample can hold serviceAccess while waiting for powerReportAccess.
+	powerReportCloseUnregister func()
 	// powerReportWiredRecorder is the recorder the oomkiller consumers are currently attached
 	// to. Keeping it makes sync idempotent when two state notifications race and arrive
 	// after the state has already reached the same recorder again.
@@ -413,8 +418,10 @@ func (i *Instance) Close() error {
 		i.instance.DisableCopyBufferObservation()
 	}
 	unregister := i.powerReportUnregister
+	closeUnregister := i.powerReportCloseUnregister
 	oomService := i.powerReportOOM
 	i.powerReportUnregister = nil
+	i.powerReportCloseUnregister = nil
 	i.powerReportManager = nil
 	i.powerReportOOM = nil
 	i.powerReportWiredRecorder = nil
@@ -424,6 +431,9 @@ func (i *Instance) Close() error {
 	}
 	if unregister != nil {
 		unregister()
+	}
+	if closeUnregister != nil {
+		closeUnregister()
 	}
 	i.cancel()
 	if i.pauseCallback != nil {
@@ -460,6 +470,7 @@ func (i *Instance) registerPowerReport(ctx context.Context, reloading bool) {
 	i.powerReportManager = powerManager
 	if oomService := service.FromContext[*oomkiller.Service](ctx); oomService != nil {
 		i.powerReportOOM = oomService
+		i.powerReportCloseUnregister = powerManager.AddRecorderClosePreparer(oomService.DisableMemoryDiagnostics)
 	}
 	i.powerReportUnregister = powerManager.AddRecordingStateListener(i.syncPowerReportWiring)
 	i.powerReportAccess.Unlock()
