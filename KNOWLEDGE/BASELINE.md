@@ -7,6 +7,7 @@
 | 模块 | tip pin（WIP） | 说明 |
 |---|---|---|
 | `clients/apple` | `b6781677cf1bbe6d03e5d3ad623b7a19f89e0159` | mem04/apple-consumer-fix：本地订阅后台暂停、前台普通3s/live1s与视图持有需求；在 e16ed4ed 上增量，真实 Apple CI 仍待最终结果。 |
+| `clients/android` | `4f4113eb128695f5cb9b6579f61768759a3541ec` | v0.1.70/758：`3edf0cee94df` 绑定真实 ARM64 run 51914505718 / x86_64 run 51914509720（kernel `7c62e7e5f5e1`）生成的 lock，直接子提交只改版本属性；真实 AAR 与绑定摘要见 `release/android-libbox-binding.json`。 |
 
 ## v0.1.69 发布身份（2026-12-26）
 

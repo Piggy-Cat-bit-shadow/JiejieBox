@@ -3423,12 +3423,12 @@
     {
       "repo": "Piggy-Cat-bit-shadow/sing-box-for-android",
       "branch": "main",
-      "tip": "f39c96c3d4f280a359c5627eb15601fbde0ab465",
-      "pin": "f39c96c3d4f280a359c5627eb15601fbde0ab465",
+      "tip": "4f4113eb128695f5cb9b6579f61768759a3541ec",
+      "pin": "4f4113eb128695f5cb9b6579f61768759a3541ec",
       "relation": "identical",
       "policy": "update",
-      "observed_at": "2026-12-25",
-      "note": "2026-12-25 round29: new dual-ABI producers built at kernel 69a53b78ac93 (ARM64 run51640210440 attempt2; x86_64 run51651144644 attempt1); android-libbox-binding.py bind verified their bytes and generated lock-only client 319ec9bca2bd plus root binding; client C pushed to sing-box-for-android main and observed identical. selector_proof stale pending the real binding workflow."
+      "observed_at": "2026-12-26",
+      "note": "2026-12-26 v0.1.70: dual-ABI producers at kernel 7c62e7e5f5e1 (ARM64 run51914505718 attempt1; x86_64 run51914509720 attempt1) bound through real artifacts; lock-only client 3edf0cee94df pushed to main, then direct child 4f4113eb1286 bumps version.properties to 0.1.70/758. selector_proof stale pending the real binding workflow."
     },
     {
       "repo": "Piggy-Cat-bit-shadow/sing-box-for-desktop",
