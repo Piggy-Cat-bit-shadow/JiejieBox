@@ -34,7 +34,6 @@ type queryMultiplexer struct {
 	serial *ConnPool[*multiplexConn]
 
 	queryAccess sync.Mutex
-	queryId     uint16
 	queries     map[uint16]*pendingQuery
 
 	// keepIdle is a POOL state, not a one-off action: the serial pool owns the retention
@@ -46,6 +45,14 @@ type queryMultiplexer struct {
 type multiplexConn struct {
 	net.Conn
 	readEpoch atomic.Uint64
+	// Shared-path transaction IDs are never reused on the same physical
+	// connection. A late response for an already-removed query is
+	// indistinguishable on the wire from a fresh response if its 16-bit ID and
+	// question are reused, so the only safe reuse point is a new connection.
+	// Registration allocates under queryAccess; the bitmap covers all 65536
+	// IDs and exhaustion rotates the connection.
+	nextQueryID  uint16
+	usedQueryIDs [sharedQueryIDWords]uint64
 	// dialPath is the outbound chain this connection was established on, captured at the dial.
 	//
 	// A connection outlives the exchange that dialled it, and may be reused by queries from
@@ -55,6 +62,10 @@ type multiplexConn struct {
 	// exchange's record so the event can say which path actually carried it.
 	dialPath []adapter.DialPathStep
 }
+
+const sharedQueryIDWords = 1 << 10 // 65536 IDs / 64 bits
+
+var errSharedQueryIDExhausted = errors.New("shared DNS query id space exhausted")
 
 type queryMultiplexerReadError struct {
 	cause error
@@ -81,7 +92,6 @@ type pendingQuery struct {
 func newQueryMultiplexer(options queryMultiplexerOptions) *queryMultiplexer {
 	multiplexer := &queryMultiplexer{
 		options: options,
-		queryId: mDNS.Id(),
 		queries: make(map[uint16]*pendingQuery),
 		connection: NewConnPool(ConnPoolOptions[*multiplexConn]{
 			Mode: ConnPoolSingle,
@@ -300,9 +310,17 @@ func (m *queryMultiplexer) exchangeSingle(ctx context.Context, message *mDNS.Msg
 		interruptConn.Close()
 	})
 
-	queryId, queryIdErr := m.nextQueryID()
+	queryId, queryIdErr := m.nextSerialQueryID(conn)
 	if queryIdErr != nil {
 		stopCancel()
+		if errors.Is(queryIdErr, errSharedQueryIDExhausted) {
+			// A serial socket has also used every 16-bit wire ID once.
+			// Reusing one could misdeliver a delayed old answer, so replace
+			// the socket and use the existing once-only fresh retry.
+			invalidate(queryIdErr)
+			m.retrySerialOnce(ctx, message, callback)
+			return
+		}
 		releaseReusable()
 		callback(nil, queryIdErr)
 		return
@@ -450,7 +468,7 @@ func (m *queryMultiplexer) exchangeOnFreshConn(ctx context.Context, message *mDN
 	})
 	defer stopCancel()
 
-	queryId, queryIdErr := m.nextQueryID()
+	queryId, queryIdErr := m.nextSerialQueryID(conn)
 	if queryIdErr != nil {
 		callback(nil, queryIdErr)
 		return
@@ -511,6 +529,7 @@ func (m *queryMultiplexer) dialSerialConn(ctx context.Context) (*multiplexConn, 
 // than this fix, and dead-but-correct code is not a release blocker. If pipelining is ever
 // reinstated, it must be decided without extra DNS queries - which is the reason it was removed.
 func (m *queryMultiplexer) exchangeAsync(ctx context.Context, message *mDNS.Msg, callback func(response *mDNS.Msg, err error), retryReadError bool) {
+	idExhaustionRetries := 0
 	for firstAttempt := true; ; firstAttempt = false {
 		conn, connCtx, created, err := m.connection.AcquireShared(ctx, m.dialConn)
 		if err != nil {
@@ -524,6 +543,17 @@ func (m *queryMultiplexer) exchangeAsync(ctx context.Context, message *mDNS.Msg,
 		}
 		queryId, err := m.register(ctx, connCtx, conn, message, callback, retryReadError && m.options.retryReadError && !created)
 		if err != nil {
+			if errors.Is(err, errSharedQueryIDExhausted) && idExhaustionRetries == 0 {
+				// Every wire ID on this connection has been used at least
+				// once, so reusing one could hand a delayed response to a new
+				// query. Retire this physical connection after its current
+				// holders drain and let the acquire path wait for / dial a
+				// fresh one. The replacement has a fresh ID lifetime.
+				idExhaustionRetries++
+				m.connection.Release(conn, false)
+				m.closeIdleConnection()
+				continue
+			}
 			m.connection.Release(conn, true)
 			m.closeIdleConnection()
 			callback(nil, err)
@@ -557,7 +587,7 @@ func (m *queryMultiplexer) dialConn(ctx context.Context) (*multiplexConn, error)
 func (m *queryMultiplexer) register(ctx context.Context, connCtx context.Context, conn *multiplexConn, message *mDNS.Msg, callback func(response *mDNS.Msg, err error), retryReadError bool) (uint16, error) {
 	m.queryAccess.Lock()
 	defer m.queryAccess.Unlock()
-	queryId, err := m.nextQueryIDLocked()
+	queryId, err := m.nextConnectionQueryIDLocked(conn)
 	if err != nil {
 		return 0, err
 	}
@@ -580,27 +610,33 @@ func (m *queryMultiplexer) register(ctx context.Context, connCtx context.Context
 	return queryId, nil
 }
 
-// nextQueryID returns a transaction id that no shared-path query currently has outstanding. The
-// serial path uses it for every wire write so a late response from a reused socket is
-// distinguishable from the current exchange (the caller's message.Id is preserved only on the
-// returned message, as before).
-func (m *queryMultiplexer) nextQueryID() (uint16, error) {
+// nextSerialQueryID allocates a wire ID that has never been used on this
+// serial connection. The serial path reads inline rather than through the
+// shared pending table, so its only safe reuse point is a fresh connection.
+func (m *queryMultiplexer) nextSerialQueryID(conn *multiplexConn) (uint16, error) {
 	m.queryAccess.Lock()
 	defer m.queryAccess.Unlock()
-	return m.nextQueryIDLocked()
+	return m.nextConnectionQueryIDLocked(conn)
 }
 
-func (m *queryMultiplexer) nextQueryIDLocked() (uint16, error) {
-	start := m.queryId
-	for {
-		m.queryId++
-		if _, exists := m.queries[m.queryId]; !exists {
-			return m.queryId, nil
+// nextConnectionQueryIDLocked allocates a wire ID that has never before been
+// used on conn. It also avoids IDs of currently outstanding shared queries on
+// any connection, since those share the query table. queryAccess must be held.
+func (m *queryMultiplexer) nextConnectionQueryIDLocked(conn *multiplexConn) (uint16, error) {
+	for attempts := 0; attempts < 1<<16; attempts++ {
+		queryId := conn.nextQueryID
+		conn.nextQueryID++
+		word, bit := int(queryId)/64, uint(queryId)%64
+		if conn.usedQueryIDs[word]&(uint64(1)<<bit) != 0 {
+			continue
 		}
-		if m.queryId == start {
-			return 0, E.New("no available query ID")
+		if _, exists := m.queries[queryId]; exists {
+			continue
 		}
+		conn.usedQueryIDs[word] |= uint64(1) << bit
+		return queryId, nil
 	}
+	return 0, errSharedQueryIDExhausted
 }
 
 // dnsResponseMatchesQuery rejects a response that does not belong to the question just sent. The

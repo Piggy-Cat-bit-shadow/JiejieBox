@@ -360,28 +360,12 @@ func (p *ConnPool[T]) retireSharedWhenIdleAt(conn T, cause error, generation uin
 	state.sharedRetireEpoch = generation
 }
 
-// resumeShared withdraws a pending retirement request after the socket has
-// demonstrably made progress again (for example, a read completed for another
-// query). Without this, a late reply after a timeout could close a healthy
-// connection when its last holder finishes normally. Explicit non-reuse is
-// final and is never withdrawn here.
+// resumeShared is the compatibility partner of retireSharedWhenIdle: both
+// address the generic generation-zero retirement. Progress on a multiplexer
+// connection must use resumeSharedAt with its accepted-read generation.
+// Explicit non-reuse is final and is never withdrawn here.
 func (p *ConnPool[T]) resumeShared(conn T) {
-	p.access.Lock()
-	defer p.access.Unlock()
-	if p.closed || p.state == nil {
-		return
-	}
-	state := p.state
-	if p.options.Mode != ConnPoolSingle || !state.hasShared || state.shared != conn {
-		return
-	}
-	if !state.sharedRetiring || state.sharedRetireHard {
-		return
-	}
-	state.sharedRetiring = false
-	state.sharedRetireCause = nil
-	state.sharedRetireEpoch = 0
-	p.signalSharedLocked(state)
+	p.resumeSharedAt(conn, 0)
 }
 
 // resumeSharedAt withdraws only the soft retirement recorded for generation.
