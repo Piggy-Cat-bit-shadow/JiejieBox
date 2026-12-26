@@ -149,17 +149,16 @@ func TestDiagnosticRingOverflowAccountsLostSamplesAndKeepsOrder(t *testing.T) {
 	require.EqualValues(t, 165, next.Samples[len(next.Samples)-1].RingSeq)
 }
 
-// Retention is expressed in real samples, so its wall-clock span follows the actual cadence.
-// With the shipped burst cadence (5s) 64 slots cover more than the 30-60s target; at a 1s
-// cadence they cover 63s. No timer or wall-clock eviction is involved.
+// The fixed 64 slots are a worst-case bound; the emitted snapshot is the trailing 60-second
+// lookback window. A faster cadence fills more slots inside that window, it does not enlarge it.
 func TestDiagnosticRingRetainedSpanTracksActualSampleCadence(t *testing.T) {
 	for _, testCase := range []struct {
 		name       string
 		intervalMS int64
-		wantSpanMS int64
+		wantCount  int
 	}{
-		{name: "one-second", intervalMS: 1_000, wantSpanMS: 63_000},
-		{name: "five-second-burst", intervalMS: 5_000, wantSpanMS: 315_000},
+		{name: "one-second", intervalMS: 1_000, wantCount: 61},
+		{name: "five-second-burst", intervalMS: 5_000, wantCount: 13},
 	} {
 		t.Run(testCase.name, func(t *testing.T) {
 			recorder := NewRecorder(Options{})
@@ -168,12 +167,14 @@ func TestDiagnosticRingRetainedSpanTracksActualSampleCadence(t *testing.T) {
 					MonoMS: int64(index) * testCase.intervalMS, SampleSeq: uint64(index + 1),
 				})
 			}
-			require.True(t, recorder.captureRecentHistoryLocked(time.UnixMilli(1_000_000), "cadence-test"))
+			capturedAt := recorder.baseTime.Add(time.Duration(69*testCase.intervalMS) * time.Millisecond)
+			require.True(t, recorder.captureRecentHistoryLocked(capturedAt, "cadence-test"))
 			batch := recorder.pendingRecentHistory[0]
-			require.Len(t, batch.Samples, diagnosticRingCapacity)
-			require.Equal(t, testCase.wantSpanMS, batch.WindowSpanMS)
+			require.Len(t, batch.Samples, testCase.wantCount)
+			require.Equal(t, int64(60_000), batch.WindowSpanMS)
 			require.Equal(t, batch.WindowEndMonoMS-batch.WindowStartMonoMS, batch.WindowSpanMS)
 			require.Greater(t, batch.WindowSpanMS, int64(30_000))
+			require.LessOrEqual(t, batch.WindowSpanMS, int64(60_000))
 		})
 	}
 }
@@ -412,7 +413,8 @@ func TestDiagnosticRingFlushesBeforeEventAndReplaysWithTimeline(t *testing.T) {
 	require.Equal(t, diagnosticRingPendingLimit, plan.PendingBatches)
 	require.Equal(t, diagnosticRingPayloadBudgetBytes, plan.PayloadBudgetBytes)
 	require.Equal(t, diagnosticRingMemoryBudgetBytes, plan.MemoryBudgetBytes)
-	require.Equal(t, "sample-count", plan.Retention)
+	require.Equal(t, "last-60s-window-within-fixed-64-slot-ring", plan.Retention)
+	require.Equal(t, int64(diagnosticRingRetentionMS), plan.RetentionWindowMS)
 	stats := document.SamplingStats.DiagnosticRing
 	require.NotNil(t, stats)
 	require.Greater(t, stats.SamplesRecorded, uint64(0))

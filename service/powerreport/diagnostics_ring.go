@@ -11,11 +11,11 @@ import "time"
 //
 // # Retention and budget
 //
-// Retention is sample-count based, not wall-clock based. One slot is written for every real
-// sample (regular, burst or close), so the span is 63 actual sample intervals: 63 seconds at a 1s
-// cadence, about 315 seconds at the shipped 5s burst cadence and 63 minutes at the 60s regular
-// cadence. There is deliberately no time eviction and no timer of its own; the reported
-// windowSpanMS on every snapshot is the authoritative span for that snapshot.
+// The 64 slots are a hard worst-case bound for a 1 Hz burst (60s needs ~61 samples). A snapshot
+// only emits samples inside the fixed 60-second lookback window ending at its capture time; the
+// ring itself never grows and evicts oldest slots on write. There is no timer of its own. At
+// steady 8s polling that window holds the last ~8 points, while at burst it can hold up to 61.
+// windowSpanMS on each snapshot is the actual emitted span.
 //
 // All resident sample storage is bounded by diagnosticRingMemoryBudgetBytes. The ring itself is
 // inline in Recorder (diagnosticRingCapacity slots). A snapshot copies at most one ring of
@@ -42,6 +42,7 @@ const (
 	diagnosticRingCapacity     = 64
 	diagnosticRingSlotBudget   = 128
 	diagnosticRingPendingLimit = 2
+	diagnosticRingRetentionMS  = 60_000
 
 	// One live ring, one queued set and one already-detached/in-flight set. Each set has
 	// diagnosticRingPendingLimit snapshots of at most diagnosticRingCapacity slots.
@@ -221,6 +222,7 @@ type diagnosticRingPlan struct {
 	PayloadBudgetBytes int    `json:"payloadBudgetBytes"`
 	MemoryBudgetBytes  int    `json:"memoryBudgetBytes"`
 	Retention          string `json:"retention"`
+	RetentionWindowMS  int64  `json:"retentionWindowMs"`
 }
 
 type diagnosticRingStats struct {
@@ -246,7 +248,8 @@ func diagnosticRingPlanDocument() diagnosticRingPlan {
 		PendingBatches:     diagnosticRingPendingLimit,
 		PayloadBudgetBytes: diagnosticRingPayloadBudgetBytes,
 		MemoryBudgetBytes:  diagnosticRingMemoryBudgetBytes,
-		Retention:          "sample-count",
+		Retention:          "last-60s-window-within-fixed-64-slot-ring",
+		RetentionWindowMS:  diagnosticRingRetentionMS,
 	}
 }
 
@@ -256,19 +259,30 @@ func diagnosticRingPlanDocument() diagnosticRingPlan {
 // holding access never waits for the worker's write.
 func (r *Recorder) captureRecentHistoryLocked(now time.Time, trigger string) bool {
 	ring := &r.recentRing
+	if ring.count == 0 {
+		return false
+	}
+	capturedMonoMS := now.Sub(r.baseTime).Milliseconds()
+	cutoffMonoMS := capturedMonoMS - diagnosticRingRetentionMS
+	newest := ring.at(ring.count - 1)
+	previouslyEmitted := ring.emittedThrough
 	count := 0
 	for index := 0; index < ring.count; index++ {
-		if ring.at(index).RingSeq > ring.emittedThrough {
+		sample := ring.at(index)
+		if sample.RingSeq > previouslyEmitted && sample.MonoMS >= cutoffMonoMS {
 			count++
 		}
 	}
+	// Advancing past aged-out samples is deliberate expiry, not an overflow loss: those points
+	// are outside the promised 60-second window. Any not-yet-captured recent ones are below.
+	ring.emittedThrough = newest.RingSeq
 	if count == 0 {
 		return false
 	}
 	samples := make([]recentBasicSample, 0, count)
 	for index := 0; index < ring.count; index++ {
 		sample := ring.at(index)
-		if sample.RingSeq > ring.emittedThrough {
+		if sample.RingSeq <= newest.RingSeq && sample.MonoMS >= cutoffMonoMS && sample.RingSeq > previouslyEmitted {
 			samples = append(samples, sample)
 		}
 	}
@@ -278,14 +292,13 @@ func (r *Recorder) captureRecentHistoryLocked(now time.Time, trigger string) boo
 		ReportID:          r.reportID,
 		ProcessEpoch:      r.processEpochID,
 		Trigger:           trigger,
-		CapturedMonoMS:    now.Sub(r.baseTime).Milliseconds(),
+		CapturedMonoMS:    capturedMonoMS,
 		CapturedEpochMS:   now.UnixMilli(),
 		WindowStartMonoMS: samples[0].MonoMS,
 		WindowEndMonoMS:   last.MonoMS,
 		WindowSpanMS:      last.MonoMS - samples[0].MonoMS,
 		Samples:           samples,
 	}
-	ring.emittedThrough = last.RingSeq
 	ring.captured += uint64(len(samples))
 	r.queueRecentHistoryLocked(batch)
 	return true
