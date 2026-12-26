@@ -233,9 +233,13 @@ type Recorder struct {
 	burstsSuppressed uint64
 	burstSamples     uint64
 	// recordsDropped counts records discarded because a pending buffer hit its cap after a
-	// failed write, or because an event was refused/evicted at the 8192 hard cap. It is the
-	// report's own statement that the series has a hole.
+	// failed write, because an event was refused/evicted at the 8192 hard cap, or because a
+	// failed batch could not be rolled back. It is the report's own statement that the series has
+	// a hole; recordLosses keeps the additive stream/time/sequence bounds for those losses.
 	recordsDropped uint64
+	// recordLosses is guarded by access and always agrees with recordsDropped: every drop goes
+	// through recordDroppedEventLocked/recordDroppedRowLocked.
+	recordLosses recordLossSummary
 	// storageBroken records that a rollback failed, so the timeline may now contain a partial line.
 	// It is a one-way state for the lifetime of this recording: a later successful flush cannot
 	// make the file trustworthy again, so Close refuses to write the completion marker.
@@ -1543,6 +1547,157 @@ func (r *Recorder) takeFlushBatchLocked(now time.Time) ([]timelineRow, []eventRe
 	return rows, events
 }
 
+// recordDroppedEventLocked accounts one discarded event and extends the inclusive bounds of the
+// event ids and monotonic times actually lost. Caller holds access.
+func (r *Recorder) recordDroppedEventLocked(event eventRecord) {
+	dropped := &r.recordLosses
+	if dropped.Events == 0 {
+		dropped.EventIDMin, dropped.EventIDMax = event.EventID, event.EventID
+		dropped.EventMonoMSMin, dropped.EventMonoMSMax = event.MonoMS, event.MonoMS
+	} else {
+		if event.EventID < dropped.EventIDMin {
+			dropped.EventIDMin = event.EventID
+		}
+		if event.EventID > dropped.EventIDMax {
+			dropped.EventIDMax = event.EventID
+		}
+		if event.MonoMS < dropped.EventMonoMSMin {
+			dropped.EventMonoMSMin = event.MonoMS
+		}
+		if event.MonoMS > dropped.EventMonoMSMax {
+			dropped.EventMonoMSMax = event.MonoMS
+		}
+	}
+	dropped.Events++
+	r.recordsDropped++
+}
+
+// recordDroppedRowLocked accounts one discarded timeline row and extends the inclusive bounds of
+// the row times and sample sequences actually lost. Caller holds access.
+func (r *Recorder) recordDroppedRowLocked(row timelineRow) {
+	dropped := &r.recordLosses
+	var sampleSeq uint64
+	if row.MemoryDiagnostics != nil {
+		sampleSeq = row.MemoryDiagnostics.SampleSeq
+	}
+	if dropped.TimelineRows == 0 {
+		dropped.TimelineMonoMSMin, dropped.TimelineMonoMSMax = row.MonoMS, row.MonoMS
+		dropped.TimelineSampleSeqMin, dropped.TimelineSampleSeqMax = sampleSeq, sampleSeq
+	} else {
+		if row.MonoMS < dropped.TimelineMonoMSMin {
+			dropped.TimelineMonoMSMin = row.MonoMS
+		}
+		if row.MonoMS > dropped.TimelineMonoMSMax {
+			dropped.TimelineMonoMSMax = row.MonoMS
+		}
+		if sampleSeq < dropped.TimelineSampleSeqMin {
+			dropped.TimelineSampleSeqMin = sampleSeq
+		}
+		if sampleSeq > dropped.TimelineSampleSeqMax {
+			dropped.TimelineSampleSeqMax = sampleSeq
+		}
+	}
+	dropped.TimelineRows++
+	r.recordsDropped++
+}
+
+// fitEventRecords applies appendEventLocked's capacity policy to a chronological stream:
+// admitted is the older prefix already in the buffer, arriving is replayed in order. At the hard
+// cap a critical arriving record displaces the OLDEST ordinary record, an ordinary arrival is
+// refused, and a critical arrival is refused only when every slot already holds a critical
+// record. Retained records keep their original relative order and never exceed capacity.
+//
+// It is used for reinserting a rolled-back batch ahead of records accumulated during that write.
+// Running the same policy over the combined stream is what appendEventLocked would have done if
+// the batch had never left the buffer; keeping only a prefix of the combined slice instead would
+// discard old critical evidence before newer ordinary noise.
+func fitEventRecords(admitted, arriving []eventRecord, capacity int) (retained, dropped []eventRecord) {
+	if capacity <= 0 {
+		dropped = make([]eventRecord, 0, len(admitted)+len(arriving))
+		dropped = append(dropped, admitted...)
+		dropped = append(dropped, arriving...)
+		return nil, dropped
+	}
+	if len(admitted) > capacity {
+		// Defensive only: admitted was already capped when it was detached. If a caller violates
+		// that invariant, gate it from empty before considering the newer arrivals.
+		var excess []eventRecord
+		admitted, excess = fitEventRecords(nil, admitted, capacity)
+		dropped = append(dropped, excess...)
+	}
+	if len(admitted)+len(arriving) <= capacity {
+		retained = make([]eventRecord, 0, len(admitted)+len(arriving))
+		retained = append(retained, admitted...)
+		retained = append(retained, arriving...)
+		return retained, dropped
+	}
+
+	// Fill the free slots from the oldest arrivals. Anything left arrives while the buffer is full.
+	merged := make([]eventRecord, 0, capacity)
+	merged = append(merged, admitted...)
+	fill := capacity - len(merged)
+	if fill > len(arriving) {
+		fill = len(arriving)
+	}
+	merged = append(merged, arriving[:fill]...)
+	remaining := arriving[fill:]
+
+	// Each remaining critical takes the oldest ordinary slot until none is left; only then is a
+	// critical refused. Remaining ordinary records are always refused at the hard cap. Removing
+	// the oldest ordinary in one pass is equivalent to repeated appendEventLocked evictions and
+	// keeps rollback O(len(admitted)+len(arriving)).
+	evictions := 0
+	for index := range remaining {
+		if isCriticalEvent(remaining[index]) {
+			evictions++
+		}
+	}
+	ordinary := 0
+	for index := range merged {
+		if !isCriticalEvent(merged[index]) {
+			ordinary++
+		}
+	}
+	if evictions > ordinary {
+		evictions = ordinary
+	}
+	retained = make([]eventRecord, 0, capacity)
+	toEvict := evictions
+	for index := range merged {
+		if toEvict > 0 && !isCriticalEvent(merged[index]) {
+			dropped = append(dropped, merged[index])
+			toEvict--
+			continue
+		}
+		retained = append(retained, merged[index])
+	}
+	acceptedCriticals := evictions
+	for index := range remaining {
+		event := remaining[index]
+		if acceptedCriticals > 0 && isCriticalEvent(event) {
+			retained = append(retained, event)
+			acceptedCriticals--
+			continue
+		}
+		dropped = append(dropped, event)
+	}
+	return retained, dropped
+}
+
+// restoreFailedEventBatchLocked reinserts an older rolled-back batch ahead of the newer records
+// that accumulated while the write was in flight. Both order and priority come from the same
+// policy as normal append, and every actual loss is accounted. Caller holds access.
+func (r *Recorder) restoreFailedEventBatchLocked(old []eventRecord) {
+	if len(old) == 0 {
+		return
+	}
+	retained, dropped := fitEventRecords(old, r.events, eventCapacity)
+	r.events = retained
+	for _, event := range dropped {
+		r.recordDroppedEventLocked(event)
+	}
+}
+
 // flush writes one detached batch outside access.
 //
 // # Why the write is outside the lock
@@ -1561,7 +1716,8 @@ func (r *Recorder) flush(now time.Time) error {
 	r.flushAccess.Lock()
 	defer r.flushAccess.Unlock()
 	var flushErrors []error
-	var droppedRows, droppedEvents uint64
+	var droppedRows []timelineRow
+	var droppedEvents []eventRecord
 	rollbackFailed := false
 	timelinePath := filepath.Join(r.draftPath, timelineFileName)
 	rowsStart, rowsExisted, statErr := fileSize(timelinePath)
@@ -1581,7 +1737,7 @@ func (r *Recorder) flush(now time.Time) error {
 			// flush cannot prove the old partial line is gone.
 			r.logger.Error(E.Cause(rollbackErr, "power report: rollback timeline"))
 			flushErrors = append(flushErrors, rollbackErr)
-			droppedRows = uint64(len(rows))
+			droppedRows = rows
 			rows = nil
 			rollbackFailed = true
 		}
@@ -1599,34 +1755,36 @@ func (r *Recorder) flush(now time.Time) error {
 		if rollbackErr := rollbackAppend(eventsPath, eventsStart, eventsExisted); rollbackErr != nil {
 			r.logger.Error(E.Cause(rollbackErr, "power report: rollback events"))
 			flushErrors = append(flushErrors, rollbackErr)
-			droppedEvents = uint64(len(events))
+			droppedEvents = events
 			events = nil
 			rollbackFailed = true
 		}
 	} else {
 		events = nil
 	}
-	if len(rows) > 0 || len(events) > 0 || droppedRows > 0 || droppedEvents > 0 || rollbackFailed {
+	if len(rows) > 0 || len(events) > 0 || len(droppedRows) > 0 || len(droppedEvents) > 0 || rollbackFailed {
 		r.access.Lock()
 		if rollbackFailed {
 			r.storageBroken = true
 		}
-		r.recordsDropped += droppedRows + droppedEvents
+		for _, row := range droppedRows {
+			r.recordDroppedRowLocked(row)
+		}
+		for _, event := range droppedEvents {
+			r.recordDroppedEventLocked(event)
+		}
 		if len(rows) > 0 {
 			r.rows = append(rows, r.rows...)
-			if len(r.rows) > rowCapacity {
-				dropped := len(r.rows) - rowCapacity
+			if dropped := len(r.rows) - rowCapacity; dropped > 0 {
+				for _, row := range r.rows[:dropped] {
+					r.recordDroppedRowLocked(row)
+				}
+				clear(r.rows[:dropped])
 				r.rows = r.rows[dropped:]
-				r.recordsDropped += uint64(dropped)
 			}
 		}
 		if len(events) > 0 {
-			r.events = append(events, r.events...)
-			if len(r.events) > eventCapacity {
-				dropped := len(r.events) - eventCapacity
-				r.events = r.events[dropped:]
-				r.recordsDropped += uint64(dropped)
-			}
+			r.restoreFailedEventBatchLocked(events)
 		}
 		r.access.Unlock()
 	}

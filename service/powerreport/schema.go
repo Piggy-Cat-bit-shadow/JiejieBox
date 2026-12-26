@@ -29,6 +29,26 @@ type samplingPlan struct {
 	BurstTriggers []string `json:"burstTriggers"`
 }
 
+// recordLossSummary is additive detail for samplingStats.recordsDropped. Counts split the lost
+// records by stream. The id/sequence/monotonic-time values are inclusive bounds over records that
+// were actually discarded, not a claim that every record inside a range is absent: a critical
+// event can survive inside an eventId range while older ordinary events were evicted. Event ids
+// and sample sequences are assigned before admission, so the archived stream also shows the exact
+// gaps; these bounds identify the lost time window without scanning it. A zero bound means the
+// discarded records carried no such identity (or that stream had no loss).
+type recordLossSummary struct {
+	TimelineRows         uint64 `json:"timelineRows"`
+	Events               uint64 `json:"events"`
+	EventIDMin           uint64 `json:"eventIdMin"`
+	EventIDMax           uint64 `json:"eventIdMax"`
+	EventMonoMSMin       int64  `json:"eventMonoMSMin"`
+	EventMonoMSMax       int64  `json:"eventMonoMSMax"`
+	TimelineMonoMSMin    int64  `json:"timelineMonoMSMin"`
+	TimelineMonoMSMax    int64  `json:"timelineMonoMSMax"`
+	TimelineSampleSeqMin uint64 `json:"timelineSampleSeqMin"`
+	TimelineSampleSeqMax uint64 `json:"timelineSampleSeqMax"`
+}
+
 // samplingStats is what the plan actually did, written again when the recorder closes.
 type samplingStats struct {
 	BurstsStarted    uint64 `json:"burstsStarted"`
@@ -54,8 +74,11 @@ type samplingStats struct {
 	// RecordsDropped counts records discarded because a pending buffer hit its cap: rows/events
 	// after a failed write, an ordinary event refused at the 8192 hard event cap, or the oldest
 	// ordinary event evicted to make room for a critical fact. A non-zero value means the
-	// timeline or the event stream has a hole; the dropped eventIds are not re-used.
-	RecordsDropped uint64 `json:"recordsDropped,omitempty"`
+	// timeline or the event stream has a hole; the dropped eventIds are not re-used. RecordLosses
+	// carries the additive stream split and inclusive eventId/sampleSeq/monotonic-time bounds of
+	// the discarded records.
+	RecordsDropped uint64             `json:"recordsDropped,omitempty"`
+	RecordLosses   *recordLossSummary `json:"recordLosses,omitempty"`
 	// DraftBudgetBytes is the configured single-draft seal threshold. DraftBudgetReached says
 	// this report was sealed because the threshold was crossed (not because the caller closed
 	// it); DraftBytesAtSeal is the observed draft size at that decision, before the final
@@ -108,6 +131,11 @@ func (r *Recorder) samplingStatsDocument() samplingStats {
 	if accepted > drained+overflowDropped {
 		pending = accepted - drained - overflowDropped
 	}
+	var recordLosses *recordLossSummary
+	if r.recordLosses.TimelineRows > 0 || r.recordLosses.Events > 0 {
+		detail := r.recordLosses
+		recordLosses = &detail
+	}
 	return samplingStats{
 		BurstsStarted:              r.burstsStarted,
 		BurstsSuppressed:           r.burstsSuppressed,
@@ -118,6 +146,7 @@ func (r *Recorder) samplingStatsDocument() samplingStats {
 		ProfilePayloadSkipped:      r.profilePayloadSkipped,
 		ProfilePayloadSkipReason:   r.profilePayloadSkipReason,
 		RecordsDropped:             r.recordsDropped,
+		RecordLosses:               recordLosses,
 		DraftBudgetBytes:           r.draftBudgetBytes,
 		DraftBudgetReached:         r.draftBudgetSealed.Load(),
 		DraftBytesAtSeal:           r.draftBytesAtSeal.Load(),

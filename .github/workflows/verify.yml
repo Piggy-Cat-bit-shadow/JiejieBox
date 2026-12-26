@@ -467,7 +467,7 @@ jobs:
           set -euo pipefail
           compat="multipathtcp=0,tlssha1=1,tlssecpmlkem=0,tracebacklabels=0,x509sslcertoverrideplatform=0"
           default="$(go run ./cmd/internal/build_libbox -print-startup-policy)"
-          want="$compat,memprofilerate=0,adaptivestackstart=0"
+          want="$compat,memprofilerate=524288,adaptivestackstart=0"
           if [ "$default" != "$want" ]; then
             echo "FAIL: the default startup policy is '$default', want '$want'" >&2
             exit 1
@@ -477,7 +477,7 @@ jobs:
             echo "FAIL: the inherit opt-out is '$restored', want '$compat'" >&2
             exit 1
           fi
-          echo "PASS: the default disables both runtime settings and the compatibility list survives; JJ_APPLE_STARTUP_POLICY=inherit restores them"
+          echo "PASS: the default enables 512 KiB heap sampling with adaptive stack start off and the compatibility list survives; JJ_APPLE_STARTUP_POLICY=inherit restores runtime defaults"
 
       - name: mirrored runtime structures match the pinned toolchain
         # The 0.1.52 Network Extension crash was this class of defect, and nothing in this file

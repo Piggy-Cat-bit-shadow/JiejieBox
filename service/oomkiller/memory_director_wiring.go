@@ -470,7 +470,7 @@ func (t *adaptiveTimer) runDirectorFlowRetire(request *reclaimRequest) {
 		BudgetVersion:  action.BudgetVersion,
 	})
 	if t.timer != nil {
-		t.timer.Reset(t.minInterval)
+		t.resetPollAfterEvent()
 	}
 	t.access.Unlock()
 	if watchFlowReturn {
@@ -1815,7 +1815,7 @@ func (t *adaptiveTimer) memoryDirectorRestoreNotExecuted(reason string) {
 		Reason:  reason,
 	})
 	if t.timer != nil && !t.reclaimStopped {
-		t.timer.Reset(t.minInterval)
+		t.resetPollAfterEvent()
 	}
 }
 
@@ -1912,7 +1912,7 @@ func (t *adaptiveTimer) runDirectorRestore(request *reclaimRequest) {
 		t.memoryDirectorRestoreRetryAt = now.Add(defaultReleaseInterval)
 	}
 	if t.timer != nil {
-		t.timer.Reset(t.minInterval)
+		t.resetPollAfterEvent()
 	}
 	t.access.Unlock()
 }
@@ -1982,7 +1982,7 @@ func (t *adaptiveTimer) memoryDirectorNotExecuted(request *reclaimRequest, reaso
 		BudgetVersion:  action.BudgetVersion,
 	})
 	if t.timer != nil && !t.reclaimStopped {
-		t.timer.Reset(t.minInterval)
+		t.resetPollAfterEvent()
 	}
 }
 
@@ -2148,7 +2148,7 @@ func (t *adaptiveTimer) runDirectorReclaim(request *reclaimRequest) {
 		}
 	}
 	if t.timer != nil {
-		t.timer.Reset(t.minInterval)
+		t.resetPollAfterEvent()
 	}
 	t.access.Unlock()
 }

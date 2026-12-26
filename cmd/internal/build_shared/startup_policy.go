@@ -194,35 +194,37 @@ const StartupPolicyEnvironmentVariable = "JJ_APPLE_STARTUP_POLICY"
 
 // DefaultStartupPolicy is the policy an Apple build links when nothing overrides it.
 //
-// # The product decision, and exactly what it costs
+// # v0.1.70 diagnostic decision, and exactly what it costs
 //
-// BOTH settings are off by default: heap sampling is disabled and the adaptive starting stack size
-// is disabled. The product owner took this on the measurements in reports/R-GM2.md, which is the
-// right place to re-read before changing it back.
+// v0.1.69 disabled heap sampling to avoid the sampling metadata cost. Starting in v0.1.70 all
+// Apple Libbox builds default to Go's standard 512 KiB heap sampling so OOM/power reports can
+// attribute allocations to functions and object types. The adaptive starting stack remains off.
+// This is a diagnostic policy for this release, not a claim that sampling is free: the cost is
+// measured again against actual attribution value.
 //
-// The saving: the profiler's bucket hash table is 1 439 992 bytes, allocated by the FIRST sample and
-// never released, so disabling the sampler avoids it entirely - measured here as
-// /memory/classes/profiling/buckets:bytes going from ~1.45 MB to ~5.6 KB while live heap is
-// unchanged. It is Go runtime metadata, not iOS phys_footprint, and it must not be reported as the
-// latter.
+// The v0.1.69 baseline showed disabling the sampler removes a ~1.44 MB Go profiling bucket table
+// (allocated by the first sample, runtime metadata rather than iOS phys_footprint). v0.1.70 accepts
+// that possible cost because the reports need real heap/allocs attribution. 512 KiB is an
+// average sampling interval, not a record of every allocation; small-object attribution has
+// statistical error and cannot explain all heap fragmentation or native memory.
 //
 // The cost, stated where the next reader will look:
 //
-//   - `memprofilerate=0` means the OOM report's `heap` and `allocs` profiles are ALWAYS EMPTY.
-//     Sampling history cannot be recreated: turning the rate on later only collects from that
-//     moment, so a post-mortem of an allocation made before the switch shows nothing. A diagnostic
-//     build that needs those profiles links `memprofilerate=inherit` explicitly.
+//   - Heap sampling is continuous in the Go runtime, NOT a periodic poll and NOT a heap snapshot.
+//     Heap/profile files are emitted only at report end or diagnostic checkpoints. Sampling history
+//     cannot be recreated after the fact.
 //   - `adaptivestackstart=0` keeps a goroutine's starting stack at the platform's fixed size instead
 //     of the GC-derived average. Under the shipping runtime overlay the extra saving is ~160-256 KiB,
 //     NOT the multi-megabyte figure a synthetic churn experiment suggests, because the overlay's
 //     exit-stack backlog already reclaims most of it.
 //
-// Both settings can be restored per build without touching this file:
+// Both settings can still be overridden per build without touching this file (for example an A/B
+// baseline that intentionally disables sampling):
 //
 //	JJ_APPLE_STARTUP_POLICY=inherit                                  # both runtime defaults
 //	JJ_APPLE_STARTUP_POLICY=memprofilerate=inherit,adaptivestackstart=inherit
 func DefaultStartupPolicy() StartupPolicy {
-	policy, err := ParseStartupPolicy("memprofilerate=off,adaptivestackstart=off")
+	policy, err := ParseStartupPolicy("memprofilerate=524288,adaptivestackstart=off")
 	if err != nil {
 		// This constant is owned by this file, so a failure means someone edited it into an invalid
 		// value. Panicking during a build is the loud outcome; silently falling back to inherit would

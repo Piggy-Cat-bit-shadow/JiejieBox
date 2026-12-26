@@ -197,7 +197,7 @@ func TestFFIJSONKeepsForkTagContract(t *testing.T) {
 			}
 		}
 	}
-	if !strings.Contains(config.Variables["APPLE_GODEBUG"], "memprofilerate=0,adaptivestackstart=0") {
+	if !strings.Contains(config.Variables["APPLE_GODEBUG"], "memprofilerate=524288,adaptivestackstart=0") {
 		t.Fatalf("APPLE_GODEBUG does not carry the Apple startup policy: %q", config.Variables["APPLE_GODEBUG"])
 	}
 	for _, required := range []string{"constant.Version=${VERSION}", "constant.Commit=${COMMIT}", "-checklinkname=0"} {

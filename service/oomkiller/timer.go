@@ -22,8 +22,14 @@ import (
 )
 
 const (
-	defaultMinInterval               = 100 * time.Millisecond
-	defaultMaxInterval               = 10 * time.Second
+	defaultMinInterval = 100 * time.Millisecond
+	defaultMaxInterval = 10 * time.Second
+	// defaultRegularPollMin/Max are the v0.1.70 steady observation cadence. minInterval stays
+	// the urgent event-response floor; normal/armed polling doubles 2s -> 4s -> 8s and restarts
+	// at the floor after an immediate event-driven observation. Higher-memory states do not by
+	// themselves justify permanent 100 ms polling.
+	defaultRegularPollMin            = 2 * time.Second
+	defaultRegularPollMax            = 8 * time.Second
 	defaultReleaseInterval           = time.Second
 	defaultIdleCooldown              = 30 * time.Second
 	defaultIdleBenefitFloor          = 512 * 1024
@@ -285,8 +291,13 @@ type timerConfig struct {
 	hasSafetyMargin bool
 	minInterval     time.Duration
 	maxInterval     time.Duration
-	policyMode      policyMode
-	killerDisabled  bool
+	// regularMinInterval/regularMaxInterval bound the stable adaptive cadence. Zero in a direct
+	// fixture keeps the historical min/max behavior; production buildTimerConfig always sets
+	// them, so canonical Apple uses 2s -> 4s -> 8s while urgent paths still use minInterval.
+	regularMinInterval time.Duration
+	regularMaxInterval time.Duration
+	policyMode         policyMode
+	killerDisabled     bool
 }
 
 func buildTimerConfig(options option.OOMKillerServiceOptions, memoryLimit uint64, policyMode policyMode, killerDisabled bool) (timerConfig, error) {
@@ -301,13 +312,15 @@ func buildTimerConfig(options option.OOMKillerServiceOptions, memoryLimit uint64
 	if policyMode == policyModeNetworkExtension {
 		policy := canonicalNetworkExtensionPolicy
 		return timerConfig{
-			memoryLimit:     policy.memoryLimit(),
-			safetyMargin:    policy.safetyMargin,
-			hasSafetyMargin: true,
-			minInterval:     policy.minInterval,
-			maxInterval:     policy.maxInterval,
-			policyMode:      policyMode,
-			killerDisabled:  killerDisabled,
+			memoryLimit:        policy.memoryLimit(),
+			safetyMargin:       policy.safetyMargin,
+			hasSafetyMargin:    true,
+			minInterval:        policy.minInterval,
+			maxInterval:        policy.maxInterval,
+			regularMinInterval: defaultRegularPollMin,
+			regularMaxInterval: defaultRegularPollMax,
+			policyMode:         policyMode,
+			killerDisabled:     killerDisabled,
 		}, nil
 	}
 
@@ -329,7 +342,6 @@ func buildTimerConfig(options option.OOMKillerServiceOptions, memoryLimit uint64
 	if maxInterval < minInterval {
 		return timerConfig{}, E.New("max_interval must be greater than or equal to min_interval")
 	}
-
 	var (
 		safetyMargin    uint64
 		hasSafetyMargin bool
@@ -884,6 +896,15 @@ type adaptiveTimer struct {
 	lastConnections int
 	lastGCCycles    uint64
 	lastRelease     time.Time
+	// lastRegularSample/At are the previous valid observation for the regular polling backoff.
+	// They are only scheduling evidence (not reclaim evidence) and never cross a reload.
+	lastRegularSample    memorySample
+	lastRegularSampleAt  time.Time
+	hasLastRegularSample bool
+	// regularCadenceReset is set by an event-driven immediate recheck (CloseAll, pressure,
+	// action completion). The urgent recheck itself runs at minInterval; its resulting poll
+	// restarts the regular ramp at regularMinInterval instead of inheriting an old 8 s age.
+	regularCadenceReset atomic.Bool
 	// quietReleaseAt and quietBaselineConnections are the quiet phase's own latch.
 	//
 	// The quiet phase exists for the band BELOW the resume line, where the ordinary ladder never
@@ -999,6 +1020,15 @@ func newAdaptiveTimer(logger log.ContextLogger, network adapter.NetworkManager, 
 	} else if config.policyMode == policyModeMemoryLimit {
 		t.limitThresholds = computeLimitThresholds(config.memoryLimit, config.safetyMargin)
 	}
+	if t.regularMinInterval <= 0 {
+		t.regularMinInterval = t.minInterval
+	}
+	if t.regularMaxInterval <= 0 {
+		t.regularMaxInterval = t.maxInterval
+	}
+	if t.regularMaxInterval < t.regularMinInterval {
+		t.regularMaxInterval = t.regularMinInterval
+	}
 	return t
 }
 
@@ -1024,7 +1054,8 @@ func (t *adaptiveTimer) start(carriedState *timerState) {
 		// would skip the flow-observation sample although the offer gate can be open. The next
 		// poll's normal t.pressure.Store below would have corrected it only after that poll.
 		t.pressure.Store(uint32(t.state.memoryPressure()))
-		t.timer = time.AfterFunc(t.minInterval, t.poll)
+		t.regularCadenceReset.Store(false)
+		t.timer = time.AfterFunc(t.regularMinInterval, t.poll)
 		return
 	}
 	t.startLocked()
@@ -1036,7 +1067,9 @@ func (t *adaptiveTimer) startLocked() {
 	}
 	t.state = pressureStateNormal
 	t.forceMinInterval = false
-	t.timer = time.AfterFunc(t.minInterval, t.poll)
+	t.currentInterval = 0
+	t.regularCadenceReset.Store(false)
+	t.timer = time.AfterFunc(t.regularMinInterval, t.poll)
 }
 
 // stoppedStateLocked is the state handed to the recorder (and possibly carried into the next
@@ -1375,6 +1408,32 @@ func (t *adaptiveTimer) poll() {
 		// measurement at/above the trigger consumes it with exactly one crisis submission.
 		t.crisisOwed = true
 	}
+	// v0.1.70 regular polling backoff. A fresh measured band increase, a meaningful usage rise
+	// (existing 10%/16-byte rule), or a persistent rise that the existing growth-rate predictor
+	// says is approaching the actual trigger shortens only the regular cadence. This never
+	// clears an urgent recheck already scheduled at minInterval and never changes permissions.
+	nowForCadence := time.Now()
+	acceleration := previousState != t.state && t.state > previousState
+	if !acceleration && t.hasLastRegularSample && !sample.footprintUnavailable && sample.usage > t.lastRegularSample.usage {
+		acceleration = sample.usage-t.lastRegularSample.usage >= defaultIdleBenefitFloor ||
+			hasMeaningfulRise(int(t.lastRegularSample.usage), int(sample.usage))
+		if !acceleration && t.policyMode != policyModeAvailable && t.limitThresholds.trigger > 0 && t.limitThresholds.trigger > sample.usage {
+			acceleration = pressureGrowthRateTriggered(sample, t.lastRegularSample, previousState, triggered,
+				t.lastRegularSampleAt, t.limitThresholds.trigger, t.minInterval, interval, nowForCadence)
+		}
+	}
+	if acceleration && interval > t.regularMinInterval {
+		t.currentInterval = t.regularMinInterval
+		interval = t.currentInterval
+		t.timer.Reset(interval)
+	}
+	if !sample.footprintUnavailable && sample.usage > 0 {
+		t.lastRegularSample = sample
+		t.lastRegularSampleAt = nowForCadence
+		t.hasLastRegularSample = true
+	} else {
+		t.hasLastRegularSample = false
+	}
 	t.notePressureGCObservationLocked(sample)
 	state := t.state
 	// Destructive authorization is separate from the effective warning band. While Triggered is
@@ -1487,7 +1546,7 @@ func (t *adaptiveTimer) poll() {
 	// normal ramp carry the retry out to maxInterval. The retry is bounded by the next poll and the
 	// lifecycle: stop() clears the flag, so no work is scheduled for a torn-down instance.
 	if (t.postCloseRequested || len(t.postCloseLateObservations) > 0) && t.timer != nil {
-		t.timer.Reset(t.minInterval)
+		t.resetPollAfterEvent()
 	}
 	// Director decision. This runs after emergency/post-close obligations were given the first
 	// claim on the single queue. In Director-owned NetworkExtension mode the ordinary
@@ -1700,7 +1759,7 @@ func (t *adaptiveTimer) requestPostCloseReclaimForOperationWithCopyBatch(operati
 	}
 	// The grace is the re-arm, so a timer that was at maxInterval observes the request one sampling
 	// floor from now rather than up to ten seconds later.
-	t.timer.Reset(t.minInterval)
+	t.resetPollAfterEvent()
 	return true
 }
 
@@ -2474,7 +2533,7 @@ func (t *adaptiveTimer) resolvePostCloseDrainCompletionLocked() {
 		changed = true
 	}
 	if changed && t.timer != nil {
-		t.timer.Reset(t.minInterval)
+		t.resetPollAfterEvent()
 	}
 }
 
@@ -2547,14 +2606,14 @@ func (t *adaptiveTimer) addPostCloseLateObservation(operationID string, batch ad
 		if t.postCloseLateObservations[index].operationID == operationID {
 			t.postCloseLateObservations[index] = postCloseLateObservation{batch: batch, operationID: operationID, windowUntil: t.clockNow().Add(postCloseLateWindow)}
 			if t.timer != nil {
-				t.timer.Reset(t.minInterval)
+				t.resetPollAfterEvent()
 			}
 			return
 		}
 	}
 	t.postCloseLateObservations = append(t.postCloseLateObservations, postCloseLateObservation{batch: batch, operationID: operationID, windowUntil: t.clockNow().Add(postCloseLateWindow)})
 	if t.timer != nil {
-		t.timer.Reset(t.minInterval)
+		t.resetPollAfterEvent()
 	}
 }
 
@@ -2575,7 +2634,7 @@ func (t *adaptiveTimer) armPostCloseFollowUpLocked(operationID string) bool {
 	t.postCloseRequestedParties = nil
 	t.postCloseEligibleAt = time.Time{}
 	if t.timer != nil {
-		t.timer.Reset(t.minInterval)
+		t.resetPollAfterEvent()
 	}
 	return true
 }
@@ -5178,60 +5237,67 @@ func (t *adaptiveTimer) availableThresholds(sample memorySample) pressureThresho
 	}
 }
 
-// intervalForState returns how long to wait before the next observation.
-//
-// # The fresh-start ramp
-//
-// A fresh timer polls at minInterval, then DOUBLES on each normal sample until it reaches
-// maxInterval. The previous code special-cased the first normal poll as
-//
-//	if t.currentInterval == 0 { t.currentInterval = t.maxInterval }
-//
-// which skipped the entire ladder: the only guaranteed observations were at 100ms and then
-// 10s later. With the canonical policy - a 50 MiB budget, a 5 MiB margin and a 45 MiB trigger -
-// a native or Swift allocation burst of more than 5 MiB during that ten-second gap would never
-// be seen by the timer.
-//
-// # Why the gap was not covered elsewhere
-//
-// The dispatch memory-pressure source is NOT a substitute. DISPATCH_MEMORYPRESSURE_CRITICAL is
-// a SYSTEM-WIDE signal: it reports that the kernel is under pressure generally, not that this
-// process is approaching its own limit. It can fire for another app's allocations, and there is
-// no guarantee it fires before a per-process jetsam high-water mark is reached. The timer is the
-// only component that observes THIS process's phys_footprint on a schedule, so the schedule has
-// to be dense enough to be useful.
-//
-// # Why a ramp rather than a permanent fast poll
-//
-// Polling at 100ms forever would close the gap completely and cost a wakeup every 100ms for the
-// entire life of a tunnel that is usually idle - battery spent observing a process that is not
-// changing. The ramp concentrates the observations where the risk is: shortly after start, and
-// whenever memory is actually moving. The cost is a bounded number of extra wakeups - 100ms,
-// 200ms, 400ms, ... up to 10s, so about seven extra polls - and it is measured rather than
-// assumed; see the cadence benchmark.
-//
-// # Where the risk actually is
-//
-// A process that is genuinely growing rarely stays in the normal state: it crosses the armed
-// threshold and returns to minInterval on its own. The ramp's job is to make sure it is SEEN
-// crossing.
-func (t *adaptiveTimer) intervalForStateValue(state pressureState, forceMinInterval bool, pressureBaselineTime time.Time) time.Duration {
-	switch {
-	case forceMinInterval || state != pressureStateNormal || !pressureBaselineTime.IsZero():
-		// Pressure, or a recent pressure event: observe closely.
-		return t.minInterval
-	default:
-		if t.currentInterval == 0 {
-			// The first normal sample after start (or after a reset). Begin the ramp from the
-			// bottom rather than jumping to the ceiling.
-			return t.minInterval
-		}
-		return min(t.currentInterval*2, t.maxInterval)
+// resetPollAfterEvent schedules one urgent observation at the event-response floor and asks the
+// next regular poll to restart its stable ramp. It does not delay or cancel immediate work: the
+// pressure executor, post-close logic and staged diagnostics continue through their existing
+// independent paths.
+func (t *adaptiveTimer) resetPollAfterEvent() {
+	t.regularCadenceReset.Store(true)
+	if t.timer != nil {
+		t.timer.Reset(t.minInterval)
 	}
 }
 
+// nextRegularInterval advances the v0.1.70 stable observation ladder 2s -> 4s -> 8s. The urgent
+// minInterval is deliberately not part of this ladder: it remains available to event callbacks
+// and finite post-action verification. Direct fixtures that omit the new fields retain their
+// historical min/max ladder; every production buildTimerConfig sets the regular fields.
+func (t *adaptiveTimer) nextRegularInterval(current time.Duration) time.Duration {
+	floor := t.regularMinInterval
+	if floor <= 0 {
+		floor = t.minInterval
+	}
+	ceiling := t.regularMaxInterval
+	if ceiling <= 0 {
+		ceiling = t.maxInterval
+	}
+	if floor <= 0 {
+		return 0
+	}
+	if ceiling < floor {
+		ceiling = floor
+	}
+	if current < floor {
+		return floor
+	}
+	next := current * 2
+	if next <= current || next > ceiling {
+		return ceiling
+	}
+	return next
+}
+
+// intervalForStateValue is the read-only prediction shared with memoryDirectorDetailNeeds. State
+// alone no longer forces a fast cadence and a previous pressure baseline no longer pins polling
+// at 100 ms: stable Normal and Armed both lengthen toward regularMaxInterval. An urgent event
+// starts a new regular ramp after its one fast recheck.
+func (t *adaptiveTimer) intervalForStateValue(_ pressureState, _ bool, _ time.Time) time.Duration {
+	current := t.currentInterval
+	if t.regularCadenceReset.Load() {
+		current = 0
+	}
+	return t.nextRegularInterval(current)
+}
+
+// intervalForState consumes the event reset and advances the regular stable ladder. The caller
+// holds t.access. The independent system-pressure flag is consumed here so a notification earns
+// an urgent observation without pinning an Armed process to 100 ms forever.
 func (t *adaptiveTimer) intervalForState() time.Duration {
-	t.currentInterval = t.intervalForStateValue(t.state, t.forceMinInterval, t.pressureBaselineTime)
+	if t.regularCadenceReset.Swap(false) || t.forceMinInterval {
+		t.currentInterval = 0
+		t.forceMinInterval = false
+	}
+	t.currentInterval = t.nextRegularInterval(t.currentInterval)
 	return t.currentInterval
 }
 

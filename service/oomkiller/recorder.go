@@ -36,8 +36,10 @@ const (
 	legacyHeapDumpFileName = "heap.dump"
 	heapDumpMagic          = "go1.7 heap dump\n"
 
-	normalSampleInterval   = time.Minute
-	pressureSampleInterval = time.Second
+	normalSampleInterval = time.Minute
+	// v0.1.70: record at most one pressure row per regular poll interval. The recorder reuses the
+	// existing poll samples (no extra timer); after backoff this can be 8s by design.
+	pressureSampleInterval = 2 * time.Second
 	denseSampleWindow      = 2 * time.Minute
 
 	pressureSnapshotMinInterval = time.Hour
@@ -584,7 +586,10 @@ func (r *Recorder) sample(sample memorySample, state pressureState, connections 
 	r.observeLocked(sample)
 	if r.hasRow && state == r.lastRowState {
 		interval := normalSampleInterval
-		if now.Before(r.denseUntil) {
+		// v0.1.70: Armed/Triggered rows follow the real pressure poll sequence (2s -> 4s -> 8s).
+		// A finite dense window must not silently drop subsequent pressure rows back to the
+		// 60s Normal cadence. Event rows remain immediate and no independent timer is added.
+		if state != pressureStateNormal || now.Before(r.denseUntil) {
 			interval = pressureSampleInterval
 		}
 		if now.Sub(r.lastRowAt) < interval {

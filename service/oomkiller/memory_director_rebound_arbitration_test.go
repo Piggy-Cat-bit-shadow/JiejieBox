@@ -468,10 +468,11 @@ func TestMemoryDirectorCrisisReboundWallClockCadence(t *testing.T) {
 	reboundLogf(t, "[wallclock] after-drain 500ms observationDelta=%d queuedBefore=%d queuedAfter=%d completedBefore=%d completedAfter=%d used=%d credited=%d cooldownRemaining=%s",
 		observationsAfter-observationsBefore, queuedBefore, queuedAfter, completedBefore, completedAfter,
 		host.router.MemoryCacheStats().UsedBytes, reportAfter.CreditedBytes, time.Until(cooldownUntil))
-	require.GreaterOrEqual(t, observationsAfter-observationsBefore, uint64(2),
-		"the real timer keeps sampling at its 100ms cadence after the continuation")
-	require.LessOrEqual(t, observationsAfter-observationsBefore, uint64(8),
-		"the new admission must not shorten the observation interval or self-excite faster polling")
+	// v0.1.70: after the action-end immediate recheck the regular cadence backs off to 2->4->8s.
+	// A 500ms window can contain at most the single bounded post-action recheck, never the old
+	// permanent 100ms stream. The no-new-actions assertions below remain the safety contract.
+	require.LessOrEqual(t, observationsAfter-observationsBefore, uint64(2),
+		"the stable Armed timer must not keep sampling at the old 100ms cadence")
 	require.Equal(t, queuedBefore, queuedAfter, "no new director action is queued after the real owner ledger is drained")
 	require.Equal(t, completedBefore, completedAfter, "no repeated execution after the real owner ledger is drained")
 	require.True(t, time.Now().Before(cooldownUntil),

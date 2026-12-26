@@ -6,142 +6,131 @@ import (
 	"time"
 )
 
-// Tests for the fresh-start polling cadence (§11).
-//
-// # The window being closed
-//
-// A fresh timer polled at minInterval once and then jumped straight to maxInterval, because the
-// first normal sample hit `if currentInterval == 0 { currentInterval = maxInterval }` and skipped
-// the whole ladder. With the canonical policy - a 50 MiB budget, a 5 MiB margin, a 45 MiB
-// trigger - that left ten seconds in which a native allocation burst of more than 5 MiB would
-// never be observed by the only component that watches this process's phys_footprint.
+// v0.1.70: stable observation cadence is independent from event-response urgency. Normal and
+// Armed both back off 2s -> 4s -> 8s. A single immediate recheck remains available at the
+// historical minInterval (100ms canonical) for CloseAll/pressure/action verification.
 
-// TestFreshStartRampsInsteadOfJumpingToMax is the §11 regression.
-//
-// It drives the REAL timer rather than a helper that mirrors it. An earlier version asserted on
-// intervalScheduleForDiagnostics, which duplicated the logic under test - so it kept passing
-// when the timer's own ladder was replaced with the old jump-to-ceiling behaviour, which is
-// exactly the failure a regression test exists to catch.
-func TestFreshStartRampsInsteadOfJumpingToMax(t *testing.T) {
-	pressure := &atomic.Uint32{}
+func newRegularCadenceTimer(pressure *atomic.Uint32) *adaptiveTimer {
 	timer := newPressureTestTimer(pressure)
-
-	// Observe the interval the timer actually chooses, sample after sample, in the normal state.
-	var schedule []time.Duration
-	timer.access.Lock()
-	for i := 0; i < 12; i++ {
-		schedule = append(schedule, timer.intervalForState())
-	}
-	timer.access.Unlock()
-
-	if len(schedule) < 2 {
-		t.Fatal("expected a schedule")
-	}
-	if schedule[0] != timer.minInterval {
-		t.Fatalf("the first interval = %v, want minInterval %v", schedule[0], timer.minInterval)
-	}
-
-	for i := 1; i < len(schedule); i++ {
-		previous := schedule[i-1]
-		current := schedule[i]
-		if current > previous*2 {
-			t.Fatalf("step %d jumps from %v to %v, more than a doubling; the ladder was skipped",
-				i, previous, current)
-		}
-		if current < previous {
-			t.Fatalf("step %d decreases from %v to %v", i, previous, current)
-		}
-		if current > timer.maxInterval {
-			t.Fatalf("step %d = %v exceeds maxInterval %v", i, current, timer.maxInterval)
-		}
-	}
-
-	// The specific defect: the second observation must not already be at the ceiling.
-	if schedule[1] == timer.maxInterval {
-		t.Fatalf("the second interval is already maxInterval %v; the ladder is being skipped",
-			timer.maxInterval)
-	}
-
-	// And it must still reach the ceiling rather than polling fast forever.
-	var reached bool
-	for _, interval := range schedule {
-		if interval == timer.maxInterval {
-			reached = true
-		}
-	}
-	if !reached {
-		t.Fatalf("the ramp never reaches maxInterval: %v", schedule)
-	}
-	t.Logf("fresh-start schedule: %v", schedule)
+	timer.regularMinInterval = defaultRegularPollMin
+	timer.regularMaxInterval = defaultRegularPollMax
+	return timer
 }
 
-// TestPressureReturnsToMinInterval confirms the ramp is not the only path back to fast polling.
-//
-// A growing process must leave the normal state and be observed at minInterval regardless of
-// where the ramp currently is.
-func TestPressureReturnsToMinInterval(t *testing.T) {
-	pressure := &atomic.Uint32{}
-	timer := newPressureTestTimer(pressure)
-
-	// Walk the ramp up. The test timer's ceiling is its own maxInterval, which is what the
-	// ramp must reach - not the package default, which this timer does not use.
-	ceiling := timer.maxInterval
-	for i := 0; i < 12; i++ {
+func TestFreshStartAndArmedUseTwoFourEightBackoff(t *testing.T) {
+	for _, state := range []pressureState{pressureStateNormal, pressureStateArmed, pressureStateTriggered} {
+		pressure := &atomic.Uint32{}
+		timer := newRegularCadenceTimer(pressure)
 		timer.access.Lock()
-		timer.intervalForState()
+		timer.state = state
+		timer.currentInterval = 0
+		var schedule []time.Duration
+		for i := 0; i < 6; i++ {
+			schedule = append(schedule, timer.intervalForState())
+		}
 		timer.access.Unlock()
-	}
-	timer.access.Lock()
-	ramped := timer.currentInterval
-	timer.access.Unlock()
-	if ramped != ceiling {
-		t.Fatalf("expected the ramp to reach the timer's own ceiling %v, got %v", ceiling, ramped)
-	}
-
-	// A pressure state must snap it back to the minimum.
-	timer.access.Lock()
-	timer.state = pressureStateArmed
-	interval := timer.intervalForState()
-	timer.access.Unlock()
-
-	if interval != timer.minInterval {
-		t.Fatalf("under pressure the interval = %v, want the timer's minInterval %v",
-			interval, timer.minInterval)
+		want := []time.Duration{2 * time.Second, 4 * time.Second, 8 * time.Second, 8 * time.Second, 8 * time.Second, 8 * time.Second}
+		for i := range want {
+			if schedule[i] != want[i] {
+				t.Fatalf("state %v step %d = %v, want %v (schedule %v)", state, i, schedule[i], want[i], schedule)
+			}
+		}
 	}
 }
 
-// TestRampCostIsBounded reports the wakeup cost of the ramp.
-//
-// The ramp must be cheap: it adds a bounded number of wakeups shortly after start, not a
-// permanent fast poll. This measures that bound rather than asserting it.
-func TestRampCostIsBounded(t *testing.T) {
-	schedule := intervalScheduleForDiagnostics(defaultMinInterval, defaultMaxInterval, 64)
-
-	var total time.Duration
-	for _, interval := range schedule {
-		total += interval
-		if interval == defaultMaxInterval {
-			break
-		}
+func TestUrgentRecheckGetsFastScheduleButRegularRampRestartsAtTwoSeconds(t *testing.T) {
+	pressure := &atomic.Uint32{}
+	timer := newRegularCadenceTimer(pressure)
+	timer.access.Lock()
+	timer.currentInterval = defaultRegularPollMax
+	timer.state = pressureStateArmed
+	if got := timer.intervalForStateValue(timer.state, false, time.Time{}); got != defaultRegularPollMax {
+		t.Fatalf("stable max interval = %v, want %v", got, defaultRegularPollMax)
 	}
+	timer.resetPollAfterEvent()
+	if got := timer.intervalForStateValue(timer.state, false, time.Time{}); got != defaultRegularPollMin {
+		t.Fatalf("after urgent event prediction = %v, want regular restart %v", got, defaultRegularPollMin)
+	}
+	if got := timer.intervalForState(); got != defaultRegularPollMin || timer.currentInterval != defaultRegularPollMin {
+		t.Fatalf("first regular interval after urgent recheck = %v, want %v", got, defaultRegularPollMin)
+	}
+	if got := timer.intervalForState(); got != 4*time.Second {
+		t.Fatalf("second regular interval = %v, want 4s", got)
+	}
+	if got := timer.intervalForState(); got != defaultRegularPollMax {
+		t.Fatalf("third regular interval = %v, want 8s", got)
+	}
+	// The pressure callback's force flag gets one urgent observation and must not pin Armed to
+	// 100ms forever. Consuming it returns the regular floor, not minInterval.
+	timer.forceMinInterval = true
+	if got := timer.intervalForState(); got != defaultRegularPollMin {
+		t.Fatalf("after pressure event interval = %v, want %v", got, defaultRegularPollMin)
+	}
+	if timer.forceMinInterval {
+		t.Fatal("pressure fast-poll flag was not consumed")
+	}
+	timer.access.Unlock()
+}
 
-	// Polling at minInterval for the same wall-clock span is the naive alternative.
-	naivePolls := int(total / defaultMinInterval)
-	rampPolls := 0
+func TestGrowthShortensStableArmedPollingAndStableAdaptsBackToEightSeconds(t *testing.T) {
+	pressure := &atomic.Uint32{}
+	timer := newPressureTestTimer(pressure)
+	timer.regularMinInterval = defaultRegularPollMin
+	timer.regularMaxInterval = defaultRegularPollMax
+	timer.minInterval = time.Hour // polls are called directly; a live callback must not race this test
+	sample := memorySample{usage: 31 << 20, availableKnown: true}
+	timer.sampleFunc = func() memorySample { return sample }
+	timer.start(nil)
+	defer func() {
+		timer.timer.Stop()
+		timer.timer = nil
+	}()
+
+	pollOnce := func(usage uint64) time.Duration {
+		sample.usage = usage
+		timer.poll()
+		timer.access.Lock()
+		interval := timer.currentInterval
+		timer.access.Unlock()
+		return interval
+	}
+	// 31 MiB is Armed. The first observation starts at 2s; a stable sample doubles to 4s and then 8s.
+	if got := pollOnce(31 << 20); got != 2*time.Second {
+		t.Fatalf("first Armed poll interval = %v, want 2s", got)
+	}
+	if got := pollOnce(31 << 20); got != 4*time.Second {
+		t.Fatalf("stable Armed second poll interval = %v, want 4s", got)
+	}
+	if got := pollOnce(31 << 20); got != 8*time.Second {
+		t.Fatalf("stable Armed third poll interval = %v, want 8s", got)
+	}
+	// A meaningful rise while stable Armed resets only the regular cadence to 2s.
+	if got := pollOnce((31 << 20) + defaultIdleBenefitFloor); got != 2*time.Second {
+		t.Fatalf("growing Armed interval = %v, want 2s", got)
+	}
+	if got := pollOnce((31 << 20) + defaultIdleBenefitFloor); got != 4*time.Second {
+		t.Fatalf("stable after growth interval = %v, want 4s", got)
+	}
+	if got := pollOnce((31 << 20) + defaultIdleBenefitFloor); got != 8*time.Second {
+		t.Fatalf("stable twice after growth interval = %v, want 8s", got)
+	}
+}
+
+func TestRegularCadenceHourlyCountIsFarBelowLegacyHundredMilliseconds(t *testing.T) {
+	const hour = time.Hour
 	var elapsed time.Duration
-	for _, interval := range schedule {
-		rampPolls++
+	polls := 0
+	// Start at 2s and simulate an unchanged Armed state: 2,4,8,8,...
+	for interval := defaultRegularPollMin; elapsed < hour; interval = min(interval*2, defaultRegularPollMax) {
 		elapsed += interval
-		if elapsed >= total {
-			break
-		}
+		polls++
 	}
-
-	if rampPolls > 16 {
-		t.Fatalf("the ramp costs %d wakeups to reach the ceiling; expected a small bounded number",
-			rampPolls)
+	legacy := int(hour / defaultMinInterval)
+	if polls > 500 {
+		t.Fatalf("regular hourly poll count = %d, expected roughly 450", polls)
 	}
-	t.Logf("reaching %v from start takes %d wakeups and %v; "+
-		"polling at %v for the same span would take ~%d wakeups",
-		defaultMaxInterval, rampPolls, total, defaultMinInterval, naivePolls)
+	if polls >= legacy/10 {
+		t.Fatalf("regular hourly poll count %d not far below legacy %d", polls, legacy)
+	}
+	t.Logf("regular stable hourly polls=%d vs legacy=%d (%.2f%% fewer); this is poll count, not total device power", polls, legacy, 100*(1-float64(polls)/float64(legacy)))
 }

@@ -65,7 +65,7 @@ func (t *adaptiveTimer) notifyPressure() {
 	// flight this Reset only schedules another; the observation sequence guard keeps their state
 	// transitions ordered.
 	if t.timer != nil {
-		t.timer.Reset(t.minInterval)
+		t.resetPollAfterEvent()
 	}
 
 	t.access.Unlock()

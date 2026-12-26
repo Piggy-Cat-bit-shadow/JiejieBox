@@ -386,14 +386,15 @@ func (r *Recorder) appendEventLocked(event eventRecord) bool {
 			if isCriticalEvent(r.events[index]) {
 				continue
 			}
+			victim := r.events[index]
 			copy(r.events[index:], r.events[index+1:])
 			r.events[len(r.events)-1] = event
-			r.recordsDropped++
+			r.recordDroppedEventLocked(victim)
 			r.quickFlushRequested.Store(true)
 			return true
 		}
 	}
-	r.recordsDropped++
+	r.recordDroppedEventLocked(event)
 	return false
 }
 

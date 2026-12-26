@@ -110,9 +110,9 @@ runs:
       run: |
         set -euo pipefail
         test -f libbox.provenance
-        grep -Fxq 'runtime.startup=memprofilerate=0,adaptivestackstart=0' libbox.provenance
-        grep -Eq '^runtime\.godebugDefault=.*,memprofilerate=0,adaptivestackstart=0$' libbox.provenance
-        echo "PASS: the Apple artifact records memprofilerate=0,adaptivestackstart=0"
+        grep -Fxq 'runtime.startup=memprofilerate=524288,adaptivestackstart=0' libbox.provenance
+        grep -Eq '^runtime\.godebugDefault=.*,memprofilerate=524288,adaptivestackstart=0$' libbox.provenance
+        echo "PASS: the Apple artifact records memprofilerate=524288,adaptivestackstart=0"
 
     - name: prove the iOS runtime overlay reached the framework
       # The builder verifies the framework it just produced, and that check cannot survive the
