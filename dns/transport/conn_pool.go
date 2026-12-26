@@ -703,19 +703,48 @@ func (p *ConnPool[T]) acquireShared(ctx context.Context, dial func(context.Conte
 			return conn, connCtx, created, err
 		case <-ctx.Done():
 			p.access.Lock()
-			current.sharedWaiters--
+			retiredConn, retireCause, shouldRetire := p.releaseSharedWaiterLocked(current)
 			p.access.Unlock()
+			if shouldRetire {
+				p.options.Close(retiredConn, retireCause)
+			}
 			return zero, nil, false, ctx.Err()
 		case <-current.ctx.Done():
 			p.access.Lock()
-			current.sharedWaiters--
+			retiredConn, retireCause, shouldRetire := p.releaseSharedWaiterLocked(current)
 			closed := p.closed
 			p.access.Unlock()
+			if shouldRetire {
+				p.options.Close(retiredConn, retireCause)
+			}
 			if closed {
 				return zero, nil, false, net.ErrClosed
 			}
 		}
 	}
+}
+
+// releaseSharedWaiterLocked accounts for one shared-dial waiter that is
+// leaving without a lease. If it was the last waiter and the connection was
+// already marked retiring after its last holder returned, nobody else will
+// ever perform that deferred Close: finish it here. The caller holds p.access
+// and must Close retiredConn outside the lock when shouldRetire is true.
+func (p *ConnPool[T]) releaseSharedWaiterLocked(state *connPoolState[T]) (retiredConn T, cause error, shouldRetire bool) {
+	if state.sharedWaiters > 0 {
+		state.sharedWaiters--
+	}
+	if p.options.Mode != ConnPoolSingle || p.state != state || !state.hasShared ||
+		!state.sharedRetiring || state.sharedUsers != 0 || state.sharedWaiters != 0 {
+		var zero T
+		return zero, nil, false
+	}
+	retiredConn = state.shared
+	cause = state.sharedRetireCause
+	if cause == nil {
+		cause = net.ErrClosed
+	}
+	p.removeConn(state, retiredConn, cause)
+	return retiredConn, cause, true
 }
 
 func (p *ConnPool[T]) connectSingle(current *connPoolState[T], state *connPoolConnect[T], ctx context.Context, dial func(context.Context) (T, error)) {
