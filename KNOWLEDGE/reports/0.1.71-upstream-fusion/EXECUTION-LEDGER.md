@@ -1,6 +1,6 @@
 # JiejieBox v0.1.71 全仓库债务清理与选择性上游融合 — 唯一实时执行台账
 
-> **唯一任务 ID：** `JJB-0.1.71-FUSION-20261226`　**更新时间：** 2026-12-27T07:44:05+08:00　**唯一写入者：** DSH 主窗口 `lead`（`session-2823d6aa-0249-4710-afbb-4343cb7bdc1b`）
+> **唯一任务 ID：** `JJB-0.1.71-FUSION-20261226`　**更新时间：** 2026-12-27T07:53:10+08:00　**唯一写入者：** DSH 主窗口 `lead`（`session-2823d6aa-0249-4710-afbb-4343cb7bdc1b`）
 > 配套任务书：`C:\Deepseek\.codex-collab\JiejieBox-0.1.71-全仓库债务清理与选择性上游融合施工计划书.md` 及配套 Debug 计划书（同目录）。本台账是两份计划共享的唯一状态账；**子代理只写自己的证据目录，不写本台账**。
 
 ## 1. 任务身份、绑定与 Goal 回显
@@ -10,7 +10,7 @@
 | 统一任务 ID | `JJB-0.1.71-FUSION-20261226` |
 | 目标版本 | `v0.1.71`（当前基线 `release/JIEJIE_VERSION=0.1.70`，尚未升版） |
 | 主执行窗口 | DSH 主窗口 `session-2823d6aa-0249-4710-afbb-4343cb7bdc1b` |
-| 唯一任务级 Goal | `goal-72c37449-cd94-48f1-821b-59f06dfe7f12`；revision `6`；phase `active`；roundsStarted `28`；maxGoalRounds `256`（2026-12-27T07:44:05+08:00 读回） |
+| 唯一任务级 Goal | `goal-72c37449-cd94-48f1-821b-59f06dfe7f12`；revision `6`；phase `active`；roundsStarted `28`；maxGoalRounds `256`（2026-12-27T07:53:10+08:00 读回） |
 | Codex 技术领航/独立审核绑定 | 桥接 `C:/Deepseek/.tools/dsh-codex-relay/codex-bridge.py`；本会话已核对并登记 -> `01a2b25c-26c8-73f1-94fc-8478b91a2518`（由本轮审计线程核实，绑定备份 bindings.json.bak-before-jjb-0.1.71）。已接受请求：无。 |
 | 正式施工基线 | 开工冻结源码基线 `1e91214a8190e060f733dd72f92796438f132351`（审计提交）；live `origin/testing@5c8f8dca32120250eeda637f8b6434c664392bce`（截至读回，仅新增 docs 台账/清理/M-07 证据提交，源码与 source-lock 树未变）。集成工作树 `C:/Deepseek/.worktrees/v171-integration` 本地分支 `v171/integration` 现含 M-07（a928）+ M-03（ccd7）代码候选，**未推 testing**，等源码签收；未 force push。 |
 | 唯一状态账 | 本文件（工作树 `KNOWLEDGE/reports/0.1.71-upstream-fusion/EXECUTION-LEDGER.md`，由主窗口提交/推送） |
@@ -309,11 +309,14 @@
 - 2026-12-27T07:44:05+08:00 **M08 go1.27.5保旧TLS指纹候选准备（待审，未签）：** 私有clone提交两commit（860d17836c pin+4b28fc601a TLS/tests/docs），已推kernel fork分支v171/m08-toolchain-1275回读4b28fc6（测试仍5c8）。候选在reviewedToolchains增加go1.27.5同5摘要、bump go.mod/alt.mod/test/go.mod toolchain；为保留旧ClientHello把tlsdemote256ecc=0加到go.mod/alt.mod godebug、build_shared godebugDefaults、release/LDFLAGS、experimental/libbox/ffi.json两值(GODEBUG/APPLE_GODEBUG)、verify.yml compat+对应测试；修generator_test硬编码go1.27.4 skip使digest负控在reviewed版本运行。私有1.27.5证据：runtimeoverlay targeted9 PASS0FAIL0SKIP、build_shared full PASS、build_libbox10 PASS、oomprofile11、runtimeinfo2、WSL pin6、WSL cgo race probe PASS；module default与shipped -X ClientHello恢复groups[4588 29 23 24 25]/key_shares[4588 29]。先前candidate1 Windows short60 PASS14SKIP/full69 PASS1既有Windows .exe疑似测试缺陷FAIL4SKIP；WSL full-cgo无完整终局不声称PASS。allocation/footprint未测、native Apple cgo/arm64/gomobile/device blocked；并行Codex技术审阅被usage limit中断无verdict，M08不签收。
 - 2026-12-27T07:44:05+08:00 **Round28收尾清理：** 已移除临时worktree retirement-fix/retirement-lead/m14-host-tests/m10-go-tip，验证清理后共享worktree只剩v171-integration等既有条目；M14 callback合同证据已归档E/m14/callback-contract-20261227；M02/M08活跃隔离工作台保留（M08私有GOROOT/caches为大缓存）。一个m10-naive-go临时clone删除遇.git对象只读WinError5，属未清临时副本债务已记state，不影响已推cronet-go fork go c04c832/证据E/m10。
 
+
+- 2026-12-27T07:52:57+08:00 **Round28 retirement语义checker完成PASS并完成清理：** 在a4c98a6f6b（与ed107仅差台账receipts）实跑 `python -X utf8 scripts/ci/check-upstream-retirement.py --json ...\cleanup\R28-upstream-retirement-check.json` exit0，输出 `upstream retirement ledger; patches:30; history:3789 unmarked rows`、`PASS: every row's commits, patch-ids, trigger lines, consumers, precise regressions, upstream status and disposition hold against the tree.`。此前Windows --write exit0 30patches/234markers且git clean；本轮Maintenance红门禁本地已闭。临时worktree/冗余temp copies清理完成并回读worktree list无Round28 .tmp条目；M02/M08活跃工作台与E证据保留。审核仍NO_VERDICT待额度恢复同一固定窗口；testing5c8未动，无Release/tag。
+
 ## 6. 当前批次、在途、下一步
 
-- **当前批次 todo：** `origin/testing=5c8f8dca32120250eeda637f8b6434c664392bce`（四绿一红，Maintenance唯一败于retirement生成物漂移）。最新候选`origin/v171/m07=ed107bf38e541e9b1088e8b536fae3d8fa0ebca0`：窄排除新审计报告+Round28台账receipts；Windows --write exit0 30patches/234markers且工作树clean（与提交docs字节一致），knowledge/py_compile PASS，语义checker后台进行。审核被usage limit中断NO_VERDICT，testing未推进。
-- **在途/并行候选：** M10 Go-only已独立Technical+Publication PASS并normal FF cronet-go fork go=c04c832660c645a7a8a4d66275af29b4339d628d；kernel pin尚未消费，full M10 OPEN。M08候选fork v171/m08-toolchain-1275=4b28fc6（保旧TLS指纹go1.27.5 pin+tests/docs）待审；M02候选sing fork v171/m02-windows-afunix-limit=ffd9484待审；M14 host-Go PASS_LOCAL_SCOPED但full OPEN。无reviewer运行（usage limit，retry提示11:43），恢复后仅固定窗口01a2b479...；用户临时并行窗口已结束。
-- **下一步：** ① 收本地check-upstream-retirement结果；额度恢复后固定窗口审最新候选（ed107或收尾新SHA）Technical/Publication PASS才可normal FF testing并只读回自动CI。② M08保指纹候选审阅→整合最新候选→pin测试/WSL cgo/bench/物理footprint缺口；M02 ffd9484独立审→consumers；M10 kernel aggregate/pin另有复验；M14可选合同回归测试及Apple/Android设备缺口。③ 恢复依赖图并行只读子代理；清理剩余m10-naive-go只读副本；继续M12/M16 full、M05/M09生产测量、寄存器triage、发布面。Goal active完整51键未满足，无Release/tag。
+- **当前批次 todo：** `origin/testing=5c8f8dca32120250eeda637f8b6434c664392bce`（Verify等四绿，Maintenance唯一红于retirement drift）；最新候选`origin/v171/m07`含窄排除新审计报告+Round28 receipts。Lead本地 `upstream-retirement-batch2.py --write` exit0 30patches/234markers且git clean；`check-upstream-retirement.py` exit0全语义PASS（30patches/3789unmarked rows）；knowledge-facts PASS。待额度恢复后**固定单窗**01a2b479...审 exact最新候选，PASS才可normal FF testing并读自动CI。
+- **在途/并行候选：** M10 Go-only c04c832 tech+pub PASS推cronet-go fork go；kernel pin未消费/full OPEN。M08 fork v171/m08-toolchain-1275=4b28fc6（go1.27.5保旧ClientHello+负控/tests）待审；M02 sing fork v171/m02-windows-afunix-limit=ffd9484（Windows限制routing/fixture/tests/docs）待审；M14 host-Go PASS_LOCAL_SCOPED/full OPEN。额度已耗尽，审核中断均no-verdict；之后不再并行审核窗口，固定单窗恢复。
+- **下一步：** ① 固定窗审 latest SHA；通过后FF testing并读新自动CI（Maintenance须completed success）。② 审M08/M02候选；M10 kernel aggregate/pin另审；M14可选合同测试与device/ABI；M12/M16 full、M05/M09生产测量、寄存器triage、发布面。③ 正常依赖图并行只读子代理允许，但共享文件/refs/唯一台账由lead串行。Goal active完整51键未满足，无Release/tag。
 
 ## 7. 未验证/环境差额（初始）
 
