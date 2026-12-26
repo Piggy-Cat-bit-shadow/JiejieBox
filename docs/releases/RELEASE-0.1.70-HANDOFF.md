@@ -1,6 +1,13 @@
-# RELEASE 0.1.70 交接记录（修复后复审阶段）
+# RELEASE 0.1.70 交接记录
 
-**状态：尚未创建 v0.1.70 正式 tag，尚未公开 Release，尚未发起 TestFlight。** Codex 终审退回了 `8f162f3809`；三项缺陷已在 `fbcaa819ef` 修复，正在重新做 Android 真实生产/绑定、最终 exact-SHA 门禁与复审。只有复审通过后才进行受保护审批和正式发布。最终发布事实在完成后回填。
+**已公开。** [正式版本页](../../KNOWLEDGE/releases/v0.1.70.md) · [发布事实、附件与正文摘要](../../KNOWLEDGE/modules/ci-release.md) · [采样与诊断机制](../../KNOWLEDGE/modules/power-report-diagnostics-0170.md)
+
+- 复审通过，最终提交 `0c4deb5a138c780146108c062b4039da3b068372`。正式 tag `v0.1.70` 于 2026-12-26T10:50:49Z 公开，11 项附件。准备、审批、发布运行分别为 `51933629993`、`51933968403`、`51934179859`。
+- Satelite 独立仓 tag `v0.1.70` 指向 `1a985d12c1b8`，内核 `0c4deb5a138c`，版本号 79。构建 [51938014441](https://github.com/Piggy-Cat-bit-shadow/satelite-one/actions/runs/51938014441) 进行中，公开 APK 待回读。
+- iOS、macOS 预检 `51938036696` 成功，正式上传 [51938401254](https://github.com/Piggy-Cat-bit-shadow/JiejieBox/actions/runs/51938401254) 的 build `202612261905`，两平台回执为 `uploading`。ASC 处理和测试组状态待确认。
+- 正式发布原文见 tag 树，按用户要求修订的正文见 [更新日志](../../CHANGELOG.md) 与 [Release](https://github.com/Piggy-Cat-bit-shadow/JiejieBox/releases/tag/v0.1.70)。未实测设备功耗、发热和长时稳定性。
+
+以下保留发布前的修复和构建记录。
 
 ## Codex 退回项与修复（fbcaa819efb4b72ed43238a537697d9018d1401b）
 
@@ -19,9 +26,3 @@
   - x86 main 34,956,652 B `9b0a89631eae0889537f130350a3bce191a8f77def9677b99367f7e9b1f9de6f`；legacy 30,235,546 B `52e9624a88b648a9a336a773e1a6a0b2d0724b219bda0a795e292edcc8b13e51`。
   - `bind --write` 生成 Android lock-only 客户端 `ed0a251201bb6b56ab90c76e33f68118433d8071`（父提交 `4f4113eb1286` 已把版本置0.1.70/758），已推送到 clients/android main；根 binding commit `83f15b2f4d`，lock SHA `442ac4548f0d9c5831b9e113d408a0e027e9959daa592436a39969f0b5c27e23`，consumer为ed0a。根 pin元数据提交 `85f355c82e` 更新 ABI SHA/pin-runs/BASELINE，已推送 mem04/integ。
 - `release-freeze.py verify --strict` PASS。Selector coverage workflow `51927044997` 在85f355c82e上 completed/success，真实 proof artifact 已下载并经 `record-coverage --fetch-evidence` 接纳；本地 `preflight --check-evidence` 读回 `status=bound`、`selector_proof.status=valid`、`problems=[]`。
-
-## 接下来与边界
-
-- 接纳与proof的最终提交之后，把最终候选 fast-forward 到 `testing`，取得 fresh Verify/Release contract/native-macOS/其他门禁成功证据，重新发 Codex 审核。通过后才做 pinned read-only prepare → protected release-approval → kernel-release dry_run=false → 公开Release/附件/正文/摘要读回与双方约定的 TestFlight 范围。不得把旧8f候选的绿色门禁、旧7c生产者或旧proof冒充修复后证据。
-- 按官方发布指引及根 AGENTS：本轮未被明确缩小范围，默认整轮包含内核、Satelite、iOS 与 macOS TestFlight；审批 `client_plan` 要明确覆盖这些平台/Satelite 版本，不能从预跑被跳过或旧版范围推定。
-- 已按用户要求清理：远端 TF回执分支两个（同一 receipt snapshot）删除；三个仅用于二分/基线的临时 worktree移除。当前只保留本任务的 `mem04/integ` worktree/分支，发布完删除；不再新建工作分支。

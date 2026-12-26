@@ -1,5 +1,21 @@
 > **当前操作入口（2026-12-24）**：先用 [Release 构建指引](../../docs/RELEASE-WINDOWS.md) §1–§5 执行；两个 TestFlight 来源见 [GitHub TF 指引](../../docs/TESTFLIGHT-GITHUB.md)，正式来源的本机回退见 [TF 构建指引](../../docs/TESTFLIGHT-MAC.md)。本页的旧章节是历史证据，不能把其中当时的 job 名、手工顺序或失败状态当作今天流程。
 
+## v0.1.70 发布事实（2026-12-26）
+
+| 项 | 核对结果 |
+|---|---|
+| 正式发布 | [v0.1.70](https://github.com/Piggy-Cat-bit-shadow/JiejieBox/releases/tag/v0.1.70) ID `498308663`，2026-12-26T10:50:49Z 公开。tag 对象 `a418ad9407f3664b84e26579b10508651565a309` → `0c4deb5a138c780146108c062b4039da3b068372`。 |
+| 审批 | [发布准备](https://github.com/Piggy-Cat-bit-shadow/JiejieBox/actions/runs/51933629993) 与 [审批](https://github.com/Piggy-Cat-bit-shadow/JiejieBox/actions/runs/51933968403) 成功。审批对象 `63fbffc153979170b77fa2a4549f17f5a3baa137` 指向正式提交，发布锁 `f37e00c722cdb367463534ee914c31af09081a7a`。范围含同版 Satelite 与 iOS、macOS TestFlight。 |
+| 构建 | Verify `51929653918`、Release contract `51929668149`、native-macos `51929664572` 成功。正式 [Kernel release](https://github.com/Piggy-Cat-bit-shadow/JiejieBox/actions/runs/51934179859) 的 stage 和 publish 成功。 |
+| 11 项附件 | 4 个内核包（Linux amd64、Windows amd64、macOS arm64、Android arm64）、Windows x64 安装器、Apple Libbox、自签 IPA、双 ABI SFA APK、版本元数据、SHA256SUMS。共 472,737,574 B。专项记录已核对 11 个 API 摘要和 SHA256SUMS 的 10 条记录。SHA256SUMS 的 SHA-256 为 `fbed22995525f561a651f9845a72a51eec9d14020ce6fecfa9e2ba587fe86180`。 |
+| 发布时正文 | 5,795 UiOS、macOS 预检 `51938036696` 成功，正式上传 [51938401254](https://github.com/Piggy-Cat-bit-shadow/JiejieBox/actions/runs/51938401254) 的 build `202612261905`，两平台回执为 `uploading`。ASC 处理和测试组状态待确认。-8 bytes，SHA-256 `c73c68e142650d04f6a20b6e7e8edc73694fd9a63bbd130fe9c15745683e03a0`，与正式 tag 的 CHANGELOG 本版节一致。 |
+| 发布后修订 | 用户要求重写日志，公开正文与 [testing 的 CHANGELOG](../../CHANGELOG.md) 本版节同步。去除标题和首尾空行后为 5,979 UiOS、macOS 预检 `51938036696` 成功，正式上传 [51938401254](https://github.com/Piggy-Cat-bit-shadow/JiejieBox/actions/runs/51938401254) 的 build `202612261905`，两平台回执为 `uploading`。ASC 处理和测试组状态待确认。-8 bytes，SHA-256 `deb79d97b410e30d1090ee8e1d82872c3cc555208efc7d6b4a93cb64c7228c82`。 |
+| Android | SFA 0.1.70/758，消费 `ed0a251201bb`，双 ABI 生产者 `fbcaa819efb4`。ARM64 `51925178913`、x86_64 `51925183790`，selector 验证 `51927044997`。 |
+| Satelite | Satelite 独立仓 tag `v0.1.70` 指向 `1a985d12c1b8`，内核 `0c4deb5a138c`，版本号 79。构建 [51938014441](https://github.com/Piggy-Cat-bit-shadow/satelite-one/actions/runs/51938014441) 进行中，公开 APK 待回读。 |
+| TestFlight | iOS、macOS 预检 `51938036696` 成功，正式上传 [51938401254](https://github.com/Piggy-Cat-bit-shadow/JiejieBox/actions/runs/51938401254) 的 build `202612261905`，两平台回执为 `uploading`。ASC 处理和测试组状态待确认。 |
+
+[版本页](../releases/v0.1.70.md) · [采样与诊断机制](power-report-diagnostics-0170.md) · [交接](../../docs/releases/RELEASE-0.1.70-HANDOFF.md)
+
 ## v0.1.69 发布事实（Release facts）—— 内存回收闭环、诊断与报告生命周期
 
 按 [`REFRESH.md`](../REFRESH.md) §43.3 记录；代码变化、兼容性与未验边界见 [`releases/v0.1.69.md`](../releases/v0.1.69.md)、[内存专题](memory-reclaim-closed-loop-0169.md) 与 [诊断专题](power-report-diagnostics-0169.md)。

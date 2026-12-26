@@ -1,5 +1,9 @@
 # Apple 自签、命令通道与本地回环（Apple self-signing, command channel and loopback）
 
+## v0.1.70 Apple 客户端（`b6781677`）
+
+自签与 TestFlight 的报告开关沿用上一版。Apple Libbox 启用默认堆采样，客户端后台暂停本地状态订阅。见[采样与诊断机制](power-report-diagnostics-0170.md)和[本版交付](../releases/v0.1.70.md)。
+
 ## 2026-12-26 v0.1.69 正式发布：Power Report 默认开启与隔离残稿（pin `e16ed4e`）
 
 Apple `e16ed4ed5a48959af049e1724661a5d66a0bb896` 是正式 v0.1.69 的发布 pin。`Library/Shared/DiagnosticDefaults.swift` 在 `TESTFLIGHT` 或 `SELFSIGN` 编译的 iPhone 分发中把 Power Report 默认设为 true，使首次启动即可能落盘；普通/App Store/Debug 仍默认 false，已存的显式 false 或 true 保持优先，OOMKiller/Recorder 开关是另一项。[Power Report 专题](power-report-diagnostics-0169.md) 记录同 pin 的预览保头尾、隔离草稿列表/导出、Power-only 状态副本、PacketFlow 旧代围栏和按有效预算低水位停止读取。v0.1.69 Release 的 Apple libbox 与 `jiejie-ios-selfsign-unsigned-0.1.69.ipa` 已公开且资产回读通过；最终 M 的 Apple CI `51869910018` 与正式 release `51873321192` 在真实 macOS runner 上以 Xcode 成功完成 Libbox、iOS 与 unsigned selfsign 编译/打包（发布前本地只有 host/Swift shim 与静态证据），仍无真机行为结果。正式 iOS TestFlight 已上传（build 202612260920，Apple transport 接受），`asc.state=not-checked`，ASC 处理/测试组未读回，macOS TF 未执行。[子仓库消费](child-repositories.md)。

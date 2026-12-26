@@ -1,5 +1,9 @@
 # 模块地图 —— 哪个任务该读哪个文件（Module map — which file to read for which task）
 
+## v0.1.70 正式发布专题（`0c4deb5a138c`）
+
+[采样与诊断机制](power-report-diagnostics-0170.md)覆盖 Apple Libbox 默认堆采样、iOS 常规轮询与紧急复测、异步诊断、短时历史、快照和归档缺口。回收权限沿用[上一版策略](memory-reclaim-closed-loop-0169.md)。[版本页](../releases/v0.1.70.md) · [发布事实](ci-release.md)
+
 ## v0.1.69 正式发布专题（`959b88c72ecb`）
 
 [内存回收闭环](memory-reclaim-closed-loop-0169.md)说明最终发布的 Director ordinary 权责、26 MiB/23 MiB 例外、实测触发授权、Armed DNS/TUN 权限与有界续作、P1 pending 证据、DNS 量子、TUN 生命周期、Flow/carrier 与引用图；[Power Report 与内存诊断](power-report-diagnostics-0169.md)说明加性事件、资源快照、容量续段、危急降级、残稿读写和 iPhone TestFlight/自签默认开启。正式发布范围见 [v0.1.69](../releases/v0.1.69.md) 和 [ci-release](ci-release.md)；host 残余成本、无设备收益证明、iPhone TF 已上传但 ASC/测试组未读等边界仍保留。仍适用于其固定版本的历史入口：[v0.1.68 链式代理与内存](chain-and-memory-0168.md)、[移动生命周期](power-mobile-lifecycle.md)、[子仓库](child-repositories.md)、[CI 发布](ci-release.md)。
@@ -23,7 +27,7 @@
 | Mieru 旧 UDP 默认禁用、`allow_insecure_legacy_udp`、低层绕过范围 | [mieru.md](mieru.md) |
 | Hysteria1/H2/TUIC fragment 预算与 TTL | [receive-budget-and-memory-gate.md](receive-budget-and-memory-gate.md) |
 | 零长度 UDP waiter、guard copy/waiter/batch 所有权、XHTTP 池轮换 | [buffer-ownership.md](buffer-ownership.md) |
-| 当前正式版 v0.1.69 pin、新 fork、Cronet 四层身份 | [child-repositories.md](child-repositories.md) |
+| 当前正式版 v0.1.70 pin、新 fork、Cronet 四层身份 | [child-repositories.md](child-repositories.md) |
 | 该历史候选的 CI/测试状态（不是当前发布事实） | [ci-release.md](ci-release.md) 当前入口/历史事实与 [报告 05](../reports/p3-tun-integration-2026-12-21/05-verification-and-ci-evidence.md) |
 | 本会话 Debug 方法、时间线、证据与开放门禁 | [P3-TUN 报告目录](../reports/p3-tun-integration-2026-12-21/README.md) |
 

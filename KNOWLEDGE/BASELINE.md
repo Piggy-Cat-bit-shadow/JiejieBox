@@ -1,13 +1,17 @@
 # 基线（Baseline）
 
-## v0.1.70 发布准备（未发布，2026-12-26）
+## v0.1.70 发布身份（2026-12-26）
 
-本节的 `b6781677` Apple 候选是 2026-12-26 的 v0.1.70 WIP 输入，不是已公开的 v0.1.70 发布身份。正式 tag、发布锁与发布事实在审批和发布完成后回填；当前公开版仍是下方 v0.1.69。
+`v0.1.70` 正式发布于 2026-12-26T10:50:49Z。tag 对象 `a418ad9407f3664b84e26579b10508651565a309` → `0c4deb5a138c780146108c062b4039da3b068372`。发布锁 `f37e00c722cdb367463534ee914c31af09081a7a`，主仓 30 个提交，Apple 1 个，Android 3 个。见 [版本页](releases/v0.1.70.md) · [发布事实](modules/ci-release.md) · [子仓库](modules/child-repositories.md)。
 
-| 模块 | tip pin（WIP） | 说明 |
+### v0.1.70 正式依赖 pin（13 Go + 3 clients，另列嵌套 Dashboard）
+
+Go、Cronet 原生层、Desktop 与嵌套 Dashboard 沿用下方 v0.1.69 表的相同值。两项变化如下。
+
+| 模块 | 正式 pin | 说明 |
 |---|---|---|
-| `clients/apple` | `b6781677cf1bbe6d03e5d3ad623b7a19f89e0159` | mem04/apple-consumer-fix：本地订阅后台暂停、前台普通3s/live1s与视图持有需求；在 e16ed4ed 上增量，真实 Apple CI 仍待最终结果。 |
-| `clients/android` | `ed0a251201bb6b56ab90c76e33f68118433d8071` | v0.1.70/758：在版本提交 `4f4113eb1286` 上，绑定修复后真实 ARM64 run 51925178913 / x86_64 run 51925183790（kernel `fbcaa819efb4`）生成的 lock；真实 AAR 与绑定摘要见 `release/android-libbox-binding.json`。 |
+| `clients/apple` | `b6781677cf1bbe6d03e5d3ad623b7a19f89e0159` | 后台暂停本地状态订阅，前台按视图需求恢复刷新。 |
+| `clients/android` | `ed0a251201bb6b56ab90c76e33f68118433d8071` | SFA 0.1.70/758，ARM64 `51925178913`、x86_64 `51925183790`，生产者 `fbcaa819efb4`。 |
 
 ## v0.1.69 发布身份（2026-12-26）
 

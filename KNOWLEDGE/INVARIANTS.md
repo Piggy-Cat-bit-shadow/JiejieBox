@@ -1,5 +1,10 @@
 # 不变量（Invariants）
 
+## v0.1.70 紧急复测与诊断记录
+
+- 早于通知开始的轮询不能消费该通知要求的复测。回收前的快照请求不得阻塞执行器。
+- 合并重复决策时保留原始次数及范围。回执和实际动作独立记录。缓存快照保留原始采集时间，序号域分别核验。见[机制与回归](modules/power-report-diagnostics-0170.md)。
+
 ## v0.1.69 回收与诊断边界（正式 `959b88c72ecb`）
 
 - **普通回收决策权可转，执行与安全边界不转。** 只有 NE 且 Director 已接线时 ordinary-layered-reclaim 由 Director 选择；仍复用唯一执行器/claim/分层实现，`zeroIdle`、`quiet`、crisis、post-close 与未接线路径保留原归属。一次动作只能有一份 action ID 与分层结果；无层执行、缺测、自然 footprint 下降或迟到旧代不得冒充 owner 释放，不计 `creditedBytes`，不得无故消耗低收益机会或危机 latch。canonical NE 的 ordinary 评估线是 26 MiB（仅限 `resume==23 MiB` 的标准 ladder）；zeroIdle 持续空载 10s 与 quiet 保留 23 MiB 生命周期例外；30 MiB Armed、35 MiB 退出、40 MiB 危急触发/GOMEMLIMIT、512 KiB/30s 不变；Normal 26–29 MiB 只有 ordinary，DNS/TUN 从 Armed 起（明确空闲、不含 handed/in-use、不得在 Armed freeze），Flow retire/carrier/network reset/runtime GC 仍 Critical。

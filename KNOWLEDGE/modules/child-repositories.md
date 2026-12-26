@@ -1,5 +1,14 @@
 # 子仓库与分叉依赖（Child repositories and forked dependencies）
 
+## v0.1.70 正式消费（2026-12-26）
+
+[发布锁与版本比较](../releases/v0.1.70.md) §4 记录 30 个主仓提交和 4 个客户端提交。Go 依赖、Cronet 原生模块、Desktop 与 Dashboard 锁定值均与 v0.1.69 相同。完整 pin 见[基线](../BASELINE.md)。
+
+| 仓 | 本版 pin | 消费变化 |
+|---|---|---|
+| `clients/apple` | `b6781677cf1bbe6d03e5d3ad623b7a19f89e0159` | 此次唯一客户端提交调整本地状态订阅。堆采样默认值由主仓的 Apple Libbox 构建设置。 |
+| `clients/android` | `ed0a251201bb6b56ab90c76e33f68118433d8071` | 先绑定 `7c62e7e5f5e1`，更新版本至 0.1.70/758，再绑定最终生产者 `fbcaa819efb4`。双 ABI 以[最终绑定](../../release/android-libbox-binding.json)为准。 |
+
 ## v0.1.69 正式消费（2026-12-26；`959b88c72ecb`）
 
 **来源为正式 tag 的发布锁。** `v0.1.69^{}:release/source-lock.json`（blob `d4c9614fe903e0491b224f4dea1d86bfc265890e`）为 `release_version=0.1.69`：13 Go pin + 3 clients + nested `1822cfc4f591`，29 个 Cronet 原生模块仍为 `5cb02380d61d` / `956013155a1e`。相对 `v0.1.68^{}`，只有 **sing、sing-tun、clients/apple、clients/android** 四行前进；其余 Go 模块、Cronet root/all 与原生层、Desktop 与嵌套 Dashboard 同前。主仓比较范围 `d684aa66b436..959b88c72ecb` 为 **114 提交、218 文件 / +28,299 −1,121**（r8 runtime `fb760e7b` 后只有发布输入/接线）；子仓新增提交：sing 1、sing-tun 2、Apple 5、Android 2，合计 10 个。Apple 无真机结论，Android 真机 VPNService/Doze 未验。

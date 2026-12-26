@@ -1,5 +1,9 @@
 # 验收索引（Acceptance index）
 
+## v0.1.70 专项核验（`0c4deb5a138c`）
+
+[版本页](releases/v0.1.70.md)记录最终修复和发布范围。[采样与诊断机制](modules/power-report-diagnostics-0170.md)列出独立进程探针、紧急复测、异常前历史、队列溢出与关闭测试。正式 Verify `51929653918` 成功。设备内存净收益、发热和续航仍待实测。
+
 ## v0.1.69 正式发布验收（`959b88c72ecb`，2026-12-26）
 
 [版本页](releases/v0.1.69.md) 固定 tag `v0.1.69` object `80d8d37b400297fea35cf8a34c52bad6a4c5c1a0` → peeled `959b88c72ecbc365877634f12bf710e65a4db75d`，2026-12-26T01:16:19Z 公开、11 项附件（472,060,999 B）、Satelite excluded；`Kernel release` `51873321192` attempt 1 的必需 jobs 成功，真实 `release-approval/v0.1.69` 对象 `3a197326b262c53f5c0a429060a30fd312cbda50` 由 run `51873203139` 产生并绑定 M。最终 runtime 经 Codex r8 签收 `fb760e7bef6c57f1be7369a755c7eddb60481d6d`，M 的发布接线经 r10 签收。发布事实见 [ci-release.md](modules/ci-release.md)。

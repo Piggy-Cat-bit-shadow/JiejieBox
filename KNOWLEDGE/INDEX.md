@@ -1,5 +1,10 @@
 # 知识索引：按任务查找文档（Knowledge index — route first, read narrowly）
 
+## 2026-12-26 v0.1.70 正式发布入口（`0c4deb5a138c`）
+
+- [本版变化与跨仓核验](releases/v0.1.70.md) · [发布事实与下游状态](modules/ci-release.md) · [版本索引](releases/README.md)
+- [采样、紧急复测与 Power Report](modules/power-report-diagnostics-0170.md) · [回收水位与权限](modules/memory-reclaim-closed-loop-0169.md)
+
 ## 2026-12-26 v0.1.69 正式发布入口（`959b88c72ecb`）
 
 - [本版变化、依赖与发布边界](releases/v0.1.69.md) · [发布事实与下游状态](modules/ci-release.md) · [正式发布索引](releases/README.md)
@@ -41,7 +46,7 @@
 | Trojan 前缀 oracle、VMess/VLESS、SS/SS2、AWG trailers、TUIC 0-RTT | [classic-protocol-audits.md](modules/classic-protocol-audits.md) |
 | Hysteria1/H2/TUIC fragment 字节/对象预算与 TTL | [receive-budget-and-memory-gate.md](modules/receive-budget-and-memory-gate.md) 的 2026-12-21 节 |
 | 零长度 UDP datagram、waiter/batch 不绕 guard、XHTTP 池轮换 | [buffer-ownership.md](modules/buffer-ownership.md) 的 2026-12-21 节 |
-| 当前正式版 v0.1.69 pin、3 个新 fork、Cronet 四层 | [child-repositories.md](modules/child-repositories.md) 顶部 · [BASELINE](BASELINE.md) |
+| 当前正式版 v0.1.70 pin、3 个新 fork、Cronet 四层 | [child-repositories.md](modules/child-repositories.md) 顶部 · [BASELINE](BASELINE.md) |
 | 候选 CI/测试证据与未决，不冒充最终 CI | [05 验证与 CI 证据](reports/p3-tun-integration-2026-12-21/05-verification-and-ci-evidence.md) · [ci-release.md](modules/ci-release.md) 顶部 |
 | 本会话 Debug 思路与方式、实时台账、逐轮 delta | [01 debug playbook](reports/p3-tun-integration-2026-12-21/01-session-debug-playbook.md) · [02 delta/coverage](reports/p3-tun-integration-2026-12-21/02-r24-to-605d24e-delta-and-coverage.md) · [04 协议/依赖](reports/p3-tun-integration-2026-12-21/04-protocol-audits-and-dependency-fixes.md) |
 | 哪些是硬门禁/验收命令、哪些仍未验 | [INVARIANTS](INVARIANTS.md) 顶部 · [ACCEPTANCE](ACCEPTANCE.md) 顶部 · [COMMIT-INDEX](COMMIT-INDEX.md) 顶部 |

@@ -1,5 +1,9 @@
 # 值得保留的架构边界（Architecture boundaries worth preserving）
 
+## v0.1.70 采样与回收时序
+
+Apple Libbox 的堆采样、NE 压力轮询、Power Report 资源快照分别按分配量、压力和事件触发。压力通知优先进入回收路径，诊断异步写入。见[采样与诊断机制](modules/power-report-diagnostics-0170.md)。
+
 ## v0.1.69：中央决策、实测授权、分层权限与只读诊断（`959b88c72ecb`）
 
 [内存回收闭环](modules/memory-reclaim-closed-loop-0169.md)记录 v0.1.69 的边界：MemoryDirector 在已接线的 NE 路径选择 ordinary 分层回收，adaptiveTimer 仍提供采样、legacy/危机入口和唯一执行器；owner 许可、generation、receipt 与代次结算不因决策权转移而取消。sing-tun 管理 TUN 引擎安全点与读增长，sing 的 opt-in BufferObserver 只报告用户态 stream buffer 的最终归还；它们与 DNS 账、Flow 对象、进程 footprint 分层记账。[Power Report 与内存诊断](modules/power-report-diagnostics-0169.md)是只读观察者，不能触发回收或把逻辑量当 RSS。用户裁决的 26 MiB ordinary 线、23 MiB zeroIdle/quiet 例外、Armed 下 DNS/TUN 明确空闲权限、Flow/危机动作仍 Critical、TUN 仅 Critical 可 FreezeReadGrowth，以及 P1 的 pending 保留/失效规则见内存专题 §1A、§2A、§4。**增长率预测只作 early warning/admission，不授权网络重置或主动 Flow 退役；首次破坏动作须新鲜实测达到 40 MiB，已授权危机保留 35 MiB 退出线**；Guard forecast 不劫持 deferred cover。Armed DNS 保留 5s 冷却与 512KiB 服务能力。最终硬件/设备净收益、`zeroIdle`/quiet 旧路径、dormant kinds、原生归因与 host 残余成本仍保留为边界。历史 v0.1.68 边界见下节与 [链式代理与内存回收](modules/chain-and-memory-0168.md)。
