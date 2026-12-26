@@ -1,6 +1,6 @@
 # JiejieBox v0.1.71 全仓库债务清理与选择性上游融合 — 唯一实时执行台账
 
-> **唯一任务 ID：** `JJB-0.1.71-FUSION-20261226`　**更新时间：** 2026-12-26T23:03:00+08:00　**唯一写入者：** DSH 主窗口 `lead`（`session-2823d6aa-0249-4710-afbb-4343cb7bdc1b`）
+> **唯一任务 ID：** `JJB-0.1.71-FUSION-20261226`　**更新时间：** 2026-12-26T23:12:28+08:00　**唯一写入者：** DSH 主窗口 `lead`（`session-2823d6aa-0249-4710-afbb-4343cb7bdc1b`）
 > 配套任务书：`C:\Deepseek\.codex-collab\JiejieBox-0.1.71-全仓库债务清理与选择性上游融合施工计划书.md` 及配套 Debug 计划书（同目录）。本台账是两份计划共享的唯一状态账；**子代理只写自己的证据目录，不写本台账**。
 
 ## 1. 任务身份、绑定与 Goal 回显
@@ -10,7 +10,7 @@
 | 统一任务 ID | `JJB-0.1.71-FUSION-20261226` |
 | 目标版本 | `v0.1.71`（当前基线 `release/JIEJIE_VERSION=0.1.70`，尚未升版） |
 | 主执行窗口 | DSH 主窗口 `session-2823d6aa-0249-4710-afbb-4343cb7bdc1b` |
-| 唯一任务级 Goal | `goal-72c37449-cd94-48f1-821b-59f06dfe7f12`；revision `1`；phase `active`；roundsStarted `0`；maxGoalRounds `256`（2026-12-26T23:03:00+08:00 读回） |
+| 唯一任务级 Goal | `goal-72c37449-cd94-48f1-821b-59f06dfe7f12`；revision `1`；phase `active`；roundsStarted `0`；maxGoalRounds `256`（2026-12-26T23:12:28+08:00 读回） |
 | Codex 技术领航/独立审核绑定 | 桥接 `C:/Deepseek/.tools/dsh-codex-relay/codex-bridge.py`；本会话已核对并登记 -> `01a2b25c-26c8-73f1-94fc-8478b91a2518`（由本轮审计线程核实，绑定备份 bindings.json.bak-before-jjb-0.1.71）。已接受请求：无。 |
 | 正式施工基线 | 开工冻结源码基线 `1e91214a8190e060f733dd72f92796438f132351`（审计提交）；live `origin/testing@cf47e89a87811558fdea73046019a5e147cf12c6`（截至读回，仅新增 docs 台账/清理/M-07 证据提交，源码与 source-lock 树未变）。集成工作树 `C:/Deepseek/.worktrees/v171-integration` 本地分支 `v171/integration` 现含 M-07（a928）+ M-03（ccd7）代码候选，**未推 testing**，等源码签收；未 force push。 |
 | 唯一状态账 | 本文件（工作树 `KNOWLEDGE/reports/0.1.71-upstream-fusion/EXECUTION-LEDGER.md`，由主窗口提交/推送） |
@@ -68,10 +68,10 @@
 | M-01 | sing-tun FIN/drain/linger/RST 与资源 owner | FIN 后已收尾字节不丢、最终退场、memory permits/arena/slab/flow owner 释放、Close/Reclaim 竞态与平台 poller 不回归 | DBG-07 | unassigned | OPEN | `1e91214a8190e060f733dd72f92796438f132351`; 待取证 | OPEN |
 | M-02 | sing relay + JiejieBox 多协议 half-close | 双向 data 后 half-close、尾流准确、活流不误杀、goroutine/tracker 归零、Windows TLS/SSH 单独验证 | DBG-08 | unassigned | OPEN | `1e91214a8190e060f733dd72f92796438f132351`; 待取证 | OPEN |
 | M-03 | DNS multiplexer query lease 与共享连接退役 | 单 query timeout 不误杀慢 sibling；最后 holder 退役；迟到 reply 不串新代；query table/socket/goroutine/pool entry 归零；保留 idle 语义 | DBG-06 | unassigned | READY_FOR_REVIEW | `JieJieBox@ccd7f6526616b86ca446b6f46f52b12017470fb9 (on M-07 candidate a92881a270; local v171/integration, not pushed testing)`; M-03-REPORT.md；旧 dns 基线 M03 4 FAIL/1 PASS 负控 -> 新候选 M03 5/5 PASS；./dns/transport/... 全包 PASS + go vet PASS；活动 serial 生产路径结构性隔离，shared multiplexer 路径当前无调用者（如实）；ConnPoolSingle keepIdle=false 共享 lease 早关是 DoQ 可达旧缺陷，已负控/修复；日志证据根 m03/ | 送独立复验/Codex M-03：审查 ConnPoolSingle Release 语义、超时迟到 reply race、DoQ 回归；签收后连同 M-07 推送并在 testing 读回；未签收不标 DONE |
-| M-04 | bound UDP batch 零长度 datagram 与 buffer ownership | 零长度 datagram 真到达；partial delivered mask 准确；每 buffer 只释放一次；失败/关闭后释放 | DBG-09 | unassigned | OPEN | `1e91214a8190e060f733dd72f92796438f132351`; 待取证 | OPEN |
+| M-04 | bound UDP batch 零长度 datagram 与 buffer ownership | 零长度 datagram 真到达；partial delivered mask 准确；每 buffer 只释放一次；失败/关闭后释放 | DBG-09 | unassigned | READY_FOR_REVIEW | `sing@05b87adf9973869eb3260a78ce39f642ab5d1426 (fork candidate branch v171/m04-zero-datagram) + JieJieBox@bd5f4aa671d16bda894089d72ce254955b0ba42b (local v171/integration)`; M-04-REPORT.md；旧 sing 696f5 基线 6/6 FAIL 负控 -> 新 05b87adf 6/6 PASS；sing common/bufio 全包 PASS；root 消费新 pin 后 sing/common/bufio TestM04|Round21|R26 全 PASS；root ./route -run Batch|UDP|Packet PASS；go list -m 解析 05b87adf，go mod verify/tidy diff PASS；证据 m04/ | 独立复验 M-04（固定 sing 05b87adf + kernel bd5f4aa；派工单待落盘/派发）；补 Linux/macOS 真实 sendmmsg/send_x 零长度验收；签收后推 sing dev/mem-reclaim及 kernel testing；未签收不标 DONE |
 | M-05 | QUIC H3 datagram receive queue 容量与所有权 | 测 active stream × queue depth、burst、丢包、peak/Close retained bytes；容量有数据支持；owned send/receive 不混淆 | DBG-10 | unassigned | OPEN | `1e91214a8190e060f733dd72f92796438f132351`; 待取证 | OPEN |
 | M-06 | Mieru DialContext / handshake / generation 核销候选 | 核对当前消费 pin 已覆盖 handshake 失败 Close、地址校验、generation sibling 保护；Stop/Dial 回归后核销 | DBG-11 | unassigned | OPEN | `1e91214a8190e060f733dd72f92796438f132351`; 待取证 | OPEN |
-| M-07 | sing-vmess MuxConnWrapper EOF/Close/sibling | 判定 wrapper 对 underlay 的 Close 权限；独占 Close 一次；共享流 EOF 不关闭健康 sibling；重复 Close/EOF 与计数归零 | DBG-05 | unassigned | READY_FOR_REVIEW | `JieJieBox@a92881a27051ead0c6fa4514925bce6f58e6e625 (remote candidate branch v171/m07) + sing-vmess@35c50919dc4a53b706fc5d019fd47f33d7a89f72 (fork candidate branch v171/m07-eof)`; M-07-REPORT.md；sing-vmess 旧候选 M07 3/3 FAIL -> 新候选 3/3 PASS + 全包 PASS；root transport/sip003 消费者回归 PASS（默认与 with_quic）；root v2rayquic 共享 stream 3/3 PASS；Vision tripwire 无 SKIP PASS；go mod verify/tidy diff OK；证据根 m07/ 全部日志。sing-vmess 候选分支 v171/m07-eof 与 kernel 候选分支 v171/m07 已推，dev/testing 主线未推（等签收）；Codex 请求 329e6671-43da-4f65-a735-035bc9e61579 已 queued（thread 暂未 resume），独立子代理 m07-verify 在途 | 送 Codex/独立复验 M-07（固定候选 JieJieBox a92881a270 + sing-vmess 35c5091；见 codex/REQUEST-M07.md）；签收后推送 sing-vmess dev、JieJieBox testing 并刷新台账；未签收不标 DONE |
+| M-07 | sing-vmess MuxConnWrapper EOF/Close/sibling | 判定 wrapper 对 underlay 的 Close 权限；独占 Close 一次；共享流 EOF 不关闭健康 sibling；重复 Close/EOF 与计数归零 | DBG-05 | unassigned | READY_FOR_REVIEW | `JieJieBox@a92881a27051ead0c6fa4514925bce6f58e6e625 (remote candidate branch v171/m07) + sing-vmess@35c50919dc4a53b706fc5d019fd47f33d7a89f72 (fork candidate branch v171/m07-eof)`; M-07-REPORT.md；独立子代理 m07-verify RETURN.md 结论 PASS/签收（sing-vmess 35c5091 + kernel a928；跑旧0/3、上游一行1/3、新3/3、全包、真实 v2raywebsocket e2e、Vision 7/7无SKIP、对抗probe、身份hash）；主窗口原有 m07 日志/根消费者/with_quic 回归/root v2rayquic 防御性 shared 3/3 PASS；go mod verify/tidy diff OK。非阻断新问题 M-07b 另开。sing-vmess dev 与 kernel testing 主线代码未推，等 Codex 源码签收；候选分支 v171/m07-eof / v171/m07 已推 | Codex 请求 329e6671（running）回执后，按签收把 sing-vmess dev 与 kernel testing 推进到固定 SHA 并回读；M-07b 异常 EOF/OptionError 建立回归整改；未推前不标 DONE |
 | M-08 | Go 1.27.5 / Apple runtime overlay lane | 独立工具链提交；runtime source/overlay marker/ABI 一致；分配热点有基准/Profile；区分 live heap、idle/released、physical footprint | DBG-12 | unassigned | OPEN | `1e91214a8190e060f733dd72f92796438f132351`; 待取证 | OPEN |
 | M-09 | IPSet/ruleset invalid addr、mmap、reload、cold/warm | invalid addr 正确；mmap/文件/映射/解析缓冲/旧代引用最终释放；cold/warm 峰值与长期驻留；不破坏 persisted compiled artifact | DBG-13 | unassigned | OPEN | `1e91214a8190e060f733dd72f92796438f132351`; 待取证 | OPEN |
 | M-10 | Cronet / naiveproxy Go-only 与 native provenance | Go-only 与 native 生产链分开；五平台生成、29 native module SHA/provenance；未授权重建模块字节不变 | DBG-14 | unassigned | OPEN | `1e91214a8190e060f733dd72f92796438f132351`; 待取证 | OPEN |
@@ -96,11 +96,11 @@
 | DBG-02 | UP-01 | 509 项逐项来源、patch-id、行为差异和处置复核 | OPEN | 待主验收键证据 |
 | DBG-03 | HD-01 | 253 原始 ID 与最终状态差集；无漏项、重复、虚假关闭 | OPEN | 待主验收键证据 |
 | DBG-04 | PT-01 | 180 项补丁退休/保留理由和后像证据 | OPEN | 待主验收键证据 |
-| DBG-05 | M-07 | EOF、Close、sibling、重复关闭和资源归零 | READY_FOR_REVIEW | M-07: 旧候选 3 FAIL、新候选 3 PASS；root consumer 与真实 QUIC sibling 回归 PASS；race 因 cgo 未启用记为环境差额；Codex 请求 queued，独立复验在途 |
+| DBG-05 | M-07 | EOF、Close、sibling、重复关闭和资源归零 | READY_FOR_REVIEW | M-07 独立复验 PASS/签收（m07-verify）；待 Codex 源码签收回执后推 dev/testing。新发现 M-07b 异常 EOF/OptionError 已登记 OPEN，不冒充已修。race=环境差额 |
 | DBG-06 | M-03 | query lease、shared sibling、timeout、迟到 reply、physical close | READY_FOR_REVIEW | M-03: 旧 dns 基线 4 FAIL/1 PASS -> 新候选 5/5 PASS + DNS transport 全包 PASS。serial 生产无共享 socket；shared 池死路径与 DoQ shared lease 修复分开登记；race 未跑为环境差额；待独立复验 |
 | DBG-07 | M-01 | FIN drain、RST、reclaim、尾字节和 owner 归零 | OPEN | 待主验收键证据 |
 | DBG-08 | M-02 | relay、wrapper、half-close、SSH/Schannel 和 live peer | OPEN | 待主验收键证据 |
-| DBG-09 | M-04 | zero datagram、partial mask、buffer ownership | OPEN | 待主验收键证据 |
+| DBG-09 | M-04 | zero datagram、partial mask、buffer ownership | READY_FOR_REVIEW | M-04: 旧 sing 6/6 FAIL -> 新 6/6 PASS + bufio/route 消费回归 PASS；空包转发 inner、mask原位置、ownership liveBuffers=0；Windows 无 syscall batch writer，native Linux/macOS零长度发送待补，未计 PASS |
 | DBG-10 | M-05 | queue depth、burst、丢包、retained bytes | OPEN | 待主验收键证据 |
 | DBG-11 | M-06 | Mieru 当前覆盖和 Stop/Dial 负控 | OPEN | 待主验收键证据 |
 | DBG-12 | M-08 | Go 1.27.5、overlay、ABI、fingerprint、heap/footprint 区分 | OPEN | 待主验收键证据 |
@@ -117,6 +117,13 @@
 | DBG-23 | DBG-01～DBG-22 | 独立上下文全局复核、完整 diff、原反例重跑、退回整改 | OPEN | 待主验收键证据 |
 | DBG-24 | REL-01～REL-03/KB-01 | Kernel/Satelite/TF/知识库发布证据逐面回读 | OPEN | 待主验收键证据 |
 
+### 3.2 新发现子键（不改变原 27 主键分母）
+
+| 新发现键 | 映射主键 | 状态 | 证据 | 下一动作 |
+| --- | --- | --- | --- | --- |
+| `M-07b` | M-07 | OPEN（独立复验指出；非阻断） | `returns/M07-INDEPENDENT-REVIEW/RETURN.md §7.1`：非 StatusEnd 截断 header/payload、`StatusKeep+OptionError` 不 Close/不锁存；`StatusEnd+OptionError` 被当纯 EOF（旧行为） | 下一轮补回归并修：异常 EOF/io.ErrUnexpectedEOF/OptionError once-Close 与稳定错误语义；不把旧行为冒充已修 |
+| `PLAN-COUNT-001` | 计划文本分母 | OPEN（待 Codex 澄清） | 计划写“30 个主验收键”，全文可枚举唯一 27 个（见 §1.1） | 已随 Codex 请求 329e6671 送出，等回执；如补出 3 个明确键原样追加 |
+
 ## 4. 原始 ID / 上游事件 / 历史债务 / 补丁退休寄存器
 
 | 寄存器 | 行数 | 入口 | 初始状态 |
@@ -132,21 +139,23 @@
 
 ## 5. 执行日志（本轮）
 
-- 2026-12-26T23:03:00+08:00 开工：`get_goal` 返回 null -> `create_goal` 建唯一任务级 Goal（含任务书/Debug 文件/完整验收/唯一台账/清理/发布/结案）并读回 `id/revision/phase/roundsStarted/maxGoalRounds`；修正本会话桥接绑定（备份 `bindings.json.bak-before-jjb-0.1.71`）并 `binding` 读回 `01a2b25c-26c8-73f1-94fc-8478b91a2518`。
-- 2026-12-26T23:03:00+08:00 完整读取两份计划书及本地通用/骨架/编写指南/桥接使用说明；读取审计 census/cross-verification/source-lock/host-test 及各仓阶段核心表；确认现场 `origin/testing = 1e91214a8190e060f733dd72f92796438f132351`、基线 source-lock 同审计（f37e00…）。
-- 2026-12-26T23:03:00+08:00 创建隔离集成工作树 `C:\Deepseek\.worktrees\v171-integration`（branch `v171/integration`，基于 `origin/testing`），用其写下唯一台账；提交 `b47a56de5fa599b610fff74409f53f62c0b84c65` docs-only，已 `push origin HEAD:testing`（[skip ci]，源码/锁树未变）。
-- 2026-12-26T23:03:00+08:00 落盘 live-refs/worktree-audit/branch-classification 与上游/历史/补丁/分支/worktree 寄存器；第一次提交 `b47a56de5f` 为开工台账。
-- 2026-12-26T23:03:00+08:00 **保守清理执行：** 逐 worktree 当前 status + live-mainline 祖先/补丁等价判定，白名单只删除 clean+safe 的 `.worktrees` 项并归档删除前后 refs；`cleanup/20261226-221940/receipt.json` 记 97 个 worktree OK/293 分支 OK/5 个 submodule 拒绝；复核无脏后 `--force --force` 移除 5 个 clean+safe 子模块 worktree（`forced-submodule-worktrees.json`）；`prune-receipt.json` 清理 3 个早已不存在路径的登记；第二份 `cleanup/20261226-223835/receipt.json` 删除 3 个已解除 checkout 的本地分支。共移除 102 worktree、296 分支引用，恢复 4 个被错误命中的本地主线名（指向 live）。
-- 2026-12-26T23:03:00+08:00 **独立于删除脚本重证：** `scripts/verify_cleanup.py` 对 296 个已删 SHA 对真实 live own-origin mainline 判断：167 ancestor + 129 patch-equiv，296/296 PASS、0 fail（`cleanup/VERIFY-DELETED-BRANCHES.json`）。`cleanup/PROTECTED-REFS-CHECK.json` 证实 27→27 live heads，唯一变化为 docs-only JiejieBox testing 提交。`scripts/audit_branch_disposition.py` 将 431/431 审计分支行（427 主克隆 + 4 旧克隆）映射到 disposition 并断言唯一；`BRANCH-CLEANUP-REPORT.md` 记录剩余项。
-- 2026-12-26T23:03:00+08:00 **M-07 候选完成：** sing-vmess fork 候选 `35c50919dc4a53b706fc5d019fd47f33d7a89f72`（远端候选分支 `v171/m07-eof`）；原负控 3/3 FAIL → 修后 3/3 PASS + 全包 PASS + root 消费者 `transport/sip003` 回归 PASS（默认/with_quic）+ 真实 `transport/v2rayquic` 共享 stream 3/3 PASS + Vision tripwire 无 SKIP PASS + go mod verify/tidy diff PASS；kernel 候选 `a92881a27051ead0c6fa4514925bce6f58e6e625`（远端候选分支 `v171/m07`，未推 testing）更新 root/test replace、go.sum、source-lock、pin-runs/dependencies 笔记和 Vision tripwire replacement identity。证据 `M-07-REPORT.md`、`m07/`。race 因 CGO_ENABLED=0 无 gcc 未跑。独立子代理 `m07-verify` 在途；Codex 请求 `JJB-0.1.71-FUSION-20261226:M07:review:1` / `329e6671-43da-4f65-a735-035bc9e61579` 已 queued（thread resume warning，尚待回执）。
-- 2026-12-26T23:03:00+08:00 **M-03 候选完成：** root DNS `dns/transport/conn_pool.go` + `multiplexer.go` 的 shared lease/retire 修复已提交 `ccd7f6526616b86ca446b6f46f52b12017470fb9`（本地 `v171/integration`，基于 a928，未推）；旧 dns 基线新 M03 tests 4 FAIL/1 PASS 负控 → 修后 M03 5/5 PASS + `./dns/transport/...` 全包 PASS + `go vet ./dns/transport/...` PASS；如实分层：生产 `dispatch` 只走 serial（原 shared multiplexer bug 是 latent/unreachable），但 `ConnPoolSingle` 的 keepIdle=false/release 早关是 DoQ 可达旧缺陷，已负控并修复。证据 `M-03-REPORT.md`、`m03/`；M-03/M-01/M-02 独立复验待派。
+- 2026-12-26T23:12:28+08:00 开工：`get_goal` 返回 null -> `create_goal` 建唯一任务级 Goal（含任务书/Debug 文件/完整验收/唯一台账/清理/发布/结案）并读回 `id/revision/phase/roundsStarted/maxGoalRounds`；修正本会话桥接绑定（备份 `bindings.json.bak-before-jjb-0.1.71`）并 `binding` 读回 `01a2b25c-26c8-73f1-94fc-8478b91a2518`。
+- 2026-12-26T23:12:28+08:00 完整读取两份计划书及本地通用/骨架/编写指南/桥接使用说明；读取审计 census/cross-verification/source-lock/host-test 及各仓阶段核心表；确认现场 `origin/testing = 1e91214a8190e060f733dd72f92796438f132351`、基线 source-lock 同审计（f37e00…）。
+- 2026-12-26T23:12:28+08:00 创建隔离集成工作树 `C:\Deepseek\.worktrees\v171-integration`（branch `v171/integration`，基于 `origin/testing`），用其写下唯一台账；提交 `b47a56de5fa599b610fff74409f53f62c0b84c65` docs-only，已 `push origin HEAD:testing`（[skip ci]，源码/锁树未变）。
+- 2026-12-26T23:12:28+08:00 落盘 live-refs/worktree-audit/branch-classification 与上游/历史/补丁/分支/worktree 寄存器；第一次提交 `b47a56de5f` 为开工台账。
+- 2026-12-26T23:12:28+08:00 **保守清理执行：** 逐 worktree 当前 status + live-mainline 祖先/补丁等价判定，白名单只删除 clean+safe 的 `.worktrees` 项并归档删除前后 refs；`cleanup/20261226-221940/receipt.json` 记 97 个 worktree OK/293 分支 OK/5 个 submodule 拒绝；复核无脏后 `--force --force` 移除 5 个 clean+safe 子模块 worktree（`forced-submodule-worktrees.json`）；`prune-receipt.json` 清理 3 个早已不存在路径的登记；第二份 `cleanup/20261226-223835/receipt.json` 删除 3 个已解除 checkout 的本地分支。共移除 102 worktree、296 分支引用，恢复 4 个被错误命中的本地主线名（指向 live）。
+- 2026-12-26T23:12:28+08:00 **独立于删除脚本重证：** `scripts/verify_cleanup.py` 对 296 个已删 SHA 对真实 live own-origin mainline 判断：167 ancestor + 129 patch-equiv，296/296 PASS、0 fail（`cleanup/VERIFY-DELETED-BRANCHES.json`）。`cleanup/PROTECTED-REFS-CHECK.json` 证实 27→27 live heads，唯一变化为 docs-only JiejieBox testing 提交。`scripts/audit_branch_disposition.py` 将 431/431 审计分支行（427 主克隆 + 4 旧克隆）映射到 disposition 并断言唯一；`BRANCH-CLEANUP-REPORT.md` 记录剩余项。
+- 2026-12-26T23:12:28+08:00 **M-07 候选完成：** sing-vmess fork 候选 `35c50919dc4a53b706fc5d019fd47f33d7a89f72`（远端候选分支 `v171/m07-eof`）；原负控 3/3 FAIL → 修后 3/3 PASS + 全包 PASS + root 消费者 `transport/sip003` 回归 PASS（默认/with_quic）+ 真实 `transport/v2rayquic` 共享 stream 3/3 PASS + Vision tripwire 无 SKIP PASS + go mod verify/tidy diff PASS；kernel 候选 `a92881a27051ead0c6fa4514925bce6f58e6e625`（远端候选分支 `v171/m07`，未推 testing）更新 root/test replace、go.sum、source-lock、pin-runs/dependencies 笔记和 Vision tripwire replacement identity。证据 `M-07-REPORT.md`、`m07/`。race 因 CGO_ENABLED=0 无 gcc 未跑。独立子代理 `m07-verify` 在途；Codex 请求 `JJB-0.1.71-FUSION-20261226:M07:review:1` / `329e6671-43da-4f65-a735-035bc9e61579` 已 queued（thread resume warning，尚待回执）。
+- 2026-12-26T23:12:28+08:00 **M-03 候选完成：** root DNS `dns/transport/conn_pool.go` + `multiplexer.go` 的 shared lease/retire 修复已提交 `ccd7f6526616b86ca446b6f46f52b12017470fb9`（本地 `v171/integration`，基于 a928，未推）；旧 dns 基线新 M03 tests 4 FAIL/1 PASS 负控 → 修后 M03 5/5 PASS + `./dns/transport/...` 全包 PASS + `go vet ./dns/transport/...` PASS；如实分层：生产 `dispatch` 只走 serial（原 shared multiplexer bug 是 latent/unreachable），但 `ConnPoolSingle` 的 keepIdle=false/release 早关是 DoQ 可达旧缺陷，已负控并修复。证据 `M-03-REPORT.md`、`m03/`；M-03/M-01/M-02 独立复验待派。
+- 2026-12-26T23:12:28+08:00 **M-07 独立复验：** 新上下文 `m07-verify` 回传 `returns/M07-INDEPENDENT-REVIEW/RETURN.md`：固定对 sing-vmess@35c5091 + kernel@a92881a **PASS/签收**；复跑旧 0/3、上游一行 1/3、新 3/3、root tags 各包、Vision 7/7 无 SKIP、真实 v2raywebsocket 本地 e2e、独立对抗 probes、hash 身份全部 PASS。发现非阻断新键 `M-07b`（异常 EOF/OptionError 旧行为）并纠正：v2ray-plugin QUIC mode `mux=0` 不经过 wrapper（已改 M-07-REPORT）。
+- 2026-12-26T23:12:28+08:00 **M-04 候选完成：** sing 修复 `05b87adf9973869eb3260a78ce39f642ab5d1426`（fork 候选分支 `v171/m04-zero-datagram`，基于实际消费 pin 696f5d21c77e）；旧 `bind_batch.go` 过滤/提前 Release 空 datagram 并伪造 delivered：旧候选 6/6 FAIL → 新候选 6/6 PASS；sing `common/bufio` 全包 + vet PASS；kernel pin bump `bd5f4aa671d16bda894089d72ce254955b0ba42b`（本地 v171/integration）更新 go.mod/test/go.sum/source-lock/pin-runs/dependencies，root 消费新 pin 的 sing/common/bufio M04+Round21+R26 全 PASS、root `./route -run 'Batch|UDP|Packet'` PASS、module identity/verify/tidy diff PASS。Windows 无 syscall batch writer，native Linux/macOS 真零长度发送仍未跑（不记 PASS）。证据 `M-04-REPORT.md`、`m04/`；独立复验待派。
 
 ## 6. 当前批次、在途、下一步
 
 - **当前批次 todo（同时用 `todo_write`）：** (1) 开工/台账/安全清理/431 对账 完成；(2) M-07 候选已完成 READY_FOR_REVIEW，独立复验在途；(3) M-03 候选已完成 READY_FOR_REVIEW，待独立复验；(4) 下一批 M-01/M-02/M-04 负控与实现；(5) 处理复验回执与推送签收；(6) 持续填 509/253/180 处置与验收证据；(7) 每批更新接续卡。
-- **在途 subagent/后台作业：** `m07-verify`（全新上下文独立复验，只写 `returns/M07-INDEPENDENT-REVIEW/RETURN.md`）；尚无回传，不得计入 PASS。
+- **在途 subagent/后台作业：** `m03-verify`（全新上下文独立复验 M-03，只写 `returns/M03-INDEPENDENT-REVIEW/RETURN.md`）；`m07-verify` 已回 PASS（见上）。M-04 独立复验待落盘派工单/派发。
 - **已接受 Codex 请求：** `JJB-0.1.71-FUSION-20261226:M07:review:1` / `329e6671-43da-4f65-a735-035bc9e61579`，status=queued，thread 01a2b25c… resume warning `start a local daemon or specify a server`；等待回执但不空转。请求含固定候选 a928、M-07 结论、允许推送 dev/testing 的授权请求与 PLAN-COUNT-001（30 vs 可枚举27）澄清。
-- **下一步（可立即执行第一条）：** ① 读回 `m07-verify` 的 `RETURN.md`（若未回则继续）；② 在 `C:\Deepseek\.worktrees171-integration` 落盘 M-01/M-02/M-04 的派工单并用 fresh `subagent` 只读取证/负控（sing / sing-tun 各自独立工作树，避免共享写入）；③ 主窗口处理独立复验反馈/Codex 回执并补 M-03 独立复验；④ 签收后推 sing-vmess dev、kernel testing 并更新本台账。49 个独有本地分支与外部 worktree 继续留待 BR-01 后续决策。
+- **下一步（可立即执行第一条）：** ① 读回 `m03-verify` 的 `RETURN.md` 并处理；② 派 fresh `subagent` 独立复验 M-04（固定 sing 05b87adf + kernel bd5f4aa；派工单落盘）；③ 主窗口处理 M-07b（异常 EOF/OptionError once-Close）并扩展测试，或启动 M-01/M-02 的负控；④ 查 Codex 请求 329e6671 回执，收到签收后推 sing-vmess dev、sing 消费线、kernel testing 并回读身份；⑤ 更新接续卡。49 个独有本地分支与外部 worktree 留待 BR-01 后续决策。
 
 ## 7. 未验证/环境差额（初始）
 
