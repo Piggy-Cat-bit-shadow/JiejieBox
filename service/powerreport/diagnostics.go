@@ -434,6 +434,7 @@ func (r *Recorder) RecordMemoryDiagnostic(event MemoryDiagnosticEvent) bool {
 	if !r.appendEventLocked(ev) {
 		return false
 	}
+	r.captureRecentHistoryLocked(now, "memory-diagnostic")
 	if event.Urgent {
 		r.quickFlushRequested.Store(true)
 	}
@@ -517,6 +518,7 @@ func (r *Recorder) drainQueuedDiagnosticsLocked(allowClosed bool) {
 			if !r.appendEventLocked(event) {
 				return
 			}
+			r.captureRecentHistoryLocked(recorded, "memory-diagnostic")
 			r.diagnosticDrained.Add(1)
 			if item.kind == "oom.reclaim" && item.actionID != "" && item.generation != "" && len(r.events) < eventCapacity {
 				// The daemon adapter stamps the fixed Box UUID on producer events. Attach a
@@ -626,6 +628,7 @@ func (r *Recorder) recordSnapshotDiagnostic(eventType, name, source, generation,
 	if !r.appendEventLocked(ev) {
 		return false
 	}
+	r.captureRecentHistoryLocked(now, eventType)
 	if urgent {
 		r.quickFlushRequested.Store(true)
 	}
@@ -650,6 +653,7 @@ func (r *Recorder) appendObservationLocked(now time.Time, name, source, generati
 	event := r.newEvent(eventTypeMemoryObservation, now)
 	event.Diagnostic = record
 	r.appendEventLocked(event)
+	r.captureRecentHistoryLocked(now, "memory-observation")
 	if urgent {
 		r.quickFlushRequested.Store(true)
 	}

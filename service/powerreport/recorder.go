@@ -210,6 +210,11 @@ type Recorder struct {
 	wakeConnections           uint64
 	windowRate                float64
 
+	// pendingRecentHistory and recentRing are the bounded recent basic-metric diagnostics. Both
+	// are guarded by access; see diagnostics_ring.go for the fixed memory budget and loss rules.
+	pendingRecentHistory []recentDiagnosticsBatch
+	recentRing           recentSampleRing
+
 	connectionStats     func() ConnectionStats
 	lastConnGeneration  string
 	lastConnClosed      uint64
@@ -376,6 +381,7 @@ func NewRecorder(options Options) *Recorder {
 		burstCooldown:             burstCooldown,
 		burstMaxPerHour:           burstMaxPerHour,
 		draftBudgetBytes:          draftBudgetBytes,
+		pendingRecentHistory:      make([]recentDiagnosticsBatch, 0, diagnosticRingPendingLimit),
 		baseTime:                  time.Now(),
 		notify:                    make(chan struct{}, 1),
 		traffic:                   make(map[trafficKey]*TrafficCounter),
@@ -504,6 +510,7 @@ func (r *Recorder) close(sealAtBudget bool) error {
 	profileFile, profileTimer := r.detachProfileLocked()
 	r.consumeBreakLocked()
 	r.sampleLocked(now)
+	r.captureRecentHistoryLocked(now, "report-close")
 	pendingDiagnosticsAtClose := len(r.diagnosticQueue) > 0 || r.samplingStatsDocument().DiagnosticsPending > 0
 	r.access.Unlock()
 	if profileFile != nil {
@@ -747,6 +754,7 @@ func (r *Recorder) RecordServiceStart(createdAt time.Time, reload bool) {
 	event.LogBaseMonoMS = int64(createdAt.Sub(r.baseTime) / time.Millisecond)
 	event.Reload = reload
 	r.appendEventLocked(event)
+	r.captureRecentHistoryLocked(now, "service-start")
 	r.access.Unlock()
 	r.notifyWorker()
 }
@@ -786,6 +794,7 @@ func (r *Recorder) recordCloseAllEvent(eventType string, operationID string, con
 		// consumer no longer has to mistake the next periodic row for the action-end snapshot.
 		r.appendObservationLocked(time.Now(), "after-close-all-traversal", "powerreport.recorder.RecordCloseAllTraversal", "", "", operationID, 0, true)
 	}
+	r.captureRecentHistoryLocked(now, eventType)
 	r.armBurstLocked("close-all", now)
 	r.access.Unlock()
 	r.notifyWorker()
@@ -831,6 +840,7 @@ func (r *Recorder) RecordReclaimWithIdentity(kind string, stage string, at time.
 		}
 	}
 	r.appendObservationLocked(time.Now(), "after-reclaim", "powerreport.recorder.RecordReclaimWithIdentity", observationGeneration, actionID, operationID, 0, kind == "crisis" || kind == "post-close" || actionID != "")
+	r.captureRecentHistoryLocked(time.Now(), "reclaim")
 	r.armBurstLocked("reclaim", time.Now())
 	r.access.Unlock()
 	r.notifyWorker()
@@ -850,6 +860,7 @@ func (r *Recorder) RecordDeviceSleep() {
 		event.Window = r.endWakeWindowLocked(now)
 	}
 	r.appendEventLocked(event)
+	r.captureRecentHistoryLocked(now, "device-sleep")
 	r.access.Unlock()
 	if profileFile != nil {
 		finishProfileStop(profileFile, profileTimer)
@@ -865,6 +876,7 @@ func (r *Recorder) RecordDeviceWake() {
 		return
 	}
 	r.appendEventLocked(r.newEvent(eventTypeWake, now))
+	r.captureRecentHistoryLocked(now, "device-wake")
 	var request *profileRequest
 	if !r.awake {
 		r.beginWakeWindowLocked(now)
@@ -1213,7 +1225,8 @@ func (r *Recorder) sampleLockedWithAuxiliary(now time.Time, auxiliary *capturedA
 		r.appendObservationLocked(now, "first-known-idle", "powerreport.recorder.firstKnownIdle",
 			row.ConnectionGeneration, "", "", snapshot.SampleSeq, true)
 	}
-	if current.usage.valid && previous.usage.valid {
+	usageValid := current.usage.valid && previous.usage.valid
+	if usageValid {
 		row.CPUUserMS = (current.usage.userTime - previous.usage.userTime) / int64(time.Millisecond)
 		row.CPUSystemMS = (current.usage.systemTime - previous.usage.systemTime) / int64(time.Millisecond)
 		row.CPUPerformanceMS = (current.usage.performanceUserTime - previous.usage.performanceUserTime +
@@ -1271,6 +1284,7 @@ func (r *Recorder) sampleLockedWithAuxiliary(now time.Time, auxiliary *capturedA
 		}
 	}
 	r.updateDeviceStateLocked(now)
+	r.recordRecentBasicSampleLocked(now, snapshot, &row, usageValid)
 	r.rows = append(r.rows, row)
 	return r.requestProfileLocked(now, profileRate(row.EnergyNanojoules, row.CPUUserMS+row.CPUSystemMS, now.Sub(previous.at)))
 }
@@ -1709,8 +1723,9 @@ func (r *Recorder) restoreFailedEventBatchLocked(old []eventRecord) {
 func (r *Recorder) flush(now time.Time) error {
 	r.access.Lock()
 	rows, events := r.takeFlushBatchLocked(now)
+	recentHistory := r.takeRecentHistoryBatchesLocked()
 	r.access.Unlock()
-	if len(rows) == 0 && len(events) == 0 {
+	if len(rows) == 0 && len(events) == 0 && len(recentHistory) == 0 {
 		return nil
 	}
 	r.flushAccess.Lock()
@@ -1718,6 +1733,12 @@ func (r *Recorder) flush(now time.Time) error {
 	var flushErrors []error
 	var droppedRows []timelineRow
 	var droppedEvents []eventRecord
+	var droppedRecentHistory []recentDiagnosticsBatch
+	recentHistoryCount := 0
+	for _, batch := range recentHistory {
+		recentHistoryCount += len(batch.Samples)
+	}
+	recentHistoryWritten := 0
 	rollbackFailed := false
 	timelinePath := filepath.Join(r.draftPath, timelineFileName)
 	rowsStart, rowsExisted, statErr := fileSize(timelinePath)
@@ -1762,7 +1783,29 @@ func (r *Recorder) flush(now time.Time) error {
 	} else {
 		events = nil
 	}
-	if len(rows) > 0 || len(events) > 0 || len(droppedRows) > 0 || len(droppedEvents) > 0 || rollbackFailed {
+	if len(recentHistory) > 0 {
+		recentPath := filepath.Join(r.draftPath, diagnosticRingFileName)
+		recentStart, recentExisted, statErr := fileSize(recentPath)
+		if statErr != nil {
+			r.logger.Error(E.Cause(statErr, "power report: stat diagnostics ring"))
+			flushErrors = append(flushErrors, statErr)
+		} else if _, err := appendRecords(r, recentPath, recentHistory); err != nil {
+			r.logger.Error(E.Cause(err, "power report: write diagnostics ring"))
+			flushErrors = append(flushErrors, err)
+			if rollbackErr := rollbackAppend(recentPath, recentStart, recentExisted); rollbackErr != nil {
+				r.logger.Error(E.Cause(rollbackErr, "power report: rollback diagnostics ring"))
+				flushErrors = append(flushErrors, rollbackErr)
+				droppedRecentHistory = recentHistory
+				recentHistory = nil
+				rollbackFailed = true
+			}
+		} else {
+			recentHistoryWritten = recentHistoryCount
+			recentHistory = nil
+		}
+	}
+	if len(rows) > 0 || len(events) > 0 || len(recentHistory) > 0 ||
+		len(droppedRows) > 0 || len(droppedEvents) > 0 || len(droppedRecentHistory) > 0 || rollbackFailed {
 		r.access.Lock()
 		if rollbackFailed {
 			r.storageBroken = true
@@ -1772,6 +1815,9 @@ func (r *Recorder) flush(now time.Time) error {
 		}
 		for _, event := range droppedEvents {
 			r.recordDroppedEventLocked(event)
+		}
+		for _, batch := range droppedRecentHistory {
+			r.recordDroppedRecentSamplesLocked(batch.Samples)
 		}
 		if len(rows) > 0 {
 			r.rows = append(rows, r.rows...)
@@ -1786,6 +1832,14 @@ func (r *Recorder) flush(now time.Time) error {
 		if len(events) > 0 {
 			r.restoreFailedEventBatchLocked(events)
 		}
+		if len(recentHistory) > 0 {
+			r.restoreFailedRecentHistoryLocked(recentHistory)
+		}
+		r.access.Unlock()
+	}
+	if recentHistoryWritten > 0 {
+		r.access.Lock()
+		r.recentRing.written += uint64(recentHistoryWritten)
 		r.access.Unlock()
 	}
 	if len(flushErrors) == 0 {

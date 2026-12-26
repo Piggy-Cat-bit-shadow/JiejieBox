@@ -27,6 +27,11 @@ type samplingPlan struct {
 	// BurstTriggers names what may open a burst, so a reader does not have to infer it from the
 	// events it happened to receive.
 	BurstTriggers []string `json:"burstTriggers"`
+	// DiagnosticRing describes the additive recent-basic-metrics stream. It is taken from the
+	// existing sample path and flushed by the existing worker; it adds no sampling cadence of its
+	// own. Its retention is sample-count based because the actual span depends on the real
+	// regular/burst cadence; each snapshot states its observed windowSpanMS.
+	DiagnosticRing diagnosticRingPlan `json:"diagnosticRing"`
 }
 
 // recordLossSummary is additive detail for samplingStats.recordsDropped. Counts split the lost
@@ -100,6 +105,12 @@ type samplingStats struct {
 	DiagnosticsQueueDropped    uint64 `json:"diagnosticsQueueDropped,omitempty"`
 	DiagnosticsOverflowDropped uint64 `json:"diagnosticsOverflowDropped,omitempty"`
 	DiagnosticsPending         uint64 `json:"diagnosticsPending,omitempty"`
+	// DiagnosticRing reports the fixed recent-basic-metrics ring without changing the meaning of
+	// RecordsDropped/RecordLosses (those remain the timeline and event streams' loss account).
+	// Ring overflow, pending-snapshot eviction and failed-rollback discards are counted in
+	// DiagnosticRing.SamplesDropped with explicit monotonic-time, report sample-sequence and
+	// ring-local sequence bounds in DiagnosticRing.Loss.
+	DiagnosticRing *diagnosticRingStats `json:"diagnosticRing,omitempty"`
 }
 
 func (r *Recorder) samplingPlanDocument() samplingPlan {
@@ -111,6 +122,7 @@ func (r *Recorder) samplingPlanDocument() samplingPlan {
 		BurstCooldownMS:   r.burstCooldown.Milliseconds(),
 		BurstMaxPerHour:   r.burstMaxPerHour,
 		BurstTriggers:     []string{"close-all", "reclaim"},
+		DiagnosticRing:    diagnosticRingPlanDocument(),
 	}
 }
 
@@ -156,6 +168,7 @@ func (r *Recorder) samplingStatsDocument() samplingStats {
 		DiagnosticsQueueDropped:    queueDropped,
 		DiagnosticsOverflowDropped: overflowDropped,
 		DiagnosticsPending:         pending,
+		DiagnosticRing:             r.diagnosticRingStatsDocument(),
 	}
 }
 
