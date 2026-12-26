@@ -41,7 +41,7 @@
 | 根模块身份 | `go list -mod=readonly -m github.com/sagernet/sing-vmess` | `github.com/sagernet/sing-vmess v0.2.9-...b26a => github.com/Piggy-Cat-bit-shadow/sing-vmess v0.2.9-0.20261226144938-35c50919dc4a`（`ROOT-MODULE-IDENTITY.log`） |
 | 模块一致性 | `go mod verify`；root `go mod tidy -diff`；test `go mod tidy -diff` | 均 **exit0**/无 diff（日志 `ROOT-MOD-VERIFY.log`、`ROOT-MOD-TIDY-DIFF.log`、`TEST-MOD-TIDY-DIFF.log`） |
 
-## 4. 根消费 pin bump（候选本地 commit，尚未推 testing）
+## 4. 根消费 pin bump（已固定 kernel 候选 `a92881a27051ead0c6fa4514925bce6f58e6e625`，位于远端候选分支 `v171/m07`，尚未推 testing）
 
 - `go.mod` replace 与 `test/go.mod` replace：`github.com/Piggy-Cat-bit-shadow/sing-vmess v0.2.9-0.20261226144938-35c50919dc4a`；`go.sum`/`test/go.sum` 只替换该模块两条 hash；`go list -m` 实际解析确认。
 - `release/source-lock.json` sing-vmess `pinned`→`35c50919dc4a`、`version`→新伪版本；`release/pin-runs.json`/`release/dependencies.json` 观测 note 同步并注明 **fork dev 主线提升待审核**（候选在 fork `v171/m07-eof` 分支，未强推 dev/main）。
