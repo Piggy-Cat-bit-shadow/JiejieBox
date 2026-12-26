@@ -1,0 +1,837 @@
+id	repo	path	historic_line	anchor_status	old_blob	current_blob	relocated_line
+H-fix-ledger-2-85a3914d5a	JiejieBox	protocol/tun/inbound.go	1764	变更	54d322f4c21bbe16f346303ca67e37e94d87dc35	8b5682bfc652bc4410f546debd2e0d6b149f7fad	-
+H-fix-ledger-2-85a3914d5a	?	protocol/tun/inbound.go	1856	未定位			-
+H-g1-tu-T01	JiejieBox	docs/fork/sing-tun-107-ledger.md	187	同blob	13350d3c0de64ccf2b88552cb9d52e755a6718ef	13350d3c0de64ccf2b88552cb9d52e755a6718ef	:187 | G1 | System stack accepted TCP with Go's default 15 s keepalive | closed-by-B2-3 | `38588a5` | `stack_s
+H-g1-tu-T01	sing-tun	stack_go.go		变更	8f6a7ec19159e4ef44cc279886bc7588a7bc91dc	21072bd1eb547c9b501de8eed0b8957909952d07	-
+H-g1-tu-T02	JiejieBox	docs/fork/sing-tun-107-ledger.md	188	同blob	13350d3c0de64ccf2b88552cb9d52e755a6718ef	13350d3c0de64ccf2b88552cb9d52e755a6718ef	:188 | G2 | Go stack kept references into released read/arena buffers | closed-by-B2-3 | `38588a5` | `stack_go
+H-g1-tu-T02	sing-tun	stack_go_engine.go	285	变更	54b8f52dacc3da5bd079218873d992e8c34621dd	499e01100eb987fff95c9ca7e30069dcfda78254	:343 var readRetry ReadRetry
+H-g1-tu-T02	sing-tun	tun_read_error.go	18-25	变更	596bade29a43e41dd858d393fd67cd205d748994	a9e0c4ce49dd62014e765258f21786a277ac28fc	:38 func (r *ReadRetry) Wait() {
+H-g1-tu-T02	sing-tun	stack_go_engine_failure_test.go	387	变更	eef2d35ad1b3be4b602500cf5ce3fd5489980d2d	b58b57f025a84b36a24105e6ae3d5b457c121932	-
+H-g1-tu-T03	JiejieBox	docs/fork/sing-tun-107-ledger.md	196	同blob	13350d3c0de64ccf2b88552cb9d52e755a6718ef	13350d3c0de64ccf2b88552cb9d52e755a6718ef	:196 | G10 | Engine slept on recoverable read errors | open | — | `stack_go_engine.go:285,321` still `readRetr
+H-g1-tu-T03	sing-tun	ping/port.go	23	变更	ff161d2e556410c8ecbcdf35574eed102af4a012	f0c74f20807f118382e15dac3ed36d549423fe30	-
+H-g1-tu-T04	JiejieBox	docs/fork/sing-tun-107-ledger.md	197	同blob	13350d3c0de64ccf2b88552cb9d52e755a6718ef	13350d3c0de64ccf2b88552cb9d52e755a6718ef	:197 | G11 | Splice scratch vectors pointed into unmapped slabs | open | — | `stack_go_splice.go:339,412` (`wr
+H-g1-tu-T04	sing-tun	ping/port.go	30	变更	ff161d2e556410c8ecbcdf35574eed102af4a012	f0c74f20807f118382e15dac3ed36d549423fe30	-
+H-g1-tu-T05	JiejieBox	docs/fork/sing-tun-107-ledger.md	198	同blob	13350d3c0de64ccf2b88552cb9d52e755a6718ef	13350d3c0de64ccf2b88552cb9d52e755a6718ef	:198 | T1 | uid rules silently ignored on Linux < 4.10 | closed-by-B1 | fork already had it (X-02) | `tun_linu
+H-g1-tu-T05	sing-tun	stack_go_profile_default.go		变更	3e14643ab6b1d702d87c32f9aa105249e7085848	a31d26205aa4d6dcd905e33d58617d5deadc0279	-
+H-g1-tu-T05	sing-tun	stack_go_profile_ios.go		变更	f083353c32e8b1f44e1f75488892fdc8f25444e1	050fe93d6fd30cfae598294de0fc0885798a857d	-
+H-g1-tu-T06	JiejieBox	docs/fork/sing-tun-107-ledger.md	199	同blob	13350d3c0de64ccf2b88552cb9d52e755a6718ef	13350d3c0de64ccf2b88552cb9d52e755a6718ef	:199 | T2 | systemd-resolved link kept global DoT on | closed-by-B2-2 | `8f17b1f` | `tun_linux.go:1333` issues
+H-g1-tu-T06	sing-tun	stack_go_io_memory.go	36-62	变更	6ecd6b417defe36c85fec6db5236d9735f8eeec2	e82d67ad60d38b1d54dde0b0be16ab7b2924143e	:143 func (o *goMemoryIO) wait(timeout time.Duration, events []goSocketEvent) (bool, int, error) {
+H-g1-tu-T07	JiejieBox	docs/fork/sing-tun-107-ledger.md	199	同blob	13350d3c0de64ccf2b88552cb9d52e755a6718ef	13350d3c0de64ccf2b88552cb9d52e755a6718ef	:199 | T2 | systemd-resolved link kept global DoT on | closed-by-B2-2 | `8f17b1f` | `tun_linux.go:1333` issues
+H-g1-tu-T07	sing-tun	stack_go_io_memory.go	168-196	变更	6ecd6b417defe36c85fec6db5236d9735f8eeec2	e82d67ad60d38b1d54dde0b0be16ab7b2924143e	:388 func (o *goMemoryIO) writeFrame(frame [][]byte, meta ForwardFrameMeta) error {
+H-g1-tu-T08	JiejieBox	docs/fork/sing-tun-107-ledger.md	199	同blob	13350d3c0de64ccf2b88552cb9d52e755a6718ef	13350d3c0de64ccf2b88552cb9d52e755a6718ef	:199 | T2 | systemd-resolved link kept global DoT on | closed-by-B2-2 | `8f17b1f` | `tun_linux.go:1333` issues
+H-g1-tu-T08	sing-tun	stack_go_io_memory.go	215-225	变更	6ecd6b417defe36c85fec6db5236d9735f8eeec2	e82d67ad60d38b1d54dde0b0be16ab7b2924143e	:439 func (o *goMemoryIO) transmitPrefix() int {
+H-g1-tu-U01	JiejieBox	go.mod	342	变更	a6eabe72ebd03eaef700f0d22fafffc361f08a1d	aa60b807f1dfec98ac8b76abee0bdc877b243e8c	-
+H-g1-tu-U01	?	audit-kernel-0.1.58/mergereport/quic-go-adjudication.ts		未定位			-
+H-g1-tu-U04	JiejieBox	route/reference.go	680-691	变更	34f3856eeaf6d9f74b62b8cb3fc440548eb0760b	2d5063aae5bb4afc59ae02416f75082e8304f72d	:832 keeper       idleKeeper
+H-g1-tu-U04	JiejieBox	protocol/tailscale/endpoint.go	137	变更	93ce9e63a880c8a8e6b6bbdc8393d5f18c787703	9bf183135ac69e68bd8a836cdf9a243774d82e83	:141 idleRequested  atomic.Bool
+H-g1-tu-U04	JiejieBox	protocol/tailscale/on_demand_suspend_test.go	9-66	同blob	8786a3b4f12b2efbfbb60368e5f9e5eb5ea9ecbd	8786a3b4f12b2efbfbb60368e5f9e5eb5ea9ecbd	-
+H-g1-tu-U05	JiejieBox	route/rule/rule_item_dns_server_address.go	61-74	同blob	de2a90736f14528fb26116a0fbf08714e944a17e	de2a90736f14528fb26116a0fbf08714e944a17e	:61 func (r *DNSServerAddressItem) Match(metadata *adapter.InboundContext) bool {
+H-g1-tu-U05	JiejieBox	route/rule/rule_default.go	286-288	变更	86bfc765042bf7bba7cadb03c329b6a0c06c8588	96263ea645895f312ca0580b8feeed13f96b6809	:291 if options.DNSServerAddress != nil && options.DNSServerAddress.Size() > 0 {
+H-g1-tu-U05	JiejieBox	route/rule/rule_dns.go	389-391	变更	58496d31e215bbbb5e5a8ddb67466d21393c512a	b9d44b4958ecf58be8be160bdc557e3a9d5561c6	:394 if options.DNSServerAddress != nil && options.DNSServerAddress.Size() > 0 {
+H-g1-tu-U05	JiejieBox	dns/transport/local/local.go	139-147	同blob	01795253b59bfba17ea88d933e3931700f527b7f	01795253b59bfba17ea88d933e3931700f527b7f	:139 func (t *Transport) ServerAddresses() []netip.Addr {
+H-g1-tu-U06	JiejieBox	route/rule/rule_item_dns_search_domain.go	58-68	同blob	bb0ce64a9a339e211ac9250270f47963dc839b26	bb0ce64a9a339e211ac9250270f47963dc839b26	:58 func (r *DNSSearchDomainItem) Match(metadata *adapter.InboundContext) bool {
+H-g1-tu-U06	JiejieBox	dns/transport/local/local.go	149-151	同blob	01795253b59bfba17ea88d933e3931700f527b7f	01795253b59bfba17ea88d933e3931700f527b7f	:149 func (t *Transport) SearchDomains() []string {
+H-g1-tu-U06	JiejieBox	dns/transport/local/local_resolved.go	10-17	同blob	c1bd927090b9c535d3b5d06f1c4b6c72e93d74d9	c1bd927090b9c535d3b5d06f1c4b6c72e93d74d9	:10 type ResolvedResolver interface {
+H-g1-tu-U10	JiejieBox	adapter/dns.go		变更	00ce701b1a71754c18de25baa3c3d89cd366980c	1dbc6867188b1745984479bd9c336c599d2805d2	-
+H-g1-tu-U10	JiejieBox	dns/router.go	1933	变更	22f93213732e1c13f8a2f22aba517f852a26438e	191d5b7e4ef50a7a36df7b9929b4a1ad55aba693	-
+H-g1-tu-U16	JiejieBox	route/rule/rule_set_mmap_ios.go	21-31	同blob	502a52fddd95c4cab9dc289fbe3ae7298ae06deb	502a52fddd95c4cab9dc289fbe3ae7298ae06deb	:21 var mmapRuleSetPlatform = true
+H-g1-tu-U16	JiejieBox	route/router.go	295	变更	e15528f507b45d314580ee6be601b5e7d42607f4	6c7b659c022aa8f7b54ba8c79741b6a3bc067903	-
+H-g1-tu-U16	JiejieBox	common/ipset/set.go	88	同blob	a3b52b68c5c393c773836f17179149f4f95465c8	a3b52b68c5c393c773836f17179149f4f95465c8	:88 if !addr.IsValid() {
+H-g10-fpv-F01	JiejieBox	dns/transport/fakeip/store.go	107-113	变更	f68f4300b89683a2d4dc4574651c59175cdb53b0	0b06430abdf2e3314ed002cbe6b10312ea80af02	:116 inet4Range: inet4Range,
+H-g10-fpv-F01	?	dns/transport/fakeip/store.go	542-548	未定位			-
+H-g10-fpv-F01	JiejieBox	dns/transport/fakeip/memory.go	43-58	变更	1fe8d2db7308ee07219502cc6a961bae0509a4a1	2b278df36a85146870ef014cc8ad0a4526b2c708	:82 func (s *MemoryStorage) FakeIPStore(address netip.Addr, domain string) error {
+H-g10-fpv-F01	JiejieBox	dns/transport/fakeip/store_boundaries_test.go	79-100	同blob	efdfc5f6c45380af0f5bbe0c4bca107ef4cf850b	efdfc5f6c45380af0f5bbe0c4bca107ef4cf850b	-
+H-g10-fpv-F01	?	dns/transport/fakeip/store_boundaries_test.go	154-188	未定位			-
+H-g10-fpv-F01	JiejieBox	route/route.go	1407-1419	变更	223f9b8cdf10f5941d3dd9830837eaf50d48a80c	8e895a43042a7c7dc18861b5fddbba55b2393429	-
+H-g10-fpv-F02	JiejieBox	dns/transport/fakeip/store.go	115-199	变更	f68f4300b89683a2d4dc4574651c59175cdb53b0	0b06430abdf2e3314ed002cbe6b10312ea80af02	-
+H-g10-fpv-F02	?	dns/transport/fakeip/store.go	582-599	未定位			-
+H-g10-fpv-F02	JiejieBox	option/dns.go	211	变更	2ced66c59580b0e9842579bf1320cea676d864d8	041228695c9de8a5d545d7ff3cf7b26d01f0d188	:211 type FakeIPDNSServerOptions struct {
+H-g10-fpv-F03	JiejieBox	common/httpclient/http3_transport.go	232-240	变更	b2e96a6b53cdf89294ddc7e40f7901efe43a918c	86b013b20dceeb897f154201e3611f9839e5878e	:228 created, handshakeErr := quic.DialEarlyConn(dialCtx, conn, tlsConfig, quicConfig)
+H-g10-fpv-F03	JiejieBox	common/tls/client.go	178-190	变更	e8334dc36e7db715e4bae9f024a0e94740fcd484	ebd78046b0f265f90f7a9cd2be221a70f96f2cdc	:205 func handshakeWithAdmission(ctx context.Context, dial func(ctx context.Context) (Conn, error)) (Conn, err
+H-g10-fpv-F03	JiejieBox	docs/fork/ios-resource-guard.md	188	同blob	e6f6a60ace11309c5cd7714e9fc22ab257934999	e6f6a60ace11309c5cd7714e9fc22ab257934999	:188 ## 5. Alternatives evaluated and rejected
+H-g10-fpv-F04	JiejieBox	common/httpclient/http3_transport.go	1023-1041	变更	b2e96a6b53cdf89294ddc7e40f7901efe43a918c	86b013b20dceeb897f154201e3611f9839e5878e	:1019 func (b *responseBodyWithOwner) Close() error {
+H-g10-fpv-F04	?	common/httpclient/http3_transport.go	155-160	未定位			-
+H-g10-fpv-F04	JiejieBox	common/httpclient/http2_fallback_transport.go	21-87	变更	929e08361a376d7db0d423a25a9eceb729dfc7b1	8cf04d1b6856651371dd5645cf2cd385064c534a	":23 var errHTTP2Fallback = E.New(""fallback to HTTP/1.1"")"
+H-g10-fpv-F04	JiejieBox	protocol/masque/client.go	603	变更	923614e86e2034c00f0b02b3ea7241835a71d9fe	4dcc4baa73b9f94b2e9b8acfbdc8eb2686556c82	-
+H-g10-fpv-F04	?	protocol/masque/client.go	1009	未定位			-
+H-g10-fpv-F05	JiejieBox	scripts/ci/clienthello-probe/main.go	1-21	同blob	d395cce131ac417c3dc79a3f4ca6bdff91191802	d395cce131ac417c3dc79a3f4ca6bdff91191802	-
+H-g10-fpv-F05	JiejieBox	scripts/ci/clienthello-artifact-probe/main.go	1-26	同blob	683382015b7270c5bb5340d3e67008ce5a571c6a	683382015b7270c5bb5340d3e67008ce5a571c6a	-
+H-g10-fpv-F05	JiejieBox	common/tls/client.go	97-111	变更	e8334dc36e7db715e4bae9f024a0e94740fcd484	ebd78046b0f265f90f7a9cd2be221a70f96f2cdc	:116 switch options.Options.Engine {
+H-g10-fpv-F07	JiejieBox	docs/fork/go-1274-regressions.md	297-303	同blob	8c5fd741f96d5fc75c99b0600cd3c3abc4b16c62	8c5fd741f96d5fc75c99b0600cd3c3abc4b16c62	:297 ### Remaining question, for the next round
+H-g10-fpv-F07	JiejieBox	daemon/config_recovery_provider_test.go	251-265	同blob	8ec7081d2537834e195e36a3e45bc01b52102ca0	8ec7081d2537834e195e36a3e45bc01b52102ca0	-
+H-g10-fpv-F08	JiejieBox	common/ktls/ktls_read_wait_test.go	1	同blob	a11b7606d1236e359df69a08ef796a5dfeea4691	a11b7606d1236e359df69a08ef796a5dfeea4691	-
+H-g10-fpv-F08	?	_test.go		未定位			-
+H-g10-fpv-F08	?	github/workflows/verify.yml	771-779	未定位			-
+H-g10-fpv-F08	?	github/workflows/verify.yml	1037	未定位			-
+H-g10-fpv-F09	JiejieBox	route/splice.go	58-67	变更	178af0ede9de1abd9264c597de78b771d03e1f85	1ebd3f44e516723cb566bad400c1a93c9266b6e4	-
+H-g10-fpv-F09	?	route/splice.go	89-112	未定位			-
+H-g10-fpv-F09	JiejieBox	route/splice_liveness_test.go	15-35	同blob	13d5ba7d0d89c457d32284c860784ebc1f2775e6	13d5ba7d0d89c457d32284c860784ebc1f2775e6	-
+H-g10-fpv-PV03	JiejieBox	adapter/outbound/manager.go	1245	变更	1194354d961cff0a53ead0f9197bfdbf2bc46071	a2289c6ff6e2a5f7e4bf742c3909c7b35624bdaf	-
+H-g10-fpv-PV03	?	adapter/outbound/manager.go	1269-1294	未定位			-
+H-g10-fpv-PV03	?	adapter/outbound/manager.go	1299-1315	未定位			-
+H-g10-fpv-PV03	JiejieBox	docs/configuration/provider/index.md	242-246	变更	0e0b9f590678c2a687ac232d4d511817801cd70c	a9e9517581bc577d468cead56647e752634e6bfe	-
+H-g10-fpv-PV06	JiejieBox	provider/parser/parser.go	20-29	同blob	bbc46bff84a65b916558a3e99f71496c7ce377ff	bbc46bff84a65b916558a3e99f71496c7ce377ff	-
+H-g10-fpv-PV06	JiejieBox	provider/parser/sing_box.go	339	同blob	3184a39d52dc1f0272986a0a8718bccfa56c703c	3184a39d52dc1f0272986a0a8718bccfa56c703c	-
+H-g10-fpv-PV06	JiejieBox	docs/configuration/provider/index.md	88-91	变更	0e0b9f590678c2a687ac232d4d511817801cd70c	a9e9517581bc577d468cead56647e752634e6bfe	:88 This stage does not implement provider **endpoints**, `override_tls` or `override_anytls`, and those
+H-g10-fpv-PV07	JiejieBox	option/provider.go		变更	b39591f6a0b18d8f1f8dc00779f272488c5c7b28	da430417e00d01c72292437434623d530a9f5305	-
+H-g10-fpv-PV07	JiejieBox	option/provider_test.go	77-84	同blob	6458759eadba70cdc8356eead9f5a0ee53a249cb	6458759eadba70cdc8356eead9f5a0ee53a249cb	":77 name:    ""unimplemented override_tls"","
+H-g10-fpv-PV07	JiejieBox	docs/configuration/provider/index.md	88-91	变更	0e0b9f590678c2a687ac232d4d511817801cd70c	a9e9517581bc577d468cead56647e752634e6bfe	:88 This stage does not implement provider **endpoints**, `override_tls` or `override_anytls`, and those
+H-g10-fpv-PV08	JiejieBox	option/provider.go		变更	b39591f6a0b18d8f1f8dc00779f272488c5c7b28	da430417e00d01c72292437434623d530a9f5305	-
+H-g10-fpv-PV08	JiejieBox	option/provider_test.go	82-84	同blob	6458759eadba70cdc8356eead9f5a0ee53a249cb	6458759eadba70cdc8356eead9f5a0ee53a249cb	":82 name:    ""unimplemented override_anytls"","
+H-g10-fpv-PV08	JiejieBox	docs/configuration/provider/index.md	88-91	变更	0e0b9f590678c2a687ac232d4d511817801cd70c	a9e9517581bc577d468cead56647e752634e6bfe	:88 This stage does not implement provider **endpoints**, `override_tls` or `override_anytls`, and those
+H-g10-fpv-PV09	JiejieBox	experimental/clashapi/provider.go	11-74	同blob	352b28944e9538d8dd92affd2272c34632278b6d	352b28944e9538d8dd92affd2272c34632278b6d	:11 func proxyProviderRouter() http.Handler {
+H-g10-fpv-PV09	JiejieBox	experimental/clashapi/server.go	125	同blob	fc0adfa919a501b7cba1f8e426e401ce91ae0883	fc0adfa919a501b7cba1f8e426e401ce91ae0883	":125 r.Mount(""/providers/proxies"", proxyProviderRouter())"
+H-g10-fpv-PV09	JiejieBox	box_clashapi_provider_test.go	120-136	同blob	3c0ef592e6db7f094a1500ea68916b8dc98f4326	3c0ef592e6db7f094a1500ea68916b8dc98f4326	-
+H-g10-fpv-PV11	JiejieBox	adapter/provider/update.go	15-22	变更	eea2cf8766ce7b2985795af96a56dd72a6ed2e12	719b58543ccde8937de4c0aa7d998f7a73d72eff	-
+H-g10-fpv-PV11	?	adapter/provider/update.go	55-62	未定位			-
+H-g10-fpv-PV11	?	adapter/provider/apply_report_test.go	214-290	未定位			-
+H-g10-fpv-PV11	JiejieBox	docs/configuration/provider/index.md	212-215	变更	0e0b9f590678c2a687ac232d4d511817801cd70c	a9e9517581bc577d468cead56647e752634e6bfe	:212 - A document that cannot be parsed - including an empty body, an HTML login page, or a JSON document
+H-g10-fpv-NEW-F-01	?	release/source-lock.js		未定位			-
+H-g10-fpv-NEW-F-01	sing-tun	udp_nat.go	435-441	变更	2e5ee13b6f747695ac742e26e299e0e6ce5148f8	8156b7f72fc6a0968cee001a869ec95ed940c803	-
+H-g10-fpv-NEW-F-01	?	udp_nat.go	1017-1023	未定位			-
+H-g10-fpv-NEW-F-01	sing-tun	udp_nat_close_paths_test.go	89-127	旧blob未定位		05622e23d000dafec08ac8c8facc7d6923025dd9	-
+H-g10-fpv-NEW-F-02	JiejieBox	common/httpclient/http3_transport.go	232-240	变更	b2e96a6b53cdf89294ddc7e40f7901efe43a918c	86b013b20dceeb897f154201e3611f9839e5878e	:228 created, handshakeErr := quic.DialEarlyConn(dialCtx, conn, tlsConfig, quicConfig)
+H-g10-fpv-NEW-F-02	JiejieBox	common/httpclient/h3_zero_rtt_test.go		同blob	8fac418f4eefec678ca947235b518b3b4c7e038e	8fac418f4eefec678ca947235b518b3b4c7e038e	-
+H-g10-fpv-NEW-PV-01	JiejieBox	docs/fork/outbound-provider.md	169-175	同blob	87cb665db489b16aaf188571d6e84f867c9a9312	87cb665db489b16aaf188571d6e84f867c9a9312	:169 ## Known limits
+H-g10-fpv-NEW-PV-01	JiejieBox	docs/configuration/provider/index.md	242-246	变更	0e0b9f590678c2a687ac232d4d511817801cd70c	a9e9517581bc577d468cead56647e752634e6bfe	-
+H-g10-fpv-NEW-PV-01	JiejieBox	adapter/outbound/manager.go	600-652	变更	1194354d961cff0a53ead0f9197bfdbf2bc46071	a2289c6ff6e2a5f7e4bf742c3909c7b35624bdaf	-
+H-g10-fpv-NEW-PV-01	?	adapter/outbound/manager.go	1269-1294	未定位			-
+H-g10-fpv-NEW-PV-02	JiejieBox	adapter/outbound/manager.go	647-649	变更	1194354d961cff0a53ead0f9197bfdbf2bc46071	a2289c6ff6e2a5f7e4bf742c3909c7b35624bdaf	:655 if problemOutbound == nil {
+H-g11-dsrt-DS02	JiejieBox	protocol/group/urltest.go	781	变更	c2b361a52daf48f7b8a96b948b8c8d7560670b30	3ea1df7df487033affde0390911f9295caeb0f08	-
+H-g11-dsrt-DS02	?	protocol/group/urltest.go	806	未定位			-
+H-g11-dsrt-DS02	?	protocol/group/urltest.go	738	未定位			-
+H-g11-dsrt-DS04	JiejieBox	route/network_family_entry.go	75	同blob	5688a721353006bd5191101b5fb42d5f54e313f6	5688a721353006bd5191101b5fb42d5f54e313f6	:75 func (r *NetworkManager) observeEntryPresentment() {
+H-g11-dsrt-DS04	?	route/network_family_entry.go	100	未定位			-
+H-g11-dsrt-DS04	?	route/network_family_entry.go	282	未定位			-
+H-g11-dsrt-DS04	JiejieBox	route/network.go	589	变更	dffc34040c1b248eeaaea81afcf322ee322b0ee8	1193ada53fa91b11d2ca1d5c3360e8c9d6c9094c	-
+H-g11-dsrt-DS04	JiejieBox	dns/entry_ipv6.go	64	同blob	6807fbd7de2e5b01e8419211be812db24951b753	6807fbd7de2e5b01e8419211be812db24951b753	:64 return r.entryIPv6Presentment.IPv6EntryPresentment() == netcap.SuppressIPv6
+H-g11-dsrt-DS04	JiejieBox	protocol/tun/entry_ipv6.go	41	同blob	e855422348d77c6f9495ee3c09044a24cc72305a	e855422348d77c6f9495ee3c09044a24cc72305a	:41 reader, isReader := t.networkManager.(adapter.IPv6EntryPresentmentReader)
+H-g11-dsrt-DS04	JiejieBox	route/network_family_entry_lifecycle_test.go	413	同blob	9628dc1e8a98add1faec7baeb6de1f53bac3ef5c	9628dc1e8a98add1faec7baeb6de1f53bac3ef5c	:413 func TestTheCommittedDecisionDoesNotFollowALaterNetwork(t *testing.T) {
+H-g11-dsrt-DS04	?	route/network_family_entry_lifecycle_test.go	438	未定位			-
+H-g11-dsrt-DS04	JiejieBox	docs/fork/ipv6-entry-adaptive.md	154	同blob	6a843655d52874fd41e1adf2090c0c25fc650896	6a843655d52874fd41e1adf2090c0c25fc650896	:154 - **Network change.** The decision is a latch: the interface is already open, and no supported
+H-g11-dsrt-DS05	JiejieBox	common/dialer/dual_stack_parallel_network.go	104	同blob	eadcb161a98a2f1eaabb2db6de1c56aea830cd35	eadcb161a98a2f1eaabb2db6de1c56aea830cd35	:104 recoveryApplies := d.recoveryPossible(ctx) && isBareLiteralList(destination, destinationAddresses)
+H-g11-dsrt-DS05	?	common/dialer/dual_stack_parallel_network.go	133	未定位			-
+H-g11-dsrt-DS05	JiejieBox	common/dialer/dual_stack_scheduler.go	114	同blob	ba01a7380ecb04da8d9f1ac91a55e2dbc229aeab	ba01a7380ecb04da8d9f1ac91a55e2dbc229aeab	:114 func (s *candidateScheduler) dial(ctx context.Context, plan candidatePlan, attempt dialAttemptFunc) (net.
+H-g11-dsrt-DS05	JiejieBox	common/dialer/dual_stack_recovery.go	34	同blob	d6871f470517fe6a1827658b74ff92da425b9dda	d6871f470517fe6a1827658b74ff92da425b9dda	-
+H-g11-dsrt-DS05	JiejieBox	protocol/group/loadbalance_failover.go	704	同blob	addc361ff9601e64d584dacd4e603cf79cd8a668	addc361ff9601e64d584dacd4e603cf79cd8a668	-
+H-g11-dsrt-DS05	?	protocol/group/loadbalance_failover.go	785	未定位			-
+H-g11-dsrt-DS05	JiejieBox	common/dialer/transition_budget_measurement_test.go	141	同blob	3be5c01f9876a7440208913d42d9e95157628ea1	3be5c01f9876a7440208913d42d9e95157628ea1	":141 ""exactly one underlying dial per demand: amplification or collapsed shared state would change this"")"
+H-g11-dsrt-DS06	JiejieBox	route/conn.go	847	变更	8a2a4e8c46ab02242c7a866bb95a6af8da8adc91	5db058c09698024fe7940b506d2edcfaeefcaa5a	-
+H-g11-dsrt-DS06	?	route/conn.go	878	未定位			-
+H-g11-dsrt-DS06	?	route/conn.go	896	未定位			-
+H-g11-dsrt-DS06	?	route/conn.go	897	未定位			-
+H-g11-dsrt-DS06	JiejieBox	docs/fork/dual-stack-audit-2026-10-27.md	154	同blob	45b240355417be13fe06d81a45ea3d5f54913878	45b240355417be13fe06d81a45ea3d5f54913878	":154 - **UDP semantics.** A connected UDP socket is still ""success"" at socket creation; the unconnected"
+H-g11-dsrt-DS08	JiejieBox	protocol/group/loadbalance_failover.go	233	同blob	addc361ff9601e64d584dacd4e603cf79cd8a668	addc361ff9601e64d584dacd4e603cf79cd8a668	-
+H-g11-dsrt-DS08	?	protocol/group/loadbalance_failover.go	277	未定位			-
+H-g11-dsrt-DS08	?	protocol/group/loadbalance_failover.go	309	未定位			-
+H-g11-dsrt-DS08	?	protocol/group/loadbalance_failover.go	352	未定位			-
+H-g11-dsrt-DS08	JiejieBox	protocol/group/loadbalance_failover_test.go	458	同blob	5208ef571d8bcb6cf5b9812557cc2cd1372dbed5	5208ef571d8bcb6cf5b9812557cc2cd1372dbed5	:458 func TestLoadBalanceFailoverDoesNotPenaliseAHealthyMemberForADeadDestination(t *testing.T) {
+H-g11-dsrt-DS08	JiejieBox	adapter/failure.go	137	同blob	0bc43a92265f2a18689b34a77e359db027f36484	0bc43a92265f2a18689b34a77e359db027f36484	-
+H-g11-dsrt-DS10	JiejieBox	protocol/group/urltest.go	728	变更	c2b361a52daf48f7b8a96b948b8c8d7560670b30	3ea1df7df487033affde0390911f9295caeb0f08	-
+H-g11-dsrt-RT01	JiejieBox	adapter/failure.go	7	同blob	0bc43a92265f2a18689b34a77e359db027f36484	0bc43a92265f2a18689b34a77e359db027f36484	-
+H-g11-dsrt-RT01	?	adapter/failure.go	43	未定位			-
+H-g11-dsrt-RT01	?	adapter/failure.go	137	未定位			-
+H-g11-dsrt-RT01	JiejieBox	protocol/group/loadbalance_failover.go	160	同blob	addc361ff9601e64d584dacd4e603cf79cd8a668	addc361ff9601e64d584dacd4e603cf79cd8a668	:160 func RetryThisFlow(err error) bool {
+H-g11-dsrt-RT01	?	protocol/group/loadbalance_failover.go	287	未定位			-
+H-g11-dsrt-RT01	JiejieBox	protocol/group/urltest.go	2416	变更	c2b361a52daf48f7b8a96b948b8c8d7560670b30	3ea1df7df487033affde0390911f9295caeb0f08	-
+H-g11-dsrt-RT01	JiejieBox	protocol/mieru/fallback.go	523	变更	12c5beb4a77f75eb3b5657f02e60d23e6e302c87	c5c77a0bf450c708a61dc9972a14bf5a1ae19f87	:523 func wrapFailureFacts(err error, class dialFailureClass) error {
+H-g11-dsrt-RT01	JiejieBox	protocol/naive/failure.go	145	同blob	63c0502350efdf332c7355535f2fc7da6b64f008	63c0502350efdf332c7355535f2fc7da6b64f008	:145 return prepareNaiveTunnel(ctx, func(ctx context.Context, destination M.Socksaddr) (cronet.NaiveConn, erro
+H-g11-dsrt-RT02	JiejieBox	route/conn.go	1221	变更	8a2a4e8c46ab02242c7a866bb95a6af8da8adc91	5db058c09698024fe7940b506d2edcfaeefcaa5a	-
+H-g11-dsrt-RT02	JiejieBox	protocol/group/loadbalance_failover.go	263	同blob	addc361ff9601e64d584dacd4e603cf79cd8a668	addc361ff9601e64d584dacd4e603cf79cd8a668	-
+H-g11-dsrt-RT02	?	protocol/group/loadbalance_failover.go	332	未定位			-
+H-g11-dsrt-RT02	JiejieBox	route/conn_reclaim.go	291	变更	61d8d5bc1bd0a83c93df1143b91739a1723d8e47	5620fd198c47028b03ecd109d3eb8de5470426da	:324 default:
+H-g11-dsrt-RT02	JiejieBox	adapter/outbound/reclaim.go	406	变更	169a6c09aefb8f0469d33f5c9b09c560f1c85532	c2176ec05fd5d9874b13132eed0440b2109482cd	-
+H-g11-dsrt-RT02	JiejieBox	box_buildgate.go	60	变更	6fd291b3baedafc087032442a933110a3c4ef282	4f67dc38560d0f3f0aa5cfdabae5f4dc9e864b43	-
+H-g11-dsrt-RT03	JiejieBox	route/failover.go	80-82	同blob	c5afd8651fd10b5648d1ea8ed2145dea39d724ad	c5afd8651fd10b5648d1ea8ed2145dea39d724ad	-
+H-g11-dsrt-RT04	JiejieBox	route/failover.go	87	同blob	c5afd8651fd10b5648d1ea8ed2145dea39d724ad	c5afd8651fd10b5648d1ea8ed2145dea39d724ad	-
+H-g11-dsrt-RT04	JiejieBox	adapter/handler.go	12	同blob	4f54d186662950cf8bb81fdd2251785b1fcac4f7	4f54d186662950cf8bb81fdd2251785b1fcac4f7	:12 type ConnectionHandler interface {
+H-g11-dsrt-RT04	?	route/failover.go	72	未定位			-
+H-g11-dsrt-RT05	JiejieBox	route/failover.go	49	同blob	c5afd8651fd10b5648d1ea8ed2145dea39d724ad	c5afd8651fd10b5648d1ea8ed2145dea39d724ad	:49 func routeDialOwner(outbound adapter.Outbound) adapter.FailoverOutboundGroup {
+H-g11-dsrt-RT05	JiejieBox	protocol/group/loadbalance_failover.go	737	同blob	addc361ff9601e64d584dacd4e603cf79cd8a668	addc361ff9601e64d584dacd4e603cf79cd8a668	:737 var fact adapter.GroupUnavailability
+H-g11-dsrt-RT05	?	protocol/group/loadbalance_failover.go	900	未定位			-
+H-g11-dsrt-RT06	JiejieBox	route/route.go	1188	变更	223f9b8cdf10f5941d3dd9830837eaf50d48a80c	8e895a43042a7c7dc18861b5fddbba55b2393429	-
+H-g11-dsrt-RT06	?	route/route.go	1265	未定位			-
+H-g11-dsrt-RT06	?	route/route.go	1270	未定位			-
+H-g11-dsrt-RT06	JiejieBox	adapter/outbound.go	86	变更	314f5bca37612048917e478d459b0ca262058d5e	b751ec09dc05049aa915636ae5332ce61fb4a0ce	:86 PreMatchFlow(network string, destination netip.Addr) PreMatchAction
+H-g11-dsrt-RT07	JiejieBox	protocol/group/loadbalance_failover.go	672	同blob	addc361ff9601e64d584dacd4e603cf79cd8a668	addc361ff9601e64d584dacd4e603cf79cd8a668	-
+H-g11-dsrt-RT07	?	protocol/group/loadbalance_failover.go	105	未定位			-
+H-g11-dsrt-RT07	?	protocol/group/loadbalance_failover.go	819	未定位			-
+H-g11-dsrt-RT07	JiejieBox	protocol/group/loadbalance_failover_test.go	1401	同blob	5208ef571d8bcb6cf5b9812557cc2cd1372dbed5	5208ef571d8bcb6cf5b9812557cc2cd1372dbed5	-
+H-g11-dsrt-RT08	JiejieBox	include/registry.go	157	变更	47a84359711fbea8ee93fd3e73809889c10cde4b	58098ba06302bb7808db4f96938c76d6fda50698	:159 dnsgroup.RegisterTransport(registry)
+H-g11-dsrt-RT08	JiejieBox	dns/transport/group/group.go	78	同blob	3a62920eaa85d20be448bb3d37b41fb463e5d40c	3a62920eaa85d20be448bb3d37b41fb463e5d40c	:78 dns.RegisterTransport[option.GroupDNSServerOptions](registry, C.DNSTypeGroup, NewTransport)
+H-g11-dsrt-RT08	?	dns/transport/group/group.go	157	未定位			-
+H-g11-dsrt-RT08	JiejieBox	dns/transport/group/group_test.go	354	同blob	8c62fad18b8d13f20836a51366727b2b7acc0736	8c62fad18b8d13f20836a51366727b2b7acc0736	:354 options, loaded := registry.CreateOptions(C.DNSTypeGroup)
+H-g11-dsrt-RT08	JiejieBox	option/dns.go	233	变更	2ced66c59580b0e9842579bf1320cea676d864d8	041228695c9de8a5d545d7ff3cf7b26d01f0d188	:233 type MDNSDNSServerOptions struct {
+H-g11-dsrt-RT09	JiejieBox	protocol/masque/client.go	712	变更	923614e86e2034c00f0b02b3ea7241835a71d9fe	4dcc4baa73b9f94b2e9b8acfbdc8eb2686556c82	:716 func (c *ClientEndpoint) InterfaceUpdated(ctx context.Context) {
+H-g11-dsrt-RT09	?	protocol/masque/client.go	722	未定位			-
+H-g11-dsrt-RT09	JiejieBox	route/network.go	1826	变更	dffc34040c1b248eeaaea81afcf322ee322b0ee8	1193ada53fa91b11d2ca1d5c3360e8c9d6c9094c	-
+H-g11-dsrt-RT09	?	route/network.go	1829	未定位			-
+H-g11-dsrt-RT10	JiejieBox	docs/fork/traffic-scheduler.md	113	同blob	79b7ad5afe03b39ab14a15241a13954ab9c9299f	79b7ad5afe03b39ab14a15241a13954ab9c9299f	:113 - A **learned** rate is researched and not shipped. The obvious observable — how long a write
+H-g11-dsrt-RT10	JiejieBox	common/trafficsched/adaptive_controller_guard_test.go	20	同blob	6b9f7519c6d18ecf82706465c3c4cc972f87b5ff	6b9f7519c6d18ecf82706465c3c4cc972f87b5ff	:20 func TestAdaptiveControllerIsNotInProduction(t *testing.T) {
+H-g11-dsrt-RT10	?	common/trafficsched/adaptive_controller_guard_test.go	37	未定位			-
+H-g11-dsrt-RT10	JiejieBox	common/trafficsched/adaptive_research_test.go	1	同blob	b303a3829c8a201e221c9afd21ae5bf7fc0fa972	b303a3829c8a201e221c9afd21ae5bf7fc0fa972	-
+H-g11-dsrt-NEW-RT-01	JiejieBox	route/failover.go	80-82	同blob	c5afd8651fd10b5648d1ea8ed2145dea39d724ad	c5afd8651fd10b5648d1ea8ed2145dea39d724ad	-
+H-g12-rspw-RS04	JiejieBox	route/rule/rule_set_local.go	64-66	变更	cf31e21b105f890a7171ee3071198c1432fd4efc	9995f60e9cacf0546911c9b6fa18447d6b24386a	-
+H-g12-rspw-RS04	JiejieBox	route/rule/rule_set_mmap_ios.go		同blob	502a52fddd95c4cab9dc289fbe3ae7298ae06deb	502a52fddd95c4cab9dc289fbe3ae7298ae06deb	-
+H-g12-rspw-RS04	JiejieBox	route/rule/rule_set_derived.go	1-57	同blob	92ded75a88adba48642843065b66e2cc0fb09f41	92ded75a88adba48642843065b66e2cc0fb09f41	:1 package rule
+H-g12-rspw-RS04	JiejieBox	common/srs/ip_set.go	46-51	同blob	6df0c336d9049f1765e579737840cb8bdf7defcc	6df0c336d9049f1765e579737840cb8bdf7defcc	:46 ranges4 = append(ranges4, ipset.Range4{
+H-g12-rspw-RS04	sing	common/varbin/slices.go	21-50	同blob	28768308e1e254aafd1fd7d83111e554f138d374	28768308e1e254aafd1fd7d83111e554f138d374	-
+H-g12-rspw-RS06	JiejieBox	protocol/group/urltest.go	964-1005	变更	c2b361a52daf48f7b8a96b948b8c8d7560670b30	3ea1df7df487033affde0390911f9295caeb0f08	:1023 ticker          *time.Ticker
+H-g12-rspw-RS07	JiejieBox	KNOWLEDGE/reports/core/HAKO_SCALE_ARCHITECTURE_AUDIT_2026-10-17.md	327-329	同blob	fd5628746535aa6ca0ce0c9850a2f72a5898f3ee	fd5628746535aa6ca0ce0c9850a2f72a5898f3ee	:327 6. **Streaming top-level config decode (the YAML-section idea).** Not measured yet on this tree: the
+H-g12-rspw-RS08	JiejieBox	dns/client.go	736-782	变更	5411463036c0ee5cf8ef2feaec5662a8d3a7a159	a60fb6549a7902d8950234a9fe6cc14b3e7f1e74	-
+H-g12-rspw-RS10	JiejieBox	common/power/governor.go	254-271	变更	a957d9f6b38d81ff15a93cd2a87e3f6c274e8c25	7a5aa960ef4b7e4815cc4ca4814663267b1fefb9	:254 type WakeStagger struct {
+H-g12-rspw-RS10	JiejieBox	box_lifecycle.go	143-199	同blob	0ccaba61440f45b3df280940ddc23b62e62fa74c	0ccaba61440f45b3df280940ddc23b62e62fa74c	-
+H-g12-rspw-PW01	JiejieBox	common/httpclient/http2_config.go	29	同blob	9e1d871fdc18ec0d2b7fdd68e6eacd6a348011d7	9e1d871fdc18ec0d2b7fdd68e6eacd6a348011d7	:29 SendPingTimeout:               time.Duration(options.KeepAlivePeriod),
+H-g12-rspw-PW01	JiejieBox	common/httpclient/http3_transport.go	1239	变更	b2e96a6b53cdf89294ddc7e40f7901efe43a918c	86b013b20dceeb897f154201e3611f9839e5878e	-
+H-g12-rspw-PW01	JiejieBox	option/http.go	24	同blob	9fa210bd53564f5cf52d5e0bbf7aa7130a36b4d0	9fa210bd53564f5cf52d5e0bbf7aa7130a36b4d0	":24 KeepAlivePeriod         badoption.Duration       `json:""keep_alive_period,omitempty""`"
+H-g12-rspw-PW01	JiejieBox	docs/fork/power-keepalive.md	19-38	同blob	a98f96f6c76e6f81a0f2f6505a3447baf33413ad	a98f96f6c76e6f81a0f2f6505a3447baf33413ad	:19 **There is no live keepalive anywhere.** Every one of them is chosen once and handed to a
+H-g12-rspw-PW02	quic-go	config.go	116	变更	5147e3ccbb62a373d7bdf513f929e5e5280c31bb	4dad8fe156333dedc8eddc524f77b74b2d38b5b8	:116 KeepAlivePeriod:                  config.KeepAlivePeriod,
+H-g12-rspw-PW02	quic-go	connection.go	2698-2703	旧blob未定位		657f12bdd2fa2d1293d5096b1270bf964a92e413	-
+H-g12-rspw-PW02	JiejieBox	common/httpclient/http3_transport.go	1239	变更	b2e96a6b53cdf89294ddc7e40f7901efe43a918c	86b013b20dceeb897f154201e3611f9839e5878e	-
+H-g12-rspw-PW02	JiejieBox	protocol/hysteria2/outbound.go	241-243	变更	dfc5ef9d4e316fbe4d8493068eff69f00b8fb3aa	a7a1555e544c04fce73d1f968eaa1c4687a22672	-
+H-g12-rspw-PW03	JiejieBox	protocol/masque/client.go	41	变更	923614e86e2034c00f0b02b3ea7241835a71d9fe	4dcc4baa73b9f94b2e9b8acfbdc8eb2686556c82	:41 const defaultKeepAlivePeriod = 10 * time.Second
+H-g12-rspw-PW03	?	protocol/masque/client.go	115	未定位			-
+H-g12-rspw-PW04	JiejieBox	transport/wireguard/endpoint.go	601-606	变更	569b13a0e07c15a4720b0d983332e57d4b7355af	f975f322d362a31856acbaf31b3bae9755514e28	:623 var ipcConf strings.Builder
+H-g12-rspw-PW04	JiejieBox	transport/wireguard/device_awg.go	135-145	同blob	d3e7d7931a8e2b8ee7c93fd813c2499414dac299	d3e7d7931a8e2b8ee7c93fd813c2499414dac299	":135 {""reject_after_time"", o.RejectAfterTime},"
+H-g12-rspw-PW04	JiejieBox	transport/wireguard/recovery.go	568-599	变更	d507cd44aa125c2f9b98b29db316bebae9506bdf	145d04c2a29a4777e9d5933ff6f5b843f8fa96a9	:621 func (e *Endpoint) rebindOnWake() {
+H-g12-rspw-PW05	JiejieBox	docs/fork/power-keepalive.md	56-60	同blob	a98f96f6c76e6f81a0f2f6505a3447baf33413ad	a98f96f6c76e6f81a0f2f6505a3447baf33413ad	:56 place rather than in the protocol;
+H-g12-rspw-PW05	JiejieBox	common/httpclient/http2_config.go	29	同blob	9e1d871fdc18ec0d2b7fdd68e6eacd6a348011d7	9e1d871fdc18ec0d2b7fdd68e6eacd6a348011d7	:29 SendPingTimeout:               time.Duration(options.KeepAlivePeriod),
+H-g12-rspw-PW05	JiejieBox	option/http.go	24	同blob	9fa210bd53564f5cf52d5e0bbf7aa7130a36b4d0	9fa210bd53564f5cf52d5e0bbf7aa7130a36b4d0	":24 KeepAlivePeriod         badoption.Duration       `json:""keep_alive_period,omitempty""`"
+H-g12-rspw-PW05	quic-go	connection.go	2698-2703	变更	19d5651c182f1a77483f2799faf0cdf35c510e55	657f12bdd2fa2d1293d5096b1270bf964a92e413	:2699 c.idleTimeout = c.config.MaxIdleTimeout
+H-g12-rspw-PW05	JiejieBox	transport/wireguard/endpoint.go	1418-1420	变更	569b13a0e07c15a4720b0d983332e57d4b7355af	f975f322d362a31856acbaf31b3bae9755514e28	":1542 if c.keepaliveSpec != """" {"
+H-g12-rspw-PW06	JiejieBox	transport/wireguard/recovery.go	24-25	变更	d507cd44aa125c2f9b98b29db316bebae9506bdf	145d04c2a29a4777e9d5933ff6f5b843f8fa96a9	:24 earlyRebindDelay = 15 * time.Second
+H-g12-rspw-PW06	JiejieBox	transport/wireguard/client_bind.go	103-116	变更	8ce4b613b2ccccd0d2c45f640830c81cbfc4da5d	be802b22b349d41e7c66d880689a5837061a4ef5	-
+H-g12-rspw-PW07	JiejieBox	common/runtimecoord/platform_events.go	167-218	变更	7d1f54371c70fbb3854af03558c9ca3f90d1baa8	38bd023ad5c5e92c10ed0a7c2607c3885a2cf105	-
+H-g12-rspw-PW07	JiejieBox	experimental/libbox/platform_events.go	132-168	变更	24785b76636876082d9ff09c03132ea82c99c3e7	7632e540847f1ca723d86d408fe312ce9cd8a02f	:132 func (t *boxPlatformTarget) TrimMemory(level runtimecoord.TrimLevel) {
+H-g12-rspw-PW07	JiejieBox	route/network.go	1870-1893	变更	dffc34040c1b248eeaaea81afcf322ee322b0ee8	1193ada53fa91b11d2ca1d5c3360e8c9d6c9094c	-
+H-g12-rspw-PW08	JiejieBox	common/runtimecoord/platform_events.go	36-97	变更	7d1f54371c70fbb3854af03558c9ca3f90d1baa8	38bd023ad5c5e92c10ed0a7c2607c3885a2cf105	:36 type PlatformEvents struct {
+H-g12-rspw-PW08	JiejieBox	experimental/libbox/command_client.go	726-845	变更	a4728459116fc2f2a14b88b45d266e22fac77ebf	c5c6905933291ef337b688b2115bc82dcccc4d7f	:829 const connectionResyncAttempts = 4
+H-g12-rspw-PW09	JiejieBox	experimental/libbox/command_client.go	726-845	变更	a4728459116fc2f2a14b88b45d266e22fac77ebf	c5c6905933291ef337b688b2115bc82dcccc4d7f	:829 const connectionResyncAttempts = 4
+H-g12-rspw-PW09	JiejieBox	experimental/libbox/command_types.go	103-212	变更	b18eddc85c802e5e4c84143da0153ff73e054715	0956240f8657645a6c58884e8f4666a3360a6b55	:132 Reset bool
+H-g12-rspw-PW09	JiejieBox	daemon/started_service.go	1502	变更	c8dcb9f530c381e88c7bf2e35b44f3f677deaede	293a8d590384b5ee26861fec14d3963ba20c64e4	-
+H-g12-rspw-NEW-PW-01	JiejieBox	common/runtimecoord/platform_events.go	288-337	变更	7d1f54371c70fbb3854af03558c9ca3f90d1baa8	38bd023ad5c5e92c10ed0a7c2607c3885a2cf105	:293 func (p *PlatformEvents) MemoryTrim(level TrimLevel) {
+H-g12-rspw-NEW-PW-01	JiejieBox	experimental/libbox/platform_events.go	132-168	变更	24785b76636876082d9ff09c03132ea82c99c3e7	7632e540847f1ca723d86d408fe312ce9cd8a02f	:132 func (t *boxPlatformTarget) TrimMemory(level runtimecoord.TrimLevel) {
+H-g12-rspw-NEW-PW-01	JiejieBox	route/network.go	1870-1893	变更	dffc34040c1b248eeaaea81afcf322ee322b0ee8	1193ada53fa91b11d2ca1d5c3360e8c9d6c9094c	-
+H-g12-rspw-NEW-PW-01	JiejieBox	service/oomkiller/service.go	114	变更	fd0eb67702f99418a3d8f7c2dc869a4a62260414	89f253aee81832287b31a7fb1b8545e1e701e9c6	-
+H-g12-rspw-NEW-PW-01	JiejieBox	box_buildgate.go	59-66	变更	6fd291b3baedafc087032442a933110a3c4ef282	4f67dc38560d0f3f0aa5cfdabae5f4dc9e864b43	-
+H-g12-rspw-NEW-PW-01	JiejieBox	adapter/outbound/reclaim.go	398-406	变更	169a6c09aefb8f0469d33f5c9b09c560f1c85532	c2176ec05fd5d9874b13132eed0440b2109482cd	-
+H-g12-rspw-NEW-PW-02	JiejieBox	common/runtimecoord/coordinator.go	443	同blob	e6079da4a96d8609c1a20fd6706a1895d872c7bb	e6079da4a96d8609c1a20fd6706a1895d872c7bb	:443 lease, granted := r.BeginRebind(reason)
+H-g12-rspw-NEW-PW-02	JiejieBox	transport/wireguard/recovery.go	251	变更	d507cd44aa125c2f9b98b29db316bebae9506bdf	145d04c2a29a4777e9d5933ff6f5b843f8fa96a9	:256 lease, granted := e.registration.BeginRebind(reason)
+H-g12-rspw-NEW-PW-02	JiejieBox	protocol/masque/client.go	375	变更	923614e86e2034c00f0b02b3ea7241835a71d9fe	4dcc4baa73b9f94b2e9b8acfbdc8eb2686556c82	:379 clientEndpoint.generation = runtimecoord.NewGenerationGate(
+H-g12-rspw-NEW-PW-02	JiejieBox	protocol/hysteria2/outbound.go	313	变更	dfc5ef9d4e316fbe4d8493068eff69f00b8fb3aa	a7a1555e544c04fce73d1f968eaa1c4687a22672	-
+H-g12-rspw-NEW-PW-02	JiejieBox	protocol/tuic/outbound.go	240	变更	c970840e99840390807a3de43f6e44a87ac3156a	6bd3c495d2ac66ecdc8bd4ff28acec6fec5a639c	:172 created.generation = runtimecoord.NewGenerationGate(
+H-g12-rspw-NEW-PW-02	JiejieBox	protocol/anytls/outbound.go	107	同blob	6f1f5bd1abeffcb84c02bb1a14b46e27fa1a5fcd	6f1f5bd1abeffcb84c02bb1a14b46e27fa1a5fcd	:107 outbound.generation = runtimecoord.NewGenerationGate(
+H-g12-rspw-NEW-PW-02	JiejieBox	protocol/trojan/outbound.go	96	变更	6a4b3a238457da8f09a03b2244e0e35139963c2c	2114399c3ef2da06c1fa46cf53e6ee9ab40181d9	:96 outbound.generation = runtimecoord.NewGenerationGate(
+H-g12-rspw-NEW-PW-02	JiejieBox	protocol/trusttunnel/outbound.go	166	变更	5d2ea509d522fbd6d456f6824961abef9500bdbd	5e143c6712725a88660cf74f528e834cb61c53fc	:166 created.generation = runtimecoord.NewGenerationGate(
+H-g13-obct-OB01	JiejieBox	route/route_preview.go	126-189	同blob	acae4ab085889727056d63a4c62d52ca20fa4dd4	acae4ab085889727056d63a4c62d52ca20fa4dd4	-
+H-g13-obct-OB01	?	route/route_preview.go	140-146	未定位			-
+H-g13-obct-OB01	?	route/route_preview.go	150-177	未定位			-
+H-g13-obct-OB01	JiejieBox	experimental/libbox/diagnose_connection_rules.go	53-78	同blob	a6bd1ed975ec7aa5af1bf207b20b77589869e0e3	a6bd1ed975ec7aa5af1bf207b20b77589869e0e3	:53 func (p *boxConnectionTestPath) PreviewRouteRule(network string, domain string, port uint16) (connectionT
+H-g13-obct-OB01	JiejieBox	experimental/libbox/diagnose_connection.go	450-500	变更	df4507d1a30ca337e757084304a81c4fe90260d6	2f97c38027f498b34f3858fdb9971d344704079a	-
+H-g13-obct-OB02	JiejieBox	route/route_preview.go	150-177	同blob	acae4ab085889727056d63a4c62d52ca20fa4dd4	acae4ab085889727056d63a4c62d52ca20fa4dd4	-
+H-g13-obct-OB02	?	route/route_preview.go	160-164	未定位			-
+H-g13-obct-OB02	?	route/route_preview.go	178-186	未定位			-
+H-g13-obct-OB02	JiejieBox	route/route_diagnose.go	95-98	同blob	d407eff66ec83e248f8c67b7aaecd47044e0d809	d407eff66ec83e248f8c67b7aaecd47044e0d809	-
+H-g13-obct-OB02	JiejieBox	experimental/libbox/diagnose_connection_rules.go	69-77	同blob	a6bd1ed975ec7aa5af1bf207b20b77589869e0e3	a6bd1ed975ec7aa5af1bf207b20b77589869e0e3	:69 return connectionTestRulePreview{
+H-g13-obct-OB03	JiejieBox	dns/preview.go	194-207	同blob	71f2fed4b99c50b8f3202dba069e80c987d8d21c	71f2fed4b99c50b8f3202dba069e80c987d8d21c	-
+H-g13-obct-OB04	JiejieBox	experimental/libbox/analysis.go	53-57	变更	6052c08ada3075de65087d8669fc18eaa9cdc8b2	fbc006eb6888183f611fc76247c094f75f2908b8	-
+H-g13-obct-OB04	?	experimental/libbox/analysis.go	120	未定位			-
+H-g13-obct-OB04	?	experimental/libbox/analysis.go	56-57	未定位			-
+H-g13-obct-OB04	JiejieBox	experimental/libbox/diagnose_connection.go	99-104	变更	df4507d1a30ca337e757084304a81c4fe90260d6	2f97c38027f498b34f3858fdb9971d344704079a	-
+H-g13-obct-OB05	JiejieBox	experimental/libbox/diagnose_connection.go	57-63	变更	df4507d1a30ca337e757084304a81c4fe90260d6	2f97c38027f498b34f3858fdb9971d344704079a	-
+H-g13-obct-OB05	?	experimental/libbox/diagnose_connection.go	65-97	未定位			-
+H-g13-obct-OB05	?	experimental/libbox/diagnose_connection.go	29-34	未定位			-
+H-g13-obct-OB06	JiejieBox	experimental/libbox/diagnose_connection.go	127-136	变更	df4507d1a30ca337e757084304a81c4fe90260d6	2f97c38027f498b34f3858fdb9971d344704079a	:127 type connectionTestStage struct {
+H-g13-obct-OB06	?	experimental/libbox/diagnose_connection.go	450	未定位			-
+H-g13-obct-OB06	?	experimental/libbox/diagnose_connection.go	503	未定位			-
+H-g13-obct-OB06	JiejieBox	experimental/libbox/diagnose_emitter.go	53-66	同blob	52ba18576735bf35afe7d0852aee4aa0b55102c6	52ba18576735bf35afe7d0852aee4aa0b55102c6	:53 type connectionTestEvent struct {
+H-g13-obct-OB07	JiejieBox	experimental/libbox/diagnose_connection.go	1194	变更	df4507d1a30ca337e757084304a81c4fe90260d6	2f97c38027f498b34f3858fdb9971d344704079a	-
+H-g13-obct-OB07	?	experimental/libbox/diagnose_connection.go	1255-1266	未定位			-
+H-g13-obct-OB07	?	experimental/libbox/diagnose_connection.go	150	未定位			-
+H-g13-obct-OB07	JiejieBox	experimental/libbox/diagnose_emitter.go	69-77	同blob	52ba18576735bf35afe7d0852aee4aa0b55102c6	52ba18576735bf35afe7d0852aee4aa0b55102c6	:69 type emitterBounds struct {
+H-g13-obct-OB07	?	experimental/libbox/diagnose_emitter.go	140-157	未定位			-
+H-g13-obct-OB07	?	experimental/libbox/diagnose_emitter.go	169-182	未定位			-
+H-g13-obct-OB08	JiejieBox	adapter/diagnostic_dial.go	44-58	同blob	3cbe63840fdc30d297b59d9b96eb462b3e39c408	3cbe63840fdc30d297b59d9b96eb462b3e39c408	-
+H-g13-obct-OB09	JiejieBox	dns/history.go	35-40	同blob	83df75635f7793b176496472a9535e01b1936190	83df75635f7793b176496472a9535e01b1936190	:35 maxHistoryQueryLimit  = 128
+H-g13-obct-OB09	?	dns/history.go	169-184	未定位			-
+H-g13-obct-OB09	?	dns/history.go	229-254	未定位			-
+H-g13-obct-OB09	JiejieBox	dns/history_binding.go	27-38	同blob	e008a77ab3e9c8daf8cec6954f900a55487fec11	e008a77ab3e9c8daf8cec6954f900a55487fec11	-
+H-g13-obct-OB09	JiejieBox	dns/events.go	150-158	同blob	fef358c967269e8c27cdc40dfec18e0344df362c	fef358c967269e8c27cdc40dfec18e0344df362c	-
+H-g13-obct-OB09	?	dns/events.go	227-232	未定位			-
+H-g13-obct-OB09	JiejieBox	daemon/dns_history_rpc.go	47	同blob	0abe6897b37e904c7b875fa93b324dd9e350f0ce	0abe6897b37e904c7b875fa93b324dd9e350f0ce	:47 func (s *StartedService) DNSHistoryEnable(ctx context.Context, request *DNSHistoryEnableRequest) (*emptyp
+H-g13-obct-OB10	JiejieBox	experimental/libbox/command_types.go	223-267	变更	b18eddc85c802e5e4c84143da0153ff73e054715	0956240f8657645a6c58884e8f4666a3360a6b55	-
+H-g13-obct-OB10	JiejieBox	experimental/libbox/command_client.go	723-795	变更	a4728459116fc2f2a14b88b45d266e22fac77ebf	c5c6905933291ef337b688b2115bc82dcccc4d7f	-
+H-g13-obct-OB10	?	sing-box-for-apple/Library/Network/CommandClient.swift	554-568	未定位			-
+H-g13-obct-OB10	?	app/src/main/java/io/nekohasekai/sfa/compose/screen/connections/ConnectionsViewModel.kt	201	未定位			-
+H-g13-obct-OB11	JiejieBox	experimental/libbox/bridge_boundary_test.go	23-60	变更	45c0c30bca8abe47ed6a6d95905e10cc3d105807	e5d0a84b917e325b8350a09196eed68a08f523d3	:23 func TestFormatConfigInvalidUTF8StaysInsideTheBridge(t *testing.T) {
+H-g13-obct-OB11	JiejieBox	experimental/libbox/bridge_compat_test.go	19-140	变更	6f0293f976fee20056540d99cd73630c6b6dcca9	0d6f4f740a9f261c21bac9d965fe3ce03e09bed6	-
+H-g13-obct-OB11	JiejieBox	experimental/libbox/diagnose_codes.go	1-60	同blob	bcfb561355db6c148c73e5109b706cd619ea3a9f	bcfb561355db6c148c73e5109b706cd619ea3a9f	:1 package libbox
+H-g13-obct-OB11	JiejieBox	experimental/libbox/diagnose.go	25-32	变更	3155a2a8d7fb036b32841be4a2d0119c458e4b93	ffc72cffafd394911b0a1c1eb652b42ddbad7c41	-
+H-g13-obct-OB12	JiejieBox	daemon/started_service.go	43	变更	c8dcb9f530c381e88c7bf2e35b44f3f677deaede	293a8d590384b5ee26861fec14d3963ba20c64e4	-
+H-g13-obct-OB12	?	daemon/started_service.go	389	未定位			-
+H-g13-obct-OB12	JiejieBox	experimental/libbox/command_client.go	1292-1306	变更	a4728459116fc2f2a14b88b45d266e22fac77ebf	c5c6905933291ef337b688b2115bc82dcccc4d7f	-
+H-g13-obct-OB12	?	experimental/libbox/command_client.go	1338-1346	未定位			-
+H-g13-obct-CT02	JiejieBox	daemon/config_recovery.go	60-120	同blob	897ea4675adca3eb38738a9d9118116d5849d1c8	897ea4675adca3eb38738a9d9118116d5849d1c8	-
+H-g13-obct-CT02	JiejieBox	common/configtx/store.go	86-99	同blob	90e86da284cc93d1076633139b04cf89ab1054ef	90e86da284cc93d1076633139b04cf89ab1054ef	-
+H-g13-obct-CT02	?	common/configtx/store.go	198-218	未定位			-
+H-g13-obct-CT02	JiejieBox	common/configtx/commit.go	120-202	同blob	6a0170df766aff754fbad7afe7dbfdfc7035b072	6a0170df766aff754fbad7afe7dbfdfc7035b072	:120 current, err := os.ReadFile(s.path(activeName))
+H-g13-obct-CT02	JiejieBox	daemon/config_persistence_test.go	23-70	同blob	f4750b712f5069d739be9e87c91621ef8ae08862	f4750b712f5069d739be9e87c91621ef8ae08862	:23 func TestASavedConfigurationIsReportedAsSaved(t *testing.T) {
+H-g13-obct-CT04	JiejieBox	experimental/boxdd/server.go	132-187	变更	d454bdd5eb7d83b5d82efaf6da2ef867645cc2a9	87b2133213710ea2f8e6d465bc24e12ab0eac964	-
+H-g13-obct-NEW-OB-02	JiejieBox	route/route_preview.go	126-127	同blob	acae4ab085889727056d63a4c62d52ca20fa4dd4	acae4ab085889727056d63a4c62d52ca20fa4dd4	-
+H-g13-obct-NEW-OB-02	JiejieBox	experimental/libbox/diagnose_connection_rules.go	47-78	同blob	a6bd1ed975ec7aa5af1bf207b20b77589869e0e3	a6bd1ed975ec7aa5af1bf207b20b77589869e0e3	-
+H-g13-obct-NEW-OB-02	JiejieBox	experimental/libbox/diagnose.go	19-23	变更	3155a2a8d7fb036b32841be4a2d0119c458e4b93	ffc72cffafd394911b0a1c1eb652b42ddbad7c41	-
+H-g13-obct-NEW-OB-02	JiejieBox	experimental/libbox/command_server.go	364-398	变更	26988e2c8507ca926e865a79ae8402efb8648152	6c509884de4c3f4b019e70b033f3d7dd37441cdd	-
+H-g13-obct-NEW-OB-03	JiejieBox	experimental/libbox/diagnose_connection_admission_test.go	3	同blob	6d97ca66534286b4aa11fe98decf26613857faba	6d97ca66534286b4aa11fe98decf26613857faba	-
+H-g13-obct-NEW-OB-03	JiejieBox	experimental/libbox/diagnose_connection_protocol_stage_test.go	3	同blob	0676e5d84ef248f934155396bac5b6f6fd4b546a	0676e5d84ef248f934155396bac5b6f6fd4b546a	-
+H-g13-obct-NEW-OB-03	JiejieBox	experimental/libbox/dns_history_binding_bytes_test.go	3	变更	5c8dbd587154749988817fd1e6dcaa8db68aeee5	29ab4f000240fc019126602208f3079c4523ec39	-
+H-g14-dp-DP01	sing-quic	hysteria2/client.go	638-654	变更	7e07f45a5a56d8e630efa02b0d712bc8f9b926f8	2dabfab125b0c491975c28eb69e445416f2a0069	:659 func (c *Client) DialConn(ctx context.Context, destination M.Socksaddr) (net.Conn, error) {
+H-g14-dp-DP01	?	Go/mod-cache/github.com/!piggy-!cat-bit-shadow/sing-quic@v0.7.2-0.20261203094718-072b3a8abeab/hysteria2/client.go	827-872	未定位			-
+H-g14-dp-DP01	sing	common/bufio/conn.go	163-166	同blob	538c5723dc07cf32e8eb1bc8db971fdf6cccc6b7	538c5723dc07cf32e8eb1bc8db971fdf6cccc6b7	:163 func (w *ExtendedWriterWrapper) WriteBuffer(buffer *buf.Buffer) error {
+H-g14-dp-DP01	sing	common/bufio/copy.go	85-86	变更	e0e3144d9718f2050f462b66abecb0f616415520	dd6b75500d9084d0aa9f97a32f27c1d063f7cd89	:97 extendedDestination := NewExtendedWriter(destinationWriter)
+H-g14-dp-DP01	JiejieBox	protocol/hysteria2/outbound.go	421-425	变更	dfc5ef9d4e316fbe4d8493068eff69f00b8fb3aa	a7a1555e544c04fce73d1f968eaa1c4687a22672	:298 func (h *Outbound) dialContext(ctx context.Context, network string, destination M.Socksaddr) (net.Conn, e
+H-g14-dp-DP01	JiejieBox	protocol/hysteria2/capability_surface_test.go	34-44	同blob	f0fe4ae955615b0adda29e0db1d501f4402e4ac6	f0fe4ae955615b0adda29e0db1d501f4402e4ac6	-
+H-g14-dp-DP02	sing-quic	tuic/client.go	450-499	变更	bf5d2d206470a20dc3a009dd79511690fd8a448b	e24113c8f79299361eab057a5840b82de9cc13cc	:501 type clientConn struct {
+H-g14-dp-DP02	?	Go/mod-cache/github.com/!piggy-!cat-bit-shadow/sing-quic@v0.7.2-0.20261203094718-072b3a8abeab/tuic/client.go	268-290	未定位			-
+H-g14-dp-DP02	JiejieBox	protocol/tuic/outbound.go	260-286	变更	c970840e99840390807a3de43f6e44a87ac3156a	6bd3c495d2ac66ecdc8bd4ff28acec6fec5a639c	:192 func (h *Outbound) dialContext(ctx context.Context, network string, destination M.Socksaddr) (net.Conn, e
+H-g14-dp-DP02	sing	common/uot/lazy.go	77-87	同blob	eb54ecd5297c0c4568a53e2a4199cab5c14d28cd	eb54ecd5297c0c4568a53e2a4199cab5c14d28cd	:77 func (c *LazyClientConn) ReaderReplaceable() bool {
+H-g14-dp-DP03	sing-quic	hysteria2/packet.go	181-219	变更	ddd5988e1aac75a938874c85044cf8168e75dbf5	b9f37ea20be44260d38fca1a523fdd66b6800a63	:190 func (c *udpPacketConn) WritePacket(buffer *buf.Buffer, destination M.Socksaddr) error {
+H-g14-dp-DP03	?	Go/mod-cache/github.com/!piggy-!cat-bit-shadow/sing-quic@v0.7.2-0.20261203094718-072b3a8abeab/hysteria2/packet.go	284-298	未定位			-
+H-g14-dp-DP03	sing-quic	hysteria2/owned_datagram.go	14-31	同blob	05c8cf2c30c34c829593484662f2c5fbdfa646b2	05c8cf2c30c34c829593484662f2c5fbdfa646b2	:14 type ownedDatagramSender interface {
+H-g14-dp-DP03	sing-quic	hysteria2/packet_wait.go	12-32	同blob	bc0aa391d8f77e1b559117a9cb8f5b693602b0cb	bc0aa391d8f77e1b559117a9cb8f5b693602b0cb	:12 func (c *udpPacketConn) InitializeReadWaiter(options N.ReadWaitOptions) (needCopy bool) {
+H-g14-dp-DP04	sing-quic	tuic/packet.go	189-231	变更	fc9ee96a02c547fea763dd9cf1a4ece299323dd5	c9970682a7dfea91b3cd943992d759d81aef0d0f	:197 func (c *udpPacketConn) WritePacket(buffer *buf.Buffer, destination M.Socksaddr) error {
+H-g14-dp-DP04	sing-quic	tuic/owned_datagram.go	14-31	同blob	42c5b2b725a20262f917a35f545ec83808b32a10	42c5b2b725a20262f917a35f545ec83808b32a10	:14 type ownedDatagramSender interface {
+H-g14-dp-DP04	sing-quic	tuic/packet_wait.go	12-32	同blob	2d3393e31ff4494cabd5336b1c72d2fbfe6c28a6	2d3393e31ff4494cabd5336b1c72d2fbfe6c28a6	:12 func (c *udpPacketConn) InitializeReadWaiter(options N.ReadWaitOptions) (needCopy bool) {
+H-g14-dp-DP05	sing-quic	hysteria2/packet_wait.go	12-32	同blob	bc0aa391d8f77e1b559117a9cb8f5b693602b0cb	bc0aa391d8f77e1b559117a9cb8f5b693602b0cb	:12 func (c *udpPacketConn) InitializeReadWaiter(options N.ReadWaitOptions) (needCopy bool) {
+H-g14-dp-DP05	sing-quic	tuic/packet_wait.go	12-32	同blob	2d3393e31ff4494cabd5336b1c72d2fbfe6c28a6	2d3393e31ff4494cabd5336b1c72d2fbfe6c28a6	:12 func (c *udpPacketConn) InitializeReadWaiter(options N.ReadWaitOptions) (needCopy bool) {
+H-g14-dp-DP05	sing-quic	hysteria2/owned_datagram.go	23-31	同blob	05c8cf2c30c34c829593484662f2c5fbdfa646b2	05c8cf2c30c34c829593484662f2c5fbdfa646b2	:23 func sendOwnedDatagram(sender ownedDatagramSender, payload []byte, owner quic.DatagramOwner) error {
+H-g14-dp-DP05	sing-quic	hysteria2/client.go	859-872	变更	7e07f45a5a56d8e630efa02b0d712bc8f9b926f8	2dabfab125b0c491975c28eb69e445416f2a0069	:885 func (c *clientConn) Write(p []byte) (n int, err error) {
+H-g14-dp-DP06	JiejieBox	route/conn_halfclose.go	184-196	同blob	ef7d085d419a538c3885a21ae22da1c0b8a888b3	ef7d085d419a538c3885a21ae22da1c0b8a888b3	:184 type halfCloseTerminalReadable interface {
+H-g14-dp-DP06	?	route/conn_halfclose.go	306-330	未定位			-
+H-g14-dp-DP06	JiejieBox	route/conn_halfclose_diagnostics.go	139-166	同blob	7989c6fe8a22f8819ae3ad7fccee33dede5ae484	7989c6fe8a22f8819ae3ad7fccee33dede5ae484	-
+H-g14-dp-DP06	JiejieBox	route/conn.go	358-362	变更	8a2a4e8c46ab02242c7a866bb95a6af8da8adc91	5db058c09698024fe7940b506d2edcfaeefcaa5a	-
+H-g14-dp-DP06	sing-tun	stack_system_nat.go	26-34	变更	962b4f5c408209eb0f08629ca1ad9e931c724c88	2e06cb24156320607e6b0482a9049280e7d537a8	:30 type TCPSession struct {
+H-g14-dp-DP06	?	Go/mod-cache/github.com/!piggy-!cat-bit-shadow/sing-tun@v0.9.7-0.20261204093009-45ebbd2a6c2e/stack_system_nat.go	111-131	未定位			-
+H-g14-dp-DP06	sing-tun	stack_system.go	199-204	变更	8a952de0ce69f55d8ab9b542ef196046267a58e9	898ca5bc13fa97146798540f7dd48757e04db564	-
+H-g14-dp-DP06	JiejieBox	protocol/tun/inbound.go	1228	变更	54d322f4c21bbe16f346303ca67e37e94d87dc35	8b5682bfc652bc4410f546debd2e0d6b149f7fad	:1254 Inet4RouteAddress:                     inet4RouteAddress,
+H-g14-dp-DP08	JiejieBox	test/masque_test.go	157-171	变更	8e448fa67e7a1b9590862d3fc7ffad8293209b13	2efe5651d06c292481c28e24044578e2d48f1426	:162 func TestMASQUESelfToSelf(t *testing.T) {
+H-g14-dp-DP08	JiejieBox	transport/http/client_h2.go	20-80	变更	6ff3e55ca5643f788c7940f530b033eb97e09c88	735ddfe16faf537d8c764d7bfe07f784c8d985f0	-
+H-g14-dp-DP08	?	transport/http/client_h2.go	41-79	未定位			-
+H-g14-dp-DP08	JiejieBox	transport/http/extended_connect_legacy.go	11-18	同blob	997c318b36ad92ef666b2531481c4a677cbadff0	997c318b36ad92ef666b2531481c4a677cbadff0	:11 const extendedConnectAvailable = true
+H-g14-dp-DP09	JiejieBox	test/masque_test.go	202-205	变更	8e448fa67e7a1b9590862d3fc7ffad8293209b13	2efe5651d06c292481c28e24044578e2d48f1426	:289 func TestMASQUEPacketTooBig(t *testing.T) {
+H-g14-dp-DP09	JiejieBox	protocol/masque/client.go	141-196	变更	923614e86e2034c00f0b02b3ea7241835a71d9fe	4dcc4baa73b9f94b2e9b8acfbdc8eb2686556c82	:141 func derivedOuterInitialPacketSize(mtu uint32) int {
+H-g14-dp-DP09	JiejieBox	option/masque.go	18	变更	1a565172f1d5be985c7a74d393ba8dd74cc0f9c9	0e8635581b1674499280c8a974ac275a92f288b4	":17 MTU          uint32         `json:""mtu,omitempty""`"
+H-g14-dp-DP09	JiejieBox	transport/masque/session.go	583-596	变更	93029e3b1d31887e6d4eed5c983fb4ccc7b60966	3134baca5d36f95540b06bc50c4b6cee7d7e7e6b	:664 kind, maxPayloadSize := classifyDatagramError(err)
+H-g14-dp-DP09	JiejieBox	transport/masque/server.go	251-255	变更	43d3bc02f29f2a83d0620ca4c042d1f7ec35aa2d	2095e25d8943a64fc7c8b61ff841d643970986e3	:437 current.queue = s.handler.NewOutboundQueue(func(packetBuffers []*buf.Buffer) {
+H-g14-dp-DP09	?	transport/masque/server.go	304-312	未定位			-
+H-g14-dp-DP09	JiejieBox	transport/masque/client.go	833	变更	369f24aa11021b9dd1dd4a6d94709b1cc82d9d3e	2a47c8826c848d41e58a0a518c52a988d253bf2d	-
+H-g14-dp-DP09	?	transport/masque/server.go	597-617	未定位			-
+H-g14-dp-DP10	JiejieBox	transport/v2rayquic/client.go	396-416	同blob	3a376965213fad497d01e8d51abdb72f17ffc119	3a376965213fad497d01e8d51abdb72f17ffc119	-
+H-g14-dp-DP10	?	transport/v2rayquic/client.go	470-520	未定位			-
+H-g14-dp-DP10	?	transport/v2rayquic/client.go	522-548	未定位			-
+H-g14-dp-DP10	?	transport/v2rayquic/client.go	553-617	未定位			-
+H-g14-dp-DP10	?	transport/v2rayquic/client.go	774-804	未定位			-
+H-g14-dp-DP10	JiejieBox	transport/v2rayquic/client_shared_offer_test.go	177-252	同blob	b7594432b2feb85ae02800e2b355ede127844e2b	b7594432b2feb85ae02800e2b355ede127844e2b	:177 func TestAWaiterCancellationDoesNotTearDownTheSharedDial(t *testing.T) {
+H-g14-dp-DP11	JiejieBox	transport/v2rayxhttp/xmux.go	41-171	变更	a0189d3f8d49dff745dca4c3691088a81fe2a5dd	be365529ea22dcafc4b2201f335d23b683ab18b5	-
+H-g14-dp-DP11	?	transport/v2rayxhttp/xmux.go	640-666	未定位			-
+H-g14-dp-DP11	?	transport/v2rayxhttp/xmux.go	736-809	未定位			-
+H-g14-dp-DP11	JiejieBox	transport/v2rayxhttp/client.go	346-393	变更	e8b34f4f5643d0cf5c26a2505f71521813eedd14	d2d5f60c01f0c123cb8427a32ec2d4ff826fb546	:354 func (c *Client) DialContext(ctx context.Context) (net.Conn, error) {
+H-g14-dp-DP11	JiejieBox	transport/v2rayxhttp/xmux_close_boundary_test.go	17-58	同blob	dbb1ee48b007c770be36c5e2db142721dd8318c3	dbb1ee48b007c770be36c5e2db142721dd8318c3	:17 func TestXmuxDoesNotOpenAConnectionAfterClose(t *testing.T) {
+H-g14-dp-DP12	JiejieBox	route/conn.go	529-530	变更	8a2a4e8c46ab02242c7a866bb95a6af8da8adc91	5db058c09698024fe7940b506d2edcfaeefcaa5a	-
+H-g14-dp-DP12	?	route/conn.go	916-917	未定位			-
+H-g14-dp-DP12	JiejieBox	route/route.go	253	变更	223f9b8cdf10f5941d3dd9830837eaf50d48a80c	8e895a43042a7c7dc18861b5fddbba55b2393429	-
+H-g14-dp-DP12	JiejieBox	box.go	929-942	变更	ba53aadc6f9bdc2a12af95d9953195d4a68f8344	5468faa4c2723fe7e4247ff659be6cb1b3010aed	-
+H-g14-dp-DP12	JiejieBox	common/resourceguard/admission.go	33-49	变更	834397cacd0b332d20c274ed20eb694745d758c6	5d18ff6eb112cc7e7dc2100c0242b098be32ea1b	:33 func (g *Guard) AdmitCreation(ctx context.Context, key string, create func(context.Context) error) error
+H-g14-dp-DP12	JiejieBox	common/tls/client.go	186-202	变更	e8334dc36e7db715e4bae9f024a0e94740fcd484	ebd78046b0f265f90f7a9cd2be221a70f96f2cdc	:213 func handshakeWithAdmissionFor(ctx context.Context, key string, dial func(ctx context.Context) (Conn, err
+H-g14-dp-DP12	JiejieBox	adapter/inbound.go	118-139	变更	3f5bf8bad2137c0030852d6d14e09be6d0cf86d8	45a7afcb336fc3464629c7b35ec15ce1b32d8c61	-
+H-g14-dp-DP12	JiejieBox	protocol/masque/client.go	318	变更	923614e86e2034c00f0b02b3ea7241835a71d9fe	4dcc4baa73b9f94b2e9b8acfbdc8eb2686556c82	:318 httpClient, err := http.NewClientWithTLS(ctx, logger, httpDialer, options.ServerOptions, common.PtrValueO
+H-g14-dp-NEW-DP-01	JiejieBox	test/masque_test.go	157-171	变更	8e448fa67e7a1b9590862d3fc7ffad8293209b13	2efe5651d06c292481c28e24044578e2d48f1426	:162 func TestMASQUESelfToSelf(t *testing.T) {
+H-g14-dp-NEW-DP-01	?	test/masque_test.go	202-205	未定位			-
+H-g14-dp-NEW-DP-01	JiejieBox	docs/fork/phase-03-quic-dual-fork-masque.md	89-94	同blob	f6332fe0265f8c9458b546d3021c9fc88f8653ff	f6332fe0265f8c9458b546d3021c9fc88f8653ff	:89 Not passed, and pre-existing:
+H-g14-dp-NEW-DP-02	?	Go/mod-cache/golang.org/x/net@v0.62.0/http2/client_conn_pool.go	85-98	未定位			-
+H-g14-dp-NEW-DP-02	?	Go/mod-cache/golang.org/x/net@v0.62.0/http2/client_conn_pool.go	101-131	未定位			-
+H-g14-dp-NEW-DP-02	?	Go/mod-cache/golang.org/x/net@v0.62.0/http2/client_conn_pool.go	282-301	未定位			-
+H-g14-dp-NEW-DP-02	JiejieBox	transport/v2rayxhttp/http2.go	60-66	同blob	aec0d2101416dd753f9c94cf2b502339ebe9a972	aec0d2101416dd753f9c94cf2b502339ebe9a972	:60 func newHTTP2Transport(tlsDialer tls.Dialer, keepAlivePeriod time.Duration) *http2.Transport {
+H-g14-dp-NEW-DP-02	JiejieBox	transport/v2rayxhttp/conn.go	162	变更	39d246dd6087c649cc1b6e680124a2cfa0cfad72	fd185d60b11782346ac97720a27b2e771d064b79	-
+H-g14-dp-NEW-DP-02	?	transport/v2rayxhttp/conn.go	356	未定位			-
+H-g14-dp-NEW-DP-03	JiejieBox	route/conn_halfclose_diagnostics.go	139-195	同blob	7989c6fe8a22f8819ae3ad7fccee33dede5ae484	7989c6fe8a22f8819ae3ad7fccee33dede5ae484	-
+H-g14-dp-NEW-DP-03	JiejieBox	route/conn.go	358-362	变更	8a2a4e8c46ab02242c7a866bb95a6af8da8adc91	5db058c09698024fe7940b506d2edcfaeefcaa5a	-
+H-g15-h-H20	JiejieBox	common/tlsspoof/raw_linux.go	33-55	同blob	f527057dec7be8629ab288d5f9ec749e4882e7a6	f527057dec7be8629ab288d5f9ec749e4882e7a6	:33 func newRawSpoofer(conn net.Conn, method Method) (rawSpoofer, error) {
+H-g15-h-H20	?	common/tlsspoof/raw_linux.go	57-76	未定位			-
+H-g15-h-H20	JiejieBox	common/tlsspoof/raw_unix.go	13-26	同blob	7ab1d44a277e8dc4ebfa8e9f869e375d44cdc12a	7ab1d44a277e8dc4ebfa8e9f869e375d44cdc12a	:13 func openIPv4RawSocket(dst netip.AddrPort) (int, unix.Sockaddr, error) {
+H-g15-h-H20	JiejieBox	protocol/redirect/redirect.go	67	同blob	dae2f021455d567598673ceac949953c11f4a6a6	dae2f021455d567598673ceac949953c11f4a6a6	:67 metadata.OriginDestination = metadata.Destination
+H-g15-h-NEW-H-02	JiejieBox	common/routeflow/reach.go	25	同blob	5f5dd6531cabc5e31f42788a9e4143bcf5955496	5f5dd6531cabc5e31f42788a9e4143bcf5955496	-
+H-g15-h-NEW-H-02	?	common/routeflow/reach.go	41	未定位			-
+H-g15-h-NEW-H-02	?	common/routeflow/reach.go	203-209	未定位			-
+H-g15-h-NEW-H-02	?	common/routeflow/reach.go	224-226	未定位			-
+H-g2-p-P03	?	Go/mod-cache/.../mieru/v3@v3.39.1-0.20261202093423-68aa038ab582/pkg/protocol/mux.go	445-498	未定位			-
+H-g2-p-P03	sing-vmess	mux.go	724-797	旧blob未定位		cb0b8f9eb41c39080789ee8600f38f54acb5301c	-
+H-g2-p-P03	?	mux.go	818-838	未定位			-
+H-g2-p-P03	JiejieBox	protocol/mieru/dialer.go	76-89	变更	c487675f7f198ce58ef96f0ad17e865bbed83fe6	1091209c8f469cff858f911c747d0f53b71e696e	-
+H-g2-p-P05	?	Go/mod-cache/.../mieru/v3@...68aa038ab582/pkg/protocol/mux.go	818-838	未定位			-
+H-g2-p-P05	sing-vmess	mux.go	494-496	旧blob未定位		cb0b8f9eb41c39080789ee8600f38f54acb5301c	-
+H-g2-p-P05	JiejieBox	protocol/mieru/idle_underlay_test.go	140-168	同blob	2711bc2646a65ae6caf61ca29df425c307e5b610	2711bc2646a65ae6caf61ca29df425c307e5b610	-
+H-g2-p-P05	JiejieBox	protocol/mieru/fallback.go	309-310	变更	12c5beb4a77f75eb3b5657f02e60d23e6e302c87	c5c77a0bf450c708a61dc9972a14bf5a1ae19f87	":309 strings.Contains(message, ""AddSession() failed"") {"
+H-g2-p-P06	?	Go/mod-cache/.../mieru/v3@...68aa038ab582/pkg/protocol/underlay_stream.go	141-163	未定位			-
+H-g2-p-P06	?	underlay_stream.go	500-516	未定位			-
+H-g2-p-P10	JiejieBox	transport/masque/client.go	526-548	变更	369f24aa11021b9dd1dd4a6d94709b1cc82d9d3e	2a47c8826c848d41e58a0a518c52a988d253bf2d	:738 func (c *Client) WaitReady(ctx context.Context) error {
+H-g2-p-P10	?	transport/masque/client.go	530-539	未定位			-
+H-g2-p-P10	?	transport/masque/client.go	356-360	未定位			-
+H-g2-p-P10	?	transport/masque/client.go	433	未定位			-
+H-g2-p-P10	?	transport/masque/client.go	565-574	未定位			-
+H-g2-p-P10	JiejieBox	protocol/masque/client.go	738-748	变更	923614e86e2034c00f0b02b3ea7241835a71d9fe	4dcc4baa73b9f94b2e9b8acfbdc8eb2686556c82	:760 func (c *ClientEndpoint) waitReady(ctx context.Context) error {
+H-g2-p-P11	JiejieBox	protocol/masque/pref64.go	8-24	同blob	26a09b77f05864ab66bd860f5fb866bb8ea68e96	26a09b77f05864ab66bd860f5fb866bb8ea68e96	-
+H-g2-p-P11	?	protocol/masque/pref64.go	31-71	未定位			-
+H-g2-p-P11	JiejieBox	docs/masque.md	12	同blob	e3929aed09564dea9925d4406f496580413aed32	e3929aed09564dea9925d4406f496580413aed32	:12 DNS_ASSIGN and PREF64 state (recorded only; no DNS64/NAT64 synthesis).
+H-g2-p-P11	JiejieBox	docs/configuration/endpoint/masque-client.md	121-127	变更	683e505e1a590d7917ca061e900914591feb3ab2	e4043e13da7dcdf2e244b147e861f5769ead1657	:121 ## Server-assigned DNS and PREF64
+H-g2-p-P12	JiejieBox	docs/final-audit/udp-evidence-final/FINAL-STATUS.md	29	同blob	70d5cf0a939c4b91d2310cdaaa5689cf756ce457	70d5cf0a939c4b91d2310cdaaa5689cf756ce457	:29 - MASQUE 500 pps 1 %: 36.6-51.3 % loss, complete quiet; target ingress also short.
+H-g2-p-P12	JiejieBox	docs/final-audit/udp-evidence-final/results/b8-evidence-final/table.md	18-20	同blob	fb36c8bec6b5beed0a88699e7083ff9c6cab032b	fb36c8bec6b5beed0a88699e7083ff9c6cab032b	:18 | masque-connect-ip | 500 | 8000 | 2500 | 1218 | 1232 | 1282 | 51.28 | complete_quiet |
+H-g2-p-P12	JiejieBox	docs/final-audit/closure/results/b8-rate/curve.md		同blob	275b9bd13816d2b2faed9809e421679e78fd281b	275b9bd13816d2b2faed9809e421679e78fd281b	-
+H-g2-p-P13	JiejieBox	docs/final-audit/udp-evidence-final/FINAL-STATUS.md	32	同blob	70d5cf0a939c4b91d2310cdaaa5689cf756ce457	70d5cf0a939c4b91d2310cdaaa5689cf756ce457	:32 - TrustTunnel 500 pps 1 %: 8 s leaves 1/3 reps tail-active; at 12 s all 2500
+H-g2-p-P13	JiejieBox	docs/final-audit/udp-evidence-final/results/b8-evidence-final/table.md	30-35	同blob	fb36c8bec6b5beed0a88699e7083ff9c6cab032b	fb36c8bec6b5beed0a88699e7083ff9c6cab032b	-
+H-g2-p-P13	JiejieBox	docs/final-audit/closure/results/b8-rate/curve.md	42-53	同blob	275b9bd13816d2b2faed9809e421679e78fd281b	275b9bd13816d2b2faed9809e421679e78fd281b	:42 | trusttunnel-h2 | 500 | 2000.5 | 2500 | 1567 | 1621 | 933 |  | legacy_incomplete |
+H-g2-p-P14	JiejieBox	transport/v2rayxhttp/xmux.go	787-802	变更	a0189d3f8d49dff745dca4c3691088a81fe2a5dd	be365529ea22dcafc4b2201f335d23b683ab18b5	:832 if m.connections > 0 && len(m.clients) < m.connections {
+H-g2-p-P14	?	transport/v2rayxhttp/xmux.go	510	未定位			-
+H-g2-p-P14	?	transport/v2rayxhttp/xmux.go	856-858	未定位			-
+H-g2-p-P14	?	transport/v2rayxhttp/xmux.go	819-823	未定位			-
+H-g2-p-P15	JiejieBox	transport/v2rayxhttp/register.go	24-28	同blob	122cb974186053cf199cd864fcd2518320b3a619	122cb974186053cf199cd864fcd2518320b3a619	-
+H-g2-p-P15	JiejieBox	option/v2ray_transport.go	15	同blob	9059c215c4533bfd90257a9e48dd26c1a7277a95	9059c215c4533bfd90257a9e48dd26c1a7277a95	":15 Type               string                  `json:""type"" enum:""http,ws,quic,grpc,httpupgrade,xhttp""`"
+H-g2-p-P15	JiejieBox	docs/final-audit/ISSUE-LEDGER.md	14	同blob	f86af870d2b1b0745b107ed113fc9ce09ef0e97d	f86af870d2b1b0745b107ed113fc9ce09ef0e97d	:14 | B1 | XHTTP has no in-fork server transport | Medium | MITIGATED | reference Xray 26.9.30 server; cells
+H-g2-p-P16	JiejieBox	transport/v2rayxhttp/browser.go	247-254	同blob	5b176a8a786ce16221c146ebfcbe70267168577c	5b176a8a786ce16221c146ebfcbe70267168577c	":247 if header.Get(""Priority"") == """" {"
+H-g2-p-P16	quic-go	send_stream.go	849-860	同blob	3a8eedddc4af5034525ab2eadc9cc0862bf004c1	3a8eedddc4af5034525ab2eadc9cc0862bf004c1	-
+H-g2-p-P16	JiejieBox	docs/masque.md	45-52	同blob	e3929aed09564dea9925d4406f496580413aed32	e3929aed09564dea9925d4406f496580413aed32	:45 CONNECT and ordinary requests share one HTTP/3 connection but **do not share a lifecycle**:
+H-g2-p-NEW-P-02	?	Go/mod-cache/.../mieru/v3@...68aa038ab582/pkg/protocol/mux.go	477-488	未定位			-
+H-g2-p-NEW-P-02	?	pkg/protocol/scheduler.go	41-50	未定位			-
+H-g2-p-NEW-P-02	?	pkg/protocol/scheduler.go	53-58	未定位			-
+H-g2-p-NEW-P-02	?	pkg/protocol/scheduler.go	82-96	未定位			-
+H-g2-p-NEW-P-03	JiejieBox	transport/trusttunnel/client.go	1772	变更	a4e85ca2d8bcd4475bbf18c56e3f34483c9910fc	99ab785446cb1810e11f4ef52fc9ec4c285e6202	-
+H-g2-p-NEW-P-03	JiejieBox	transport/trusttunnel/service.go	508	变更	a01f54d02b9a2c4235cbf0464cf995e9b0921e48	cd3b4a6f9ac9cef5775988b456e4b3cca4bcf4d0	:580 func (c *ServerConn) CloseWrite() error {
+H-g2-p-NEW-P-03	JiejieBox	transport/trusttunnel/half_close_test.go	68	同blob	4b9e87e59839c20c1da93c3b6b9c185639caf5c2	4b9e87e59839c20c1da93c3b6b9c185639caf5c2	:68 func TestStreamConnCloseWriteKeepsTheReadHalf(t *testing.T) {
+H-g2-p-NEW-P-03	sing-vmess	vless/vision.go	38	变更	87cd030117363979419725e047d64fa4feae8e2e	8a4cecabc4ccb5c3d8b5b283fccdb696c1020ee7	:51 type VisionConn struct {
+H-g2-p-NEW-P-03	?	vless/vision.go	407	未定位			-
+H-g2-p-NEW-P-03	sing	common/network/conn.go	224-235	旧blob未定位		ab3961f1e491fb70da9284a0bc63bef41b6cfa0b	-
+H-g2-p-NEW-P-04	JiejieBox	docs/coupling/ISSUES.md	126-137	同blob	67c8ea6b8aceac20174c18f151d5e846f747204d	67c8ea6b8aceac20174c18f151d5e846f747204d	:126 tests. Rationale and rejected option (b) in `docs/coupling/DECISIONS.md` D-4.
+H-g2-p-NEW-P-04	JiejieBox	docs/final-audit/ISSUE-LEDGER.md	25	同blob	f86af870d2b1b0745b107ed113fc9ce09ef0e97d	f86af870d2b1b0745b107ed113fc9ce09ef0e97d	:25 | F-05 | MASQUE endpoint has no `Close`; a duplicate-tag loser leaks its HTTP client; teardown runs throu
+H-g2-p-NEW-P-04	JiejieBox	adapter/endpoint/manager.go	85-90	变更	c196a0565cb46eeefbcbb65582d0ec582f863738	a998d525671ef730881a7918cdc83481477379c0	-
+H-g2-p-NEW-P-04	?	mieru/v3@.../pkg/protocol/underlay_base.go	146-181	未定位			-
+H-g3-dm-D05	sing	service/pause/default.go	35	同blob	51fed772f957241276bfaf9a897dda557ed6c970	51fed772f957241276bfaf9a897dda557ed6c970	-
+H-g3-dm-D05	?	Go/mod-cache/github.com/!piggy-!cat-bit-shadow/sing@v0.9.6-0.20261202045259-0b1cc6d4448f/service/pause/default.go	141	未定位			-
+H-g3-dm-D05	JiejieBox	route/network.go	687	变更	dffc34040c1b248eeaaea81afcf322ee322b0ee8	1193ada53fa91b11d2ca1d5c3360e8c9d6c9094c	-
+H-g3-dm-D09	JiejieBox	docs/fork/non-self-managed-dependencies.md	21	变更	c7229a1db4fed3188133a3eea8168c6b0a3590c5	de8f7928def8ff155cfcdf8f941af211147acfb6	:21 | Repository | Pin (root and `test`) | Consumed by | Why it is not forked | Upstream change the pin carri
+H-g3-dm-D09	JiejieBox	release/cronet-provenance.txt	1	变更	a874b3382eac6788355f47e3917e2113edaeb3fb	efb417ba6bb3804f01ca2761e0d8a56aeb73f1a2	:1 # Native cronet archives a release build links, by module path and content.
+H-g3-dm-D09	JiejieBox	go.mod	254	变更	a6eabe72ebd03eaef700f0d22fafffc361f08a1d	aa60b807f1dfec98ac8b76abee0bdc877b243e8c	-
+H-g3-dm-M01	sing-tun	udp_nat.go	46	变更	2e5ee13b6f747695ac742e26e299e0e6ce5148f8	8156b7f72fc6a0968cee001a869ec95ed940c803	:46 type UDPNatOptions struct {
+H-g3-dm-M01	?	udp_nat.go	59	未定位			-
+H-g3-dm-M01	?	udp_nat.go	60	未定位			-
+H-g3-dm-M01	?	udp_nat.go	122	未定位			-
+H-g3-dm-M01	sing-tun	flow_dispatch.go	32	旧blob未定位		978e1ce04c63c5c596eeac54ed92c61f6b4ecca4	-
+H-g3-dm-M01	sing-tun	dispatcher_stats.go	44	旧blob未定位		1868a75a2b17072b2745aa027bdc97844ce94a10	-
+H-g3-dm-M01	sing-tun	stack_go.go	279	旧blob未定位		21072bd1eb547c9b501de8eed0b8957909952d07	-
+H-g3-dm-M02	sing-tun	stack_go_udp.go	230	变更	972a483709002d977719d47817a0f3e4a40bfedf	a4a0a59c89ab72a640f0ee324e65d810cbe05115	:240 snapshot:        slices.Clone(data.packet),
+H-g3-dm-M02	?	stack_go_udp.go	469	未定位			-
+H-g3-dm-M02	?	stack_go_udp.go	477	未定位			-
+H-g3-dm-M02	?	stack_go_udp.go	501	未定位			-
+H-g3-dm-M02	JiejieBox	docs/audits/resource-governance/rg-deferred-closure-2026-11-14/04_NAT_FIRST_PACKET_DECISION.md	34	同blob	2d08379d74483245eaa01e5fb75a39be580b49ff	2d08379d74483245eaa01e5fb75a39be580b49ff	:34 ## 3. 为什么不做账本
+H-g3-dm-M02	sing-tun	udp_nat.go	123	旧blob未定位		8156b7f72fc6a0968cee001a869ec95ed940c803	-
+H-g3-dm-M03	sing-tun	stack_go.go	288	变更	8f6a7ec19159e4ef44cc279886bc7588a7bc91dc	21072bd1eb547c9b501de8eed0b8957909952d07	:306 natCount = min(uint32(len(queues)), maxSize)
+H-g3-dm-M03	sing-tun	udp_nat.go	60-62	变更	2e5ee13b6f747695ac742e26e299e0e6ce5148f8	8156b7f72fc6a0968cee001a869ec95ed940c803	-
+H-g3-dm-M03	JiejieBox	protocol/redirect/tproxy.go	52	变更	5e9e00fe2796c99e0b20402b5586beaad0806a9c	b31b28329146e040b9dce8ef758659ea60e1ea6e	:52 } else {
+H-g3-dm-M04	sing-tun	udp_nat_stats.go	16	同blob	4f774400be359abcb0cd90252ba0184229c16628	4f774400be359abcb0cd90252ba0184229c16628	:16 type UDPNatStats struct {
+H-g3-dm-M04	?	udp_nat_stats.go	29	未定位			-
+H-g3-dm-M04	sing-tun	dispatcher_stats.go	18	旧blob未定位		1868a75a2b17072b2745aa027bdc97844ce94a10	-
+H-g3-dm-M04	?	dispatcher_stats.go	30	未定位			-
+H-g3-dm-M09	JiejieBox	common/resourceguard/guard.go	284	变更	2178568f868cc02153c1f141a8ed97dd345adf97	03eb071566c0cb27a7b0defad3f2a0e069ec69ee	-
+H-g3-dm-M09	JiejieBox	box_buildgate.go	59-70	变更	6fd291b3baedafc087032442a933110a3c4ef282	4f67dc38560d0f3f0aa5cfdabae5f4dc9e864b43	-
+H-g3-dm-M09	JiejieBox	adapter/outbound/reclaim.go	398-406	变更	169a6c09aefb8f0469d33f5c9b09c560f1c85532	c2176ec05fd5d9874b13132eed0440b2109482cd	-
+H-g3-dm-M10	JiejieBox	box_buildgate.go	48	变更	6fd291b3baedafc087032442a933110a3c4ef282	4f67dc38560d0f3f0aa5cfdabae5f4dc9e864b43	:48 Queue: buildGateQueue,
+H-g3-dm-M10	JiejieBox	common/buildgate/buildgate.go	166	变更	1dd229cd9046fe5bb2f1b9d11f1679a0642b960f	81183def7fb12781e70633613a1fd60cf2474bae	:182 func NewWithPressure(config resourceguard.Config, pressure func() resourceguard.Level) *Gate {
+H-g3-dm-M10	?	common/buildgate/buildgate.go	170	未定位			-
+H-g3-dm-M10	JiejieBox	common/resourceguard/guard.go	222	变更	2178568f868cc02153c1f141a8ed97dd345adf97	03eb071566c0cb27a7b0defad3f2a0e069ec69ee	:263 if config.InteractiveReserve < 0 {
+H-g3-dm-M10	?	common/resourceguard/guard.go	96	未定位			-
+H-g3-dm-M11	JiejieBox	common/resourceguard/guard.go	270	变更	2178568f868cc02153c1f141a8ed97dd345adf97	03eb071566c0cb27a7b0defad3f2a0e069ec69ee	-
+H-g3-dm-M11	?	common/resourceguard/guard.go	408	未定位			-
+H-g3-dm-M11	?	common/resourceguard/guard.go	413	未定位			-
+H-g3-dm-M11	JiejieBox	protocol/anytls/outbound.go	129	同blob	6f1f5bd1abeffcb84c02bb1a14b46e27fa1a5fcd	6f1f5bd1abeffcb84c02bb1a14b46e27fa1a5fcd	:129 h.guard.RegisterShed(client.CloseIdleConnections)
+H-g3-dm-M11	JiejieBox	protocol/trusttunnel/outbound.go	157	变更	5d2ea509d522fbd6d456f6824961abef9500bdbd	5e143c6712725a88660cf74f528e834cb61c53fc	:157 guard.RegisterShed(client.CloseIdleConnections)
+H-g3-dm-M11	JiejieBox	service/oomkiller/timer.go	264	变更	a10a3473eb258881b852fb991ba9b444248cb8f4	dc363efb98ed4c8457c5263de999271355db2a1e	:399 recorder        *Recorder
+H-g3-dm-M11	?	service/oomkiller/timer.go	795	未定位			-
+H-g3-dm-M11	?	service/oomkiller/timer.go	1134	未定位			-
+H-g3-dm-M11	JiejieBox	protocol/naive/outbound.go	453	变更	8886690821a353e2edf7d9428e5f739b003e353a	3f1f71c7c361d8d6d634ac7ee62cf9a19b04f1da	:463 func registerNaiveShedHook(guard *resourceguard.Guard, client poolCloser) {
+H-g3-dm-M12	JiejieBox	common/resourceguard/guard.go	52	变更	2178568f868cc02153c1f141a8ed97dd345adf97	03eb071566c0cb27a7b0defad3f2a0e069ec69ee	-
+H-g3-dm-M12	?	common/resourceguard/guard.go	95	未定位			-
+H-g3-dm-M12	JiejieBox	common/resourceguard/gate.go	175	同blob	adb938c1af9473cb5bc15ed20378c41fd845e683	adb938c1af9473cb5bc15ed20378c41fd845e683	:175 reserve = 0
+H-g3-dm-M12	JiejieBox	common/resourceguard/growth.go	128	变更	24800c481d72f3d5484a2a4e8137e082e8634acc	870c0f27f7c2983d28f07a14e11ff1ceb252973f	-
+H-g3-dm-M12	?	common/resourceguard/growth.go	151	未定位			-
+H-g3-dm-M13	JiejieBox	route/conn_reclaim.go	444	变更	61d8d5bc1bd0a83c93df1143b91739a1723d8e47	5620fd198c47028b03ecd109d3eb8de5470426da	-
+H-g3-dm-M13	?	route/conn_reclaim.go	451	未定位			-
+H-g3-dm-M13	JiejieBox	adapter/connection_admission.go	15	同blob	a5cb8561c09032a6d9f1c696e8e98f1f5839bffc	a5cb8561c09032a6d9f1c696e8e98f1f5839bffc	:15 type ConnectionTicket interface {
+H-g3-dm-M13	JiejieBox	common/resourceguard/admission.go	24	变更	834397cacd0b332d20c274ed20eb694745d758c6	5d18ff6eb112cc7e7dc2100c0242b098be32ea1b	-
+H-g3-dm-M13	?	common/resourceguard/admission.go	25	未定位			-
+H-g3-dm-M15	JiejieBox	common/resourceguard/gate.go	426	同blob	adb938c1af9473cb5bc15ed20378c41fd845e683	adb938c1af9473cb5bc15ed20378c41fd845e683	-
+H-g3-dm-M15	?	common/resourceguard/gate.go	452	未定位			-
+H-g3-dm-M15	?	common/resourceguard/gate.go	456	未定位			-
+H-g3-dm-M15	JiejieBox	common/resourceguard/permit_wait_test.go	32	同blob	aa1e6b06f74ee7ebcf41f5e2279ad43900fbd4ba	aa1e6b06f74ee7ebcf41f5e2279ad43900fbd4ba	:32 require.Less(t, permit.Wait(), 10*time.Millisecond,
+H-g3-dm-M16	JiejieBox	adapter/residency.go	120	同blob	15a61e665299454c351b7d201eb5fe0f03435169	15a61e665299454c351b7d201eb5fe0f03435169	:120 type ResidencyLedger struct {
+H-g3-dm-M16	?	adapter/residency.go	157	未定位			-
+H-g3-dm-M16	?	adapter/residency.go	236	未定位			-
+H-g3-dm-M16	JiejieBox	adapter/outbound/reclaim.go	292	变更	169a6c09aefb8f0469d33f5c9b09c560f1c85532	c2176ec05fd5d9874b13132eed0440b2109482cd	:319 type ReclaimResult struct {
+H-g3-dm-M16	?	adapter/outbound/reclaim.go	297	未定位			-
+H-g3-dm-M16	JiejieBox	adapter/outbound/lazy.go	896	变更	0c6e3a04c0efc7d6080916c9a5a2600d212fa26f	5725da4616d2c9f136fb616c5f26ceedbb03407c	-
+H-g3-dm-M16	JiejieBox	protocol/wireguard/residency_budget.go	42	同blob	dca858b7adcbc2d4f712b2b32c0877bbcbd4d7de	dca858b7adcbc2d4f712b2b32c0877bbcbd4d7de	-
+H-g3-dm-M16	JiejieBox	protocol/masque/residency_budget.go	33	同blob	94fa168e19690784cb1a9cfd5f504a17604eccae	94fa168e19690784cb1a9cfd5f504a17604eccae	-
+H-g3-dm-M16	JiejieBox	protocol/tailscale/residency_budget.go	36	同blob	cc17a7406f91f8ad6c563f95d898e2a8123c3fe7	cc17a7406f91f8ad6c563f95d898e2a8123c3fe7	-
+H-g4-llx-L01	JiejieBox	adapter/lifecycle.go	206-231	同blob	d302dc76bd0bbf277c70be37c9d8ad5f8e852e93	d302dc76bd0bbf277c70be37c9d8ad5f8e852e93	:206 if s.children == nil {
+H-g4-llx-L01	?	adapter/lifecycle.go	330-345	未定位			-
+H-g4-llx-L01	JiejieBox	protocol/openvpn/client.go	642-646	变更	d68e9565ea7cf41f5a00bbd63b009ed24520cb3c	8981ffaa297402c741f63658d754e697eaf53ea9	:643 var loopGroup sync.WaitGroup
+H-g4-llx-L01	JiejieBox	protocol/openconnect/client.go	452-456	变更	45f67bd6006f1187b8ec422a8f5ae73261d0f11b	7eb04597ed7e8e2c87df7a749861e4b132989f1e	:445 e.client = client
+H-g4-llx-L01	JiejieBox	route/network.go	1821-1842	变更	dffc34040c1b248eeaaea81afcf322ee322b0ee8	1193ada53fa91b11d2ca1d5c3360e8c9d6c9094c	-
+H-g4-llx-L01	?	route/network.go	524	未定位			-
+H-g4-llx-L02	JiejieBox	route/network.go	558-573	变更	dffc34040c1b248eeaaea81afcf322ee322b0ee8	1193ada53fa91b11d2ca1d5c3360e8c9d6c9094c	-
+H-g4-llx-L02	?	route/network.go	650-658	未定位			-
+H-g4-llx-L02	?	route/network.go	680-700	未定位			-
+H-g4-llx-L02	?	route/network.go	524	未定位			-
+H-g4-llx-L05	JiejieBox	route/reference.go	408-422	变更	34f3856eeaf6d9f74b62b8cb3fc440548eb0760b	2d5063aae5bb4afc59ae02416f75082e8304f72d	-
+H-g4-llx-L05	?	route/reference.go	467-492	未定位			-
+H-g4-llx-L05	JiejieBox	adapter/outbound.go	312-350	变更	314f5bca37612048917e478d459b0ca262058d5e	b751ec09dc05049aa915636ae5332ce61fb4a0ce	-
+H-g4-llx-L05	JiejieBox	protocol/mieru/outbound.go		变更	bf82961c9f4691406d38c90dbda4566e3a72c374	a19eadaa5a63c3ed7a8bd77a1c1429384b892925	-
+H-g4-llx-L06	JiejieBox	route/reference.go	425-466	变更	34f3856eeaf6d9f74b62b8cb3fc440548eb0760b	2d5063aae5bb4afc59ae02416f75082e8304f72d	":528 kind:     ""outbound/"","
+H-g4-llx-L06	JiejieBox	protocol/wireguard/endpoint.go	234-238	变更	6b878c8fdb3f28c98f5492bd999827dd56464931	2d216f01770fea58567ac5fd642979456b75db3e	-
+H-g4-llx-L06	JiejieBox	protocol/openvpn/client.go	701-705	变更	d68e9565ea7cf41f5a00bbd63b009ed24520cb3c	8981ffaa297402c741f63658d754e697eaf53ea9	:702 func (c *ClientEndpoint) OnDemand() bool {
+H-g4-llx-L06	JiejieBox	protocol/openconnect/client.go	514-518	变更	45f67bd6006f1187b8ec422a8f5ae73261d0f11b	7eb04597ed7e8e2c87df7a749861e4b132989f1e	-
+H-g4-llx-L06	JiejieBox	protocol/tailscale/endpoint.go	669-683	变更	93ce9e63a880c8a8e6b6bbdc8393d5f18c787703	9bf183135ac69e68bd8a836cdf9a243774d82e83	-
+H-g4-llx-L06	JiejieBox	protocol/masque/client.go	726-730	变更	923614e86e2034c00f0b02b3ea7241835a71d9fe	4dcc4baa73b9f94b2e9b8acfbdc8eb2686556c82	:730 func (c *ClientEndpoint) OnDemand() bool {
+H-g4-llx-L07	JiejieBox	route/network.go	1583-1600	变更	dffc34040c1b248eeaaea81afcf322ee322b0ee8	1193ada53fa91b11d2ca1d5c3360e8c9d6c9094c	-
+H-g4-llx-L07	JiejieBox	route/conn_reclaim.go	105-108	变更	61d8d5bc1bd0a83c93df1143b91739a1723d8e47	5620fd198c47028b03ecd109d3eb8de5470426da	-
+H-g4-llx-L07	JiejieBox	transport/v2rayhttp/generation.go	15-34	同blob	225d66706d1ddda7fe404d3ba5ca196afedab741	225d66706d1ddda7fe404d3ba5ca196afedab741	-
+H-g4-llx-L12	JiejieBox	route/route.go	238	变更	223f9b8cdf10f5941d3dd9830837eaf50d48a80c	8e895a43042a7c7dc18861b5fddbba55b2393429	-
+H-g4-llx-L12	JiejieBox	common/dialer/default.go	1005	变更	ffe425ac7bb72bb6897824b58e8f65f388b4531f	0c583aaa784dbff32acfde1a9fe54ffc21a272d1	:1070 attribution.Rule = metadata.RouteRule
+H-g4-llx-L12	JiejieBox	dns/history_access.go	56-136	同blob	c1f820bdb84c4bd58c4ee975d6e76378d8287d61	c1f820bdb84c4bd58c4ee975d6e76378d8287d61	:56 func (r *Router) EnableHistory(options HistoryOptions) *History {
+H-g4-llx-L13	JiejieBox	daemon/config_recovery.go	3-19	同blob	897ea4675adca3eb38738a9d9118116d5849d1c8	897ea4675adca3eb38738a9d9118116d5849d1c8	-
+H-g4-llx-L13	?	daemon/config_recovery.go	35-77	未定位			-
+H-g4-llx-L13	JiejieBox	common/configtx/commit.go		同blob	6a0170df766aff754fbad7afe7dbfdfc7035b072	6a0170df766aff754fbad7afe7dbfdfc7035b072	-
+H-g4-llx-LX01	JiejieBox	docs/archive/2026-10-dev-cycle/ACTIVE_TCP_STALL_INVESTIGATION.md	180-224	同blob	07bee31329ba8235930722cb4e8a086373bf3576	07bee31329ba8235930722cb4e8a086373bf3576	:180 `RED` in the sense the brief asks for is **not** claimed for these five: they **pass against current
+H-g4-llx-LX01	JiejieBox	route/active_stall_backpressure_test.go		同blob	bc9737b0c124a1e391ecb65f0acf964f7b0785c4	bc9737b0c124a1e391ecb65f0acf964f7b0785c4	-
+H-g4-llx-LX01	JiejieBox	route/active_stall_discriminator_test.go		同blob	adbe1eca096e5e6b7b89b5d7921a171c403e4b97	adbe1eca096e5e6b7b89b5d7921a171c403e4b97	-
+H-g4-llx-LX04	JiejieBox	common/tls/utls_client.go	89-100	变更	ecba6a0734793df581535661554e1d788f83da95	0623e3aef019fe1cccde3c51ebaf12b018651236	-
+H-g4-llx-LX04	JiejieBox	common/tls/reality_key_share_test.go	316-330	变更	7452c0ae9af642bf17bc8c399f196ff36fe86c5b	e16cf365007ce3a9052cda3c93ce22700352e108	-
+H-g4-llx-LX04	JiejieBox	route/conn.go	571-592	变更	8a2a4e8c46ab02242c7a866bb95a6af8da8adc91	5db058c09698024fe7940b506d2edcfaeefcaa5a	:700 var spliced bool
+H-g4-llx-LX09	?	experimental/libbox/gomobile_surface_test.go	235-305	未定位			-
+H-g4-llx-LX09	?	experimental/libbox/gomobile_surface_test.go	348-427	未定位			-
+H-g4-llx-LX10	JiejieBox	transport/http/stream_conn.go	50-105	同blob	eb0139b486aef90d1e14d56a53c43500516cbfa1	eb0139b486aef90d1e14d56a53c43500516cbfa1	-
+H-g4-llx-LX10	JiejieBox	transport/http/client_h3_setup_context_test.go		同blob	3df015ce09a644a512b8db11eee2d47a3304110b	3df015ce09a644a512b8db11eee2d47a3304110b	-
+H-g4-llx-LX13	JiejieBox	route/route.go	1334-1356	变更	223f9b8cdf10f5941d3dd9830837eaf50d48a80c	8e895a43042a7c7dc18861b5fddbba55b2393429	:1350 result.Destination = netip.AddrPortFrom(newDestination, metadata.Destination.Port)
+H-g4-llx-LX13	JiejieBox	common/trafficcontrol/tracker.go	70-72	同blob	1a38908b4b0713713cb5f4fccbe4bad45d16c523	1a38908b4b0713713cb5f4fccbe4bad45d16c523	:70 chain := common.Map(metadata.OutboundChain, adapter.Outbound.Tag)
+H-g4-llx-LX13	JiejieBox	protocol/group/loadbalance_failover.go	777-899	同blob	addc361ff9601e64d584dacd4e603cf79cd8a668	addc361ff9601e64d584dacd4e603cf79cd8a668	-
+H-g4-llx-LX14	JiejieBox	route/conn_reclaim.go	38-72	变更	61d8d5bc1bd0a83c93df1143b91739a1723d8e47	5620fd198c47028b03ecd109d3eb8de5470426da	-
+H-g4-llx-LX14	?	route/conn_reclaim.go	265-271	未定位			-
+H-g4-llx-LX14	JiejieBox	route/network.go	1695	变更	dffc34040c1b248eeaaea81afcf322ee322b0ee8	1193ada53fa91b11d2ca1d5c3360e8c9d6c9094c	-
+H-g4-llx-LX14	JiejieBox	route/conn_reclaim_test.go	199	同blob	c8edcb02a3b95d5dd6aaaea267ec0b280de42890	c8edcb02a3b95d5dd6aaaea267ec0b280de42890	:199 if closed := h.manager.Reclaim(ReclaimIdle); closed != 0 {
+H-g4-llx-NEW-L-01	JiejieBox	route/network.go	1786-1843	变更	dffc34040c1b248eeaaea81afcf322ee322b0ee8	1193ada53fa91b11d2ca1d5c3360e8c9d6c9094c	-
+H-g4-llx-NEW-L-03	JiejieBox	protocol/mieru/outbound.go		变更	bf82961c9f4691406d38c90dbda4566e3a72c374	a19eadaa5a63c3ed7a8bd77a1c1429384b892925	-
+H-g4-llx-NEW-L-03	JiejieBox	route/reference.go	408-422	变更	34f3856eeaf6d9f74b62b8cb3fc440548eb0760b	2d5063aae5bb4afc59ae02416f75082e8304f72d	-
+H-g4-llx-NEW-L-03	?	route/reference.go	467-492	未定位			-
+H-g4-llx-NEW-L-04	JiejieBox	route/network.go	524	变更	dffc34040c1b248eeaaea81afcf322ee322b0ee8	1193ada53fa91b11d2ca1d5c3360e8c9d6c9094c	:529 endpoint:          service.FromContext[adapter.EndpointManager](ctx),
+H-g4-llx-NEW-L-04	?	route/network.go	565-572	未定位			-
+H-g5-apple-A01	sing-box-for-apple	Library/Network/ExtensionPlatformInterface.swift	84	旧blob未定位		78b7f6714df99a1179633c6d2852e1099bae81bb	-
+H-g5-apple-A01	?	clients/apple:.../ExtensionPlatformInterface.swift	118-193	未定位			-
+H-g5-apple-A01	?	clients/apple:.../ExtensionPlatformInterface.swift	311	未定位			-
+H-g5-apple-A01	?	JiejieBox:protocol/tun/inbound.go	743-749	未定位			-
+H-g5-apple-A01	?	JiejieBox:protocol/tun/inbound.go	863-864	未定位			-
+H-g5-apple-A02	sing-box-for-apple	Library/Network/ExtensionPlatformInterface.swift	84	旧blob未定位		78b7f6714df99a1179633c6d2852e1099bae81bb	-
+H-g5-apple-A02	?	clients/apple:.../ExtensionPlatformInterface.swift	106-116	未定位			-
+H-g5-apple-A02	?	clients/apple:.../ExtensionPlatformInterface.swift	272	未定位			-
+H-g5-apple-A02	?	JiejieBox:experimental/libbox/tun.go	140-148	未定位			-
+H-g5-apple-A02	?	JiejieBox:protocol/tun/inbound.go	865-866	未定位			-
+H-g5-apple-A03	sing-box-for-apple	Library/Network/ExtensionPlatformInterface.swift	84	旧blob未定位		78b7f6714df99a1179633c6d2852e1099bae81bb	-
+H-g5-apple-A03	?	clients/apple:.../ExtensionPlatformInterface.swift	99-104	未定位			-
+H-g5-apple-A03	?	JiejieBox:protocol/tun/inbound.go	772-783	未定位			-
+H-g5-apple-A03	?	JiejieBox:protocol/tun/inbound.go	860	未定位			-
+H-g5-apple-A04	sing-box-for-apple	ApplicationLibrary/Service/ProfileUpdateTask.swift	4	旧blob未定位		0c10f2f0c0f9d717bc58723b6971108d0b0a3ba9	-
+H-g5-apple-A04	?	clients/apple:.../ProfileUpdateTask.swift	25	未定位			-
+H-g5-apple-A04	?	clients/apple:.../ProfileUpdateTask.swift	43	未定位			-
+H-g5-apple-A04	?	clients/apple:ApplicationLibrary/Service/UIProfileUpdateTask.swift	12-18	未定位			-
+H-g5-apple-A04	sing-box-for-apple	MacLibrary/ApplicationDelegate.swift	64	旧blob未定位		dd45d40ec6f144d212907ba6e9349f23d442d976	-
+H-g5-apple-A05	sing-box-for-apple	Library/Database/Profile+Update.swift	317	旧blob未定位		2812db2df2667504678b067c976b455f56f67306	-
+H-g5-apple-A05	?	clients/apple:.../Profile+Update.swift	487	未定位			-
+H-g5-apple-A05	?	clients/apple:.../Profile+Update.swift	711	未定位			-
+H-g5-apple-A05	sing-box-for-apple	Library/Network/ExtensionProvider.swift	774-781	旧blob未定位		b5ff16c763beaa02405fdb3e53971be90ffcfdf9	-
+H-g5-apple-A06	sing-box-for-apple	Library/Network/RootHelperXPC.swift	163	旧blob未定位		56bff6aa808e2f28d0de146ee74acbab3abf1daa	-
+H-g5-apple-A06	?	clients/apple:.../RootHelperXPC.swift	167-195	未定位			-
+H-g5-apple-A06	?	clients/apple:.../RootHelperXPC.swift	302-304	未定位			-
+H-g5-apple-A06	sing-box-for-apple	ApplicationLibrary/Service/UpdateManager.swift	131	旧blob未定位		d86dbd5f57839259cb6ceb2a040124a6d2a03481	-
+H-g5-apple-A06	sing-box-for-apple	HelperService/RootHelperService.swift	276	旧blob未定位		d9f76655ca4772b312cc4121c12f1673f4ba4681	-
+H-g5-apple-A07	sing-box-for-apple	Library/Network/JailbreakHelperManager.swift	10	旧blob未定位		7c49e94a387dd806d87b5f9a73a5658874a1d9e4	-
+H-g5-apple-A08	sing-box-for-apple	Library/Network/ExtensionPlatformInterface.swift	319	旧blob未定位		78b7f6714df99a1179633c6d2852e1099bae81bb	-
+H-g5-apple-A08	?	clients/apple:Library/Network/ExtensionPlatformInterface.swift	324	未定位			-
+H-g5-apple-A08	?	feat/hako-tun-apple:Library/Network/PacketFlowBridge.swift	259-290	未定位			-
+H-g5-apple-A08	?	feat/hako-tun-apple:Library/Network/ExtensionPlatformInterface.swift		未定位			-
+H-g5-apple-A08	?	JiejieBox:experimental/libbox/handover.go	45-59	未定位			-
+H-g5-apple-A08	?	JiejieBox:experimental/libbox/handover.go	93-128	未定位			-
+H-g5-apple-A08	?	JiejieBox:experimental/libbox/service.go	334-360	未定位			-
+H-g5-apple-A08	?	JiejieBox:experimental/libbox/tun_descriptor_darwin.go	16	未定位			-
+H-g5-apple-A09	?	JiejieBox:experimental/libbox/platform.go	78-98	未定位			-
+H-g5-apple-A09	?	JiejieBox:experimental/libbox/service.go	253-282	未定位			-
+H-g5-apple-A09	?	JiejieBox:experimental/libbox/service.go	266-281	未定位			-
+H-g5-apple-A09	?	feat/hako-tun-apple:Library/Network/ExtensionProvider.swift	398-399	未定位			-
+H-g5-apple-A09	?	feat/hako-tun-apple:Library/Network/ExtensionProvider.swift	1509-1519	未定位			-
+H-g5-apple-A09	JiejieBox	experimental/libbox/platform.go	78-98	变更	0102d359a35168d6d9205bc1f7f399e98027985f	93ee9adf880e5e6ee0ff43bdd859996aa14839bc	-
+H-g5-apple-A10	?	JiejieBox:docs/fork/libbox-abi-contract.ts		未定位			-
+H-g5-apple-A10	?	JiejieBox:scripts/ci/check-libbox-abi.sh	1-60	未定位			-
+H-g5-apple-A10	?	JiejieBox:scripts/ci/check-libbox-abi.sh	4	未定位			-
+H-g5-apple-A10	JiejieBox	scripts/ci/check-libbox-abi.sh		变更	ba791913f7d73c3f17756e27c95ae3bdd99ffb9c	bd9bc4b9774a4d8a32ab3531993e6e1b9212f942	-
+H-g5-apple-A11	sing-box-for-apple	Library/Network/ScreenStateObserver.swift	71-92	旧blob未定位		908a9b184a4271c08e42374eae33fe9a330ca12e	-
+H-g5-apple-A11	?	clients/apple:.../ScreenStateObserver.swift	81-85	未定位			-
+H-g5-apple-A11	sing-box-for-apple	Library/Network/ExtensionProvider.swift	120-148	旧blob未定位		b5ff16c763beaa02405fdb3e53971be90ffcfdf9	-
+H-g5-apple-A11	?	clients/apple:.../ExtensionProvider.swift	441	未定位			-
+H-g5-apple-A11	?	clients/apple:.../ExtensionProvider.swift	1279	未定位			-
+H-g5-apple-A12	sing-box-for-apple	Library/Shared/HangWatchdog.swift	457	旧blob未定位		e1aa206e29f9882a4fabcc12ae477d000a061b9c	-
+H-g5-apple-A12	sing-box-for-apple	ApplicationLibrary/Views/Log/LogTextView.swift	57	旧blob未定位		42252ea8736d7053f9e48420dfecca5972b3c533	-
+H-g5-apple-A13	?	JiejieBox:release/source-lock.js		未定位			-
+H-g5-apple-A13	?	JiejieBox:release/dependencies.js		未定位			-
+H-g5-apple-A13	?	JiejieBox:.github/workflows/client-apple.yml	411-419	未定位			-
+H-g5-apple-A13	?	JiejieBox:scripts/release-apple.sh	183-184	未定位			-
+H-g5-apple-A13	?	JiejieBox:release/dependency-final-shas.js		未定位			-
+H-g5-apple-A13	JiejieBox	scripts/release-apple.sh	183	变更	6c87e9ecca43044ee893f49b8d3c728999376de2	be7e0b14f2f71f7cf1e8d765c316d63b1838239c	":262 eval ""$(./scripts/ci/apple-client-source.sh resolve)"""
+H-g5-apple-AP01	sing-box-for-apple	Library/Network/ExtensionProfile.swift	660-667	旧blob未定位		0eebf4dad98e1de171395227606a56a34438cb86	-
+H-g5-apple-AP01	?	clients/apple:.../ExtensionProfile.swift	669-697	未定位			-
+H-g5-apple-AP01	?	JiejieBox:experimental/libbox/command_client.go	1187-1195	未定位			-
+H-g5-apple-AP02	sing-box-for-apple	Library/Network/ExtensionProvider.swift	815-818	旧blob未定位		b5ff16c763beaa02405fdb3e53971be90ffcfdf9	-
+H-g5-apple-AP02	sing-box-for-apple	docs/audits/2026-11-14-apple-ui-stability-closeout.md	395-401	旧blob未定位		046c915379471351fae291e079e96287aef4eff2	-
+H-g5-apple-AP03	sing-box-for-apple	Library/Network/ExtensionPlatformInterface.swift	805-810	旧blob未定位		78b7f6714df99a1179633c6d2852e1099bae81bb	-
+H-g5-apple-AP03	?	clients/apple:.../ExtensionPlatformInterface.swift	812-818	未定位			-
+H-g5-apple-AP03	sing-box-for-apple	docs/audits/2026-11-14-apple-ui-stability-closeout.md	402-412	旧blob未定位		046c915379471351fae291e079e96287aef4eff2	-
+H-g5-apple-AP04	sing-box-for-apple	Library/Network/ExtensionProfile.swift	555-618	旧blob未定位		0eebf4dad98e1de171395227606a56a34438cb86	-
+H-g5-apple-AP04	?	clients/apple:.../ExtensionProfile.swift	565-590	未定位			-
+H-g5-apple-AP04	?	clients/apple:.../ExtensionProfile.swift	626	未定位			-
+H-g5-apple-AP05	sing-box-for-apple	Library/Network/ExtensionProvider.swift	742-764	旧blob未定位		b5ff16c763beaa02405fdb3e53971be90ffcfdf9	-
+H-g5-apple-AP05	?	clients/apple:.../ExtensionProvider.swift	752-756	未定位			-
+H-g5-apple-AP05	?	clients/apple:.../ExtensionProvider.swift	798	未定位			-
+H-g5-apple-AP05	sing-box-for-apple	Library/Network/ExtensionPlatformInterface.swift	812-820	旧blob未定位		78b7f6714df99a1179633c6d2852e1099bae81bb	-
+H-g5-apple-AP06	sing-box-for-apple	docs/HAKO-LOSSLESS-PARITY-AUDIT.md	164-199	旧blob未定位		431bd9c2c687acc0d16213c1dafc8b5f4efb4594	-
+H-g5-apple-AP06	sing-box-for-apple	scripts/dev/port_hako_secondary.py		旧blob未定位		85dcce1da5512b84eab90f150c8d12cd44a45734	-
+H-g5-apple-AP06	sing-box-for-apple	ApplicationLibrary/Views/HakoStyle/HakoData.swift		旧blob未定位		bd66adc03f92d4a6d20a9654cef8681a7badd40f	-
+H-g5-apple-AP06	sing-box-for-apple	ApplicationLibrary/Views/HakoStyle/HakoRow.swift		旧blob未定位		9a2b11fb19620234dd5c1e7a33fe13270ad6017f	-
+H-g5-apple-AP07	sing-box-for-apple	scripts/run-screen-state-tests.sh		旧blob未定位		15edc14216336dee1ad0801c240f344bd6596d57	-
+H-g5-apple-AP07	sing-box-for-apple	scripts/run-subscription-usage-tests.sh		旧blob未定位		fc274d515a1443336686badfd35c874f0276bdd5	-
+H-g5-apple-AP07	sing-box-for-apple	scripts/run-quota-caption-tests.sh		旧blob未定位		43d94c251a0f9d00456e8da330dd7a32423f2cc6	-
+H-g5-apple-AP08	sing-box-for-apple	docs/HAKO-ROUND8-REMAINING-FAILURES.md	1-40	旧blob未定位		c84ec29b30dc81f67004a5d198ff604fd4e5b177	-
+H-g5-apple-AP08	sing-box-for-apple	docs/HAKO-ROUND9-REMAINING-FAILURES.md	1-45	旧blob未定位		8c562662d188d8ed3938caaadfea928979dca5f1	-
+H-g5-apple-AP08	sing-box-for-apple	docs/HAKO-ROUND9-HANDOFF.md	157-176	旧blob未定位		1db9306e30c610443940c1b931eff0bff488f25a	-
+H-g5-apple-AP09	sing-box-for-apple	SFI/Application.swift	47-79	旧blob未定位		a15664b5b1943eac2baad95b298b2b797d0fb592	-
+H-g5-apple-AP09	sing-box-for-apple	ApplicationLibrary/Views/Abstract/SidebarLayout.swift	7	旧blob未定位		dcd7a4431d28f955d883fbc5237bc03bc2d883e4	-
+H-g5-apple-AP09	sing-box-for-apple	ApplicationLibrary/Views/Dashboard/Cards/ProfilePickerSheet.swift		旧blob未定位		14b7e1fb0e56496faa8f405606edbb8e0d27c5ce	-
+H-g5-apple-AP09	sing-box-for-apple	ApplicationLibrary/Views/Abstract/ViewModifiers.swift	209	旧blob未定位		533971a824fadc49f49e271f2abb04fb931b0a02	-
+H-g5-apple-AP10	?	JiejieBox:scripts/ci/check-libbox-abi.sh	1-60	未定位			-
+H-g5-apple-AP10	?	JiejieBox:scripts/ci/apple-abi-probe.sh	1-22	未定位			-
+H-g5-apple-AP10	?	JiejieBox:scripts/ci/apple-abi-provenance.sh		未定位			-
+H-g5-apple-AP10	JiejieBox	scripts/ci/check-libbox-abi.sh		变更	ba791913f7d73c3f17756e27c95ae3bdd99ffb9c	bd9bc4b9774a4d8a32ab3531993e6e1b9212f942	-
+H-g6-cam-C01	?	android@337641b:app/src/main/java/io/nekohasekai/sfa/bg/PlatformInterfaceWrapper.kt	327	未定位			-
+H-g6-cam-C01	?	android@337641b:app/src/main/java/io/nekohasekai/sfa/database/Settings.kt	117	未定位			-
+H-g6-cam-C01	JiejieBox	route/rule/rule_set_mmap_stub.go	11	同blob	4122b4998721af05e281a9422e0ec971ef46ad5a	4122b4998721af05e281a9422e0ec971ef46ad5a	-
+H-g6-cam-C01	JiejieBox	common/tls/windows_client_version_test.go	27	同blob	7c407d58c0f09fe6444d8b42cad672a65fa5e98a	7c407d58c0f09fe6444d8b42cad672a65fa5e98a	:27 func windowsTLS13Available(t *testing.T) bool {
+H-g6-cam-C01	JiejieBox	cmd/internal/build_libbox/tag_golden_test.go	56	变更	a4272fa51c7e1ac3d5a1b799eebd0ff6c30064a5	e3ba5f41227f1744b6326372edca9b2bfb377b2b	-
+H-g6-cam-C02	?	android@337641b:app/src/main/java/io/nekohasekai/sfa/bg/BoxService.kt	146	未定位			-
+H-g6-cam-C02	?	android@337641b:app/src/main/java/io/nekohasekai/sfa/bg/VPNService.kt	34	未定位			-
+H-g6-cam-C02	JiejieBox	experimental/libbox/platform_events.go	258	变更	24785b76636876082d9ff09c03132ea82c99c3e7	7632e540847f1ca723d86d408fe312ce9cd8a02f	:280 func (e *PlatformEvents) MemoryTrim(level int32) {
+H-g6-cam-C02	JiejieBox	common/runtimecoord/platform_events.go	241	变更	7d1f54371c70fbb3854af03558c9ca3f90d1baa8	38bd023ad5c5e92c10ed0a7c2607c3885a2cf105	:246 func (l TrimLevel) Action() TrimAction {
+H-g6-cam-C02	?	common/runtimecoord/platform_events.go	288	未定位			-
+H-g6-cam-C03	?	android@337641b:libbox.lock.properties	29	未定位			-
+H-g6-cam-C03	?	android@337641b:app/build.gradle.kt		未定位			-
+H-g6-cam-C03	?	android@337641b:app/build.gradle.kt		未定位			-
+H-g6-cam-C03	?	android@337641b:app/build.gradle.kt		未定位			-
+H-g6-cam-C03	?	android@337641b:app/build.gradle.kt		未定位			-
+H-g6-cam-C03	?	android@337641b:app/build.gradle.kt		未定位			-
+H-g6-cam-C03	sing-box-for-android	libbox.lock.properties	29	旧blob未定位		c7ad791cfd1010de1437d5cfbb269a3fb38017d0	-
+H-g6-cam-C04	?	desktop@cbd27f73d7:build/linux-after-install.sh	1	未定位			-
+H-g6-cam-C04	?	desktop@cbd27f73d7:build/linux-after-install-pacman.sh	1	未定位			-
+H-g6-cam-C04	?	desktop@cbd27f73d7:build/io.nekohasekai.sfl.metainfo.xml	19	未定位			-
+H-g6-cam-C04	?	desktop@7b68259:electron-builder.yml	131	未定位			-
+H-g6-cam-C07	JiejieBox	common/windivert/integration_windows_test.go	34	同blob	fd91fece566aa3957b9ed071d6236f2df3dcac5c	fd91fece566aa3957b9ed071d6236f2df3dcac5c	-
+H-g6-cam-C07	JiejieBox	common/windivert/handle_windows_test.go	1	同blob	4047b1b82d373f5a5527989a675de975306fd3e5	4047b1b82d373f5a5527989a675de975306fd3e5	-
+H-g6-cam-C08	?	tlsspoof/integration_windows_test.go	34	未定位			-
+H-g6-cam-AM01	JiejieBox	route/rule/rule_set_mmap_ios.go	11	同blob	502a52fddd95c4cab9dc289fbe3ae7298ae06deb	502a52fddd95c4cab9dc289fbe3ae7298ae06deb	-
+H-g6-cam-AM01	JiejieBox	route/rule/rule_set_mmap_stub.go	11	同blob	4122b4998721af05e281a9422e0ec971ef46ad5a	4122b4998721af05e281a9422e0ec971ef46ad5a	-
+H-g6-cam-AM01	JiejieBox	route/rule/rule_set_mmap_unix.go	1	同blob	af4c4c2944eeae410cc9ae3c91b045a794420b38	af4c4c2944eeae410cc9ae3c91b045a794420b38	-
+H-g6-cam-AM01	JiejieBox	common/srs/mmap_unix.go	15	同blob	50c59084359f7023f1205f847d2ac4f1bc10b757	50c59084359f7023f1205f847d2ac4f1bc10b757	-
+H-g6-cam-AM06	cronet-go	naive_client.go	753	变更	d25f522c0305e90fc2daf4d29d48b48099b5e358	fb4c2eaf196db9157ab48b5ee2d9ac4c3f3d88d0	:919 c.proxyWaitGroup.Wait()
+H-g6-cam-AM06	?	cronet-go@9560:naive_client.go	754	未定位			-
+H-g6-cam-AM06	JiejieBox	protocol/naive/outbound.go	619	变更	8886690821a353e2edf7d9428e5f739b003e353a	3f1f71c7c361d8d6d634ac7ee62cf9a19b04f1da	:629 _ = primary.Close()
+H-g6-cam-AM07	cronet-go	naive_client.go	756	变更	d25f522c0305e90fc2daf4d29d48b48099b5e358	fb4c2eaf196db9157ab48b5ee2d9ac4c3f3d88d0	-
+H-g6-cam-AM07	?	cronet-go@9560:naive_client.go	291	未定位			-
+H-g6-cam-AM07	?	cronet-go@9560:naive_client.go	307	未定位			-
+H-g6-cam-AM07	JiejieBox	protocol/naive/outbound.go	619	变更	8886690821a353e2edf7d9428e5f739b003e353a	3f1f71c7c361d8d6d634ac7ee62cf9a19b04f1da	:629 _ = primary.Close()
+H-g6-cam-AM09	JiejieBox	option/naive.go	130	同blob	5fe92fff4bd1c6246a5d5dfdbae69aa08c19229d	5fe92fff4bd1c6246a5d5dfdbae69aa08c19229d	":130 InsecureConcurrencySingleEngine bool                     `json:""insecure_concurrency_single_engine,omitem"
+H-g6-cam-AM09	JiejieBox	protocol/naive/outbound.go	898	变更	8886690821a353e2edf7d9428e5f739b003e353a	3f1f71c7c361d8d6d634ac7ee62cf9a19b04f1da	:908 TestForceSingleEngine:    params.options.InsecureConcurrencySingleEngine,
+H-g6-cam-AM09	cronet-go	naive_client.go	250	变更	d25f522c0305e90fc2daf4d29d48b48099b5e358	fb4c2eaf196db9157ab48b5ee2d9ac4c3f3d88d0	-
+H-g6-cam-AM09	?	cronet-go@9560:naive_client.go	465	未定位			-
+H-g6-cam-AM09	JiejieBox	docs/FORK-CONFIGURATION.md	586	变更	3d1cbc02040572108c5e685392aa020671ce909a	dce361f712a508aa1363c48081533b0132d778ff	":651 ""insecure_concurrency_single_engine"": true,"
+H-g6-cam-AM11	quic-go	frame_sorter.go	301-303	变更	f0033135fe6dc0ab948c3e13aae91fabdcf69f6c	a0a28f082229be46406a30a18421299dacf56073	:301 func overProvisionedFrameBuffer(data []byte) bool {
+H-g6-cam-AM11	quic-go	frame_sorter_retention_test.go	15	同blob	c93dd3d337a7b9fb06749de510841c59d91b176c	c93dd3d337a7b9fb06749de510841c59d91b176c	:15 func TestFrameSorterRightSizesOverProvisionedFrames(t *testing.T) {
+H-g6-cam-AM12	?	owned_datagram.go	18	未定位			-
+H-g6-cam-AM12	?	owned_datagram.go	23	未定位			-
+H-g6-cam-AM12	?	packet.go	297	未定位			-
+H-g6-cam-AM12	quic-go	owned_datagram_test.go	22	旧blob未定位		d0889c7d804f8ff95688e4c97c66aa4dd698caee	-
+H-g6-cam-AM12	?	owned_datagram_test.go	43	未定位			-
+H-g6-cam-NEW-C-01	?	android@337641b:app/src/main/java/io/nekohasekai/sfa/bg/BoxService.kt	146	未定位			-
+H-g6-cam-NEW-C-01	?	android@337641b:libbox.lock.properties	31	未定位			-
+H-g6-cam-NEW-C-01	?	android@56273a8:app/src/main/java/io/nekohasekai/sfa/bg/PlatformInterfaceWrapper.kt	1	未定位			-
+H-g6-cam-NEW-C-01	sing-box-for-android	libbox.lock.properties	31	旧blob未定位		c7ad791cfd1010de1437d5cfbb269a3fb38017d0	-
+H-g6-cam-NEW-C-02	?	android@337641b:app/src/main/java/io/nekohasekai/sfa/bg/PlatformInterfaceWrapper.kt	327	未定位			-
+H-g6-cam-NEW-C-02	?	android@337641b:app/src/main/java/io/nekohasekai/sfa/bg/PlatformInterfaceWrapper.kt	328	未定位			-
+H-g6-cam-NEW-C-02	JiejieBox	protocol/tun/inbound.go	512	变更	54d322f4c21bbe16f346303ca67e37e94d87dc35	8b5682bfc652bc4410f546debd2e0d6b149f7fad	-
+H-g6-cam-NEW-C-02	?	protocol/tun/inbound.go	546	未定位			-
+H-g6-cam-NEW-C-02	?	protocol/tun/inbound.go	678	未定位			-
+H-g6-cam-NEW-C-02	?	protocol/tun/inbound.go	682	未定位			-
+H-g6-cam-NEW-AM-01	JiejieBox	protocol/tun/inbound.go	310	变更	54d322f4c21bbe16f346303ca67e37e94d87dc35	8b5682bfc652bc4410f546debd2e0d6b149f7fad	-
+H-g6-cam-NEW-AM-01	?	protocol/tun/inbound.go	715	未定位			-
+H-g6-cam-NEW-AM-01	JiejieBox	experimental/libbox/platform.go	32	变更	0102d359a35168d6d9205bc1f7f399e98027985f	93ee9adf880e5e6ee0ff43bdd859996aa14839bc	-
+H-g6-cam-NEW-AM-02	?	android@337641b:libbox.lock.properties	29	未定位			-
+H-g6-cam-NEW-AM-02	?	android@337641b:app/build.gradle.kt		未定位			-
+H-g6-cam-NEW-AM-02	?	android@337641b:app/build.gradle.kt		未定位			-
+H-g6-cam-NEW-AM-02	sing-box-for-android	libbox.lock.properties	29	旧blob未定位		c7ad791cfd1010de1437d5cfbb269a3fb38017d0	-
+H-g7-eg-E01	JiejieBox	docs/fork/upstream-sync-handoff.md	86-97	同blob	785e74cd61154adfdd4c273bbe68ebc62b5d3d15	785e74cd61154adfdd4c273bbe68ebc62b5d3d15	:86 changed · **DEFERRED** = a real item, explicitly handed to PHASE_B · **BLOCKED** = needs a device.
+H-g7-eg-E01	JiejieBox	docs/audits/protocol-upstream-sync/UPSTREAM_LEDGER.md	30	同blob	179b4c6882112d90dc29d230cae841d0a9c12ec3	179b4c6882112d90dc29d230cae841d0a9c12ec3	:30 **Decision**: `MERGED`, `ALREADY_COVERED`, `DEFERRED`, `NO CHANGE`, `REJECTED`.
+H-g7-eg-E01	JiejieBox	docs/fork/sing-tun-107-ledger.md	1-14	同blob	13350d3c0de64ccf2b88552cb9d52e755a6718ef	13350d3c0de64ccf2b88552cb9d52e755a6718ef	:1 # sing-tun 107-commit adjudication → 53 `DEFERRED` rows → 42 logical items
+H-g7-eg-E02	?	docs/fork/upstream-retirement-unmarked.ts		未定位			-
+H-g7-eg-E02	JiejieBox	docs/fork/upstream-retirement-batch2.md	82	变更	a943f7a5a5aee3364d0c07494ea971ea54379abd	505f2212059286a994674ed2befc2c0b1185176e	:82 | B2 remainder | the unmarked fork-only commits (history without a maintenance marker) | NOT individually
+H-g7-eg-E02	JiejieBox	scripts/ci/upstream-retirement-batch2.py		同blob	0fcb9034e39942c3953d634ad862778d9a01d1f1	0fcb9034e39942c3953d634ad862778d9a01d1f1	-
+H-g7-eg-E03	?	docs/fork/upstream-retirement-batch2.ts		未定位			-
+H-g7-eg-E03	JiejieBox	docs/fork/upstream-retirement-batch2.md	20	变更	a943f7a5a5aee3364d0c07494ea971ea54379abd	505f2212059286a994674ed2befc2c0b1185176e	-
+H-g7-eg-E04	?	docs/fork/upstream-retirement-batch2.ts		未定位			-
+H-g7-eg-E04	JiejieBox	docs/fork/upstream-retirement-b3.md	20-58	同blob	53610ae6fa7c381711ad5cdd79aadbb74a2e1600	53610ae6fa7c381711ad5cdd79aadbb74a2e1600	:20 ## Attempts (2026-11-12, isolated worktree `_round11/pc12`)
+H-g7-eg-E05	?	github/workflows/apple-testflight.yml	264-352	未定位			-
+H-g7-eg-E05	JiejieBox	docs/TESTFLIGHT-GITHUB.md	62	变更	056634714a3be3d81893644eac5e5a05acedb74a	440bd3b48a1e799b5e549deee3c03ef9914b35fa	-
+H-g7-eg-E08	JiejieBox	scripts/perf/internal/schema/schema.go	309	同blob	fd6ac4ac49e1d56af207ead159693addd483eef2	fd6ac4ac49e1d56af207ead159693addd483eef2	":309 GoHeapPeakBytes  *int64   `json:""go_heap_peak_bytes""`"
+H-g7-eg-E08	JiejieBox	docs/final-audit/ISSUE-LEDGER.md	16	同blob	f86af870d2b1b0745b107ed113fc9ce09ef0e97d	f86af870d2b1b0745b107ed113fc9ce09ef0e97d	:16 | B3 | Go heap and native memory cannot be split from outside the process | Medium | BLOCKED_BY_ENVIRONME
+H-g7-eg-E09	JiejieBox	scripts/perf/internal/runner/runner.go	1024	同blob	51a987293a337760f9deaa57c22ed9c58a3cb3b0	51a987293a337760f9deaa57c22ed9c58a3cb3b0	:1024 pps := float64(delta.TxPackets+delta.RxPackets) / elapsed.Seconds()
+H-g7-eg-E09	JiejieBox	scripts/perf/internal/schema/schema.go	213	同blob	fd6ac4ac49e1d56af207ead159693addd483eef2	fd6ac4ac49e1d56af207ead159693addd483eef2	":213 PPS           *float64 `json:""pps""`"
+H-g7-eg-E09	JiejieBox	docs/final-audit/PERFORMANCE.md	26-46	同blob	d56b4a41ce3e04c8bfb9368248336beaeb91ba42	d56b4a41ce3e04c8bfb9368248336beaeb91ba42	:26 | scenario | up 1→4 baseline | up 1→4 final | down 1→4 baseline | down 1→4 final |
+H-g7-eg-E10	JiejieBox	docs/final-audit/PERFORMANCE.md	100-107	同blob	d56b4a41ce3e04c8bfb9368248336beaeb91ba42	d56b4a41ce3e04c8bfb9368248336beaeb91ba42	:100 | Mieru TCP | 22 | 43 | 218 |
+H-g7-eg-E10	JiejieBox	docs/final-audit/ISSUE-LEDGER.md	38	同blob	f86af870d2b1b0745b107ed113fc9ce09ef0e97d	f86af870d2b1b0745b107ed113fc9ce09ef0e97d	:38 | S3-2 | Mieru FD count grows across connect repetitions | Medium | DEFERRED | lab client peaks 113→198 (
+H-g7-eg-E11	?	github/workflows/interop-xray.yml	1-45	未定位			-
+H-g7-eg-E12	JiejieBox	transport/wireguard/b31_awg_pair_test.go	1-24	同blob	d06f96aa1b4e66a1157be6f829cb7d4329c543f1	d06f96aa1b4e66a1157be6f829cb7d4329c543f1	:1 package wireguard
+H-g7-eg-E12	JiejieBox	transport/wireguard/device_awg.go	126	同blob	d3e7d7931a8e2b8ee7c93fd813c2499414dac299	d3e7d7931a8e2b8ee7c93fd813c2499414dac299	-
+H-g7-eg-E13	JiejieBox	docs/fork/ios-command-client-state.md	150	同blob	9822afe38769cf63e70c27a6e84a29c6c3a06353	9822afe38769cf63e70c27a6e84a29c6c3a06353	:150 | the iOS/NetworkExtension path itself | **NOT_RUN**: no device in this environment. The Go side, includi
+H-g7-eg-E13	JiejieBox	docs/fork/overnight-hardening-report.md	86	同blob	5b708f37a643993a9474b338b2f95387a2722748	5b708f37a643993a9474b338b2f95387a2722748	:86 | Device-only | OEM trim delivery, battery, iOS jetsam, radio handover |
+H-g7-eg-E14	JiejieBox	scripts/ci/tun-netns.sh		同blob	ff282f12e0f732ceb5c21021b32355a9d15f5205	ff282f12e0f732ceb5c21021b32355a9d15f5205	-
+H-g7-eg-E15	JiejieBox	KNOWLEDGE/BASELINE.md	1-10	变更	f8e78b6fb30f93a01faa2a98f685647619d7d4e6	5ae6db2b0e2d7d00b7eb459c5eae9a96934f8b9e	:1 # 基线（Baseline）
+H-g7-eg-E15	JiejieBox	scripts/ci/check-knowledge-facts.py		同blob	578677b43d48cffaa8bcf0790a89b7f5ffcc8d93	578677b43d48cffaa8bcf0790a89b7f5ffcc8d93	-
+H-g7-eg-E16	?	github/workflows/kernel-release.yml	51	未定位			-
+H-g7-eg-E16	JiejieBox	scripts/ci/release-freeze.py	570-591	变更	f60de5cb96d75137f2f64f7d6602d6d6f3fb096c	c203ed67d2eaf8c80380c2657ff208b6160fc4b9	":615 def failures(report, allowed_policies=(""update"",)):"
+H-g7-eg-E16	JiejieBox	scripts/ci/check-pin-runs.py	370-412	变更	a37e4c06d4815c6d024f983d18e3ba95bbce2262	dac84a5fb8bc5323abb5eea29c0653cfd72528f5	:771 # -- 2. branch-tip observations -------------------------------------------------------------
+H-g7-eg-E16	JiejieBox	scripts/ci/maintenance-loop-census.py		同blob	b9452b93658c7cae58010a48040162c15d202af2	b9452b93658c7cae58010a48040162c15d202af2	-
+H-g7-eg-G01	JiejieBox	docs/fork/upstream-retirement-b3.md	20-51	同blob	53610ae6fa7c381711ad5cdd79aadbb74a2e1600	53610ae6fa7c381711ad5cdd79aadbb74a2e1600	:20 ## Attempts (2026-11-12, isolated worktree `_round11/pc12`)
+H-g7-eg-G01	JiejieBox	docs/fork/upstream-retirement-ledger.md	45	同blob	16dafec184ce1c1d676fe2a1f1558e8341a6400c	16dafec184ce1c1d676fe2a1f1558e8341a6400c	:45 | same patch-id, **different SHA** | **218** | **retire-ready** (duplicate copy of an upstream change) |
+H-g7-eg-G05	JiejieBox	adapter/lifecycle.go	298-417	同blob	d302dc76bd0bbf277c70be37c9d8ad5f8e852e93	d302dc76bd0bbf277c70be37c9d8ad5f8e852e93	":298 return E.Cause(ctxErr, stage, "" "", name)"
+H-g7-eg-G08	?	release/pin-runs.js		未定位			-
+H-g7-eg-G08	?	release/source-lock.js		未定位			-
+H-g7-eg-G08	?	release/dependency-final-shas.js		未定位			-
+H-g7-eg-G08	JiejieBox	scripts/ci/check-pin-runs.py		变更	a37e4c06d4815c6d024f983d18e3ba95bbce2262	dac84a5fb8bc5323abb5eea29c0653cfd72528f5	-
+H-g7-eg-NEW-E-01	?	github/workflows/kernel-release.yml	50-51	未定位			-
+H-g7-eg-NEW-E-01	JiejieBox	scripts/ci/release-freeze.py	570-591	变更	f60de5cb96d75137f2f64f7d6602d6d6f3fb096c	c203ed67d2eaf8c80380c2657ff208b6160fc4b9	":615 def failures(report, allowed_policies=(""update"",)):"
+H-g7-eg-NEW-E-02	JiejieBox	scripts/ci/check-pin-runs.py	392-412	变更	a37e4c06d4815c6d024f983d18e3ba95bbce2262	dac84a5fb8bc5323abb5eea29c0653cfd72528f5	":793 tip = row.get(""tip"")"
+H-g7-eg-NEW-E-02	?	release/pin-runs.js		未定位			-
+H-g7-eg-NEW-E-03	JiejieBox	docs/fork/maintenance-loop-census.md	10-11	变更	e5c0870efba2276748fb3a50025fe4edeef124dd	296b07a6b1b511f2cc63964c1490ffb21070110c	:10 This file does that for the whole tree, and `scripts/ci/maintenance-loop-census.py --check` fails when
+H-g7-eg-NEW-E-03	JiejieBox	scripts/ci/maintenance-loop-census.py		同blob	b9452b93658c7cae58010a48040162c15d202af2	b9452b93658c7cae58010a48040162c15d202af2	-
+H-g7-eg-NEW-E-04	JiejieBox	scripts/perf/internal/schema/schema.go	309	同blob	fd6ac4ac49e1d56af207ead159693addd483eef2	fd6ac4ac49e1d56af207ead159693addd483eef2	":309 GoHeapPeakBytes  *int64   `json:""go_heap_peak_bytes""`"
+H-g7-eg-NEW-E-04	JiejieBox	docs/final-audit/ISSUE-LEDGER.md	16	同blob	f86af870d2b1b0745b107ed113fc9ce09ef0e97d	f86af870d2b1b0745b107ed113fc9ce09ef0e97d	:16 | B3 | Go heap and native memory cannot be split from outside the process | Medium | BLOCKED_BY_ENVIRONME
+H-g7-eg-NEW-E-05	JiejieBox	scripts/ci/upstream-merge-guard.py	31-37	变更	b31bb994043e07b7a3a88ad7d5c8c42a97b2d506	8c59e499cd1407bb3005deb459f9bbad7e0df707	-
+H-g7-eg-NEW-G-01	JiejieBox	adapter/lifecycle.go	389-411	同blob	d302dc76bd0bbf277c70be37c9d8ad5f8e852e93	d302dc76bd0bbf277c70be37c9d8ad5f8e852e93	-
+H-g7-eg-NEW-G-02	?	release/dependency-final-shas.js		未定位			-
+H-g7-eg-NEW-G-02	JiejieBox	scripts/ci/check-round1-audit.py	66	同blob	59a20fd298844071c8b8b9e840b76364aa6f5c6b	59a20fd298844071c8b8b9e840b76364aa6f5c6b	":66 r""^(docs/fork/|release/dependency-final-shas\.json$|release/source-lock\.json$|"""
+H-g7-eg-NEW-G-03	JiejieBox	docs/fork/sing-tun-107-ledger.md	14-22	同blob	13350d3c0de64ccf2b88552cb9d52e755a6718ef	13350d3c0de64ccf2b88552cb9d52e755a6718ef	:14 | Adjudication source | `C:\Deepseek\.audit-kernel-0.1.58\mergereport\sing-tun-adjudication.tsv`, 107 row
+H-g7-eg-NEW-G-03	JiejieBox	docs/fork/sing-tun-107-ledger-check.sh	1	同blob	f8d93cf63521ca9ed1c39d4d5f83770a31311a95	f8d93cf63521ca9ed1c39d4d5f83770a31311a95	:1 #!/usr/bin/env bash
+H-g8-s-S01	JiejieBox	protocol/tailscale/endpoint.go	659-667	变更	93ce9e63a880c8a8e6b6bbdc8393d5f18c787703	9bf183135ac69e68bd8a836cdf9a243774d82e83	:660 func (t *Endpoint) Reauthenticate(ctx context.Context) error {
+H-g8-s-S01	?	protocol/tailscale/endpoint.go	343	未定位			-
+H-g8-s-S01	JiejieBox	protocol/tailscale/system_binding.go	81-93	同blob	1a949ebdac6f9185ffaaa815b8aadded698d5b2b	1a949ebdac6f9185ffaaa815b8aadded698d5b2b	:81 defaultRoute := func() (netmon.DefaultRouteDetails, error) {
+H-g8-s-S01	JiejieBox	go.mod	80	变更	a6eabe72ebd03eaef700f0d22fafffc361f08a1d	aa60b807f1dfec98ac8b76abee0bdc877b243e8c	:81 github.com/sagernet/tailscale v1.106.3-sing-box-1.15-mod.1
+H-g8-s-S02	JiejieBox	protocol/tailscale/endpoint.go	659-667	变更	93ce9e63a880c8a8e6b6bbdc8393d5f18c787703	9bf183135ac69e68bd8a836cdf9a243774d82e83	:660 func (t *Endpoint) Reauthenticate(ctx context.Context) error {
+H-g8-s-S02	?	protocol/tailscale/endpoint.go	343	未定位			-
+H-g8-s-S02	JiejieBox	protocol/tailscale/interface_getter_registry.go	101-114	同blob	4ceea0831aa67aed0dc8e93690f5a9e2bb335924	4ceea0831aa67aed0dc8e93690f5a9e2bb335924	-
+H-g8-s-S02	JiejieBox	protocol/tailscale/system_binding.go	81-93	同blob	1a949ebdac6f9185ffaaa815b8aadded698d5b2b	1a949ebdac6f9185ffaaa815b8aadded698d5b2b	:81 defaultRoute := func() (netmon.DefaultRouteDetails, error) {
+H-g8-s-S04	JiejieBox	transport/wireguard/client_bind.go	204-227	变更	8ce4b613b2ccccd0d2c45f640830c81cbfc4da5d	be802b22b349d41e7c66d880689a5837061a4ef5	:204 func (c *ClientBind) receive(slab []byte, packets []conn.ReceivedPacket) (int, error) {
+H-g8-s-S04	?	transport/wireguard/client_bind.go	287-301	未定位			-
+H-g8-s-S04	JiejieBox	protocol/wireguard/endpoint.go	227-252	变更	6b878c8fdb3f28c98f5492bd999827dd56464931	2d216f01770fea58567ac5fd642979456b75db3e	-
+H-g8-s-S04	?	protocol/wireguard/endpoint.go	242-252	未定位			-
+H-g8-s-S05	JiejieBox	common/dialer/default.go	332-338	变更	ffe425ac7bb72bb6897824b58e8f65f388b4531f	0c583aaa784dbff32acfde1a9fe54ffc21a272d1	:387 func (d *DefaultDialer) DialContext(ctx context.Context, network string, address M.Socksaddr) (net.Conn,
+H-g8-s-S05	?	common/dialer/default.go	288-289	未定位			-
+H-g8-s-S05	?	common/dialer/default.go	416-420	未定位			-
+H-g8-s-S05	JiejieBox	common/dialer/tfo.go	36-56	同blob	c72c3944334a3b6d975e9f2a7296dae5f92f1238	c72c3944334a3b6d975e9f2a7296dae5f92f1238	:36 func DialSlowContext(dialer *tfo.Dialer, ctx context.Context, netns string, network string, destination M
+H-g8-s-S08	JiejieBox	common/dialer/resolve.go	119-124	同blob	37fcf0dfc14a5a768d2aaa0a8781238b55361ffd	37fcf0dfc14a5a768d2aaa0a8781238b55361ffd	:119 transport, loaded := d.transport.Transport(d.server)
+H-g8-s-S08	JiejieBox	common/dialer/dialer.go	160-167	变更	c3c7ef4b6fa3c8ccda49734d45878829a484e899	0c5ef4452328f49e786f517ee61b49cc8d0beb7c	-
+H-g8-s-S08	JiejieBox	dns/router.go	2358	变更	22f93213732e1c13f8a2f22aba517f852a26438e	191d5b7e4ef50a7a36df7b9929b4a1ad55aba693	-
+H-g8-s-S08	JiejieBox	option/outbound.go	214-215	变更	d44a907fe2c4f8ff51d6b825f6734d38ba5908ae	b4f36a8c6c54f0e33e1fad36c5fc970eb6a13ef9	-
+H-g8-s-S10	JiejieBox	transport/wireguard/client_bind.go	204-243	变更	8ce4b613b2ccccd0d2c45f640830c81cbfc4da5d	be802b22b349d41e7c66d880689a5837061a4ef5	:204 func (c *ClientBind) receive(slab []byte, packets []conn.ReceivedPacket) (int, error) {
+H-g8-s-S10	?	transport/wireguard/client_bind.go	270-281	未定位			-
+H-g8-s-S10	JiejieBox	protocol/wireguard/endpoint.go	227-232	变更	6b878c8fdb3f28c98f5492bd999827dd56464931	2d216f01770fea58567ac5fd642979456b75db3e	-
+H-g8-s-S10	JiejieBox	route/network.go	1172-1193	变更	dffc34040c1b248eeaaea81afcf322ee322b0ee8	1193ada53fa91b11d2ca1d5c3360e8c9d6c9094c	-
+H-g8-s-S12	?	Go/mod-cache/github.com/sagernet/sing-mux@v0.3.10-0.20261130041448-9cdc0254e52b/client.go	228-243	未定位			-
+H-g8-s-S12	?	Go/mod-cache/github.com/sagernet/sing-mux@v0.3.10-0.20261130041448-9cdc0254e52b/h2mux.go	233-236	未定位			-
+H-g8-s-S12	JiejieBox	go.mod	68	变更	a6eabe72ebd03eaef700f0d22fafffc361f08a1d	aa60b807f1dfec98ac8b76abee0bdc877b243e8c	:68 github.com/sagernet/sing-mux v0.3.10-0.20261130041448-9cdc0254e52b
+H-g8-s-S15	JiejieBox	cmd/sing-box/cmd_run.go	190-222	变更	fecd99a0c69c8307806944535d9c7219a3e66558	ed1c009278341097da449b6b5da8bacc7c41bacd	-
+H-g8-s-S15	?	cmd/sing-box/cmd_run.go	205-209	未定位			-
+H-g8-s-S15	JiejieBox	daemon/config_recovery.go	3-19	同blob	897ea4675adca3eb38738a9d9118116d5849d1c8	897ea4675adca3eb38738a9d9118116d5849d1c8	-
+H-g8-s-S16	JiejieBox	transport/v2raywebsocket/conn.go	157-196	同blob	cd2d16448a6a6a9cbf5d6bd78ca86e058bd7a54b	cd2d16448a6a6a9cbf5d6bd78ca86e058bd7a54b	:157 func (c *EarlyWebsocketConn) writeRequest(content []byte) error {
+H-g8-s-S16	JiejieBox	transport/v2raywebsocket/server.go	75	同blob	bbf40df638018c1c7e5cdb6790035555a47c7cbc	bbf40df638018c1c7e5cdb6790035555a47c7cbc	":75 if s.maxEarlyData == 0 || s.earlyDataHeaderName != """" {"
+H-g8-s-S16	JiejieBox	go.mod	68	变更	a6eabe72ebd03eaef700f0d22fafffc361f08a1d	aa60b807f1dfec98ac8b76abee0bdc877b243e8c	:68 github.com/sagernet/sing-mux v0.3.10-0.20261130041448-9cdc0254e52b
+H-g8-s-S18	JiejieBox	common/process/searcher_linux.go	198-229	变更	0ac7d14444c0e1a52c2314064e170e9cd3240e92	1e175a12996d23af85bc9c3c728130f89453d81b	-
+H-g8-s-S18	JiejieBox	common/process/socket_diag_linux.go	216-231	同blob	b4769b85feb496b08c3848cb3e331be3921ab60e	b4769b85feb496b08c3848cb3e331be3921ab60e	-
+H-g8-s-S18	?	common/process/socket_diag_linux.go	279-297	未定位			-
+H-g8-s-S20	JiejieBox	protocol/tun/inbound.go	769-770	变更	54d322f4c21bbe16f346303ca67e37e94d87dc35	8b5682bfc652bc4410f546debd2e0d6b149f7fad	-
+H-g8-s-S20	?	protocol/tun/inbound.go	859	未定位			-
+H-g8-s-S20	?	protocol/tun/inbound.go	1125-1128	未定位			-
+H-g8-s-S22	JiejieBox	protocol/tun/inbound.go	739	变更	54d322f4c21bbe16f346303ca67e37e94d87dc35	8b5682bfc652bc4410f546debd2e0d6b149f7fad	-
+H-g8-s-NEW-S-02	JiejieBox	dns/router.go	1007-1010	变更	22f93213732e1c13f8a2f22aba517f852a26438e	191d5b7e4ef50a7a36df7b9929b4a1ad55aba693	-
+H-g8-s-NEW-S-02	JiejieBox	dns/router_race_test.go	421	同blob	fd2114b35def1fba78f65d6b6c3fc25f918a073b	fd2114b35def1fba78f65d6b6c3fc25f918a073b	:421 func TestDNSRaceImmediateLaterResponseWins(t *testing.T) {
+H-g9-stqmh-ST02	sing-tun	stack_system.go	959-995	旧blob未定位		898ca5bc13fa97146798540f7dd48757e04db564	-
+H-g9-stqmh-ST02	sing-tun	stack_system_udp_reply_test.go		旧blob未定位		093ea1c54430a36145b3ce1c6f3d9c6d3ab055f1	-
+H-g9-stqmh-ST03	sing-tun	redirect_nftables_rules.go	127-200	旧blob未定位		40db6e96cd87cfdf90e07e57bf7aec31b964fb77	-
+H-g9-stqmh-ST03	sing-tun	redirect_nftables.go	97-109	旧blob未定位		f7f4730301d080a1e949a1711d4bc33b6e5a3b35	-
+H-g9-stqmh-ST03	sing-tun	redirect_nftables_mark_test.go	191-215	旧blob未定位		50d1d655c98af48f01e5a2c701289e84adc426f2	-
+H-g9-stqmh-ST04	sing-tun	tun_linux.go	587-611	旧blob未定位		0a07ebf1f333cb8573d8adeeb925215342b378cf	-
+H-g9-stqmh-ST04	sing-tun	tun_offload_linux.go	911-942	旧blob未定位		4e4dc79c628b1c82cc4f594f0a1ec2810f4db207	-
+H-g9-stqmh-ST05	sing-tun	redirect_nftables_rules.go	701-731	旧blob未定位		40db6e96cd87cfdf90e07e57bf7aec31b964fb77	-
+H-g9-stqmh-ST05	sing-tun	redirect_linux.go	594	旧blob未定位		41b484880b775da7e9c73b3fce13b2fd0fa94755	-
+H-g9-stqmh-ST05	sing-tun	redirect_nftables_mark_test.go	191-215	旧blob未定位		50d1d655c98af48f01e5a2c701289e84adc426f2	-
+H-g9-stqmh-ST06	sing-tun	tun_linux.go	56-94	旧blob未定位		0a07ebf1f333cb8573d8adeeb925215342b378cf	-
+H-g9-stqmh-Q01	quic-go	internal/udp/buffer_pool.go	9-75	同blob	98690155d4f78dca4c2d6e42bb00ecaa68b92ecf	98690155d4f78dca4c2d6e42bb00ecaa68b92ecf	:9 type packetBufferPool struct {
+H-g9-stqmh-Q01	quic-go	datagram_queue_retention_test.go	9-16	旧blob未定位		bb7af7e6eb8d5c0101e9eb71e534b0ee2ff29b7d	-
+H-g9-stqmh-Q01	quic-go	frame_sorter_retention_test.go	34	旧blob未定位		c93dd3d337a7b9fb06749de510841c59d91b176c	-
+H-g9-stqmh-Q01	quic-go	owned_datagram_test.go	267	旧blob未定位		d0889c7d804f8ff95688e4c97c66aa4dd698caee	-
+H-g9-stqmh-Q02	quic-go	received_packet_queue.go	36-52	旧blob未定位		74e3c7100e19e52d6089cb9a8839b068f1206142	-
+H-g9-stqmh-Q02	?	internal/protocol/params.go	42-43	未定位			-
+H-g9-stqmh-Q02	?	conn_linux.go	197	未定位			-
+H-g9-stqmh-Q02	quic-go	datagram_queue_retention_test.go		旧blob未定位		bb7af7e6eb8d5c0101e9eb71e534b0ee2ff29b7d	-
+H-g9-stqmh-Q05	?	Go/mod-cache/github.com/!piggy-!cat-bit-shadow/mieru/v3@v3.39.1-0.20261202093423-68aa038ab582/pkg/protocol/underlay_stream.go	533-542	未定位			-
+H-g9-stqmh-Q05	?	Go/mod-cache/github.com/!piggy-!cat-bit-shadow/mieru/v3@v3.39.1-0.20261202093423-68aa038ab582/pkg/protocol/underlay_stream.go	141-163	未定位			-
+H-g9-stqmh-Q05	?	Go/mod-cache/github.com/!piggy-!cat-bit-shadow/mieru/v3@v3.39.1-0.20261202093423-68aa038ab582/pkg/protocol/underlay_stream.go	243	未定位			-
+H-g9-stqmh-Q05	?	Go/mod-cache/github.com/!piggy-!cat-bit-shadow/mieru/v3@v3.39.1-0.20261202093423-68aa038ab582/pkg/protocol/mux.go	842-875	未定位			-
+H-g9-stqmh-Q14	?	hysteria2/packet.go	140	未定位			-
+H-g9-stqmh-MH01	sing-tun	tun_windows.go	182-205	旧blob未定位		e52cf49962375921c24424c5070d2d42553be630	-
+H-g9-stqmh-MH01	sing-tun	tun_interface_windows.go	30-113	旧blob未定位		bcf5c2642c85cc9fe5fc582c8c640f4ba839fc3e	-
+H-g9-stqmh-MH03	?	jiejiebox/dns/transport/fakeip/store.go	17-60	未定位			-
+H-g9-stqmh-MH03	?	memory.go	21-102	未定位			-
+H-g9-stqmh-MH03	?	store_reload_test.go		未定位			-
+H-g9-stqmh-MH03	?	store_overlap_test.go		未定位			-
+H-g9-stqmh-MH03	JiejieBox	dns/transport/fakeip/store.go		变更	f68f4300b89683a2d4dc4574651c59175cdb53b0	0b06430abdf2e3314ed002cbe6b10312ea80af02	-
+H-g9-stqmh-MH07	JiejieBox	route/rule/rule_set_remote.go	39-42	变更	a2fb28f6a59a225ada305815e19576d5737bfc94	a6c4b427b97e25f5e25e037ee64b00830f1a9db6	-
+H-g9-stqmh-MH07	?	rule_set_updater.go	16-73	未定位			-
+H-g9-stqmh-MH07	?	rule_set_remote_derived_failure_test.go		未定位			-
+H-g9-stqmh-MH07	?	rule_set_remote_repair_damaged_test.go		未定位			-
+H-g9-stqmh-NEW-Q-01	sing-quic	hysteria2/packet.go	88-117	变更	17420267dbfef26254aa9b774560d3db34951b24	b9f37ea20be44260d38fca1a523fdd66b6800a63	:87 func fragUDPMessage(message *udpMessage, maxPacketSize int) []*udpMessage {
+H-g9-stqmh-NEW-Q-01	?	Go/mod-cache/github.com/sagernet/sing-quic@v0.7.2-0.20261109110824-5253224b67cf/hysteria2/packet.go	107-110	未定位			-
+H-g9-stqmh-NEW-Q-01	?	Go/mod-cache/github.com/sagernet/sing-quic@v0.7.2-0.20261109110824-5253224b67cf/hysteria2/packet.go	188	未定位			-
+H-g9-stqmh-NEW-Q-01	?	Go/mod-cache/github.com/sagernet/sing-quic@v0.7.2-0.20261109110824-5253224b67cf/hysteria2/packet.go	226	未定位			-
+H-g9-stqmh-NEW-Q-02	sing-quic	hysteria2/packet.go	119-146	旧blob未定位		b9f37ea20be44260d38fca1a523fdd66b6800a63	-
+H-g9-stqmh-NEW-Q-02	sing-tun	udp_nat.go	73-76	旧blob未定位		8156b7f72fc6a0968cee001a869ec95ed940c803	-
+H-g11-dsrt-NEW-DS-02	JiejieBox	protocol/group/loadbalance_failover.go	1098-1102	同blob	addc361ff9601e64d584dacd4e603cf79cd8a668	addc361ff9601e64d584dacd4e603cf79cd8a668	-
+H-g11-dsrt-NEW-DS-02-R1	JiejieBox	protocol/group/loadbalance_failover.go	1084	同blob	addc361ff9601e64d584dacd4e603cf79cd8a668	addc361ff9601e64d584dacd4e603cf79cd8a668	:1084 if spentLastAlternate {
+H-g11-dsrt-NEW-DS-02-R1	JiejieBox	transport/http/client_h3.go	397-399	变更	92c782fca7c9b51622055f467768cb47ce49bac4	80a219d74a758d7ab583ec67d2f0443654af1dd5	:404 if errors.Is(err, context.DeadlineExceeded) {
+H-g11-dsrt-NEW-DS-02-R1	JiejieBox	common/resourceguard/gate.go	267-274	同blob	adb938c1af9473cb5bc15ed20378c41fd845e683	adb938c1af9473cb5bc15ed20378c41fd845e683	:267 g.pending++
+H-NEW-2026-12-06-NEW-HTTP-01	?	requestBodyOwner.C		未定位			-
+H-NEW-2026-12-06-NEW-HTTP-01	JiejieBox	common/httpclient/http3_body_lifetime_test.go		同blob	f88d17c9e7e78d2dc2c1b09aa31b4284b4a2013c	f88d17c9e7e78d2dc2c1b09aa31b4284b4a2013c	-
+H-NEW-2026-12-06-NEW-HTTP-01	?	http3_upload_error_test.go		未定位			-
+H-g13-obct-NEW-CT-03	JiejieBox	daemon/config_recovery.go		同blob	897ea4675adca3eb38738a9d9118116d5849d1c8	897ea4675adca3eb38738a9d9118116d5849d1c8	-
+H-g13-obct-NEW-CT-03	JiejieBox	daemon/started_service.go		变更	c8dcb9f530c381e88c7bf2e35b44f3f677deaede	293a8d590384b5ee26861fec14d3963ba20c64e4	-
+H-g4-llx-NEW-LX-03	JiejieBox	route/network.go		变更	dffc34040c1b248eeaaea81afcf322ee322b0ee8	1193ada53fa91b11d2ca1d5c3360e8c9d6c9094c	-
+H-g4-llx-NEW-LX-04	JiejieBox	protocol/group/loadbalance_forced_retest_round_test.go		同blob	a28fc2289a877553aab9a95baf3da289847b4482	a28fc2289a877553aab9a95baf3da289847b4482	-
+H-g15-h-NEW-H-03	JiejieBox	common/tlsspoof/raw_linux.go		同blob	f527057dec7be8629ab288d5f9ec749e4882e7a6	f527057dec7be8629ab288d5f9ec749e4882e7a6	-

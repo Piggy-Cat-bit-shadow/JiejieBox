@@ -1,0 +1,161 @@
+Frozen testing ba52d037600a32b06f50d6de2f43b57227d7dcbc; released lock identical to 0c4deb5a; Go 1.27.4 windows/amd64.
+
+DNS
+go test -mod=readonly ./dns/transport -run TestMultiplexerTimeoutInvalidatesConn|TestMultiplexerSlowQueryDoesNotPoisonThePool|TestConnPoolOrderedCapBoundsConcurrentEstablishment -count=1 -timeout 60s -v
+exit=0
+=== RUN   TestConnPoolOrderedCapBoundsConcurrentEstablishment
+--- PASS: TestConnPoolOrderedCapBoundsConcurrentEstablishment (0.05s)
+=== RUN   TestMultiplexerTimeoutInvalidatesConn
+=== PAUSE TestMultiplexerTimeoutInvalidatesConn
+=== RUN   TestMultiplexerSlowQueryDoesNotPoisonThePool
+=== PAUSE TestMultiplexerSlowQueryDoesNotPoisonThePool
+=== CONT  TestMultiplexerTimeoutInvalidatesConn
+=== CONT  TestMultiplexerSlowQueryDoesNotPoisonThePool
+--- PASS: TestMultiplexerSlowQueryDoesNotPoisonThePool (0.15s)
+--- PASS: TestMultiplexerTimeoutInvalidatesConn (2.00s)
+PASS
+ok      github.com/sagernet/sing-box/dns/transport  2.151s
+
+
+Route-Monitor-Failover
+go test -mod=readonly ./route -run TestFailoverMultiCandidateFlowKeepsOneAlternate|TestFailoverMultiCandidateSerialMemberTriesEveryCandidate|TestNetworkUpdateCallbackIsGivenBackOnTeardown|TestInterfaceCallbackIsGivenBackOnTeardown|TestClosedManagerIgnoresASnapshottedNetworkNotification -count=1 -timeout 60s -v
+exit=0
+=== RUN   TestFailoverMultiCandidateFlowKeepsOneAlternate
+--- PASS: TestFailoverMultiCandidateFlowKeepsOneAlternate (0.00s)
+=== RUN   TestFailoverMultiCandidateSerialMemberTriesEveryCandidate
+--- PASS: TestFailoverMultiCandidateSerialMemberTriesEveryCandidate (0.00s)
+=== RUN   TestNetworkUpdateCallbackIsGivenBackOnTeardown
+--- PASS: TestNetworkUpdateCallbackIsGivenBackOnTeardown (0.00s)
+=== RUN   TestInterfaceCallbackIsGivenBackOnTeardown
+--- PASS: TestInterfaceCallbackIsGivenBackOnTeardown (0.00s)
+=== RUN   TestClosedManagerIgnoresASnapshottedNetworkNotification
+--- PASS: TestClosedManagerIgnoresASnapshottedNetworkNotification (0.00s)
+PASS
+ok      github.com/sagernet/sing-box/route  0.217s
+
+
+TUN-ownership
+go test -mod=readonly github.com/sagernet/sing-tun -run TestMemoryIODeadlineWaitKeepsAPendingWake|TestMemoryIOShortFrameIsNotDelivered|TestMemoryTunQueuedBytesReturnToZeroOnClose|TestTUNMemoryControlPendingTrimTerminatesOnEngineExit|TestGoEngineParkDoesNotCreateOrStopTheDeviceTimer|TestMemoryIOGSOFrameIsHandedOverWhole|TestMemoryTunDeclaredCapabilitiesReachTheEngine|TestMemoryTunSegmentCountIsOneFramePerWrite|TestGoMemoryOffloadChangesWhatTheDeviceSees|TestGoMemoryWithoutOffloadSeesOneSegmentPerFrame -count=1 -timeout 60s -v
+exit=0
+=== RUN   TestGoMemoryOffloadChangesWhatTheDeviceSees
+    stack_go_memory_offload_tcp_test.go:189: the kernel peer needs a TUN device, which needs an administrator on Windows; run this case as root on Linux
+--- SKIP: TestGoMemoryOffloadChangesWhatTheDeviceSees (0.00s)
+=== RUN   TestGoMemoryWithoutOffloadSeesOneSegmentPerFrame
+    stack_go_memory_offload_tcp_test.go:237: the kernel peer needs a TUN device, which needs an administrator on Windows; run this case as root on Linux
+--- SKIP: TestGoMemoryWithoutOffloadSeesOneSegmentPerFrame (0.00s)
+=== RUN   TestGoEngineParkDoesNotCreateOrStopTheDeviceTimer
+--- PASS: TestGoEngineParkDoesNotCreateOrStopTheDeviceTimer (0.00s)
+=== RUN   TestMemoryIODeadlineWaitKeepsAPendingWake
+--- PASS: TestMemoryIODeadlineWaitKeepsAPendingWake (0.00s)
+=== RUN   TestMemoryIOShortFrameIsNotDelivered
+--- PASS: TestMemoryIOShortFrameIsNotDelivered (0.00s)
+=== RUN   TestMemoryIOGSOFrameIsHandedOverWhole
+--- PASS: TestMemoryIOGSOFrameIsHandedOverWhole (0.05s)
+=== RUN   TestMemoryTunQueuedBytesReturnToZeroOnClose
+--- PASS: TestMemoryTunQueuedBytesReturnToZeroOnClose (0.00s)
+=== RUN   TestMemoryTunDeclaredCapabilitiesReachTheEngine
+--- PASS: TestMemoryTunDeclaredCapabilitiesReachTheEngine (0.00s)
+=== RUN   TestMemoryTunSegmentCountIsOneFramePerWrite
+--- PASS: TestMemoryTunSegmentCountIsOneFramePerWrite (0.05s)
+=== RUN   TestTUNMemoryControlPendingTrimTerminatesOnEngineExit
+--- PASS: TestTUNMemoryControlPendingTrimTerminatesOnEngineExit (0.00s)
+PASS
+ok      github.com/sagernet/sing-tun    0.219s
+
+
+Ping-loopback
+go test -mod=readonly github.com/sagernet/sing-tun/ping -run ^TestPing$ -count=1 -timeout 60s -v
+exit=1
+=== RUN   TestPing
+=== PAUSE TestPing
+=== CONT  TestPing
+=== RUN   TestPing/ipv4
+=== RUN   TestPing/ipv4/unprivileged
+=== RUN   TestPing/ipv4/privileged
+=== RUN   TestPing/ipv4/privileged/read-icmp
+=== RUN   TestPing/ipv4/privileged/read-ip
+=== RUN   TestPing/ipv4/privileged/write-ip
+=== RUN   TestPing/ipv6
+=== RUN   TestPing/ipv6/unprivileged
+=== RUN   TestPing/ipv6/privileged
+=== RUN   TestPing/ipv6/privileged/read-icmp
+    ping_test.go:190:
+            Error Trace:    GOMODCACHE/github.com/!piggy-!cat-bit-shadow/sing-tun@v0.9.7-0.20261225143307-9b2d94171635/ping/ping_test.go:190
+                                        GOMODCACHE/github.com/!piggy-!cat-bit-shadow/sing-tun@v0.9.7-0.20261225143307-9b2d94171635/ping/ping_test.go:74
+            Error:          Received unexpected error:
+                            read ip6 ::: wsarecvmsg: A message sent on a datagram socket was larger than the internal message buffer or some other network limit, or the buffer used to receive a datagram into was smaller than the datagram itself.
+            Test:           TestPing/ipv6/privileged/read-icmp
+=== RUN   TestPing/ipv6/privileged/read-ip
+=== RUN   TestPing/ipv6/privileged/write-ip
+--- FAIL: TestPing (0.01s)
+    --- PASS: TestPing/ipv4 (0.00s)
+        --- SKIP: TestPing/ipv4/unprivileged (0.00s)
+        --- PASS: TestPing/ipv4/privileged (0.00s)
+            --- PASS: TestPing/ipv4/privileged/read-icmp (0.00s)
+            --- PASS: TestPing/ipv4/privileged/read-ip (0.00s)
+            --- PASS: TestPing/ipv4/privileged/write-ip (0.00s)
+    --- FAIL: TestPing/ipv6 (0.00s)
+        --- SKIP: TestPing/ipv6/unprivileged (0.00s)
+        --- FAIL: TestPing/ipv6/privileged (0.00s)
+            --- FAIL: TestPing/ipv6/privileged/read-icmp (0.00s)
+            --- PASS: TestPing/ipv6/privileged/read-ip (0.00s)
+            --- PASS: TestPing/ipv6/privileged/write-ip (0.00s)
+FAIL
+FAIL    github.com/sagernet/sing-tun/ping   0.078s
+FAIL
+
+
+Ping-loopback-repeat
+go test -mod=readonly github.com/sagernet/sing-tun/ping -run ^TestPing$/^ipv6$/^privileged$/^read-icmp$ -count=3 -timeout 60s -v
+exit=1
+=== RUN   TestPing
+=== PAUSE TestPing
+=== CONT  TestPing
+=== RUN   TestPing/ipv6
+=== RUN   TestPing/ipv6/privileged
+=== RUN   TestPing/ipv6/privileged/read-icmp
+    ping_test.go:190:
+            Error Trace:    GOMODCACHE/github.com/!piggy-!cat-bit-shadow/sing-tun@v0.9.7-0.20261225143307-9b2d94171635/ping/ping_test.go:190
+                                        GOMODCACHE/github.com/!piggy-!cat-bit-shadow/sing-tun@v0.9.7-0.20261225143307-9b2d94171635/ping/ping_test.go:74
+            Error:          Received unexpected error:
+                            read ip6 ::: wsarecvmsg: A message sent on a datagram socket was larger than the internal message buffer or some other network limit, or the buffer used to receive a datagram into was smaller than the datagram itself.
+            Test:           TestPing/ipv6/privileged/read-icmp
+--- FAIL: TestPing (0.00s)
+    --- FAIL: TestPing/ipv6 (0.00s)
+        --- FAIL: TestPing/ipv6/privileged (0.00s)
+            --- FAIL: TestPing/ipv6/privileged/read-icmp (0.00s)
+=== RUN   TestPing
+=== PAUSE TestPing
+=== CONT  TestPing
+=== RUN   TestPing/ipv6
+=== RUN   TestPing/ipv6/privileged
+=== RUN   TestPing/ipv6/privileged/read-icmp
+    ping_test.go:190:
+            Error Trace:    GOMODCACHE/github.com/!piggy-!cat-bit-shadow/sing-tun@v0.9.7-0.20261225143307-9b2d94171635/ping/ping_test.go:190
+                                        GOMODCACHE/github.com/!piggy-!cat-bit-shadow/sing-tun@v0.9.7-0.20261225143307-9b2d94171635/ping/ping_test.go:74
+            Error:          Received unexpected error:
+                            read ip6 ::: wsarecvmsg: A message sent on a datagram socket was larger than the internal message buffer or some other network limit, or the buffer used to receive a datagram into was smaller than the datagram itself.
+            Test:           TestPing/ipv6/privileged/read-icmp
+--- FAIL: TestPing (0.00s)
+    --- FAIL: TestPing/ipv6 (0.00s)
+        --- FAIL: TestPing/ipv6/privileged (0.00s)
+            --- FAIL: TestPing/ipv6/privileged/read-icmp (0.00s)
+=== RUN   TestPing
+=== PAUSE TestPing
+=== CONT  TestPing
+=== RUN   TestPing/ipv6
+=== RUN   TestPing/ipv6/privileged
+=== RUN   TestPing/ipv6/privileged/read-icmp
+    ping_test.go:190:
+            Error Trace:    GOMODCACHE/github.com/!piggy-!cat-bit-shadow/sing-tun@v0.9.7-0.20261225143307-9b2d94171635/ping/ping_test.go:190
+                                        GOMODCACHE/github.com/!piggy-!cat-bit-shadow/sing-tun@v0.9.7-0.20261225143307-9b2d94171635/ping/ping_test.go:74
+            Error:          Received unexpected error:
+                            read ip6 ::: wsarecvmsg: A message sent on a datagram socket was larger than the internal message buffer or some other network limit, or the buffer used to receive a datagram into was smaller than the datagram itself.
+            Test:           TestPing/ipv6/privileged/read-icmp
+--- FAIL: TestPing (0.00s)
+    --- FAIL: TestPing/ipv6 (0.00s)
+        --- FAIL: TestPing/ipv6/privileged (0.00s)
+            --- FAIL: TestPing/ipv6/privileged/read-icmp (0.00s)
+FAIL
+FAIL    github.com/sagernet/sing-tun/ping   0.083s
+FAIL

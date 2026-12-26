@@ -1,0 +1,504 @@
+{
+  "report_sha256": "1a3e6f7a1b87868a6a1265d1143c8faff1b84588c9e3cd3294a398cf5db8a933",
+  "upstream_alias_duplicates": 0,
+  "old_disposition_coverage": {
+    "DISPOSITION-1718cc952a..0f8a77f3.md": {
+      "sha_count": 136,
+      "missing": []
+    },
+    "DISPOSITION-fcb5e9cd7e..1718cc952a.md": {
+      "sha_count": 185,
+      "missing": []
+    },
+    "DISPOSITION-fcb5e9cd7e..d1abdf6e6d.md": {
+      "sha_count": 168,
+      "missing": []
+    },
+    "DISPOSITION-fcb5e9cd7e..d23e153a33.md": {
+      "sha_count": 90,
+      "missing": []
+    }
+  },
+  "missing_current_sha": {},
+  "missing_origin_heads": {},
+  "branch_counts": {
+    "cronet-go": {
+      "remote": 2,
+      "rows": 34
+    },
+    "JiejieBox": {
+      "remote": 2,
+      "rows": 192
+    },
+    "JiejieBoxFlutter": {
+      "remote": 1,
+      "rows": 3
+    },
+    "mieru": {
+      "remote": 1,
+      "rows": 14
+    },
+    "naiveproxy": {
+      "remote": 1,
+      "rows": 9
+    },
+    "quic-go": {
+      "remote": 1,
+      "rows": 6
+    },
+    "satelite-one": {
+      "remote": 1,
+      "rows": 6
+    },
+    "sing-anytls": {
+      "remote": 1,
+      "rows": 7
+    },
+    "sing-box-dashboard": {
+      "remote": 1,
+      "rows": 6
+    },
+    "sing-box-drover": {
+      "remote": 2,
+      "rows": 3
+    },
+    "sing-box-for-android": {
+      "remote": 1,
+      "rows": 26
+    },
+    "sing-box-for-apple": {
+      "remote": 1,
+      "rows": 16
+    },
+    "sing-box-for-desktop": {
+      "remote": 1,
+      "rows": 8
+    },
+    "sing": {
+      "remote": 3,
+      "rows": 19
+    },
+    "sing-quic": {
+      "remote": 1,
+      "rows": 9
+    },
+    "sing-shadowsocks": {
+      "remote": 1,
+      "rows": 7
+    },
+    "sing-shadowsocks2": {
+      "remote": 1,
+      "rows": 1
+    },
+    "sing-tun": {
+      "remote": 2,
+      "rows": 44
+    },
+    "sing-vmess": {
+      "remote": 1,
+      "rows": 7
+    },
+    "utls": {
+      "remote": 1,
+      "rows": 5
+    },
+    "wireguard-go": {
+      "remote": 1,
+      "rows": 5
+    }
+  },
+  "historical_master_missing": [],
+  "historical_master_expected": 253,
+  "manual_upstream_reference_unresolved": [],
+  "manual_reference_prefixes": [],
+  "source_lock_same": true,
+  "independent_range_matrix": {
+    "asc-go": {
+      "actual_sha_count": 0,
+      "expected_sha_count": 0,
+      "sha_match": true,
+      "cherry_count": 0
+    },
+    "bbolt": {
+      "actual_sha_count": 7,
+      "expected_sha_count": 7,
+      "sha_match": true,
+      "cherry_count": 7
+    },
+    "cors": {
+      "actual_sha_count": 0,
+      "expected_sha_count": 0,
+      "sha_match": true,
+      "cherry_count": 0
+    },
+    "cronet-go": {
+      "actual_sha_count": 2,
+      "expected_sha_count": 2,
+      "sha_match": true,
+      "cherry_count": 2
+    },
+    "fswatch": {
+      "actual_sha_count": 3,
+      "expected_sha_count": 3,
+      "sha_match": true,
+      "cherry_count": 3
+    },
+    "gliderssh": {
+      "actual_sha_count": 1,
+      "expected_sha_count": 1,
+      "sha_match": true,
+      "cherry_count": 1
+    },
+    "go": {
+      "actual_sha_count": 27,
+      "expected_sha_count": 27,
+      "sha_match": true,
+      "cherry_count": 27
+    },
+    "JiejieBox": {
+      "actual_sha_count": 198,
+      "expected_sha_count": 198,
+      "sha_match": true,
+      "cherry_count": 198
+    },
+    "mieru": {
+      "actual_sha_count": 1,
+      "expected_sha_count": 1,
+      "sha_match": true,
+      "cherry_count": 1
+    },
+    "naiveproxy": {
+      "actual_sha_count": 1,
+      "expected_sha_count": 1,
+      "sha_match": true,
+      "cherry_count": 1
+    },
+    "netlink": {
+      "actual_sha_count": 0,
+      "expected_sha_count": 0,
+      "sha_match": true,
+      "cherry_count": 0
+    },
+    "nftables": {
+      "actual_sha_count": 0,
+      "expected_sha_count": 0,
+      "sha_match": true,
+      "cherry_count": 0
+    },
+    "quic-go": {
+      "actual_sha_count": 1,
+      "expected_sha_count": 1,
+      "sha_match": true,
+      "cherry_count": 1
+    },
+    "Runestone": {
+      "actual_sha_count": 0,
+      "expected_sha_count": 0,
+      "sha_match": true,
+      "cherry_count": 0
+    },
+    "satelite-one": {
+      "actual_sha_count": 0,
+      "expected_sha_count": 0,
+      "sha_match": true,
+      "cherry_count": 0
+    },
+    "sing-anytls": {
+      "actual_sha_count": 0,
+      "expected_sha_count": 0,
+      "sha_match": true,
+      "cherry_count": 0
+    },
+    "sing-box-dashboard": {
+      "actual_sha_count": 1,
+      "expected_sha_count": 1,
+      "sha_match": true,
+      "cherry_count": 1
+    },
+    "sing-box-drover": {
+      "actual_sha_count": 0,
+      "expected_sha_count": 0,
+      "sha_match": true,
+      "cherry_count": 0
+    },
+    "sing-box-for-android": {
+      "actual_sha_count": 31,
+      "expected_sha_count": 31,
+      "sha_match": true,
+      "cherry_count": 31
+    },
+    "sing-box-for-apple": {
+      "actual_sha_count": 34,
+      "expected_sha_count": 34,
+      "sha_match": true,
+      "cherry_count": 34
+    },
+    "sing-box-for-desktop": {
+      "actual_sha_count": 8,
+      "expected_sha_count": 8,
+      "sha_match": true,
+      "cherry_count": 8
+    },
+    "sing-box-for-windows": {
+      "actual_sha_count": 20,
+      "expected_sha_count": 20,
+      "sha_match": true,
+      "cherry_count": 20
+    },
+    "sing-cloudflared": {
+      "actual_sha_count": 1,
+      "expected_sha_count": 1,
+      "sha_match": true,
+      "cherry_count": 1
+    },
+    "sing": {
+      "actual_sha_count": 3,
+      "expected_sha_count": 3,
+      "sha_match": true,
+      "cherry_count": 3
+    },
+    "sing-ffi": {
+      "actual_sha_count": 4,
+      "expected_sha_count": 4,
+      "sha_match": true,
+      "cherry_count": 4
+    },
+    "sing-ikev2": {
+      "actual_sha_count": 2,
+      "expected_sha_count": 2,
+      "sha_match": true,
+      "cherry_count": 2
+    },
+    "sing-mux": {
+      "actual_sha_count": 2,
+      "expected_sha_count": 2,
+      "sha_match": true,
+      "cherry_count": 2
+    },
+    "sing-openconnect": {
+      "actual_sha_count": 1,
+      "expected_sha_count": 1,
+      "sha_match": true,
+      "cherry_count": 1
+    },
+    "sing-openvpn": {
+      "actual_sha_count": 0,
+      "expected_sha_count": 0,
+      "sha_match": true,
+      "cherry_count": 0
+    },
+    "sing-quic": {
+      "actual_sha_count": 5,
+      "expected_sha_count": 5,
+      "sha_match": true,
+      "cherry_count": 5
+    },
+    "sing-shadowsocks": {
+      "actual_sha_count": 1,
+      "expected_sha_count": 1,
+      "sha_match": true,
+      "cherry_count": 1
+    },
+    "sing-shadowsocks2": {
+      "actual_sha_count": 24,
+      "expected_sha_count": 24,
+      "sha_match": true,
+      "cherry_count": 24
+    },
+    "sing-shadowtls": {
+      "actual_sha_count": 1,
+      "expected_sha_count": 1,
+      "sha_match": true,
+      "cherry_count": 1
+    },
+    "sing-snell": {
+      "actual_sha_count": 1,
+      "expected_sha_count": 1,
+      "sha_match": true,
+      "cherry_count": 1
+    },
+    "sing-sstp": {
+      "actual_sha_count": 5,
+      "expected_sha_count": 5,
+      "sha_match": true,
+      "cherry_count": 5
+    },
+    "sing-tun": {
+      "actual_sha_count": 110,
+      "expected_sha_count": 110,
+      "sha_match": true,
+      "cherry_count": 110
+    },
+    "sing-usbip": {
+      "actual_sha_count": 6,
+      "expected_sha_count": 6,
+      "sha_match": true,
+      "cherry_count": 6
+    },
+    "sing-vmess": {
+      "actual_sha_count": 6,
+      "expected_sha_count": 6,
+      "sha_match": true,
+      "cherry_count": 6
+    },
+    "smux": {
+      "actual_sha_count": 0,
+      "expected_sha_count": 0,
+      "sha_match": true,
+      "cherry_count": 0
+    },
+    "tailscale": {
+      "actual_sha_count": 0,
+      "expected_sha_count": 0,
+      "sha_match": true,
+      "cherry_count": 0
+    },
+    "utls": {
+      "actual_sha_count": 0,
+      "expected_sha_count": 0,
+      "sha_match": true,
+      "cherry_count": 0
+    },
+    "wireguard-go": {
+      "actual_sha_count": 0,
+      "expected_sha_count": 0,
+      "sha_match": true,
+      "cherry_count": 0
+    },
+    "ws": {
+      "actual_sha_count": 2,
+      "expected_sha_count": 2,
+      "sha_match": true,
+      "cherry_count": 2
+    }
+  },
+  "primary_branch_report_matrix": {
+    "cronet-go": {
+      "rows": 34,
+      "unique_name_sha": 34,
+      "missing_report_rows": []
+    },
+    "go": {
+      "rows": 0,
+      "unique_name_sha": 0,
+      "missing_report_rows": []
+    },
+    "JiejieBox": {
+      "rows": 192,
+      "unique_name_sha": 192,
+      "missing_report_rows": []
+    },
+    "JiejieBoxFlutter": {
+      "rows": 3,
+      "unique_name_sha": 3,
+      "missing_report_rows": []
+    },
+    "mieru": {
+      "rows": 14,
+      "unique_name_sha": 14,
+      "missing_report_rows": []
+    },
+    "naiveproxy": {
+      "rows": 9,
+      "unique_name_sha": 9,
+      "missing_report_rows": []
+    },
+    "quic-go": {
+      "rows": 6,
+      "unique_name_sha": 6,
+      "missing_report_rows": []
+    },
+    "Runestone": {
+      "rows": 0,
+      "unique_name_sha": 0,
+      "missing_report_rows": []
+    },
+    "satelite-one": {
+      "rows": 6,
+      "unique_name_sha": 6,
+      "missing_report_rows": []
+    },
+    "sing-anytls": {
+      "rows": 7,
+      "unique_name_sha": 7,
+      "missing_report_rows": []
+    },
+    "sing-box-dashboard": {
+      "rows": 6,
+      "unique_name_sha": 6,
+      "missing_report_rows": []
+    },
+    "sing-box-drover": {
+      "rows": 3,
+      "unique_name_sha": 3,
+      "missing_report_rows": []
+    },
+    "sing-box-for-android": {
+      "rows": 26,
+      "unique_name_sha": 26,
+      "missing_report_rows": []
+    },
+    "sing-box-for-apple": {
+      "rows": 16,
+      "unique_name_sha": 16,
+      "missing_report_rows": []
+    },
+    "sing-box-for-desktop": {
+      "rows": 8,
+      "unique_name_sha": 8,
+      "missing_report_rows": []
+    },
+    "sing-box-for-windows": {
+      "rows": 0,
+      "unique_name_sha": 0,
+      "missing_report_rows": []
+    },
+    "sing": {
+      "rows": 19,
+      "unique_name_sha": 19,
+      "missing_report_rows": []
+    },
+    "sing-quic": {
+      "rows": 9,
+      "unique_name_sha": 9,
+      "missing_report_rows": []
+    },
+    "sing-shadowsocks": {
+      "rows": 7,
+      "unique_name_sha": 7,
+      "missing_report_rows": []
+    },
+    "sing-shadowsocks2": {
+      "rows": 1,
+      "unique_name_sha": 1,
+      "missing_report_rows": []
+    },
+    "sing-tun": {
+      "rows": 44,
+      "unique_name_sha": 44,
+      "missing_report_rows": []
+    },
+    "sing-vmess": {
+      "rows": 7,
+      "unique_name_sha": 7,
+      "missing_report_rows": []
+    },
+    "utls": {
+      "rows": 5,
+      "unique_name_sha": 5,
+      "missing_report_rows": []
+    },
+    "wireguard-go": {
+      "rows": 5,
+      "unique_name_sha": 5,
+      "missing_report_rows": []
+    }
+  },
+  "additional_old_clone_head_count": 4,
+  "branch_total": 431,
+  "markdown_tables": 69,
+  "markdown_invalid_table_rows": [],
+  "historical_master_rows_in_report": 253,
+  "human_independent_review": "review window independently raised Markdown, historical source, duplicate behavior and old clone omissions; corrections onsite; no semantic blanket sign-off",
+  "gzip_per_file_sha256": "de25228f2312b42ba37a4ee46559777e7c5fb8da73af02535fbe676a6f4986ae"
+}
