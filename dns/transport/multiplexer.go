@@ -555,7 +555,7 @@ func (m *queryMultiplexer) exchangeAsync(ctx context.Context, message *mDNS.Msg,
 		} else {
 			adapter.ReplayDialPath(ctx, conn.dialPath)
 		}
-		queryId, err := m.register(ctx, connCtx, conn, message, callback, retryReadError && m.options.retryReadError && !created)
+		queryId, registered, err := m.registerPending(ctx, connCtx, conn, message, callback, retryReadError && m.options.retryReadError && !created)
 		if err != nil {
 			if errors.Is(err, errSharedQueryIDExhausted) && idExhaustionRetries == 0 {
 				// Every wire ID on this connection has been used at least
@@ -577,7 +577,7 @@ func (m *queryMultiplexer) exchangeAsync(ctx context.Context, message *mDNS.Msg,
 		if writeErr == nil {
 			return
 		}
-		pending := m.take(queryId)
+		pending := m.takeIf(queryId, registered)
 		m.connection.Invalidate(conn, writeErr)
 		if pending == nil {
 			return
@@ -599,11 +599,16 @@ func (m *queryMultiplexer) dialConn(ctx context.Context) (*multiplexConn, error)
 }
 
 func (m *queryMultiplexer) register(ctx context.Context, connCtx context.Context, conn *multiplexConn, message *mDNS.Msg, callback func(response *mDNS.Msg, err error), retryReadError bool) (uint16, error) {
+	queryId, _, err := m.registerPending(ctx, connCtx, conn, message, callback, retryReadError)
+	return queryId, err
+}
+
+func (m *queryMultiplexer) registerPending(ctx context.Context, connCtx context.Context, conn *multiplexConn, message *mDNS.Msg, callback func(response *mDNS.Msg, err error), retryReadError bool) (uint16, *pendingQuery, error) {
 	m.queryAccess.Lock()
 	defer m.queryAccess.Unlock()
 	queryId, err := m.nextConnectionQueryIDLocked(conn)
 	if err != nil {
-		return 0, err
+		return 0, nil, err
 	}
 	pending := &pendingQuery{
 		conn:       conn,
@@ -623,7 +628,7 @@ func (m *queryMultiplexer) register(ctx context.Context, connCtx context.Context
 	pending.stopConn = context.AfterFunc(connCtx, func() {
 		m.completeConnDoneFor(queryId, pending, connCtx)
 	})
-	return queryId, nil
+	return queryId, pending, nil
 }
 
 // nextSerialQueryID allocates a wire ID that has never been used on this
@@ -742,6 +747,24 @@ func (m *queryMultiplexer) take(queryId uint16) *pendingQuery {
 	if pending == nil {
 		return nil
 	}
+	pending.stopContext()
+	pending.stopConn()
+	return pending
+}
+
+// takeIf removes a pending query only when the map still holds the exact
+// registration that the caller started. A delayed write error from an old
+// connection may fire after Reset and after a new query reused the numeric
+// ID; it must not remove that new query or invoke a second stale callback.
+func (m *queryMultiplexer) takeIf(queryId uint16, expected *pendingQuery) *pendingQuery {
+	m.queryAccess.Lock()
+	pending := m.queries[queryId]
+	if pending == nil || pending != expected {
+		m.queryAccess.Unlock()
+		return nil
+	}
+	delete(m.queries, queryId)
+	m.queryAccess.Unlock()
 	pending.stopContext()
 	pending.stopConn()
 	return pending

@@ -675,6 +675,10 @@ func (p *ConnPool[T]) acquireOrdered(ctx context.Context, dial func(context.Cont
 			p.access.Unlock()
 			return zero, false, net.ErrClosed
 		}
+		if err := ctx.Err(); err != nil {
+			p.access.Unlock()
+			return zero, false, err
+		}
 		current := p.state
 		if element := current.idle.Front(); element != nil {
 			idleConn := current.idle.Remove(element)
@@ -813,6 +817,15 @@ func (p *ConnPool[T]) acquireShared(ctx context.Context, dial func(context.Conte
 			conn, connCtx, created, retry, err := p.collectShared(current, state, startDial)
 			if retry {
 				continue
+			}
+			if err == nil {
+				if ctxErr := ctx.Err(); ctxErr != nil {
+					// state.done and ctx.Done may both be ready when the
+					// dial completes; a canceled waiter must not receive a
+					// lease merely because the select chose state.done.
+					p.Release(conn, true)
+					return zero, nil, false, ctxErr
+				}
 			}
 			return conn, connCtx, created, err
 		case <-ctx.Done():
