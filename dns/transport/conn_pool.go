@@ -78,8 +78,14 @@ type connPoolState[T comparable] struct {
 	sharedClaimed bool
 	sharedUsers   int
 	sharedWaiters int
-	sharedCtx     context.Context
-	sharedCancel  context.CancelCauseFunc
+	// sharedRetiring is a physical-retirement request recorded against the shared
+	// connection without tearing it down underneath its other holders. Release
+	// performs the actual Close only after the last shared user has returned its
+	// lease (and no waiter is still collecting this connection).
+	sharedRetiring    bool
+	sharedRetireCause error
+	sharedCtx         context.Context
+	sharedCancel      context.CancelCauseFunc
 
 	connecting *connPoolConnect[T]
 }
@@ -216,6 +222,42 @@ func (p *ConnPool[T]) Release(conn T, reuse bool) {
 		p.options.Close(conn, net.ErrClosed)
 		return
 	}
+	if p.options.Mode == ConnPoolSingle {
+		if state.hasShared && state.shared == conn {
+			// ConnPoolSingle leases one shared connection to several callers.
+			// A retired/dead/idle-forbidden connection must not be closed while
+			// another holder still owns a lease: the last Release is the only
+			// place that can safely turn a retirement request into a Close.
+			// Keep the pool's existing immediate-close behaviour for dead conns.
+			if !p.options.IsAlive(conn) {
+				p.removeConn(state, conn, net.ErrClosed)
+				p.access.Unlock()
+				p.options.Close(conn, net.ErrClosed)
+				return
+			}
+			if !reuse || !p.keepIdle.Load() || state.sharedRetiring {
+				state.sharedRetiring = true
+				if state.sharedRetireCause == nil {
+					state.sharedRetireCause = net.ErrClosed
+				}
+			}
+			if state.sharedUsers > 0 {
+				state.sharedUsers--
+			}
+			if state.sharedRetiring && state.sharedUsers == 0 && state.sharedWaiters == 0 {
+				cause := state.sharedRetireCause
+				if cause == nil {
+					cause = net.ErrClosed
+				}
+				p.removeConn(state, conn, cause)
+				p.access.Unlock()
+				p.options.Close(conn, cause)
+				return
+			}
+			p.access.Unlock()
+			return
+		}
+	}
 	if !reuse || !p.keepIdle.Load() || !p.options.IsAlive(conn) {
 		// keepIdle is checked here, not at the call sites: a transport that disabled keep-idle
 		// must not retain a connection even when the caller asked for reuse, and Release is the
@@ -224,9 +266,6 @@ func (p *ConnPool[T]) Release(conn T, reuse bool) {
 		p.access.Unlock()
 		p.options.Close(conn, net.ErrClosed)
 		return
-	}
-	if p.options.Mode == ConnPoolSingle && state.hasShared && state.shared == conn && state.sharedUsers > 0 {
-		state.sharedUsers--
 	}
 	if p.options.Mode == ConnPoolOrdered {
 		if _, idle := state.idleElements[conn]; !idle {
@@ -249,6 +288,42 @@ func (p *ConnPool[T]) Release(conn T, reuse bool) {
 		}
 	}
 	p.access.Unlock()
+}
+
+// retireSharedWhenIdle asks the pool to retire conn once its remaining shared
+// leases are released. It does not disturb other holders of the same socket.
+func (p *ConnPool[T]) retireSharedWhenIdle(conn T, cause error) {
+	p.access.Lock()
+	defer p.access.Unlock()
+	if p.closed || p.state == nil {
+		return
+	}
+	state := p.state
+	if p.options.Mode != ConnPoolSingle || !state.hasShared || state.shared != conn {
+		return
+	}
+	state.sharedRetiring = true
+	if cause != nil {
+		state.sharedRetireCause = cause
+	}
+}
+
+// resumeShared withdraws a pending retirement request after the socket has
+// demonstrably made progress again (for example, a read completed for another
+// query). Without this, a late reply after a timeout could close a healthy
+// connection when its last holder finishes normally.
+func (p *ConnPool[T]) resumeShared(conn T) {
+	p.access.Lock()
+	defer p.access.Unlock()
+	if p.closed || p.state == nil {
+		return
+	}
+	state := p.state
+	if p.options.Mode != ConnPoolSingle || !state.hasShared || state.shared != conn {
+		return
+	}
+	state.sharedRetiring = false
+	state.sharedRetireCause = nil
 }
 
 // AcquireFresh returns a connection that did NOT come from the pool and is owned outright by the
@@ -372,6 +447,8 @@ func (p *ConnPool[T]) removeConn(state *connPoolState[T], conn T, cause error) {
 			state.hasShared = false
 			state.sharedClaimed = false
 			state.sharedUsers = 0
+			state.sharedRetiring = false
+			state.sharedRetireCause = nil
 			state.sharedCtx = nil
 			if state.sharedCancel != nil {
 				state.sharedCancel(cause)

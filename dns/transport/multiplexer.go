@@ -678,10 +678,14 @@ func (m *queryMultiplexer) completeContextDone(queryId uint16, ctx context.Conte
 	}
 	err := ctx.Err()
 	if errors.Is(err, context.DeadlineExceeded) && pending.conn.readEpoch.Load() == pending.readEpoch {
-		m.connection.Invalidate(pending.conn, err)
-	} else {
-		m.connection.Release(pending.conn, true)
+		// Record a retirement request instead of invalidating the shared socket
+		// immediately. Other queries may still hold leases on this connection;
+		// their sibling exchanges must not be poisoned by this one's deadline.
+		// Release below returns this query's lease and performs the physical
+		// Close only when the last shared holder has also returned.
+		m.connection.retireSharedWhenIdle(pending.conn, err)
 	}
+	m.connection.Release(pending.conn, true)
 	pending.callback(nil, err)
 	m.closeIdleConnection()
 }
@@ -694,6 +698,10 @@ func (m *queryMultiplexer) recvLoop(conn *multiplexConn) {
 			return
 		}
 		conn.readEpoch.Add(1)
+		// A successful read is evidence that the socket is making progress.
+		// Withdraw a pending retirement request recorded by a query deadline so
+		// a late reply cannot cause the last healthy holder to close the socket.
+		m.connection.resumeShared(conn)
 		if message == nil {
 			continue
 		}
