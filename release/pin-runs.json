@@ -3293,12 +3293,12 @@
     {
       "repo": "Piggy-Cat-bit-shadow/sing",
       "branch": "dev",
-      "tip": "c9c5041cf36ba275e8b3375c112317a59a20f6ca",
+      "tip": "05b87adf9973869eb3260a78ce39f642ab5d1426",
       "pin": "05b87adf9973",
-      "relation": "ahead",
+      "relation": "identical",
       "policy": "update",
       "observed_at": "2026-12-26",
-      "note": "2026-12-26 v0.1.71 M-04 candidate: tracked dev tip remains c9c5041cf36b; candidate pin v0.9.7-0.20261225155007-696f5d21c77e plus 05b87adf9973 on fork candidate branch v171/m04-zero-datagram (bound connected UDP batch writer forwards zero-length datagrams and keeps original delivered positions). Fork dev promotion pending independent review; prior UDP association and buffer observer commits retained."
+      "note": "2026-12-26 v0.1.71 M-04 signed and actually pushed: remote dev and mem-reclaim/sing both fast-forwarded from c9c5041cf36b / 696f5d21c77e to 05b87adf9973 (v0.9.7-0.20261226150603-05b87adf9973); ls-remote post-read both 05b87adf9973869eb3260a78ce39f642ab5d1426. Bound connected UDP batch writer forwards zero-length datagrams and preserves delivered positions; prior UDP association and buffer observer commits retained. Codex request 31af06e4/ RECHECK M-04 signed."
     },
     {
       "repo": "Piggy-Cat-bit-shadow/sing-tun",
