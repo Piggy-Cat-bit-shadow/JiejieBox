@@ -389,6 +389,13 @@ jobs:
         # a published artifact that does not belong to the commit being released, or the two Apple
         # platforms being wired to the wrong source branch.
         #
+        # Pass the run's resolved source into the suite before the state file is seeded by the
+        # verify step below. Without it, a test calling `apple-client-source.sh sha ios` resolves
+        # the repository's default branch tip again; kernel-release can legitimately select an
+        # approved non-main pin (the v0.1.69 Apple fork branch), which made the suite compare
+        # that default tip against the correctly checked-out pin and fail for the wrong reason.
+        env:
+          APPLE_CLIENT_SHA: ${{ needs.resolve-apple-source.outputs.apple_client_sha }}
         # The macOS name check belongs in this list because the failure it guards is silent in
         # exactly the same way: the app builds, signs and uploads, and installs as sing-box. Here it
         # runs against its own fixtures; the assertions that need the real pinned macOS checkout run
