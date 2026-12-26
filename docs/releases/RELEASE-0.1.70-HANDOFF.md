@@ -3,8 +3,8 @@
 **已公开。** [正式版本页](../../KNOWLEDGE/releases/v0.1.70.md) · [发布事实、附件与正文摘要](../../KNOWLEDGE/modules/ci-release.md) · [采样与诊断机制](../../KNOWLEDGE/modules/power-report-diagnostics-0170.md)
 
 - 复审通过，最终提交 `0c4deb5a138c780146108c062b4039da3b068372`。正式 tag `v0.1.70` 于 2026-12-26T10:50:49Z 公开，11 项附件。准备、审批、发布运行分别为 `51933629993`、`51933968403`、`51934179859`。
-- Satelite 独立仓 tag `v0.1.70` 指向 `1a985d12c1b8`，内核 `0c4deb5a138c`，版本号 79。构建 [51938014441](https://github.com/Piggy-Cat-bit-shadow/satelite-one/actions/runs/51938014441) 进行中，公开 APK 待回读。
-- iOS、macOS 预检 `51938036696` 成功，正式上传 [51938401254](https://github.com/Piggy-Cat-bit-shadow/JiejieBox/actions/runs/51938401254) 的 build `202612261905`，两平台回执为 `uploading`。ASC 处理和测试组状态待确认。
+- Satelite 独立仓 tag `v0.1.70` 指向 `1a985d12c1b8`，内核 `0c4deb5a138c`，版本号 79。构建 [51938014441](https://github.com/Piggy-Cat-bit-shadow/satelite-one/actions/runs/51938014441) completed/success；[公开 Release](https://github.com/Piggy-Cat-bit-shadow/satelite-one/releases/tag/v0.1.70) ID `498334496` 于 2026-12-26T11:22:40Z 发布，5 项附件。API 给出两个签名 APK 的摘要：arm64-v8a `e85972fa71b7e575081a6c3dec2a2e596f6ca1eba58c2540a9b2d1716cf52bd8`、x86_64 `490578218ab45d4becec3bd4603b90886714ce54a9cf35be9be3ee2bc6fb70f8`。完整 APK 的本地重下载在收尾时遇网络 EOF，未当作完整实算验证；其余三个小元数据附件完整匹配 API 摘要。
+- iOS、macOS 预检 `51938036696` 成功，正式上传 [51938401254](https://github.com/Piggy-Cat-bit-shadow/JiejieBox/actions/runs/51938401254) completed/success（attempt1），build `202612261905`。Durable receipt `jjb-tf-receipt/v1/0.1.70-202612261905` head `989627fc92588291f100e63325afe363a8a1cf9b`：iOS `uploaded_at=2026-12-26T11:12:51Z`、macOS `uploaded_at=2026-12-26T11:19:40Z`，两平台 `upload_exit=0`、`sign_outcome=success`。回执 `asc.state=not-checked`，ASC 处理与测试组可用性未读回。
 - 正式发布原文见 tag 树，按用户要求修订的正文见 [更新日志](../../CHANGELOG.md) 与 [Release](https://github.com/Piggy-Cat-bit-shadow/JiejieBox/releases/tag/v0.1.70)。未实测设备功耗、发热和长时稳定性。
 
 以下保留发布前的修复和构建记录。
