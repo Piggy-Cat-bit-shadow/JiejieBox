@@ -1,6 +1,7 @@
 package v2raywebsocket
 
 import (
+	"bytes"
 	"encoding/base64"
 	"errors"
 	"io"
@@ -25,6 +26,7 @@ type WebsocketConn struct {
 	state          ws.State
 	reader         *wsutil.Reader
 	controlHandler wsutil.FrameHandlerFunc
+	defaultControl wsutil.FrameHandlerFunc
 	remoteAddr     net.Addr
 	closeOnce      sync.Once
 	closeErr       error
@@ -34,28 +36,31 @@ type WebsocketConn struct {
 
 func NewConn(conn net.Conn, remoteAddr net.Addr, state ws.State) *WebsocketConn {
 	wsWriter := NewWriter(conn, state)
+	websocketConn := &WebsocketConn{
+		Conn:       conn,
+		state:      state,
+		remoteAddr: remoteAddr,
+		Writer:     wsWriter,
+	}
 	// Control replies (pong / close acknowledgement) are writes on the same
 	// connection as data frames; route them through the writer serialization.
-	defaultControlHandler := wsutil.ControlFrameHandler(rawFrameWriter{writer: wsWriter}, state)
-	controlHandler := func(header ws.Header, reader io.Reader) error {
+	websocketConn.defaultControl = wsutil.ControlFrameHandler(rawFrameWriter{writer: wsWriter}, state)
+	websocketConn.controlHandler = func(header ws.Header, reader io.Reader) error {
 		if header.Length > ws.MaxControlFramePayloadSize {
 			return ws.ErrProtocolControlPayloadOverflow
 		}
-		return defaultControlHandler(header, reader)
+		if header.OpCode == ws.OpClose {
+			return websocketConn.handlePeerClose(header, reader)
+		}
+		return websocketConn.defaultControl(header, reader)
 	}
-	return &WebsocketConn{
-		Conn:  conn,
-		state: state,
-		reader: &wsutil.Reader{
-			Source:          conn,
-			State:           state,
-			SkipHeaderCheck: !debug.Enabled,
-			OnIntermediate:  controlHandler,
-		},
-		controlHandler: controlHandler,
-		remoteAddr:     remoteAddr,
-		Writer:         wsWriter,
+	websocketConn.reader = &wsutil.Reader{
+		Source:          conn,
+		State:           state,
+		SkipHeaderCheck: !debug.Enabled,
+		OnIntermediate:  websocketConn.controlHandler,
 	}
+	return websocketConn
 }
 
 func (c *WebsocketConn) Close() error {
@@ -107,6 +112,75 @@ func (c *WebsocketConn) closeRaw() error {
 	return c.rawCloseErr
 }
 
+// terminalPeerClosed reports the ordinary end of a peer Close exchange. The
+// ClosedError is mapped to io.EOF by wrapWsError; returning it (rather than
+// io.EOF directly) also matters when wsutil invokes the handler as an
+// OnIntermediate callback while reading a fragmented message.
+func terminalPeerClosed() error {
+	return wsutil.ClosedError{Code: ws.StatusNormalClosure}
+}
+
+// handlePeerClose is the single terminal path for a peer Close, whether it is
+// discovered by Read's NextFrame loop or by wsutil while a fragmented data
+// message is being read. It owns at most one reply frame, interrupts an
+// in-flight data writer before waiting for the shared write gate, and never
+// appends a reply after a previously interrupted/partial frame.
+func (c *WebsocketConn) handlePeerClose(header ws.Header, reader io.Reader) error {
+	c.Writer.closed.Store(true)
+	// Consume the complete peer Close payload before any raw close. With a
+	// synchronous transport the peer's frame write is not finished until the
+	// payload is read; closing first would make that peer write fail and lose
+	// the terminal handshake. The bounded payload is replayed to the standard
+	// control handler below when a reply is permitted.
+	payload := make([]byte, int(header.Length))
+	if len(payload) > 0 {
+		if _, err := io.ReadFull(reader, payload); err != nil {
+			c.Writer.abortClose.Store(true)
+			_ = c.closeRaw()
+			return err
+		}
+	}
+	if c.Writer.abortClose.Load() || !c.Writer.closeSent.CompareAndSwap(false, true) {
+		// A partial frame has an unknown boundary, or a concurrent local Close
+		// already owns the single frame. Finish the raw transport without
+		// writing another Close on top of it.
+		_ = c.closeRaw()
+		return terminalPeerClosed()
+	}
+	// Make a blocked data writer return its writeAccess lease. Acquiring the
+	// gate here proves that it has left before we set a fresh deadline and
+	// release the gate for the rawFrameWriter used by the control handler.
+	if err := c.Conn.SetWriteDeadline(time.Now()); err != nil {
+		c.Writer.abortClose.Store(true)
+		_ = c.closeRaw()
+		return terminalPeerClosed()
+	}
+	c.Writer.writeAccess.Lock()
+	if c.Writer.abortClose.Load() {
+		c.Writer.writeAccess.Unlock()
+		_ = c.closeRaw()
+		return terminalPeerClosed()
+	}
+	if err := c.Conn.SetWriteDeadline(time.Now().Add(C.TCPTimeout)); err != nil {
+		c.Writer.abortClose.Store(true)
+		c.Writer.writeAccess.Unlock()
+		_ = c.closeRaw()
+		return terminalPeerClosed()
+	}
+	c.Writer.allowCloseReply.Store(true)
+	c.Writer.writeAccess.Unlock()
+	err := c.defaultControl(header, bytes.NewReader(payload))
+	c.Writer.allowCloseReply.Store(false)
+	if err != nil {
+		var closedErr wsutil.ClosedError
+		if !errors.As(err, &closedErr) {
+			c.Writer.abortClose.Store(true)
+		}
+	}
+	_ = c.closeRaw()
+	return err
+}
+
 func (c *WebsocketConn) Read(b []byte) (n int, err error) {
 	var header ws.Header
 	for {
@@ -125,20 +199,10 @@ func (c *WebsocketConn) Read(b []byte) (n int, err error) {
 		}
 		if header.OpCode.IsControl() {
 			if header.OpCode == ws.OpClose {
-				// A peer Close is terminal for writes too. Only one Close
-				// frame may ever be emitted on this conn: claim it here, or
-				// let a concurrent local Close retain the claim it already has.
-				c.Writer.closed.Store(true)
-				if c.Writer.closeSent.CompareAndSwap(false, true) {
-					c.Writer.allowCloseReply.Store(true)
-					err = wrapWsError(c.controlHandler(header, c.reader))
-					_ = c.closeRaw()
-					if err != nil {
-						return 0, err
-					}
-					return 0, io.EOF
+				err = wrapWsError(c.controlHandler(header, c.reader))
+				if err != nil {
+					return 0, err
 				}
-				_ = c.closeRaw()
 				return 0, io.EOF
 			}
 			err = wrapWsError(c.controlHandler(header, c.reader))

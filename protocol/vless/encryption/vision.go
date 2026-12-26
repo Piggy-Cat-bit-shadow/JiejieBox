@@ -58,11 +58,12 @@ import (
 // requires (the 44cfe5639813 pin was re-audited in 3a2032778c, then moved to
 // this revision for the Vision splice change). go.mod then replaces it with the
 // audited Piggy-Cat-bit-shadow/sing-vmess fork
-// v0.2.9-0.20261226153124-2a72617bfd39, which carries the Round26 Vision
+// v0.2.9-0.20261226161123-1cd23119eab9, which carries the Round26 Vision
 // fragmentation/EOF fixes plus M-07 mux-wrapper normal EOF and M-07b terminal
-// read-error close/latch, and is the source actually compiled into Vision.
-// Re-audited against that replacement: only mux_wrapper.go and its new M-07b
-// test changed since the previously audited 35c50919dc4a fork revision, so the
+// read-error close/latch plus resumable partial-frame reads across read deadline
+// retries, and is the source actually compiled into Vision.
+// Re-audited against that replacement: since the previously audited 2a72617
+// revision only mux_wrapper.go and its new M-07b timeout test changed, so the
 // tlsRegistry declaration and callback signature (reflectPointer
 // unsafe.Pointer) are unchanged, CommonConn.input and rawInput keep the same
 // names/types/offsets (vless/common.go is unchanged), and the source-shape and
@@ -73,7 +74,7 @@ const expectedSingVMessVersion = "v0.2.9-0.20261215040148-b26a184b5b73"
 
 // The only sanctioned replacement identity. Both parts are pinned: a fork bump
 // or switching to another module/version fails the tripwire until re-audited.
-const expectedSingVMessReplacement = "github.com/Piggy-Cat-bit-shadow/sing-vmess v0.2.9-0.20261226153124-2a72617bfd39"
+const expectedSingVMessReplacement = "github.com/Piggy-Cat-bit-shadow/sing-vmess v0.2.9-0.20261226161123-1cd23119eab9"
 
 // Importing vless above runs its init first, so the entry lands after the
 // built-in crypto/tls and utls ones.

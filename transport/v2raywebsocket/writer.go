@@ -67,7 +67,9 @@ func (w *Writer) WriteRaw(p []byte) (int, error) {
 	w.writeAccess.Lock()
 	defer w.writeAccess.Unlock()
 	if w.closed.Load() {
-		if !w.allowCloseReply.CompareAndSwap(true, false) {
+		// aborted output has an unknown frame boundary: a late control reply
+		// must not be appended as payload of that broken frame.
+		if w.abortClose.Load() || !w.allowCloseReply.CompareAndSwap(true, false) {
 			return 0, net.ErrClosed
 		}
 	}

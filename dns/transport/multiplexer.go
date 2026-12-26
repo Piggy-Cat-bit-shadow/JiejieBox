@@ -53,6 +53,8 @@ type multiplexConn struct {
 	// IDs and exhaustion rotates the connection.
 	nextQueryID  uint16
 	usedQueryIDs [sharedQueryIDWords]uint64
+	closeOnce    sync.Once
+	closeErr     error
 	// dialPath is the outbound chain this connection was established on, captured at the dial.
 	//
 	// A connection outlives the exchange that dialled it, and may be reused by queries from
@@ -66,6 +68,16 @@ type multiplexConn struct {
 const sharedQueryIDWords = 1 << 10 // 65536 IDs / 64 bits
 
 var errSharedQueryIDExhausted = errors.New("shared DNS query id space exhausted")
+
+// Close makes the multiplexConn own the raw socket's single physical close.
+// Context-cancel callbacks, pool removal and a late cleanup may all reach the
+// same *multiplexConn; only the first may call the wrapped net.Conn.Close.
+func (c *multiplexConn) Close() error {
+	c.closeOnce.Do(func() {
+		c.closeErr = c.Conn.Close()
+	})
+	return c.closeErr
+}
 
 type queryMultiplexerReadError struct {
 	cause error
@@ -83,6 +95,8 @@ type pendingQuery struct {
 	conn        *multiplexConn
 	message     *mDNS.Msg
 	readEpoch   uint64
+	contextCtx  context.Context
+	connCtx     context.Context
 	callback    func(response *mDNS.Msg, err error)
 	stopContext func() bool
 	stopConn    func() bool
@@ -592,20 +606,22 @@ func (m *queryMultiplexer) register(ctx context.Context, connCtx context.Context
 		return 0, err
 	}
 	pending := &pendingQuery{
-		conn:      conn,
-		message:   message,
-		readEpoch: conn.readEpoch.Load(),
-		callback:  callback,
+		conn:       conn,
+		message:    message,
+		readEpoch:  conn.readEpoch.Load(),
+		contextCtx: ctx,
+		connCtx:    connCtx,
+		callback:   callback,
 	}
 	if retryReadError {
 		pending.retryCtx = ctx
 	}
 	m.queries[queryId] = pending
 	pending.stopContext = context.AfterFunc(ctx, func() {
-		m.completeContextDone(queryId, ctx)
+		m.completeContextDoneFor(queryId, pending, ctx)
 	})
 	pending.stopConn = context.AfterFunc(connCtx, func() {
-		m.completeConnDone(queryId, connCtx)
+		m.completeConnDoneFor(queryId, pending, connCtx)
 	})
 	return queryId, nil
 }
@@ -664,11 +680,52 @@ func dnsResponseMatchesQuery(response *mDNS.Msg, message *mDNS.Msg, queryId uint
 	return true
 }
 
+// dnsResponseMatchesSharedQuery is the stricter shared-path acceptance
+// contract. A shared response must actually be a reply, carry the complete
+// question list matching the outstanding query, and have the expected ID.
+// The serial path may tolerate question-less legacy replies, but such a
+// packet cannot prove progress for shared retirement or consume a new query.
+func dnsResponseMatchesSharedQuery(response *mDNS.Msg, message *mDNS.Msg, queryId uint16) bool {
+	if response == nil || !response.Response || response.Id != queryId ||
+		len(response.Question) == 0 || len(response.Question) != len(message.Question) {
+		return false
+	}
+	for index, question := range response.Question {
+		expected := message.Question[index]
+		if question.Qtype != expected.Qtype || question.Qclass != expected.Qclass ||
+			!strings.EqualFold(question.Name, expected.Name) {
+			return false
+		}
+	}
+	return true
+}
+
 func (m *queryMultiplexer) completeConnDone(queryId uint16, connCtx context.Context) {
-	pending := m.take(queryId)
-	if pending == nil {
+	m.queryAccess.Lock()
+	pending := m.queries[queryId]
+	if pending == nil || pending.connCtx != connCtx {
+		m.queryAccess.Unlock()
 		return
 	}
+	m.queryAccess.Unlock()
+	m.completeConnDoneFor(queryId, pending, connCtx)
+}
+
+// completeConnDoneFor is the generation-checked callback used by the real
+// AfterFunc closure. The pending pointer, not the 16-bit wire ID alone, makes
+// a callback already queued from an old connection generation a no-op after
+// the ID has been reused on a new connection.
+func (m *queryMultiplexer) completeConnDoneFor(queryId uint16, expected *pendingQuery, connCtx context.Context) {
+	m.queryAccess.Lock()
+	pending := m.queries[queryId]
+	if pending == nil || pending != expected {
+		m.queryAccess.Unlock()
+		return
+	}
+	delete(m.queries, queryId)
+	m.queryAccess.Unlock()
+	pending.stopContext()
+	pending.stopConn()
 	connErr := context.Cause(connCtx)
 	_, readFailed := connErr.(*queryMultiplexerReadError)
 	if pending.retryCtx != nil && readFailed {
@@ -702,7 +759,21 @@ func (m *queryMultiplexer) removePendingLocked(queryId uint16) *pendingQuery {
 	return pending
 }
 
+// completeContextDone is the context-identity checked compatibility entry
+// point for direct pool tests. Production AfterFunc closures call
+// completeContextDoneFor with their exact pending pointer.
 func (m *queryMultiplexer) completeContextDone(queryId uint16, ctx context.Context) {
+	m.queryAccess.Lock()
+	pending := m.queries[queryId]
+	if pending == nil || pending.contextCtx != ctx {
+		m.queryAccess.Unlock()
+		return
+	}
+	m.queryAccess.Unlock()
+	m.completeContextDoneFor(queryId, pending, ctx)
+}
+
+func (m *queryMultiplexer) completeContextDoneFor(queryId uint16, expected *pendingQuery, ctx context.Context) {
 	// Removal and the timeout's progress test share queryAccess with
 	// recvLoop's response acceptance below. A response either is accepted
 	// before this removal (and advances readEpoch) or finds no query and is
@@ -710,11 +781,12 @@ func (m *queryMultiplexer) completeContextDone(queryId uint16, ctx context.Conte
 	// accepted (so that accepted response can withdraw the soft request) or
 	// sees the advance and does not record one.
 	m.queryAccess.Lock()
-	pending := m.removePendingLocked(queryId)
-	if pending == nil {
+	pending := m.queries[queryId]
+	if pending == nil || pending != expected {
 		m.queryAccess.Unlock()
 		return
 	}
+	delete(m.queries, queryId)
 	err := ctx.Err()
 	if errors.Is(err, context.DeadlineExceeded) && pending.conn.readEpoch.Load() == pending.readEpoch {
 		// Record a retirement request instead of invalidating the shared socket
@@ -761,7 +833,8 @@ func (m *queryMultiplexer) acceptSharedResponse(conn *multiplexConn, message *mD
 	m.queryAccess.Lock()
 	pending := m.queries[message.Id]
 	if pending == nil || pending.conn != conn ||
-		!dnsResponseMatchesQuery(message, pending.message, message.Id) {
+		!m.connection.isSharedCurrent(conn) ||
+		!dnsResponseMatchesSharedQuery(message, pending.message, message.Id) {
 		m.queryAccess.Unlock()
 		return false
 	}
@@ -773,7 +846,11 @@ func (m *queryMultiplexer) acceptSharedResponse(conn *multiplexConn, message *mD
 
 	pending.stopContext()
 	pending.stopConn()
-	response := message
+	// Do not rewrite the caller's input message: responses can be shared with
+	// diagnostics/tests, and the wire format is restored to the caller's
+	// original ID only on the response delivered to the callback.
+	responseCopy := *message
+	response := &responseCopy
 	response.Id = pending.message.Id
 	m.connection.Release(pending.conn, true)
 	pending.callback(response, nil)

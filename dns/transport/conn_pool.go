@@ -391,6 +391,17 @@ func (p *ConnPool[T]) resumeSharedAt(conn T, generation uint64) bool {
 	return true
 }
 
+// isSharedCurrent reports whether conn is still the shared connection owned
+// by the pool's current state. A response accepted after Reset/Close or after
+// the connection was removed (even if the recvLoop already read it) must not
+// consume a new query that happens to have the same numeric ID.
+func (p *ConnPool[T]) isSharedCurrent(conn T) bool {
+	p.access.Lock()
+	defer p.access.Unlock()
+	return !p.closed && p.state != nil && p.options.Mode == ConnPoolSingle &&
+		p.state.hasShared && p.state.shared == conn
+}
+
 // signalSharedLocked wakes acquires waiting for a retiring shared connection
 // to either be withdrawn or drained and removed. Caller holds p.access.
 func (p *ConnPool[T]) signalSharedLocked(state *connPoolState[T]) {
@@ -745,6 +756,10 @@ func (p *ConnPool[T]) acquireShared(ctx context.Context, dial func(context.Conte
 		if p.closed {
 			p.access.Unlock()
 			return zero, nil, false, net.ErrClosed
+		}
+		if err := ctx.Err(); err != nil {
+			p.access.Unlock()
+			return zero, nil, false, err
 		}
 		current := p.state
 		if current.hasShared {
