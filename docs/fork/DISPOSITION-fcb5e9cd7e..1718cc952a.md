@@ -55,11 +55,11 @@ ledger written for one range cannot validate a merge that claims another.
 
 | Category | Count |
 | --- | --- |
-| `MATCHED-H` | 18 |
+| `MATCHED-H` | 17 |
 | `MATCHED-R` | 14 |
 | `FORK-KEPT` | 1 |
 | `DEFERRED-PIN-CHAIN` | 27 |
-| `UNVERIFIED` | 125 |
+| `UNVERIFIED` | 126 |
 
 The counts sum to 185, which is the number of per-commit rows below and the number the
 guard derives from `rev-list --no-merges F0..U0`. There is no `TOTAL` row on purpose:
@@ -140,7 +140,7 @@ the summary is a census of categories, and an extra row would be read as a categ
 | `9a57d8c4010e9bcb1cbf6baa68726e18df71ab96` | Add tailcat support | `UNVERIFIED` | UNVERIFIED: carried 2552/3125 lines on `cmd/sing-box/cmd_generate_tailcat.go`, `constant/proxy.go`, `docs/configuration/inbound/index.md` @2613abef4b; no absorbed-lineage counterpart for this patch, so there is no landing commit to cite; needs a behavioural check against the fork's own implementation before this row can be called matched |
 | `5f9d8bbccd39724dec0d050bf8cc4322340f4225` | Resolve Windows connection owners without scanning the TCP table | `UNVERIFIED` | UNVERIFIED: prior mechanical verdict was REWRITTEN-EQUIVALENT but no rewrite commit and in-tree anchor could be named (rewrite=none); carried 1/1 added lines and 1/1 removed lines on `common/process/searcher_windows.go` @2613abef4b; needs a behavioural check before it can be called matched |
 | `ca082972b1cce02ee156c03493e89631ec1ff521` | Validate IP addresses and prefixes in JSON schema | `UNVERIFIED` | UNVERIFIED: carried 275/500 lines on `docs/schema.json`, `option/rule.go`, `option/rule_dns.go` @2613abef4b; no absorbed-lineage counterpart for this patch, so there is no landing commit to cite; needs a behavioural check against the fork's own implementation before this row can be called matched |
-| `df4ca50322891ca93c204262786fe19653c537d7` | Fix DNS sniffer matching non-DNS packets | `MATCHED-H` | STILL-PRESENT: reverse-apply ok on `common/sniff/dns.go` @2613abef4b; fork=none; pid=eb88ed637f26 |
+| `df4ca50322891ca93c204262786fe19653c537d7` | Fix DNS sniffer matching non-DNS packets | `UNVERIFIED` | UNVERIFIED: STILL-PRESENT in frozen ledger tip e940d8b444d3 on `common/sniff/dns.go` @2613abef4b, but not at current testing3c7870c / candidate044ac3c; M13 88b63f5038 added stricter validation in the additional-RR loop requiring nextOffset>offset, replacing upstream-added `_, offset, err = mDNS.UnpackRR(packet, offset)`, so this old patch no longer reverse-applies. Measured at current tree: added 62/63 lines present, removed 13/19 gone (75/82); the original non-DNS rejection remains and the fork is stricter, but STILL-PRESENT/REWRITTEN-EQUIVALENT cannot be claimed without behavioural adjudication; needs behavioural adjudication before matched; pid=eb88ed637f26 |
 | `d9f0fbc3239bb78b48c8b5b97674d9f36e318553` | Fix Android auto-redirect routing | `MATCHED-H` | STILL-PRESENT: reverse-apply ok on `protocol/tun/inbound.go` @2613abef4b; fork=none; pid=f71ed804db1c |
 | `829053d5851f82ec0509f3c64fb63003d1107b89` | Rewrite HTTP proxy protocol | `UNVERIFIED` | UNVERIFIED: carried 4357/5014 lines on `common/badhttp/badhttp.go`, `common/httpclient/http3_transport.go`, `common/sniff/http.go` @2613abef4b; no absorbed-lineage counterpart for this patch, so there is no landing commit to cite; needs a behavioural check against the fork's own implementation before this row can be called matched |
 | `d869b004b668fa1f94daaf753d70be9536097c36` | Add MASQUE support | `UNVERIFIED` | UNVERIFIED: carried 4958/5501 lines on `constant/proxy.go`, `docs/configuration/endpoint/index.md`, `docs/configuration/endpoint/index.zh.md` @2613abef4b; no absorbed-lineage counterpart for this patch, so there is no landing commit to cite; needs a behavioural check against the fork's own implementation before this row can be called matched |
