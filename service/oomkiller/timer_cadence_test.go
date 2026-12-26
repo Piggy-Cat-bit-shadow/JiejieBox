@@ -1,9 +1,14 @@
 package oomkiller
 
 import (
+	"encoding/json"
 	"sync/atomic"
 	"testing"
 	"time"
+
+	"github.com/sagernet/sing-box/log"
+	"github.com/sagernet/sing-box/option"
+	"github.com/stretchr/testify/require"
 )
 
 // v0.1.70: stable observation cadence is independent from event-response urgency. Normal and
@@ -133,4 +138,39 @@ func TestRegularCadenceHourlyCountIsFarBelowLegacyHundredMilliseconds(t *testing
 		t.Fatalf("regular hourly poll count %d not far below legacy %d", polls, legacy)
 	}
 	t.Logf("regular stable hourly polls=%d vs legacy=%d (%.2f%% fewer); this is poll count, not total device power", polls, legacy, 100*(1-float64(polls)/float64(legacy)))
+}
+
+func TestOnlyAppleNetworkExtensionUsesTheNewSteadyCadence(t *testing.T) {
+	options := option.OOMKillerServiceOptions{}
+	require.NoError(t, json.Unmarshal([]byte(`{"min_interval":"100ms","max_interval":"1s"}`), &options))
+
+	generic, err := buildTimerConfig(options, 100<<20, policyModeMemoryLimit, false)
+	require.NoError(t, err)
+	timer := newAdaptiveTimer(log.NewNOPFactory().Logger(), nil, nil, nil, nil, &atomic.Uint32{}, generic)
+	// Non-Apple configurations retain their explicit min/max ladder. The new v0.1.70 regular
+	// fields are zero and newAdaptiveTimer falls back to the configured bounds, never forcing
+	// 2s above an explicit 1s maximum.
+	require.Zero(t, generic.regularMinInterval)
+	require.Zero(t, generic.regularMaxInterval)
+	timer.access.Lock()
+	var genericSchedule []time.Duration
+	for i := 0; i < 6; i++ {
+		genericSchedule = append(genericSchedule, timer.intervalForState())
+	}
+	timer.access.Unlock()
+	require.Equal(t, []time.Duration{100 * time.Millisecond, 200 * time.Millisecond, 400 * time.Millisecond, 800 * time.Millisecond, time.Second, time.Second}, genericSchedule)
+
+	// Apple NE ignores operator interval overrides and uses the reviewed 2s -> 4s -> 8s cadence.
+	apple, err := buildTimerConfig(options, canonicalNetworkExtensionPolicy.memoryLimit(), policyModeNetworkExtension, false)
+	require.NoError(t, err)
+	require.Equal(t, defaultRegularPollMin, apple.regularMinInterval)
+	require.Equal(t, defaultRegularPollMax, apple.regularMaxInterval)
+	appleTimer := newAdaptiveTimer(log.NewNOPFactory().Logger(), nil, nil, nil, nil, &atomic.Uint32{}, apple)
+	appleTimer.access.Lock()
+	var appleSchedule []time.Duration
+	for i := 0; i < 4; i++ {
+		appleSchedule = append(appleSchedule, appleTimer.intervalForState())
+	}
+	appleTimer.access.Unlock()
+	require.Equal(t, []time.Duration{2 * time.Second, 4 * time.Second, 8 * time.Second, 8 * time.Second}, appleSchedule)
 }
