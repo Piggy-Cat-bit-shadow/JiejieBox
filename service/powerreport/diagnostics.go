@@ -397,7 +397,7 @@ func encodeDiagnosticPayload(payload any, missing []string) (json.RawMessage, st
 		}
 		return content, DiagnosticPartial, missing
 	}
-	return append(json.RawMessage(nil), content...), "", missing
+	return json.RawMessage(content), "", missing
 }
 
 func (r *Recorder) newDiagnosticRecord(kind string, observed time.Time, recorded time.Time, completeness string, missing []string, payload json.RawMessage) *memoryDiagnosticRecord {
@@ -789,14 +789,25 @@ func runAuxiliarySnapshotSampler(requests <-chan chan AuxiliaryMemorySnapshot, d
 			observation := callAuxiliarySnapshotProvider(provider)
 			auxiliaryProviderInFlight.Add(-1)
 			<-auxiliaryProviderSlots
+			// The reply is unbuffered. A worker still waiting in its bounded select takes it
+			// synchronously, so it needs no second notification. Only a timed-out worker is
+			// absent; then wake it and let it collect the ready late reply (truthfully stamped
+			// with that later capture time) on its next pass.
 			select {
 			case reply <- observation:
-				if notify != nil {
-					select {
-					case notify <- struct{}{}:
-					default:
-					}
+				continue
+			case <-done:
+				return
+			default:
+			}
+			if notify != nil {
+				select {
+				case notify <- struct{}{}:
+				default:
 				}
+			}
+			select {
+			case reply <- observation:
 			case <-done:
 				return
 			}
@@ -866,6 +877,11 @@ func diagnosticTriggersResourceSnapshot(kind string, urgent bool) bool {
 // observeAuxiliaryPressureLocked notices a band change through the existing callback even when a
 // producer did not call RecordMemoryPressure. Caller holds access.
 func (r *Recorder) observeAuxiliaryPressureLocked(now time.Time) {
+	if r.memoryPressurePush {
+		// The daemon calls RecordMemoryPressure at each real band transition. Polling the
+		// same OOM state every worker pass would add a wakeup/read only to confirm it.
+		return
+	}
 	pressure := MemoryPressureUnknown
 	if r.memoryPressure != nil {
 		pressure = r.memoryPressure()
@@ -921,7 +937,6 @@ func (r *Recorder) requestAuxiliarySnapshotLocked(reason string, at time.Time, a
 		}
 		request.urgent = request.urgent || urgent
 	}
-	r.notifyWorker()
 	return true
 }
 
@@ -938,6 +953,9 @@ func (r *Recorder) RequestResourceSnapshot(reason string) bool {
 	r.access.Lock()
 	accepted := r.requestAuxiliarySnapshotLocked(reason, now, "", "", "", true)
 	r.access.Unlock()
+	if accepted {
+		r.notifyWorker()
+	}
 	return accepted
 }
 
@@ -951,8 +969,8 @@ func (r *Recorder) RecordMemoryPressure(pressure MemoryPressure) bool {
 	}
 	now := time.Now()
 	r.access.Lock()
-	defer r.access.Unlock()
 	if !r.started || r.closed {
+		r.access.Unlock()
 		return false
 	}
 	previous := r.auxiliaryPressure
@@ -960,13 +978,18 @@ func (r *Recorder) RecordMemoryPressure(pressure MemoryPressure) bool {
 	r.auxiliaryPressure = pressure
 	r.auxiliaryPressureKnown = true
 	if known && previous == pressure {
+		r.access.Unlock()
 		return true
 	}
 	reason := "pressure-observed:" + auxiliarySnapshotPressureName(pressure)
 	if known {
 		reason = "pressure-transition:" + auxiliarySnapshotPressureName(previous) + "->" + auxiliarySnapshotPressureName(pressure)
 	}
-	r.requestAuxiliarySnapshotLocked(reason, now, "", "", "", true)
+	accepted := r.requestAuxiliarySnapshotLocked(reason, now, "", "", "", true)
+	r.access.Unlock()
+	if accepted {
+		r.notifyWorker()
+	}
 	return true
 }
 
@@ -1014,7 +1037,7 @@ func (r *Recorder) workerWakeDelayLocked(now time.Time) time.Duration {
 			}
 			return delay
 		}
-		if r.memoryPressure != nil && auxiliarySnapshotPressureCheck < delay {
+		if r.memoryPressure != nil && !r.memoryPressurePush && auxiliarySnapshotPressureCheck < delay {
 			delay = auxiliarySnapshotPressureCheck
 		}
 		return delay
@@ -1028,7 +1051,7 @@ func (r *Recorder) workerWakeDelayLocked(now time.Time) time.Duration {
 		}
 		delay = remaining
 	}
-	if r.memoryPressure != nil && auxiliarySnapshotPressureCheck < delay {
+	if r.memoryPressure != nil && !r.memoryPressurePush && auxiliarySnapshotPressureCheck < delay {
 		delay = auxiliarySnapshotPressureCheck
 	}
 	return delay
@@ -1166,7 +1189,9 @@ func (r *Recorder) captureAuxiliaryIfDue(now time.Time) *capturedAuxiliarySnapsh
 	r.auxiliaryRequested = false
 	r.auxiliaryRequest = auxiliarySnapshotRequest{}
 
-	reply := make(chan AuxiliaryMemorySnapshot, 1)
+	// Unbuffered so a fast provider hands the result directly to the waiting worker and
+	// does not leave a second no-work notification queued behind the reply.
+	reply := make(chan AuxiliaryMemorySnapshot)
 	pending := &auxiliarySnapshotPending{
 		reply: reply, requestedAt: request.requestedAt, deadline: now.Add(auxiliarySnapshotWait),
 		reason: request.reason, actionID: request.actionID, operationID: request.operationID,
@@ -1244,7 +1269,9 @@ func encodeAuxiliaryObservation(observation AuxiliaryMemorySnapshot) *capturedAu
 		captured.data = json.RawMessage(fmt.Sprintf(`{"truncated":true,"originalBytes":%d}`, len(encoded)))
 		return captured
 	}
-	captured.data = append(json.RawMessage(nil), encoded...)
+	// encoded is freshly allocated by json.Marshal and captured is immutable after this
+	// point. Assign it directly; the previous extra copy duplicated the whole snapshot.
+	captured.data = json.RawMessage(encoded)
 	return captured
 }
 
@@ -1281,8 +1308,12 @@ func (r *Recorder) resourceSnapshotRecord(sampleSeq uint64, sampleTime time.Time
 		RequestedGeneration: captured.requestGeneration,
 		Reused:              captured.reused,
 		Completeness:        captured.completeness,
-		Missing:             append([]string(nil), captured.missing...),
-		Data:                append(json.RawMessage(nil), captured.data...),
+		// captured (including its JSON bytes and missing list) is immutable once stored in
+		// auxiliaryLatest. Rows/events merely read it and serialization happens on the
+		// recording worker, so a deep copy per attachment is redundant. Keep the original
+		// capture time/freshness fields; sharing bytes does not share mutable state.
+		Missing: captured.missing,
+		Data:    captured.data,
 	}
 	if !captured.requestedAt.IsZero() {
 		record.RequestedAt = captured.requestedAt.UTC().Format(time.RFC3339Nano)

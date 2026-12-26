@@ -1,6 +1,7 @@
 package powerreport
 
 import (
+	"bufio"
 	"cmp"
 	"encoding/json"
 	"errors"
@@ -117,6 +118,12 @@ type Options struct {
 	// (a direct caller with no pressure signal). It is called from the recorder worker/close
 	// paths and must be a cheap, non-blocking read.
 	MemoryPressure func() MemoryPressure
+	// MemoryPressurePush says the producer already calls RecordMemoryPressure on every
+	// real band transition (the daemon installs that hook together with recording). The
+	// recorder then needs no periodic pressure poll just to discover transitions; its
+	// ordinary full-snapshot cadence still uses the latest pushed band. Pull-only callers
+	// leave this false and retain the bounded 30-second pressure check.
+	MemoryPressurePush bool
 	// AuxiliarySnapshot is optional. When set, one dedicated sampler goroutine invokes it; the
 	// existing recording worker only waits a bounded 500 ms for a reply and wakes immediately on
 	// Close. It must return an immutable value. nil means the feature is absent, not zero.
@@ -184,15 +191,21 @@ type Recorder struct {
 	dnsAccess  sync.Mutex
 	dnsDomains map[string]uint64
 
-	access                    sync.Mutex
-	networkType               string
-	networkPath               string
-	rows                      []timelineRow
-	events                    []eventRecord
-	previous                  previousSample
-	lastFlushAt               time.Time
-	started                   bool
-	closed                    bool
+	access      sync.Mutex
+	networkType string
+	networkPath string
+	rows        []timelineRow
+	events      []eventRecord
+	previous    previousSample
+	lastFlushAt time.Time
+	started     bool
+	closed      bool
+	// active is the cheap per-I/O admission gate for callbacks captured while recording was
+	// live. It becomes false as soon as Close starts so existing dialer/WireGuard hooks stop
+	// doing clock, atomic-counter and Touch work; a later manager generation is a new
+	// Recorder and never revives these closures. Guarded by access when set, read atomically
+	// by the network hot path.
+	active                    atomic.Bool
 	metricsSamples            []metrics.Sample
 	auxiliarySnapshot         func() AuxiliaryMemorySnapshot
 	validateAuxiliarySnapshot func(AuxiliaryMemorySnapshot) bool
@@ -272,6 +285,7 @@ type Recorder struct {
 	// the pressure band was Critical. profilePayloadSkipped records that an automatic budget
 	// seal omitted the six-profile payload for the same reason.
 	memoryPressure           func() MemoryPressure
+	memoryPressurePush       bool
 	profileSkips             map[string]uint64
 	profilePayloadSkipped    bool
 	profilePayloadSkipReason string
@@ -294,6 +308,11 @@ type Recorder struct {
 
 	done       chan struct{}
 	workerDone chan struct{}
+	// workerNotifyWakes / workerTimerWakes count actual select causes that ran process().
+	// Coalesced notifications that never wake the worker are deliberately not counted. These
+	// are additive diagnostics for cost benchmarks and have no scheduling effect.
+	workerNotifyWakes atomic.Uint64
+	workerTimerWakes  atomic.Uint64
 }
 
 type breakRecord struct {
@@ -403,6 +422,7 @@ func NewRecorder(options Options) *Recorder {
 		auxiliarySnapshot:         options.AuxiliarySnapshot,
 		validateAuxiliarySnapshot: options.ValidateAuxiliarySnapshot,
 		memoryPressure:            options.MemoryPressure,
+		memoryPressurePush:        options.MemoryPressurePush,
 		auxRequests: func() chan chan AuxiliaryMemorySnapshot {
 			if options.AuxiliarySnapshot != nil {
 				return make(chan chan AuxiliaryMemorySnapshot, 1)
@@ -443,6 +463,7 @@ func (r *Recorder) Start() error {
 	r.lastSampleAt.Store(int64(now.Sub(r.baseTime)))
 	r.lastFlushAt = now
 	r.started = true
+	r.active.Store(true)
 	r.auxiliaryLastAttemptAt = now
 	r.auxiliaryPressure = MemoryPressureUnknown
 	if r.memoryPressure != nil {
@@ -463,7 +484,13 @@ func (r *Recorder) Start() error {
 		go runAuxiliarySnapshotSampler(r.auxRequests, r.done, r.notify, r.auxiliarySnapshot)
 	}
 	go r.worker()
-	r.notifyWorker()
+	// With a provider, startup's coalesced request makes the worker's first timer
+	// immediate; notifying as well leaves a second immediately-ready wake queued. Without
+	// a provider that zero-delay path does not exist, so the notification is still needed
+	// for the report-start flush and sample.
+	if r.auxRequests == nil {
+		r.notifyWorker()
+	}
 	return nil
 }
 
@@ -492,6 +519,10 @@ func (r *Recorder) close(sealAtBudget bool) error {
 		<-done
 		return r.closeErr
 	}
+	// Stop stale callbacks before any bounded wait or final I/O. A connection or WireGuard
+	// bind created while recording was live keeps this Recorder pointer; without this gate
+	// it would continue counting and calling Touch after the user turns Power Report off.
+	r.active.Store(false)
 	var closeAuxiliaryDone chan struct{}
 	if r.auxRequests != nil && r.auxiliaryPending == nil && !r.draftBudgetSealed.Load() {
 		// Best effort: give a fast provider the chance to supply a genuinely fresh close reading.
@@ -511,6 +542,9 @@ func (r *Recorder) close(sealAtBudget bool) error {
 	r.diagnosticAccess.Unlock()
 	r.access.Unlock()
 	if closeAuxiliaryDone != nil {
+		// requestAuxiliarySnapshotLocked only marks the coalesced request. Close is the
+		// caller responsible for waking the existing worker to serve its fresh capture.
+		r.notifyWorker()
 		timer := time.NewTimer(auxiliarySnapshotCloseWait)
 		select {
 		case <-closeAuxiliaryDone:
@@ -672,7 +706,13 @@ func (r *Recorder) writeLog() {
 // syscall on paths that batch packets. size is the size of the first packet of the activity
 // and characterizes what ended an idle period; it is not accumulated. Volume totals come from
 // the sampled interface counters instead.
-func (r *Recorder) Touch(direction Direction, size int, by *Attribution) {
+// Touch returns whether this Recorder was active for the call. Call sites which also
+// maintain traffic counters use that result to skip their atomics once recording stopped;
+// connections alive at that moment retain this Recorder pointer until they finish.
+func (r *Recorder) Touch(direction Direction, size int, by *Attribution) bool {
+	if r == nil || !r.active.Load() {
+		return false
+	}
 	now := time.Now()
 	nowNano := int64(now.Sub(r.baseTime))
 	if r.wakePending.Load() && r.wakePending.CompareAndSwap(true, false) {
@@ -681,19 +721,40 @@ func (r *Recorder) Touch(direction Direction, size int, by *Attribution) {
 		record.sinceWakeMS = (nowNano - r.lastWakeNano.Load()) / int64(time.Millisecond)
 		r.pendingBreak.Store(record)
 		r.notifyWorker()
-		return
+		return true
 	}
 	lastNano := r.lastActivity.Load()
 	if nowNano-lastNano < activityRefreshNano {
-		return
+		return true
 	}
-	record := r.newBreakRecord(now, nowNano, direction, size, by)
-	if record.idleMS >= r.gateNano/int64(time.Millisecond) {
+	// One goroutine owns this refresh. The old unconditional Swap let every goroutine
+	// arriving after a one-second gap allocate and overwrite the break independently.
+	if !r.lastActivity.CompareAndSwap(lastNano, nowNano) {
+		return true
+	}
+	previousWall := r.lastActivityWall.Swap(now.UnixNano())
+	idleMS := (nowNano - lastNano) / int64(time.Millisecond)
+	gateDue := lastNano != 0 && idleMS >= r.gateNano/int64(time.Millisecond)
+	sampleDue := nowNano-r.lastSampleAt.Load() >= r.sampleNano
+	if !gateDue && !sampleDue {
+		// The refresh is all this call needed. Do not construct a breakRecord the caller
+		// would immediately discard (continuous but sub-second traffic hit this every 1s).
+		return true
+	}
+	record := &breakRecord{
+		at: now, direction: direction, size: size, by: by,
+	}
+	if lastNano != 0 {
+		record.idleMS = idleMS
+		record.wallIdleMS = (now.UnixNano() - previousWall) / int64(time.Millisecond)
+	}
+	if gateDue {
 		r.pendingBreak.Store(record)
 		r.notifyWorker()
-	} else if nowNano-r.lastSampleAt.Load() >= r.sampleNano {
+	} else if sampleDue {
 		r.notifyWorker()
 	}
+	return true
 }
 
 func (r *Recorder) newBreakRecord(now time.Time, nowNano int64, direction Direction, size int, by *Attribution) *breakRecord {
@@ -1039,7 +1100,9 @@ func (r *Recorder) worker() {
 		case <-r.done:
 			return
 		case <-r.notify:
+			r.workerNotifyWakes.Add(1)
 		case <-timer.C:
+			r.workerTimerWakes.Add(1)
 		}
 		if !timer.Stop() {
 			select {
@@ -1952,12 +2015,21 @@ func appendRecords[T any](r *Recorder, path string, records []T) (int, error) {
 	}
 	defer file.Close()
 	r.chown(path)
-	encoder := json.NewEncoder(file)
+	// A flush can carry thousands of rows/events. Encoding each record straight into the
+	// file issues one write syscall per record (up to 4096 + 8192 opens' worth of writes);
+	// buffering keeps the same JSON bytes and rollback boundary while making the write a
+	// bounded number of syscalls. The file is still opened in append mode and no fsync is
+	// introduced. Flush errors are returned before success so the batch is rolled back.
+	writer := bufio.NewWriterSize(file, 64<<10)
+	encoder := json.NewEncoder(writer)
 	for index, record := range records {
 		err = encoder.Encode(record)
 		if err != nil {
 			return index, err
 		}
+	}
+	if err = writer.Flush(); err != nil {
+		return 0, err
 	}
 	return len(records), nil
 }

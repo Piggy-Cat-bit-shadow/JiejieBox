@@ -495,8 +495,8 @@ func (i *Instance) registerPowerReport(ctx context.Context, reloading bool) {
 // closed recorder. Both are restored by the next Start without a Box rebuild.
 func (i *Instance) syncPowerReportWiring() {
 	i.powerReportAccess.Lock()
-	defer i.powerReportAccess.Unlock()
 	if i.powerReportManager == nil {
+		i.powerReportAccess.Unlock()
 		return
 	}
 	recorder := i.powerReportManager.Recorder()
@@ -507,12 +507,14 @@ func (i *Instance) syncPowerReportWiring() {
 		i.instance.DisableCopyBufferObservation()
 	}
 	if i.powerReportOOM == nil {
+		i.powerReportAccess.Unlock()
 		return
 	}
 	// A nil recorder always goes through the detach path (idempotent): the constructor-time
 	// "off" state must still clear a sink an earlier wiring may have left. Only a repeated
 	// notification for the SAME live recorder can skip the work.
 	if recorder != nil && recorder == i.powerReportWiredRecorder {
+		i.powerReportAccess.Unlock()
 		return
 	}
 	if recorder == nil {
@@ -520,6 +522,7 @@ func (i *Instance) syncPowerReportWiring() {
 		i.powerReportOOM.DisableMemoryDiagnostics()
 		i.powerReportOOM.SetPowerReportHooks(nil, nil)
 		i.powerReportWiredRecorder = nil
+		i.powerReportAccess.Unlock()
 		return
 	}
 	i.powerReportOOM.SetReclaimSink(recorder)
@@ -527,6 +530,15 @@ func (i *Instance) syncPowerReportWiring() {
 	diagnosticSink.observer = i.powerReportOOM.EnableMemoryDiagnostics(diagnosticSink)
 	i.installPowerReportPressureHooksLocked()
 	i.powerReportWiredRecorder = recorder
+	manager := i.powerReportManager
+	oomService := i.powerReportOOM
+	i.powerReportAccess.Unlock()
+	// Close the interval between recorder Start (which read its initial pull band) and
+	// hook installation. This must be outside powerReportAccess: the method takes the
+	// recorder lock, while a sampling worker holding that lock may call the pull memory
+	// pressure callback, which needs StartedService.serviceAccess. Repeating the current
+	// band is a no-op and a concurrent stop simply sees no live recorder.
+	manager.RecordMemoryPressure(daemonPowerReportMemoryPressure(oomService.MemoryPressure()))
 }
 
 // authorizeCopyBufferObservation is the single authority that may open copy-buffer observation.

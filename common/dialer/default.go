@@ -961,13 +961,15 @@ func (d *DefaultDialer) trackConn(ctx context.Context, destination M.Socksaddr, 
 			outboundCounter.CountDial()
 			dnsCounter.CountDial()
 			conn = bufio.NewCounterConn(conn, []N.CountFunc{func(n int64) {
-				outboundCounter.CountIn(n)
-				dnsCounter.CountIn(n)
-				recorder.Touch(powerreport.DirectionInbound, int(n), attribution)
+				if recorder.Touch(powerreport.DirectionInbound, int(n), attribution) {
+					outboundCounter.CountIn(n)
+					dnsCounter.CountIn(n)
+				}
 			}}, []N.CountFunc{func(n int64) {
-				outboundCounter.CountOut(n)
-				dnsCounter.CountOut(n)
-				recorder.Touch(powerreport.DirectionOutbound, int(n), attribution)
+				if recorder.Touch(powerreport.DirectionOutbound, int(n), attribution) {
+					outboundCounter.CountOut(n)
+					dnsCounter.CountOut(n)
+				}
 			}})
 		}
 	}
@@ -1015,13 +1017,15 @@ func (d *DefaultDialer) trackPacketConn(ctx context.Context, destination M.Socks
 			outboundCounter.CountDial()
 			dnsCounter.CountDial()
 			conn = bufio.NewNetPacketConn(bufio.NewCounterPacketConn(bufio.NewPacketConn(conn), []N.CountFunc{func(n int64) {
-				outboundCounter.CountIn(n)
-				dnsCounter.CountIn(n)
-				recorder.Touch(powerreport.DirectionInbound, int(n), attribution)
+				if recorder.Touch(powerreport.DirectionInbound, int(n), attribution) {
+					outboundCounter.CountIn(n)
+					dnsCounter.CountIn(n)
+				}
 			}}, []N.CountFunc{func(n int64) {
-				outboundCounter.CountOut(n)
-				dnsCounter.CountOut(n)
-				recorder.Touch(powerreport.DirectionOutbound, int(n), attribution)
+				if recorder.Touch(powerreport.DirectionOutbound, int(n), attribution) {
+					outboundCounter.CountOut(n)
+					dnsCounter.CountOut(n)
+				}
 			}}))
 		}
 	}

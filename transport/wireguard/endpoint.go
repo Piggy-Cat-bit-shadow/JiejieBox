@@ -507,11 +507,13 @@ func (e *Endpoint) newBind() (conn.Bind, error) {
 				attribution := &powerreport.Attribution{Endpoint: e.options.Tag}
 				counter := recorder.TrafficCounter(powerreport.TrafficEndpoint, e.options.Tag)
 				standardBind.SetIOActivityFuncs(func(size int) {
-					counter.CountIn(int64(size))
-					recorder.Touch(powerreport.DirectionInbound, size, attribution)
+					if recorder.Touch(powerreport.DirectionInbound, size, attribution) {
+						counter.CountIn(int64(size))
+					}
 				}, func(size int) {
-					counter.CountOut(int64(size))
-					recorder.Touch(powerreport.DirectionOutbound, size, attribution)
+					if recorder.Touch(powerreport.DirectionOutbound, size, attribution) {
+						counter.CountOut(int64(size))
+					}
 				})
 			}
 		}

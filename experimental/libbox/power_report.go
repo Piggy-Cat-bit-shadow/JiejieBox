@@ -96,6 +96,10 @@ func PowerReportOptions(startedService *daemon.StartedService) powerreport.Optio
 		// a CPU profile start and the six-profile bundle of an automatic budget seal; a manual
 		// Close keeps the full bundle, and a later normal band lets the next opportunity run.
 		MemoryPressure: powerReportMemoryPressure(startedService),
+		// The daemon installs its push hook on recording-on and reports every real band
+		// transition through Manager.RecordMemoryPressure. Avoid a redundant 30-second
+		// polling wakeup in that mode; pull-only embedders keep the polling bound.
+		MemoryPressurePush: true,
 		// Optional owner/platform view is read by the recorder's one optional sampler goroutine,
 		// with a bounded worker wait and a post-read generation check. Absence is explicit.
 		AuxiliarySnapshot:         startedService.MemoryResourceSnapshot,
