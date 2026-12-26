@@ -394,6 +394,15 @@ func NewClient(options ClientOptions) (*Client, error) {
 		// session forever. The concrete client forwards this only for its CURRENT connection.
 		if observer, isObserver := http3.(interface{ setTunnelGeometryFailureHandler(func()) }); isObserver {
 			observer.setTunnelGeometryFailureHandler(func() {
+				if client.disableVersionFallback {
+					// Strict mode forbids every fallback, including the
+					// remembered one. A geometry report from an H3 carrier
+					// must not arm the broken verdict: that would make the
+					// next tunnel setup skip H3 and use HTTP/2 even though
+					// DisableVersionFallback is true. Leave the verdict
+					// untouched so a strict retry still attempts H3.
+					return
+				}
 				client.markHTTP3Broken(client.beginHTTP3Attempt())
 			})
 		}
