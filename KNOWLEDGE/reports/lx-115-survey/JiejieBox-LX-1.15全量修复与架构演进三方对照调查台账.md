@@ -4,7 +4,7 @@ JJB-POST-0.1.71-LX-1.15-ARCH · R2 · 2026-12-27 · 源码调查与迁移设计
 
 ## 阅读顺序与修订
 
-**施工排期以 [上游架构升级施工台账](evidence/upgrade-ledger.md) 和 §12 为准。** 主账是 [全仓库债务清理与选择性上游融合审计报告](../JiejieBox-全仓库债务清理与选择性上游融合审计报告.md)，Git 固定点 1e91214a8190，报告 blob c3321bd9db8ace2de27ba94a1f1b12c830d12d9f。第 4.X 节 100 行全量重审，另补 23 个关联事件及复验入口。[第 4 节的 509 个当前事件](evidence/audit-index.md)、历史处置、253 项债务和补丁退休清单沿用原编号。本文以架构升级为主线，复用已有缺陷证据。§1–11 保留前轮快照与实验，当前施工判断以 §12 修订为准。
+**施工排期以文末[总施工台账](#总施工台账)为准。** [上游架构升级施工台账](evidence/upgrade-ledger.md)保留逐项来源与比较方法。 主账是 [全仓库债务清理与选择性上游融合审计报告](../JiejieBox-全仓库债务清理与选择性上游融合审计报告.md)，Git 固定点 1e91214a8190，报告 blob c3321bd9db8ace2de27ba94a1f1b12c830d12d9f。第 4.X 节 100 行全量重审，另补 23 个关联事件及复验入口。[第 4 节的 509 个当前事件](evidence/audit-index.md)、历史处置、253 项债务和补丁退休清单沿用原编号。本文以架构升级为主线，复用已有缺陷证据。§1–11 保留前轮快照与实验，§12 记录上游迁移的技术背景。
 
 ## 1. 决策摘要
 
@@ -330,3 +330,215 @@ MASQUE 的入口已存在。上游 93ac25d89 和 1e4e09266 之后，LX 先以 SP
 LX02 的历史紧凑分配在 Linux A/B 失败后回退，当前 wireguard-go 已有小池和按包长申请，按 §9 复核后继，保留旧负控。LX03、LX04、LX14、LX15 已有历史实现记录，按当前设备和握手消费入口复验。LX17 为已有机制验证。C-09、C-10、C-20 的探测与休眠扩展以及共享 underlay 仍需按实际协议归属逐项验收。历史证据来自 11 月 29 日归档《V1冻结清单》与《整改记录》，只作后续方案的交叉依据。
 
 本次台账覆盖了指定审计的全部 4.X 和选定的架构关联项。第 4 节全量索引按冻结 SHA 对齐 LX，保留原分类和施工入口。509 个当前事件中其余条目仍由原审计和 0.1.71 执行账管理。原 LX 索引含 2833 项，未对所有事件完成手工行为裁决。设备和客户端产物差额保留到施工验收。高优先级项目先确定历史覆盖和消费者，只有独立差额才进入修改阶段。
+
+## 总施工台账
+
+**目标是先完成官方 1.15 架构同步，再把仍有差额的修复和设计接到 JiejieBox。** 以 2026-12-27 06:07（UTC+8）一次性取样为准。官方 testing 744473e946427f6558e5c8a8422d51bc171f06a8，LX 8a65ac003d66a9ebc3ec95638e01e47fc3b20a63，JiejieBox testing 88b63f503888d15a8fa5d2df356327683fe56f2e。相对 §12 的 201f77f330，后者改动在 DNS 嗅探与 M-13 测试。历史实测沿用各自的本地快照和版本标签。
+
+**排期**　P0 先固定升级契约、可复现的错误和阻断项。P1 迁移主要实现，补官方终点仍有的缺口。P2 完成平台、兼容与资源收尾。P3 单列产品扩展。按优先级、性价比从高到低排，同档先列行为与验收，再列源事件。难度低指局部实现，中指调用链或并发语义，高指跨仓、平台或生命周期联动。性价比综合影响面、复现把握和维护成本。
+
+**范围**　共 193 行，P0 32 行、P1 100 行、P2 43 行、P3 18 行。其中 123 条原事件含 §4.X 全部 100 条及 §4 关联 23 条，12 条横向验收和 58 条具体施工判断。行数按视角统计，同一改动只施工一次。U 编号对应原报告行号，其他数字按上下文指 LX SPEC 或关联原行。横向验收与专项行共用对应的升级分支。原账 S/A/B/X 依次对应 P0/P1/P2/P3。P2 的架构项也进入本轮，条件用于决定适配方式。
+
+**开工与核销**　先在官方基线和 JJB 候选上运行同一失败样例。已覆盖的按回归通过核销，缺失的先取官方后继，再看 LX 的净改动。现有机制先跑旧例与新边界，复现后补最小差额。P0 的 LX 项可先写复现和验收，正式落地等对应官方接口固定。单独新增产品能力按 P3 处理。
+
+**施工顺序**　先锁依赖、构建标签和配置兼容，再定启动、实例代际、引用和资源归属。TUN/WG 与 HTTP/QUIC 两线并行，最后联调设备恢复、平台回调、工具与客户端。保留 JJB 的资源许可、路径事实和回收回执。LX 的惰性创建、迟到结果隔离和按包长申请分别在设备、共享传输和队列边界验证。
+
+**协同**　0.1.71 的 M-01、03、04、05、07、11、15 已进入 testing，M-02 部分覆盖，M-06 已覆盖，M-09 仍需本地验收，M-08、10、12、13、14、16 仍开放。对应行沿用既有用例，先把旧任务结果带入新基线，再判断差额。
+
+[前轮实测](evidence/probes.md) · [启动测量](evidence/startup-measurement-source.md) · [原审计事件](evidence/audit-index.md) · [LX 版本与提交](evidence/commits.md) · [SPEC 索引](evidence/spec-register.md) · [依赖定位](evidence/pins.md)
+
+|优先级|性价比|难度|专题 / 编号|原行或关联|三方差额、处理与验收|施工窗口|
+|---|---|---|---|---|---|---|
+|P0|高|中|启动 · JJB-ARCH-00/ARCH-04|840、868、417、839、450|**启动阶段和就绪回执** 1e91214a §4.1。LX SPEC 030/136、f78d3958c 保留 Scope 及关闭时限报告。 JJB box.go:1224–1390、daemon/started_service.go:700、adapter/lifecycle.go:367 已有分阶段启动和逆序 cleanup。先固定实际 readiness、配置事务和错误返回，区分首次环境与首笔业务。先验证后拆同步外部等待。 结构错误、能力告警、跨类环、失败恢复、晚 Add、重复 Close、启动取消和首笔业务全通过。|M-14/16协同|
+|P0|高|中|引用 · ARCH-05/FIX-05|C-08、549、511、530|**首轮引用扫描与执行边界** LX SPEC 136 把 update 放到后台，SPEC 020 的 846d1cb71 让按需与 idle 各有唯一执行者。 JJB route/reference.go:250–335、629–821 已有 C-08，仍有同步 transport.Reset:603。保留同步保护判断，先测这条非 keeper 分支是否阻塞。只移动外部执行。 keeper 被占时启动完成，初始保护有效，跨批旧决定跳过，停机结算完整。TestC08StartReturnsWhileAKeeperIsParked。|后续|
+|P0|高|高|设备 · ARCH-01/MEM-02|1336、1346、1334|**新后端的首次构建与预算** LX SPEC 097、87186eb8d。endpoint_lazy_lx.go:35–99、build_budget_lx.go:94–197 同算建成和在建，监听例外，超限排序按超额、手动和自动引用、空闲时长。 JJB transport/wireguard/endpoint.go:284–319 在 Start 建重链，1052 后才可回收。C-06 分项统计和 ResourceGuard 准入分立。先把首次构建接入现存 owner，避免维护两套库存。 11 个端点、3 个预算槽，监听端点不进入淘汰，活流不受损。并发首拨一次创建，失败、取消、重试、关闭归还。|后续|
+|P0|高|高|TUN · ARCH-02/MEM-06|1418、1419、1377|**零窗口探测永久驻留** LX SPEC 205，4a8b9ba28、sing-tun 133f683/bcbfab1，连续无响应计数，活动证据重置，达到 15 后退出。 JJB 026a7fec929e stack_go_tcp_input.go:1241、1348–1357 仅限制退避指数。把沉默判断接到 GoConn 原终态，保留 M-01 的可读尾部和超时错误。 TestGoPersistVanishedPeer、TestGoPersistPausedReader 对照，间歇丢包、延迟 ACK、窗口重开、FIN 尾部和 reaper 清账。|M-01/12协同|
+|P0|高|高|HTTP · ARCH-03/FIX-07/LXPORT-05|1373、1360、1343|**MASQUE** 会话重置顺序 LX SPEC 199，6fb10d9b1→6b0f8cb2a→e7517e853→c30a0866d，先停旧 opening，再重置连接，最后放行新尝试。 JJB transport/masque/client.go:917–926 通知后才 ResetConnections，loop:462 可先清 restarting。先做定向交错，若成立加同代重置屏障，锁外关闭旧连接。 旧 H3 冷却不能影响新网络，旧成功不能发布。暂停再唤醒、Close 中断、严格几何失败禁止回退。|M-15协同|
+|P0|高|高|HTTP · ARCH-06/FIX-06|1361、1343、486|**HTTP** 共享连接所有权 上游 35232d2e1→b70597736→acfbc91cf，LX SPEC 161/110 附加请求期限、迟到结果和失败退役。 JJB transport/http/client_h2.go:42–210 与 transport/http2client/client.go:82、223 并存，先把 dial gate、预占、流和响应体归还统一到同一池，再迁调用方。 三个消费者各验 reservation、取消、失败、旧代归还、同连接 sibling 与新请求的复用行为。|后续|
+|P0|高|中|设备 · MEM-01|LX02、LX03、LX04|**按包长收费和批次持有** LX SPEC 158/160，b77aa8c97 废弃旧读批选项。sing-wireguard send.go:30 按包长和头尾空间申请，queue.go:12 以 batch 计数。 JJB 20c14314dacf device/pools.go:139–155、send.go:664 已有紧凑申请和小池，避免重复移植。复核 GRO/GSO、队列元素真实 cap 和空闲池，不按 64 KiB 乘所有槽。 同平台 A/B 测入队 backing、真实吞吐和包完整性，iOS/Windows 另测。历史 LX02 失败负控保留。|后续|
+|P0|高|低|XHTTP · FIX-02/LXPORT-01|141|**普通关闭后迟到响应体** LX ca6c6e3b7→de7d7db07，late_reader.go 共享迟到绑定与关闭意图。 JJB 2772f99de5 后分化，conn.go:669、850、1063 只补过期期限。三模式共用终止意图和一次性 body 关闭，保留上传排空。 TestSurveyLateBodyAfterClose 三快照红例，原 Round26 期限正控，普通并发关闭、旧代迟到和失败归还各一次。|已有反例|
+|P0|高|高|JJB-ARCH-01 配置|§4|38cab3be5 扩展参数化引用，Box 构造解析依赖。JJB C01–06，common/configtx/commit.go、daemon/started_service.go、experimental/libbox/analysis.go。保留解析、预检和提交三层。以同名资源换内容、半途失败、外部文件变化验旧图可用。|跨项验收|
+|P0|高|高|JJB-ARCH-02 代际|§4|SPEC 184、199 分别处理进程残留与会话重置。JJB LIFE-01/R3，common/runtimecoord/coordinator.go、generation_gate.go:113–207。配置代次、真实网络切换、暂停复用边界独立验证。旧回调不得发布新状态。|跨项验收|
+|P0|高|高|JJB-ARCH-07 资源|§4|SPEC 158、186、205 缩短驻留。JJB G01–06，service/oomkiller/memory_director.go、common/resourceguard/growth.go:550。创建许可、增长许可、普通回收与危机处置分权。验证拒绝、撤权和迟到回执。|跨项验收|
+|P0|高|高|JJB-ARCH-08 Buffer|§4|Go TUN、WG 包长与 splice 分支。JJB B01–06，route/conn_growth_buffers.go、adapter/tun_memory_owner.go。串行追踪入队、借用、转移和末次释放。M-04、M-12 分平台。|跨项验收|
+|P0|高|高|JJB-ARCH-09 HTTP|§4|共享 transport/http、MASQUE 版本选择与 H3 回退。JJB R05/06，common/httpclient/managed_transport.go:58–160、transport/http/client.go:915。响应体持 epoch 至 Close，旧代应停止新借用并排空。|跨项验收|
+|P0|高|高|JJB-ARCH-12 构建|§4|SPEC 155、049，子模块替换和 LX tags。JJB M02/03，release/source-lock.json、cmd/internal/build_libbox/tag_golden_test.go。按构建入口复核 ABI、平台标签与实际子仓。|跨项验收|
+|P0|高|高|引用 · U-JiejieBox-38cab3be5c1f|1335|**adapter/endpoint/adapter.go** 统一引用解析和依赖绑定，优先打通 graph → Resolve → Lease → retire。与 1334 同批，仅一个引用权威。|升级基线|
+|P0|高|高|设备 · U-JiejieBox-916921c7f991|1336|**common/dialer/default.go** 双后端先隔离 WG/Tailscale 设备接口。LX 2c6e1de24 使用两套子仓，按现有功能回归后再切换。见设备专题。|升级基线|
+|P0|高|高|HTTP · U-JiejieBox-b70597736e27|1343|**common/httpclient/http2_config.go** H2 隧道重写统一建连和流归还，LX 55a24ee72 将交换期限放在拨号后。先收敛 H2 内核和连接所有权，再迁真实消费者。|升级基线|
+|P0|高|高|HTTP · U-JiejieBox-35232d2e1ef8|1361|**transport/http/client.go** HTTP proxy、V2Ray HTTP、gRPC lite 统一 H2 连接管理，先核共享池的 request/stream 归还，见 HTTP 专题。|升级基线|
+|P0|高|高|TUN · U-JiejieBox-dbc7a42e7b32|1370|**protocol/masque/client.go** forward NAT 与 UDP mapping 和分片共用同一 owner。配套 1413。核平台端口池和过期回收，保留双向映射。|升级基线|
+|P0|高|高|HTTP · U-JiejieBox-736f6d227120|1374|**common/badhttp/badhttp.go** HTTP 代理重写已有共同入口，单独对照 server、client、forward 与升级路径，先修旧能力，再退重复实现。|升级基线|
+|P0|高|高|TUN · U-JiejieBox-ab0e167c14a1|1377|**adapter/network.go** Go stack 已在生产 pin，先按真实栈和平台能力做后续收敛。旧栈不回引，TUN 子账联动。|升级基线|
+|P0|高|高|TUN · U-sing-tun-5fd2764cd5e2|1403|**flow.go** 接口路由、memory TUN、批量出口拆三项。与 M-12 先核缓冲和原生路径，再扩平台。|升级基线|
+|P0|高|高|TUN · U-sing-tun-ef98884712b0|1410|**flow_dispatch.go** poller、Ethernet、virtio 三类能力分开。M-12 按平台测真帧、关闭中断和队列尾包。|升级基线|
+|P0|高|中|TUN · U-sing-tun-37a7152fa794|1412|**stack_go_io_memory.go** blocking inbound write 与 transport/device/deferred.go:442 联动，满队列、取消、退出均应归还。|升级基线|
+|P0|高|高|TUN · U-sing-tun-fd2cac55c561|1413|**flow.go** 1370 的子仓配套，验证 UDP mapping、分片、过期、peer 退出和多次重建。|升级基线|
+|P0|高|高|TUN · U-sing-tun-b237c6b4348c|1416|**flow_dispatch.go** 内存布局演进须保留 trim receipt、交出对象和池回收，M-12 分别测逻辑字节和 backing。|升级基线|
+|P0|高|高|TUN · U-sing-tun-974c239753df|1418|**stack_go_conn.go** GoConn 并发语义与 M-01 的 FIN、超时、关闭竞争共用终态。验迟到回调及尾数据。|升级基线|
+|P0|高|中|HTTP · U-JiejieBox-acfbc91cfc0e|486|**transport/http/client_h2_wrap.go** H2 初始化和 reservation 归还，紧跟 1361，检查失败、取消及旧代释放，避免连接槽泄漏。|升级基线|
+|P0|高|中|TUN · U-JiejieBox-79039a22f24b|528|**protocol/bridge/backend_darwin.go** 目的地背压与 1415 联动，单队列繁忙不拖垮其他目的地，失败归还。|升级基线|
+|P0|高|中|启动 · U-JiejieBox-8d035c9484bb|549|**adapter/endpoint.go** idle 管理对照 LX SPEC 020、JJB C-08，独立保留 reachability、活流和复用边界。|升级基线|
+|P0|高|中|启动 · U-JiejieBox-a691a4402375|840|**按原事件核消费** Scope 迁移已存在，复核子 scope 和失败 cleanup，保留已登记清理与未完成 Start 两种终态。|升级基线|
+|P0|高|中|TUN · U-sing-tun-e168d4315f36|1131|**flow_nat.go** NAT 表驻留与 1413 同批，peer 峰值后验证表、地址和定时器归零。|升级基线|
+|P1|高|低|XHTTP · FIX-02/LXPORT-01|059|**XMUX** 交付与预占分离 LX 3a27e4f12 交付时计数，xmux.go:503。 JJB client.go:368、xmux.go:155、787 选中与预占分离。池锁内选中并预占，检查退役和槽位。保留 sync.Once 归还。 TestSurveyXMUXHandout 上限为 1 的交错红例，满载建新池、退役竞态和失败释放。|已有反例|
+|P1|高|低|启动 · FIX-09|202、438|**状态订阅跨实例减出负流量** LX 8ea32ec20 独立实例读数与管理器身份。 JJB daemon/started_service.go:1394–1441 直接减前值，按同一实例身份返回总量和基线，重启后基线重建。 TestSurveyStatusAcrossInstanceReplacement 三轮 -6/0，验证停止、重启、正常增长与保持订阅。|已有反例|
+|P1|高|中|HTTP · FIX-06|1374、161|**CONNECT** 交换期限 LX 790e53bb4 撤销后 01fec038c 恢复，55a24ee72、8cf1a3809 收窄到成功获取连接后的交换。 JJB transport/http/client.go:964 已限 H1，client_h2.go:315 依赖调用者 ctx。H2/H3 分别核对无外层期限场景，避免误约束已建立长流。 TestDEvalHTTPConnectToASilentProxyMustReturn 为 H1 入口，补 H2/H3 静默、慢拨号、正常持续流。|先复现|
+|P1|高|中|HTTP · FIX-06|1374、162|**普通** HTTP 转发离开后等待 LX 7ea64e642 forward_watch_lx.go:50–101 监听客户端退出，144a7a983 保留半关闭限制。 JJB transport/http/forward.go:104 等待上游响应。不直接移植 watcher，先验证读写 ownership、body 与 pipeline 并发。 客户端离开、已发送完请求、半关闭仍要响应、Upgrade 前后、H2/H3 独立。|后续|
+|P1|高|中|HTTP · FIX-10|1361、486|**H2** 失败拨号残留任务 LX a72ab9265 修改 v2rayhttp、v2raygrpclite 的失败拨号及写入收尾。 JJB 两个 transport 的 client.go:129、122 分别建连接。核对当前错误退出和新 H2 共享层，再统一取消任务及归还。 两个真实 transport 在建连失败、取消和已写部分请求的 worker、body、连接都归零。|后续|
+|P1|高|中|QUIC · FIX-10|1363、193|**客户端** datagram 顺序 LX 消费 8f876198ea59，HY、HY2、TUIC 的 loopMessages 顺序处理。 JJB e70ba9003b00 三处 client_packet.go 在每个包启动 goroutine。只收敛处理顺序，保留每流队列、代次和现有 fragment 预算。 逐流顺序、慢流不阻塞其他流、关闭无泄漏、吞吐与 goroutine 峰值。|M-05/12协同|
+|P1|高|中|DNS · FIX-04|1381、157|**共享查询超时与旧代退役** 上游 1208f08ec、e996c9b79。LX SPEC 157 写锁补丁撤回。 JJB M-03 已进 testing，保留 pending 身份、共享创建认领、每物理连接 ID 位图和单次关闭。升级时按行为回放。 取消的首个 collector、慢 sibling、ID 耗尽、旧回调、迟到写错误、idle 语义，R6 已有正控。|M-03核销|
+|P1|高|中|DNS · FIX-04|177|**UDP** 单请求重试 LX aae89352e、22f0a8c5b，udp_retransmit_lx.go:46–66 单请求有界重试，reset 后重发。 JJB dns/transport/udp.go:131–155 截断回退 TCP。核上层重试预算与新 query lease，取消、失败和重试共用一次完成权。 丢包、迟到响应、重置和并发 sibling，回调只结算一次，额外请求计数有上限。|M-03协同|
+|P1|高|中|设备 · FIX-01/LXPORT-03|1336、195|**同接口更新与旧** socket 退出 LX b6798473a、3adc95969、f30fcf9 将 socket 替换与握手重试分开，同接口不重复新建会话。 JJB 20c14314dacf 已有 9314b31 发送锁分离，transport/wireguard/endpoint.go:1401 和 recovery.go:682 有重绑与失败恢复。按实际后端复核。 P11 暂停与 generation 测试、同接口/真实切换、固定监听端口、阻塞发送和首次业务恢复。|后续|
+|P1|高|中|设备 · FIX-01/LXPORT-03|020、106|**重型设备与出口池的末次归还** LX 1205d67e3 在 teardown 关闭 egress pool，1505e04ad 保护活流和 tunnel 自身的队列。 JJB endpoint.go:1052–1113 释放重链并保留 stack。核现有 egress owner 归还是否随重链退出，保持 blocking injection。 反复唤醒、失败重建、旧队列迟到归还、回程仍有使用者时不淘汰。|后续|
+|P1|高|中|TT · FIX-03/LXPORT-02|133|**共享建连取消与迟到发布** LX 119ab7b0d drop 先摘 pending 后取消，锁外关闭 session。 JJB transport/trusttunnel/client.go:1227–1282、2058–2142 有独立 waiter、offer 与发布检查。保留现有代际契约，复验创建与停机交错。 慢建连中 Reset、一个 waiter 退出、末位 waiter 退出、旧成功晚到、创建许可归还。|已有机制|
+|P1|高|中|TT · FIX-03/LXPORT-02|133|**H3** 流终止与共享 session LX 1a7092ed7、639b54ffb、23f340f90 处理慢目标、流重置和写中关闭。 JJB client_quic.go:311–371 区分 FIN 与完整中止，client.go:1341 起分配槽位。保留 stream slot 与 fallback。 TestEstablishedHTTP3StreamResetKeepsCarrierAndRecovery、写中关闭、同 carrier 另一条流继续、槽归还。|M-15协同|
+|P1|高|中|HTTP · FIX-07|110、199|**H3/H2** 并发建立与失败归因 LX 55e0b329e、5d6aefde7、1172f8899、c30a0866d，握手与应答分段，迟到通道单独退役。 JJB transport/http/tunnel_client.go:254 与 client.go:707 有 H3 预算，201f77f330 保留严格失败条件。只迁有益部分，非可回退错误保持终态。 慢 H3、H2 成功、双成功、双方失败、切网、旧请求迟到、无重复提交和旧连接归还。|M-15协同|
+|P1|高|中|生命周期 · ARCH-06|152、C-06|**共享隧道与首个调用者身份** LX SPEC 152，805cded70 把底层会话归属放在隧道内部。 JJB a884fa0deb 的 TrustTunnel 已接 NewSessionDialerLx。HY2、TUIC 用构造 ctx 与独立 generation，MASQUE 走 HTTP client。逐路径确认底层持有者。 selector 切换、首位调用者取消、同 session 其他流、旧网络失败和共享建连并发。|后续|
+|P1|高|中|启动 · MEM-07/FIX-09|184、1004|**同进程旧实例与平台回调** LX SPEC 184，d5b7200f0 退出已由上游解决的 logger 修复，f5953c330、bd250e3de 处理桥接持有。 JJB 402569b6f 已在历史，复查 libbox/monitor.go、daemon 实例、平台订阅及 FFI 引用。§9 轻型重启实测保留。 20–50 轮重启、切网重叠、设备 sleep/wake、旧对象和 native 句柄归还。|M-14/16协同|
+|P1|高|中|内存 · MEM-03/ARCH-05|020、106、549|**休眠分层与低功耗** LX route/reachability_lx.go:64–145 事件更新可达性、低频暂停感知检查，endpoint_idle_lx.go:43–154 逐级回收。 JJB route/reference.go:519–609、881、1034 有活动跟踪和重检。按协议区分闲置连接、暂停 socket、释放重链和保留描述符。 探测不误唤醒、活流不误关、触发合并、复用恢复首包及空闲 wake 频度。|后续|
+|P1|高|中|内存 · MEM-03/ARCH-05|110、1373|**MASQUE** 按需恢复和休眠阶段 LX f2751f14e、1c5aaa76e、2dbdd1381，idle_lx.go:129–175 保护等待者，首次请求唤醒，等待期间有界。 JJB protocol/masque/client.go:734–768、transport/masque/client.go:738、833 有 OnDemand 和 owner 快照。按实际业务需求排空，保留旧代补偿。 TestWaitReadyIgnoresTheErrorOfAReplacedGeneration、暂停与首拨并发、过期、空队列、错误后下一次业务。|M-15协同|
+|P1|高|中|内存 · MEM-05|186、933|**半关闭后的存活判据** LX 5312fea76、cd4ae8ed4、7e0bc31 以剩余方向活动计时，splice 另处理切断。 JJB route/conn_halfclose.go:312、433 采用明确终态和 keepalive。先整合 M-02 真实退出判据，长等待是否允许主动截断需产品决定。 双向 FIN、缓慢响应、长时间健康等待、对端断开、真实 timeout 和 copy permit 归还。|M-02协同|
+|P1|高|中|内存 · ARCH-06/ARCH-05|C-06、097|**存量预算与在建预算衔接** LX build_budget_lx.go:94–197 先计算存量与正在构建，再按引用和活动排序，等待者按变更唤醒。 JJB adapter/outbound/reclaim.go:779–890 已有 C-06，重型单位上限与实际许可分开。将 build reservation 计入同一库存，避免复制全局预算器。 TestAUnitCapCountsInUseExpansions、TestAPerUnitCapEvictsTheHeavyUnitInsideTheGlobalBudget、等待和失败后的总量守恒。|后续|
+|P1|高|中|内存 · ARCH-06/MEM-04|148、201|**压力决策与实际回收闭环** LX 9419bace3、b53fc8f73 修正 resetDue 的 runtime 限额条件，runtime_limit_lx.go:36–96。 JJB service/oomkiller/timer.go、memory_director.go:256–283 负责策略与许可。常态闲置由 owner 回收，区分下一次采样与旧回执。 同负载检查无收益重复回收、旧采样、压力解除、native 和 Go footprint 分列，设备补证。|M-08/16协同|
+|P1|高|中|引用 · JJB-ARCH-11|019、168、187|**探测合并、取消与选择证据** LX 4e1e6e3e7、99894e209、098dc73d1 对 run、信号和重检分开，urltest_runs_lx.go:99–110 连接调用方与组生命周期。 JJB common/urltest/coordinator.go:47、72 有 2 个 round 与 4 个等待名额，protocol/group/urltest.go:470 负责关闭。按目标和代次验证去重与公平。 首位请求取消、组删除、切换中旧结果、并发探测和正常业务首拨不互相阻塞。|后续|
+|P1|高|中|内存 · JJB-ARCH-07|201、1383|**数据库永久失效后的队列归还** LX b7f2fa1b6，lost_database_lx.go:12 处理已失去数据库的延迟写。 JJB experimental/cachefile/cache.go:342–359 重开失败可令 DB 为 nil，pending.go:113–140 保留写入。区分可恢复失败和永久终态，持久性承诺要可见。 现有三条 FakeIP 暂时失败正控。补重开失败、关闭、稳定重试上限、旧映射不丢。|M-09协同|
+|P1|高|中|构建 · ARCH-07/ARCH-08|155、190、PT-01|**补丁退休与版本回归** LX SPEC 064、157、161、179 的撤销、恢复与上游替代。 JJB PT-01 保留同义修复的使用者、唯一 owner 与重开条件。按后继行为裁决，保留正负控，同名 patch 不重复计费。 候选去掉补丁后原反例仍通过，回退能恢复旧行为。|保留治理|
+|P1|高|中|设备 · FIX-08|1336、175|**Tailscale** 恢复与状态切换 LX 150d79f84、f31f6f36c、7845a64a4 保护历史状态并串行处理切换。 JJB protocol/tailscale/endpoint.go:335、393、459 使用现有 backend 和 state watcher。先按配置恢复和二次启动核对，再迁新后端。 旧状态、不可读状态、重启、同一时刻切换、失败保留原数据。|后续|
+|P1|高|中|启动 · FIX-10|198、1344、1358|**工具入口与** endpoint 就绪 LX 57f6814cb、e03a604f2、744fa75f6 为直连及嵌套 endpoint 提供就绪等待。 JJB CLI 与 daemon 路径独立，先查工具的实际注册和 Box.PreStart 使用者。只为实际消费端补等待，避免提前建立无用会话。 依赖链、失败、取消、工具退出不留 owner，正常服务启动不受影响。|后续|
+|P1|高|中|TUN · FIX-10|052、1377|**Go** stack 拨号等待 LX a5ab1a9b4 约束共享栈 TCP connect，1946f8caf 处理平台超时的健康归因。 JJB transport/device/deferred.go:494 DialContext，分别检查 WG、MASQUE、Tailscale 实际调用者，caller 期限优先。 无响应、主动取消、初始设备创建、超时不错误污染组健康和许可归还。|M-12协同|
+|P1|高|高|HTTP · LXPORT-05|1373、1360、110|**CONNECT-IP** 数据面适配 上游 adb18143aa 到 93ac25d89 引入 endpoint，LX SPEC 110 接上游入口。 JJB 自有 CONNECT-IP 负责数据面，先在 option/masque.go 和 transport/masque/client.go 对齐配置、连接状态和重启契约，保留本地数据路径。 验旧配置、首包、切网后双向流量、MTU 边界、旧会话排空和资源归还。|M-15协同|
+|P1|高|高|JJB-ARCH-03 路由|§4|6231b40d7、1a55e9ed2 将嵌套组展开及连接附着推到路由侧。JJB PATH-01/02，box.go:1516–1618、common/physicalpath/physicalpath.go。沿物理跳数核实际承载，保留控制节点选择。用双菱形、同 tag 换代与中断测试。|跨项验收|
+|P1|高|中|JJB-ARCH-04 双栈|§4|SPEC 155 的 endpoint、dns_server_address 与网络更新。JJB D1–D6、D9，route/network_environment.go、common/dialer/admission.go。保持同次拨号事实一致，A/AAAA 增量抵达与网络切换分别验。|跨项验收|
+|P1|高|高|JJB-ARCH-05 DNS|§4|SPEC 157、1208f08ec 并发写与单查询超时。JJB D01/D02，dns/transport/multiplexer.go、dns/cache_budget.go。区分查询完成、共享连接退役和缓存提交。M-03 见 §6。|跨项验收|
+|P1|高|高|JJB-ARCH-06 复用|§4|SPEC 020、097 可达性与构建预算。JJB R01–06，route/reference.go:1228、adapter/outbound/reclaim.go。保留实际 holder 与资源枚举，首次构建限额按 owner 单独核。|跨项验收|
+|P1|高|中|JJB-ARCH-10 失败|§4|SPEC 195、199 把网络变化与真实拒绝拆开。JJB D6、P03，adapter/failure.go、transport/trusttunnel/failure_facts.go。本地限额和取消保持中性，按具体尝试和代次更新健康。|跨项验收|
+|P1|高|中|JJB-ARCH-11 低功耗|§4|SPEC 020、106 休眠和恢复。JJB P01–04、M01，box_idle_maintenance.go、route/traffic_activity.go。业务流、后台探测和必要恢复分别计时。复验无流时唤醒频次与首包。|跨项验收|
+|P1|高|中|配置 · U-JiejieBox-bc8634055f39|1332|**option/ikev2.go** VPN/DERP 字段共用解析，先对照 option/masque.go 与 option/wireguard.go，复用现有选项类型。旧 JSON、默认值、序列化与客户端回读一致。|架构迁移|
+|P1|高|高|引用 · U-JiejieBox-7562c17e64d3|1334|**option/endpoint.go** 参数引用选 peer/出口，先做现有 endpoint 的独立引用解析，旧 tag 继续有效，换组/换代时 lease 能释放。见引用专题。|架构迁移|
+|P1|高|中|桥接 · U-JiejieBox-a4135950e7c0|1338|**daemon/started_service_taildrop.go** daemon/started_service_taildrop.go:169 已有拉取入口，核旧发送对象是否仍由客户端持有。端到端取消、部分失败和重复结束。|架构迁移|
+|P1|高|中|引用 · U-JiejieBox-b990a4df05e0|1340|**adapter/inbound.go** 仅路由解析需与目的地址解析分离，核 common/dialer/destination_ownership.go、route/route.go 与 DNS 归属。按域名策略和真实拨号对照。|架构迁移|
+|P1|高|中|HTTP · U-JiejieBox-ccff3057e3bf|1342|**common/httpclient/apple_transport_darwin.go** 连接轮换与活跃请求排空。common/httpclient/managed_transport.go:58–160 已有 epoch，先在单一池验证达到阈值后拒接新请求、旧 body 继续。|架构迁移|
+|P1|高|高|设备 · U-JiejieBox-98228c11aa8b|1346|**protocol/bridge/backend_darwin.go** 运行中变更和 per-peer MTU 分开，transport/device/deferred.go:417 为配置入口。先验同代 mtu 更新及失败补偿。|架构迁移|
+|P1|高|中|桥接 · U-JiejieBox-276c81fc936d|1352|**experimental/libbox/command_connections.go** experimental/libbox/command_connections.go:30 已有 Query，核筛选、排序、分页语义，旧客户端迁移与事件丢失恢复。|架构迁移|
+|P1|高|高|桥接 · U-JiejieBox-ce1e4a5f7a6b|1357|**cmd/internal/build_libbox/main.go** JJB 28d3e157fc 已迁 sing-ffi，核生成器与消费 pin，先对照 Android/Apple 导出、对象归还及旧调用。|架构迁移|
+|P1|高|中|配置 · U-JiejieBox-4f4244285cad|1359|**box.go** 统一 provider 解析入口，JJB 51f7296085 已收敛 Resolve。核 endpoint 引用、失效和重载，敏感细节略。|架构迁移|
+|P1|高|高|QUIC · U-JiejieBox-65a820c80422|1363|**common/httpclient/http3_transport.go** packet codec、pacing、raw IO 分拆。先在现有 quic-go/sing-quic pin 证明 datagram 边界、地址、共享 socket 与 fallback。|架构迁移|
+|P1|高|中|TUN · U-JiejieBox-52613a07555e|1365|**protocol/tun/inbound.go** IPv4/IPv6 redirect 集合独立，protocol/tun/inbound.go:1433 上下文，验证双栈与切网、同族地址更新。|架构迁移|
+|P1|高|高|HTTP · U-JiejieBox-93ac25d89987|1373|**constant/proxy.go** JJB 已有 CONNECT-IP，核协议覆盖与 upstream 适配边界。LX SPEC 110 后续见 MASQUE 专题。|架构迁移|
+|P1|高|中|TUN · U-JiejieBox-ea1d4fbac64c|1376|**cmd/internal/build_libbox/main.go** 退役 gVisor 已落实到产品标签，核依赖图剩余间接引用，保留无标签构建和设备路径验证。|架构迁移|
+|P1|高|中|桥接 · U-JiejieBox-0797627d7770|1378|**按原事件核消费** AnyTLS 已独立消费，当前 73917437d02b，M-11 归还与期限为核销条件。以源码和消费者为准。|架构迁移|
+|P1|高|高|TUN · U-JiejieBox-071056b98074|1379|**adapter/platform.go** Android auto redirect 与 1388、1421 同批，先核 prepare → Start → Close 和系统 VPN 路由，平台回归。|架构迁移|
+|P1|高|中|DNS · U-JiejieBox-e996c9b79f6a|1381|**dns/transport/multiplexer.go** 多路复用 DNS 取消默认闲置期限，核 R6 lease 与最后持有者退出。M-03 已独立施工，先测慢 sibling 及过期连接复用。|架构迁移|
+|P1|高|中|配置 · U-sing-36ef201ba833|1383|**按原事件核消费** sing filemanager 原子写，优先对照 common/configtx/commit.go 和 artifact/store.go。文件与目录持久化、失败回滚。|架构迁移|
+|P1|高|中|桥接 · U-sing-box-for-android-fd67c7940014|1384|**按原事件核消费** Android Taildrop 对齐 1338，固定 ed0a2512。验证 Kotlin 取消、旧对象释放和双 ABI。|架构迁移|
+|P1|高|高|TUN · U-sing-box-for-android-0eb128d49e3c|1388|**按原事件核消费** Android 平台端配合 1379，核实际调用和关闭清理，系统切换和权限拒绝需真机。|架构迁移|
+|P1|高|中|桥接 · U-sing-box-for-apple-24d12dd8fb99|1390|**按原事件核消费** Apple Taildrop 对齐 1338，核 Swift 持有和取消，平台调用结束后释放句柄。|架构迁移|
+|P1|高|中|QUIC · U-sing-shadowsocks2-1d569c228447|1399|**按原事件核消费** SS2 read waiter 按现有读链检查借用、批次释放、失败和回退，确认受益后再动子仓。|架构迁移|
+|P1|高|高|TUN · U-sing-tun-2256bf013f07|1401|**tun_windows.go** Windows 批量读需原生 runner，对照单包、短批、错误、取消和关停，每包只交付一次。|架构迁移|
+|P1|高|中|TUN · U-sing-tun-e295b5a60c34|1406|**flow.go** flow inspector 已有 JJB route/flow_tracker.go，核观测与决策分离、连接退出和无流量时成本。|架构迁移|
+|P1|高|中|TUN · U-sing-tun-28190024d955|1408|**nfqueue_linux.go** 与 1365 同批，双栈 redirect 与 DNS 目的地更新分别验，不叠两套规则。|架构迁移|
+|P1|高|中|TUN · U-sing-tun-e751de22016c|1409|**stack_go_udp.go** OpenUDPSession 与现有 NAT owner 对齐，创建失败、引用和超时后释放。|架构迁移|
+|P1|高|高|TUN · U-sing-tun-e8a9baef8975|1411|**flow.go** routed port 与 endpoint 回程关联，检查双向路由、端口回收和失败补偿。|架构迁移|
+|P1|高|中|TUN · U-sing-tun-fb5bc8d5d8c0|1415|**stack_go.go** 每目的地队列与 528 同批，核公平性、队列上限、旧队列回收及批量归还。|架构迁移|
+|P1|高|高|TUN · U-sing-tun-3e26f422b701|1419|**flow_dispatch.go** Go 栈已在 026a7fec929e，按实际消费者核差额。归入 1377，避免重复切换。|架构迁移|
+|P1|高|中|TUN · U-sing-tun-344e17072104|1420|**flow_parse.go** IPv6 扩展头处理面，先查当前转发路径，验合法帧、分片、无效输入及资源释放。|架构迁移|
+|P1|高|高|TUN · U-sing-tun-83f19e1fc8bd|1421|**nfqueue_linux.go** 与 1379、1388 共验，sing-tun native 和 Android 平台入口各有证据。|架构迁移|
+|P1|高|高|构建 · U-sing-ffi-aebf69fa744d|1427|**按原事件核消费** sing-ffi overlay 与现有 cmd/internal/runtimeoverlay 并行对照，M-08 先核同工具链产物和 ABI。|架构迁移|
+|P1|高|中|启动 · U-JiejieBox-f78d3958c630|417|**box.go** 关停超时应可见，JJB adapter/lifecycle.go:367、539 有 drain 和诊断，核 daemon→libbox 回执，不能把超时当完成。|架构迁移|
+|P1|高|高|启动 · U-JiejieBox-7c0ea2163c98|438|**experimental/libbox/command_client.go** libbox stream 关闭和连接状态分拆，先查旧订阅归属与桥接终态，M-14 验重入和旧代释放。|架构迁移|
+|P1|高|中|启动 · U-JiejieBox-cec24f173ab4|450|**experimental/libbox/command_client.go** 先订阅日志再启动服务，核日志订阅生命周期和未就绪的明确结果，覆盖失败后重启。|架构迁移|
+|P1|高|中|启动 · U-JiejieBox-b12821dcbb08|511|**protocol/tailscale/endpoint.go** 按需空闲恢复，JJB route/reference.go:881 后仍由 owner 判定，核活流、旧判断、暂停中首笔。|架构迁移|
+|P1|高|中|启动 · U-JiejieBox-f77dc951106b|513|**common/ipset/set.go** 规则集 mmap 和 invalid IP 各归 M-09，冷启动映射、解码失败和旧代释放验收。|架构迁移|
+|P1|高|中|HTTP · U-JiejieBox-b4311f4d3bbd|514|**common/httpclient/helpers.go** H2/H3 代理连接处理按实际共享层核销，检查 fallback、旧连接与本地取消。|架构迁移|
+|P1|高|高|TUN · U-JiejieBox-3c5858f695bb|519|**adapter/host.go** endpoint 本地流量转 TUN，adapter/host.go:23 与 transport/device/device.go:146 共同核路由与回程。|架构迁移|
+|P1|高|中|启动 · U-JiejieBox-42566a5bf4b6|530|**protocol/masque/client.go** endpoint resume 与真实需求绑定，核首次业务、暂停和关闭重叠。|架构迁移|
+|P1|高|中|启动 · U-JiejieBox-cd7b85f4f873|550|**按原事件核消费** 失去引用的 DNS/outbound 回收，在实际 pool 与 holder 归还后验旧代，和 549 合批。|架构迁移|
+|P1|高|中|配置 · U-JiejieBox-0504d723e184|587|**option/rule_action.go** 未知字段检查必须在构造前，路由与 DNS 旧输入兼容、结构错误回归。|架构迁移|
+|P1|高|中|HTTP · U-JiejieBox-0a2101b864bd|589|**common/httpclient/apple_transport_darwin.go** 共享 client 简化先核退役、fallback 和 H3 owner，保留能检出错误的生产入口测试。|架构迁移|
+|P1|高|中|启动 · U-JiejieBox-a364ff4794f0|839|**按原事件核消费** 管理器删除未实现热载入口，先核 daemon/started_service.go 的变更计划和旧配置回滚，再清无效 API。|架构迁移|
+|P1|高|低|启动 · U-JiejieBox-69601481fd36|868|**按原事件核消费** 聚合错误过滤已实现，adapter/lifecycle.go:358、367，保留真实错误与取消混合的负控。|架构迁移|
+|P1|高|高|启动 · U-sing-box-for-apple-ad7dbb8bbe6e|1004|**按原事件核消费** Apple NE 启动失败与停止归还，客户端桥接和 Go owner 共同验，M-14 真机。|架构迁移|
+|P1|高|中|构建 · U-sing-ffi-a6fb7a20fba0|1262|**按原事件核消费** Apple 依赖链接及导出差异，核 ABI 产物与旧客户端，和 1389 同批。|架构迁移|
+|P1|高|中|构建 · U-sing-ffi-f26973132cbc|1264|**按原事件核消费** Android CGO 参数实际生效，核 producer、双 ABI 和消费者。|架构迁移|
+|P1|中|低|XHTTP · FIX-02/LXPORT-01|076|**满池新建与退避** LX 4f06f42cd 约束非空池扩容，保留健康连接借用。 JJB xmux.go:820–851 仅空池受限，breaker_test.go:133 证明健康复用。只对新建入口加约束，按实际负载决定。 复用不延迟、满载扩建不形成重试风暴、成功解除退避、取消可退出。|后续|
+|P1|中|中|XHTTP · FIX-02/LXPORT-01|141|**关闭对下载和上传的不同影响** LX 348168066、7bd70c7d1、258a6d620、dbf9fa1ff，普通关闭释放堵塞读，上传有短宽限和动态排空预算。 JJB conn.go:2030、2082 固定 3 秒排空。先分开下载读、停写和尾部上传，再评价 200 ms 宽限以及最长期限。 无待发立即结束、慢链、失败 post、并发关闭、待发及 backing 归零，保留旧预算。|后续|
+|P1|中|中|设备 · FIX-08|178、179|**Tailscale** UDP 寿命与关闭 LX 5c3fb11c9→3c376d02f，UDP 超时改归上游设备，旧 gVisor 补丁退出。 JJB endpoint.go:292、1027 已接 canceler，切后端时避免双定时器。 验真实 UDP idle、旧连接活流、重载、队列排空及关停。|已有机制|
+|P1|中|中|HTTP · FIX-07|196、197|**传输几何与路径宽度** LX da66c1586→03f4e1662→272dff826 收敛 H3 MTU，移除路径探测，改用分段约束。 JJB protocol/masque/client.go:141 有外层尺寸，禁止直接复制单一数值。按包头、路径 MTU、内层 IP 和承载能力核算。 IPv4/IPv6、窄路径、不同封装、H2 回退和严格几何失败。|M-15协同|
+|P1|中|中|内存 · MEM-08|191、1382|**临时拒绝状态有界** LX e8de54f0a，route/udp_refusal_lx.go:24–46 限时限量状态。 JJB route/route.go:502 有规则裁决，先核同一状态的有效期、网络代次与旧配置清理，敏感细节略。 按正常规则回归、容量淘汰、过期、重载和非目标流量验证。|M-13协同|
+|P1|中|高|桥接 · U-JiejieBox-35336d80234a|1345|**adapter/vpn.go** VPN 统一状态投影，按实际客户端和已支持协议迁移。新认证细节略。检查旧字段、空值、旧版本响应。|架构迁移|
+|P1|中|高|桥接 · U-JiejieBox-14d9325d52e4|1351|**experimental/libbox/command_client_desktop.go** Windows 服务实例归属，按现有命令入口验多用户隔离、退出、重启与回收，涉及 Windows 实机。|架构迁移|
+|P1|中|中|HTTP · U-JiejieBox-1e4e09266484|1360|**option/masque.go** MASQUE 既有 client 配置路径，按 option/masque.go 验默认、旧值与新配置冲突。新增能力另议。|架构迁移|
+|P1|中|中|DNS · U-JiejieBox-012bf35a2522|1371|**adapter/dns.go** DNS 服务器地址和搜索域参与匹配，先查实际网络事实提供者和缓存代次，匹配与重载独立验。|架构迁移|
+|P1|中|中|DNS · U-JiejieBox-5a7162f03f1c|1382|**adapter/dns.go** 反向映射来源变化，核 DNS 目标身份与旧缓存，保留明确来源，敏感细节略。|架构迁移|
+|P1|中|中|桥接 · U-sing-box-for-android-ed6c70002f02|1386|**按原事件核消费** Android 状态投影与 1345 同批，验证旧版本字段和无活动会话。|架构迁移|
+|P1|中|中|构建 · U-sing-box-for-apple-c2e0a4ca3884|1389|**按原事件核消费** Apple 链接依赖调整在 b6781677 上核实际产物，独立链接、符号与运行启动验证。|架构迁移|
+|P1|中|中|桥接 · U-sing-box-for-apple-5c8d87680b36|1392|**按原事件核消费** Apple 状态投影与 1345 同批，旧客户端字段和订阅退出。|架构迁移|
+|P1|中|中|TUN · U-sing-tun-7f6d0e3c94a1|1402|**udp_egress.go** UDP 出口成员变化，跟踪旧成员停止、地址迁移和回收，先验证已接线。|架构迁移|
+|P1|中|高|TUN · U-sing-tun-a54af6f629b7|1404|**stack_go.go** 直接帧设备入口，按真实读写所有权与回退路径复验，缺设备时先验内存链。|架构迁移|
+|P1|中|高|TUN · U-sing-tun-0a819af252ad|1417|**flow_dispatch.go** 用户态 API 和 qdisc 按设备分拆。先验队列上限、丢弃和公平性。|架构迁移|
+|P1|中|高|QUIC · U-sing-vmess-5c5b8b6b1e07|1423|**按原事件核消费** Vision 双向 splice 对照 M-02、M-07。先建立读写同时完成、半关闭及回退矩阵。|架构迁移|
+|P1|中|中|桥接 · U-sing-usbip-546702904739|1429|**按原事件核消费** USBIP 回调与设备归属，先核生产调用，避免锁内外部回调，关停和重新连接并发复验。|架构迁移|
+|P1|中|高|TUN · U-JiejieBox-3b5ae7770963|533|**adapter/network.go** bridge 与自动重定向配对，核 Linux Android 的转发与双栈回程。|架构迁移|
+|P1|中|中|构建 · U-sing-ffi-07e678da85d2|1263|**按原事件核消费** Xcode 多模块 map 冲突按实际包组合验证。|架构迁移|
+|P2|中|低|DNS · FIX-04|033|**DNS** 组成员发布 LX f01f133bf 在锁内发布成员。 JJB dns/transport/group/group.go:230–277 已在锁内更新。确认消费者读侧与重载一致，优先核销。 并发更新、退出、选举和旧组引用。|已有机制|
+|P2|中|低|桥接 · FIX-09|016、1352|**连接批次汇总并发** LX 773d96778 恢复 accumulator 的同步。 JJB experimental/libbox/command_connections.go:16、30 已锁住更新与 Query，检查其他读取者。 订阅、查询、快照和重载的 race。|已有机制|
+|P2|中|低|配置 · FIX-10|170|**STUN** 暖路径响应预算 LX 26a7dd7d3 约束首次 RTO 为 1 秒。 JJB common/stun/stun.go:336–366、457 按 RTT 计算并指数退避，先对照总耗时与实际消费者。 丢包、延迟和正常暖链的诊断结果及等待上限。|先复现|
+|P2|中|低|配置 · FIX-10|200|**SOCKS** 能力与配置声明 LX 87992e40f→f03b9831d 明确不同版本的协议能力。 JJB protocol/socks/outbound.go:119–165、202 现按配置构造，核实际支持能力和 PhysicalPath 结果。 默认值、显式配置、旧配置兼容和运行期能力。|后续|
+|P2|中|低|配置 · FIX-10|185|**OpenVPN** 文本换行 LX 4713e2792、323ce3f75 统一内联文本连接。 JJB protocol/openvpn/endpoint.go:156–165 直接 Join。先核子仓是否已处理，敏感材料略。 LF、CRLF、文件路径与内联解析一致。|先复现|
+|P2|中|低|内存 · MEM-04|039|**诊断记录归档上限** LX bdce23450 统一自动归档和报告的保留上限。 JJB experimental/libbox/oom_report.go、daemon/power_report_wiring.go 分别核实际输出与预算。保留故障现场。 长时运行、存储上限、写失败、关闭期间最后一份回执。|后续|
+|P2|中|低|引用 · JJB-ARCH-10|194、168|**手工探测与健康状态隔离** LX SPEC 194 的生命周期上下文与 SPEC 019 的共享探测。 JJB experimental/clashapi/proxies.go:553–590 已接 server ctx 与请求取消，手工结果只影响 display history。 既有两项 Clash delay 正控及旧代事件隔离。|已有机制|
+|P2|中|低|TT · FIX-03/LXPORT-02|134|**UDP** 关联容量和快速失败 LX 78ed00a64 对 UDP flow 限量。 JJB service_udp_limit.go:42–61 已有每流 256、服务 8192、4/32 MiB 双预算。保留本地范围。 满载下活动流继续通行、关联退出和计数归零。|已有机制|
+|P2|中|低|XHTTP · FIX-02/LXPORT-01|050|**期限先于响应到达** LX b9bc36c7f 把过期期限作为终态。 JJB conn.go:1063、1087 已补期限路径，普通 Close 见独立红例。 TestRound26LateBodyAfterExpiredDeadlineReleasesOnce 三种模式均有正控。|已有机制|
+|P2|中|中|TUN · FIX-10|173、1421|**平台恢复日志与实际恢复** LX 52a969e2c、sing-tun 0e4e315 区分自有设备与异常退出。 JJB 按 Linux auto-redirect 实际消费者验证，日志记录与平台状态恢复分开。 namespace、正常退出、异常重启与设备差额。|M-12协同|
+|P2|中|中|设备 · FIX-08|181、1338|**Taildrop** 会话与文件关联 LX 7845a64a4、sing-tailscale 49660a4 按文件寿命维护发送者身份。 JJB daemon/started_service_taildrop.go:169 与客户端消费联合核旧记录及删除。 删除、失败、中断、重新创建和重复订阅。|M-14协同|
+|P2|中|中|桥接 · ARCH-07|182、206、208|**daemon** 工具与配置兼容 LX SPEC 182 统一停止预算，13cb052cb 废弃选项降级为警告，Windows 入口单列。 JJB 独立 daemon 服务路径，核实际宿主和产品消费，复用超时回执与配置兼容原则。 服务暂停、取消、重启、旧配置和错误反馈。|后续|
+|P2|中|中|配置 · ARCH-07|155、049、1427|**构建选项和独立补丁边界** LX 以 build tags、独立文件、明确注释追踪差异，版本 pin 与 gitlink 联合核。 JJB 保留版本化 replace、锁文件与 tag_golden_test，先抽离高冲突接口的兼容胶水。 默认/精简档、Windows/Apple/Android、FFI 产物同源和旧客户端。|M-08协同|
+|P2|中|中|引用 · JJB-ARCH-03|165、073、1340|**代理链物理路径与控制路径** LX 23fa52b7a 让 detour 沿实际 hop 表达，f06caca43 修正并发位置切换。 JJB common/physicalpath/physicalpath.go、box.go:1598 已分控制与实际路径，按现有消费核对。 双菱形、同名替换、跨组切换、当前引用与路径解释一致。|后续|
+|P2|中|中|引用 · JJB-ARCH-10|187、019|**探测能力和失败事实** LX 7e359054c 按节点承载能力处理探测，避免将无可测能力判为远端失败。 JJB common/urltest/measure.go、adapter/failure.go、route/candidate_admission.go 已区分本地准入与探测。 无 TCP、暂停、排队、取消、失败与真实健康状态分开。|后续|
+|P2|中|中|HTTP · FIX-07|204、1373|**临时建立与正式路径分离** LX SPEC 204 多次修正切换、超时和旧路径状态复用，10e971e68 为后继。 JJB 只借鉴独立连接身份、退出和尺寸判断，新增跳板能力另议。 临时过程失败、正式路径未发布、旧结果和误归因。|后续|
+|P2|中|中|配置 · U-JiejieBox-b5fa3376be52|1333|**experimental/deprecated/constants.go** WG peer 旧字段兼容。先查 option/wireguard.go 与旧配置样本。保留历史输入，双写时定义优先级，按旧配置回放验收。|升级收尾|
+|P2|中|中|HTTP · U-JiejieBox-0f829e32fe64|1337|**common/badhttp/badhttp.go** 统一请求 authority 和连接目标的格式，保留客户端兼容，实际协议样本核对。敏感字段略。|升级收尾|
+|P2|中|中|设备 · U-JiejieBox-702e76541d17|1344|**constant/dns.go** SSTP 已有 protocol/sstp 与标签，核配置和注册差额，独立检查端点启动/关闭，新增角色另议。|升级收尾|
+|P2|中|中|HTTP · U-JiejieBox-0fef74b06fc0|1349|**protocol/naive/inbound.go** 移除旧升级入口前盘点 H2 客户端与服务端，旧连接握手、普通 H2 和失败退出分别测。|升级收尾|
+|P2|中|高|桥接 · U-JiejieBox-02ddc1a49b9b|1353|**daemon/started_service.go** Windows libbox 与现有服务桥接边界，先建 ABI 对照，实机服务启动、重载与关闭。|升级收尾|
+|P2|中|低|桥接 · U-JiejieBox-3d7d70e76279|1355|**daemon/started_service.pb.go** daemon/started_service_usbip.go 先核只读状态与运行对象，旧客户端兼容后再补展示。|升级收尾|
+|P2|中|中|设备 · U-JiejieBox-a236f2c5bce3|1358|**cmd/internal/build_libbox/main.go** IKEv2 已有 with_ikev2，核入口与 DNS owner，空配置、关闭和切网验证，新增协议能力另议。|升级收尾|
+|P2|中|低|配置 · U-JiejieBox-28b84435e14b|1364|**experimental/deprecated/constants.go** 数值 fallback_delay 兼容迁移，先核 schema 和旧客户端发出的 JSON，验证空值、零值、时长等价。|升级收尾|
+|P2|中|中|TUN · U-JiejieBox-0c6b29bb955a|1366|**experimental/libbox/redirect.go** 旧 mark 选项清理须先核客户端配置写入及历史版本，兼容过渡后才删除。|升级收尾|
+|P2|中|低|TUN · U-JiejieBox-e19fce5d7dfe|1367|**common/listener/listener_udp.go** listener 接口清理，查引用和外部实现，按平台构建和 UDP 入口负控裁定。|升级收尾|
+|P2|中|低|HTTP · U-JiejieBox-978dd58b1d18|1368|**transport/http/server.go** HTTP/1 错误呈现，先查 server_conn.go 现有响应，保持错误状态和关闭一致。|升级收尾|
+|P2|中|低|DNS · U-JiejieBox-4dac486d58f9|1369|**dns/transport/exchange_strategy.go** 删除旧搜索扩展前核 DHCP/local 路径和 search domain 用户可见行为，旧配置回放。|升级收尾|
+|P2|中|低|TUN · U-sing-box-for-apple-ea75ec314c7d|1394|**按原事件核消费** Apple 平台 stub 限定能力，目标为不支持时明确退出，避免声明已接线。|升级收尾|
+|P2|中|中|桥接 · U-sing-box-for-windows-c372b0500bd7|1396|**按原事件核消费** Windows Taildrop 与 1338 联动，先确认 5641cb20 是否实际消费，未消费则保持观察。|升级收尾|
+|P2|中|中|TUN · U-sing-tun-68cf47736fca|1405|**flow_dns.go** 辅助函数按消费者提取，邻居刷新与包归还先做真实入口回归。|升级收尾|
+|P2|中|低|TUN · U-sing-tun-482d59c0e749|1414|**redirect.go** mark 默认值与 1366 同批，应用显式值与缺省值的兼容测试。|升级收尾|
+|P2|中|低|QUIC · U-sing-vmess-561306bba469|1422|**按原事件核消费** Vision 关闭状态简化，先核 1cd23119eab9 及 M-07。重复关闭、终态缓存和尾字节不退化。|升级收尾|
+|P2|中|中|设备 · U-sing-ikev2-9048c43ef92e|1428|**按原事件核消费** IKEv2 peer 验证兼容性，先核固定依赖和真实配置，失败边界与旧行为独立验证。|升级收尾|
+|P2|中|低|HTTP · U-ws-df1f386010e6|1430|**按原事件核消费** WS 自定义 Host 仅按现有消费核兼容，新增配置待产品决定，M-07 终态测试保留。|升级收尾|
+|P2|低|高|桥接 · U-JiejieBox-8738ec7b769c|1350|**cmd/internal/update_windows_version/main.go** Windows 客户端替换牵涉交付和升级链，先核现有 Desktop 消费与服务 ABI，独立产品决定。|升级收尾|
+|P2|低|低|构建 · U-JiejieBox-404d5d746671|1380|**按原事件核消费** 发布渠道清理，核实际发布 workflow 和现有 artifact 消费，按仓库策略决定。|升级收尾|
+|P2|低|中|构建 · U-sing-box-for-desktop-b2f513a74965|1395|**按原事件核消费** Desktop 15ba7327，Electron 版本和 32 位支持分开决策，旧安装包升级和产物核验。|升级收尾|
+|P2|低|中|桥接 · U-sing-box-for-windows-786be70053d7|1398|**按原事件核消费** Windows 状态模型跟随 1345，先核实际服务与构建入口。|升级收尾|
+|P2|低|中|TUN · U-sing-tun-399e602e5448|1400|**stack.go** loopback 转发为独立选项，先证既有消费者与默认值，产品决定后开。|升级收尾|
+|P2|低|低|配置 · U-bbolt-ea5cb2fe9f0a|1424|**按原事件核消费** bbolt stats 清理，先查磁盘缓存及诊断调用，旧数据库与工具可用才迁。|升级收尾|
+|P2|低|低|配置 · U-bbolt-ed5b782118c8|1425|**按原事件核消费** bbolt 死代码清理，先核 Go 模块版本与外部 API，保持持久格式。|升级收尾|
+|P2|低|低|构建 · U-bbolt-1334ba193c41|1426|**按原事件核消费** bbolt 检查工具仅作维护参考，随 1425 一起核，单独施工收益小。|升级收尾|
+|P3|低|高|产品 · LXPORT-04|086、122|**既有** TLS 兼容与资源释放 LX uTLS 5b1d579、SPEC 122。敏感实现略。 JJB 31716ab072、c6684e030883 已有状态释放路径，按既有兼容和真实消费复核。 核已有连接资源释放、客户端稳定性与旧连接可用。|已有机制|
+|P3|低|高|产品 · LXPORT-06|139、203、209|**LX** 扩展与维护边界 新诊断接口、协议扩展和外部工具不属于当前升级的必要条件。 JJB 对已有 API、消费者及迁移的依赖单独核对。敏感内容略。 出现明确消费需求及旧协议的独立失败再开。|产品另议|
+|P3|低|低|另议 · U-JiejieBox-744473e94642|1331|新端点与 DNS 需要新增产品入口。现有注册与 DNS 依赖图可独立演进。include/registry.go，产品批准且 schema 有消费方才开。|产品另议|
+|P3|低|高|另议 · U-JiejieBox-c6d0ea443ad6|1339|产品边界，敏感内容略。|产品另议|
+|P3|低|中|另议 · U-JiejieBox-41c6b9cfc73b|1341|新识别能力单列。既有协议的包归还和解析失败另归 M-13。|产品另议|
+|P3|低|中|另议 · U-JiejieBox-af6578382cd5|1347|新策略项，旧网络观测沿用 route/network_environment.go。外部需求明确后再接。|产品另议|
+|P3|低|高|另议 · U-JiejieBox-7382be7bacce|1348|产品边界，敏感内容略。|产品另议|
+|P3|低|高|另议 · U-JiejieBox-1d88c4072e44|1354|产品边界，敏感内容略。|产品另议|
+|P3|低|中|另议 · U-JiejieBox-bd08b6903f75|1356|多语言扩容属于产品决策。本轮只核旧文案兼容。|产品另议|
+|P3|低|高|另议 · U-JiejieBox-4db4ea92d6c5|1362|产品边界，敏感内容略。|产品另议|
+|P3|低|中|另议 · U-JiejieBox-d1979042cc90|1372|产品边界，敏感内容略。|产品另议|
+|P3|低|高|另议 · U-JiejieBox-0dc59c0753e6|1375|新协议扩张，既有 Tailscale 修复独立处理。|产品另议|
+|P3|低|高|另议 · U-sing-box-for-android-b657ac31e3df|1385|产品边界，敏感内容略。|产品另议|
+|P3|低|高|另议 · U-sing-box-for-android-4faf036ed802|1387|产品边界，敏感内容略。|产品另议|
+|P3|低|高|另议 · U-sing-box-for-apple-68de93706c07|1391|产品边界，敏感内容略。|产品另议|
+|P3|低|高|另议 · U-sing-box-for-apple-e392d9b6e8eb|1393|产品边界，敏感内容略。|产品另议|
+|P3|低|高|另议 · U-sing-box-for-windows-05dbaa61f597|1397|产品边界，敏感内容略。|产品另议|
+|P3|低|高|另议 · U-sing-tun-760ec63559bb|1407|UDP multicast 新转发需求单列，既有单播功能分别验。|产品另议|
