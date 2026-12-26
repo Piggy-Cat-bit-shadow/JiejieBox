@@ -87,3 +87,20 @@
 - **负控/正例（`m07b/`）：** 旧 35c + 新 M07b tests → **exit1，7 FAIL/1 PASS**（旧候选不 close/不 latch/OptionError 不 close/StatusEnd+OptionError 错当EOF；`ReadTimeoutRemainsRetryable` 正控旧新均 PASS）`M07B-NEGATIVE-35c.log`；新 2a72617 → **8/8 PASS** `M07B-FIXED.log`；sing-vmess 全包 PASS `M07B-ALL.log`、`go vet ./...` exit0 `M07B-VET.log`。
 - **root 消费（kernel `27fb9827c7968d1fa8c93c7db2a8eed50f181dab`）：** root/test replace→`v0.2.9-0.20261226153124-2a72617bfd39`、go.sum、`release/source-lock.json` pinned/version、pin-runs/dependencies 观测 note、`protocol/vless/encryption/vision.go` tripwire replacement/re-audit 注释；expectedSingVMessVersion require 不变。实跑：root 模块路径 `go test -mod=readonly github.com/sagernet/sing-vmess -run 'TestM07b|TestM07' -count=1 -v` → M07b 8/8 + M07 3/3 PASS（`M07B-ROOT-CONSUMER.log`）；Vision 7/7 无 SKIP（`M07B-VISION-FULL.log`）；`./transport/sip003 ./transport/v2raywebsocket -run 'TestM07|TestM07Websocket'` PASS（`M07B-ROOT-M07-M07B.log`）；`go list -m` 解析 2a72617、`go mod verify` PASS、`go mod tidy -diff` exit0（`M07B-ROOT-MODULE.log` 等）。
 - **状态：** M-07b `READY_FOR_REVIEW`（新 kernel `27fb9827c7` + sing `2a72617`）；当前 Codex review:3 仍审 833ba（不含 M07b）；取得 WSCLOSE/R1 回执后再送含 M07b 的新固定 SHA。`M-07-WSCLOSE` 仍待复审，未推主线。未验证：真实外部 VMess 服务端、并发 Read 全语义、其他 OS；本机 race 环境差额未变。
+
+## 8. Codex WSCLOSE 第二轮退回与整改（`30afe33b22`，新候选待复审）
+
+Codex `review:3`（请求 `31af06e4-344a-4860-8268-7eaa198f7e5b`，回执 `codex/M04-M07-M03-RECHECK-31af06e4/RECHECK.md` §M-07-WSCLOSE）确认原两项帧穿插反例与新增测试转绿、StatusEnd 独占关闭可保留，但在 `99f395f6ed` 上新增三组真实探针三轮均失败（`codex/M07-M03-CODEX-RECHECK-fb0a6b21/codex_ws_r2_test.go`, `websocket-new-red.log`）。整改 kernel 提交 `30afe33b22`（`transport/v2raywebsocket/writer.go`, `conn.go`, 新 `m07_ws_r2_test.go`, 更新 `conn_sync_test.go`）：
+
+1. **半帧后不得追加 Close：** Writer 增 `abortClose`，任何普通/控制写报错或无法完成帧即置位；Close/Read 控制路径在未确认帧边界时直接 `closeRaw`，不追加 Close frame。`TestM07R2PartialFrameMustAbortInsteadOfAppendingClose`（Write/WriteBuffer）从旧候选红转绿。旧自测“被打断的在途写后对端仍收到 Close frame”改为新保守合同：对端读 0 字节、Close 有界、后续 Write `net.ErrClosed`。
+2. **写期限设置失败仍有界：** Close 首次 `SetWriteDeadline(time.Now())` 若失败，立即置 abort 并 `closeRaw()` 打断阻塞写，再去等 writeAccess；拿锁后仅在 `!abortClose && closeSent.CAS(false,true)` 且第二次设置未来 deadline 成功时尝试一帧 Close；第二次失败只收尾不再无界写握手。`TestM07R2CloseWithUnsupportedWriteDeadlineStillUnblocks` 由红转绿。
+3. **对端 Close 的单帧/终态所有权：** `closed`/`closeSent`/`allowCloseReply` 统一本地关闭和对端 Close 应答；Read 收到 OpClose 先置 closed，只有 CAS 获准的一方才允许通过 rawFrameWriter 写一次应答，随后 raw only-once 收尾；对端关闭后普通 Write/WriteBuffer 被拒，显式 Close 不再发第二帧。client/server 语义由共用状态机覆盖。`TestM07R2PeerCloseOnlyOneReplyAndTerminalWrite` 转绿；raw Close 由 `rawCloseOnce`，缓存首错。
+
+**追加验证（均 exit0）：**
+
+- `FINAL-WS-R2-COUNT3.log`: `./transport/v2raywebsocket -run 'TestM07R2|TestM07Websocket' -count=3 -v` 全部 PASS（旧自测已按新 abort 合同修正，不改 Codex 三红断言）。
+- `FINAL-WS-TAGGED-FULL.log`: 使用 `release/DEFAULT_BUILD_TAGS_WINDOWS` 跑 `./transport/sip003 ./transport/v2raywebsocket ./transport/v2rayquic ./protocol/shadowsocks/...` 全 PASS。
+- `FINAL-WS-VET-TAGGED.log`: 同 tags `go vet` 上述包 exit0。
+- WSL Linux Go 1.27.4 `CGO_ENABLED=1` `go test -mod=readonly -tags with_quic -race ./transport/sip003 ./transport/v2raywebsocket ./transport/v2rayquic ./protocol/shadowsocks/... -count=1` → PASS (`m07b/FINAL-WS-WSL-RACE.log`)。此前 `WS-R2-ALL.log` 默认包回归也 exit0。
+
+**状态：** `M-07-WSCLOSE` 为 `READY_FOR_REVIEW`；连同已整改 M-07b（sing-vmess `2a72617bfd39`，root 候选已含 pin）新固定源码候选 `JieJieBox@436de5fb6a944d1d18e3bc6253d0023f2b5ae164` 待提交 Codex 下一轮复审。M-04 已被 Codex 签收且仅授权并完成 sing 两条正式引用快进；该授权不包含 M-07，sing-vmess dev 仍 `0fd6b4954fb2`、kernel `testing` 仍 `cf47e89a87`。无签收前不推主线、不触发 Actions。

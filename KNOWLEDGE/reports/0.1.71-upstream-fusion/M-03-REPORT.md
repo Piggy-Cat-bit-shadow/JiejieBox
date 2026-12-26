@@ -57,3 +57,35 @@
 2. 超时/迟到 reply 的 `resumeShared` 竞态（当前为原子 epoch 判定 + pool lock；如认为需要，可加 race/fake-clock 定向测试）。
 3. serial 生产路径原本已有严格测试；shared 路径目前 dead（无法以真实生产查询重现旧 bug），但 DoQ keepIdle 负控是可达的旧缺陷，需要复验是否认可这一分层结论。
 4. 本次没有推 root testing；等签收 M-03（以及 M-07）后一起推送并刷新消费锁定身份。
+
+## 5. Codex R2 退回与整改（`28f7ac3f59`，取代 §3.1 的 R2/进度口径）
+
+Codex `review:3`（请求 `31af06e4-344a-4860-8268-7eaa198f7e5b`，回执 `codex/M04-M07-M03-RECHECK-31af06e4/RECHECK.md`）确认 R1 两个取消出口已补上最后等待者收尾，但退回三项确定性池状态反例（`codex/M07-M03-CODEX-RECHECK-fb0a6b21/codex_m03_r2_test.go`，原 `dns-new-red.log` 三轮均失败）。整改提交 `28f7ac3f590f436a80f3eca22c9a8623574e5cbf`：
+
+- **统一未交付出口：** 新增 `settleSharedIdleLocked(state)`，只在 `p.state==state && hasShared && sharedUsers==0 && sharedWaiters==0` 且（有硬/软退役请求或 `keepIdle=false`）时，在 `p.access` 内 `removeConn`，调用方在锁外 Close 一次。`Release`、`releaseSharedWaiterLocked`、`collectShared` 的所有未交付租约/取消/失败 collector 出口都经过它。失败旧 dial 的 starter 晚收取时能清掉当前已退役的空闲连接；`p.state != current` 不触碰新代状态；成功交接仍在同一临界区减 waiter、加 user。新到达/等待永不把旧连接续命，活性由最后现有 holder/waiter 离开触发。
+- **硬/软退役分离：** `sharedRetireHard` 由 `Release(conn,false)` 设置，硬退役不可被任何超时/进度降级或撤销；`sharedRetireEpoch` 把超时软退役绑定到 multiplexer 的 accepted-read generation。`resumeShared` 只作为 generation-zero 兼容伙伴转调 `resumeSharedAt(conn,0)`；multiplexer 生产路径只用 `retireSharedWhenIdleAt`/`resumeSharedAt`。Close/Reset/Invalidate 移除后，迟到的 `Release`/`Invalidate` 对已关闭池或未跟踪连接为 no-op，不再第二次调用物理 Close，也不会复活旧连接。
+- **接纳栅栏：** `acquireShared` 见到存活但 `sharedRetiring` 的连接时不接纳新租约、不增加 `sharedWaiters`，而在 `sharedWake` 上等待并响应 `ctx.Done`/`state.ctx.Done`；软退役被有效进度撤销或排空移除时，`signalSharedLocked` 广播唤醒。持续新到达不能延长 drain；取消不改变旧连接的 users/waiters。`keepIdle=false` 从 Release 的退役触发条件中移除，仅由统一结算在真正无人无 waiter 时关闭空闲连接；健康的活跃 DoQ 连接仍可并发共享。
+- **进度接受边界：** `completeContextDone` 在 `queryAccess` 下同时移除 pending、检查 `readEpoch` 并记录软退役代次；`recvLoop` 改由 `acceptSharedResponse` 在同一 `queryAccess` 临界区内只接受 `message != nil`、当前仍 pending、`pending.conn==conn`、且 transaction ID 与 question 匹配的响应。接受时原子删除 pending、按当前 accepted-read generation `resumeSharedAt`、再递增 `readEpoch`；空包、迟到/已取消查询、未知 ID、错问题、错连接既不撤销退役、不递交给新查询，也不推进代次。旧的未验证 `complete(...)` 已删除。
+
+### 5.1 独立对抗审阅发现并修复：16 位 wire ID 回绕（`436de5fb6a`）
+
+独立子代理 `m03-r2-review` 审阅 `28f7ac3f59` 后指出：16 位 `queryId` 回绕后，已超时旧查询的极晚回复若与新查询同 ID、同 question，仍可能被 `acceptSharedResponse` 当成新查询答案并撤销软退役。该场景需要同一物理连接至少 65536 次分配，但属于 RECHECK “迟到及 ID 复用不得交给新查询”的要求缺口，已整改提交 `436de5fb6a944d1d18e3bc6253d0023f2b5ae164`：
+
+- 每个 `multiplexConn` 拥有 `nextQueryID uint16` 与 `[1024]uint64`（65536 bit）永久 used-ID 位图；所有分配在 `queryAccess` 下由 `nextConnectionQueryIDLocked` 完成，同一物理连接的 serial 与共享查询都绝不复用已分配 wire ID (0…65535 最多各一次)。
+- 共享 `register` 在分配耗尽返回 `errSharedQueryIDExhausted` 时还没有插入 pending；`exchangeAsync` 对旧连接 `Release(conn,false)` 硬退役，等待既有 holder 排空，然后只重试一次到新 connection（新对象有独立 ID 生命周期）。若有其他 holder，硬退役不可由 sibling 响应撤销，等待者不计数。串行路径 ID 耗尽同样 invalidate 旧 socket 并走已有的一次 fresh retry。
+- 新物理连接可以重新从 ID 0 分配，但旧 recvLoop 的响应必须同时通过 `pending.conn` 同一指针检查；ID 重用跨连接不会串 query。独立审阅追查后确认共享路径该发现关闭，无其余阻断项。
+- 该审阅发现的串行路径旧 ID 回绕也一并覆盖；`resumeShared` 残余的“可为 epoch0 软退役兼容入口”仅无生产调用，生产只用 generation-bound `resumeSharedAt` 记录为残余而非活动漏洞。
+
+### 5.2 验证与证据（最终源码含上述两提交）
+
+| 验证 | 命令/范围 | 结果（日志在 `m03/`） |
+| --- | --- | --- |
+| Codex 三反例修改后 | `go test -mod=readonly ./dns/transport -run TestM03R2 -count=1 -v`（适配名 `m03_r2_test.go`） | **exit0，3/3 PASS**：`FIXED-M03-R2-CODEX.log`；旧 833ba 原红见 `codex/.../dns-new-red.log` |
+| 扩展状态机回归 | keepIdle=false 活跃共享、持续到达+取消+硬 drain、有效匹配才 resume、硬不可降级、Close/Reset/Invalidate 晚归还 close once | **exit0 全 PASS**：`FIXED-M03-R2-EXTENDED.log`、`FINAL3-M03-ALL.log` |
+| ID 生命周期 | 65536 个分配全部唯一、下一次耗尽；耗尽后旧连接关闭一次且第二个查询注册在新连接 | **exit0 PASS**：`FINAL3-M03-ALL.log`；代码 `m03_r2_queryid_test.go` |
+| 实际 DoQ 并发 | `./dns/transport/quic -run TestM03R2ActualDoQ`：真实 loopback QUIC listener、同一物理 connection 上两条重叠 DoQ exchange，一查询 deadline 到期后另一 sibling 仍收回复并可继续复用同一连接 | **exit0 PASS**；Windows count5 PASS `ACTUAL-DOQ-CONCURRENCY-COUNT5.log`；WSL race count3 PASS `ACTUAL-DOQ-CONCURRENCY-RACE.log`；`FINAL3-M03-ALL.log` |
+| 串行 DNS / Darwin 源码兼容 | 串行专项测试 `TestTCPTransportSerial*`/`TestSerial*`/`TestConnPoolOrdered*`/`TestTCPTransportSequential*`/`TestR22Serial`；Darwin amd64 `go test -c` transport/local/quic | 串行全 PASS `FINAL3-SERIAL-ALL.log`；Darwin 三包交叉编译 exit0：`DARWIN-COMPILE-*.log`（仅编译，不记 Darwin 运行 PASS） |
+| DNS 全包 / vet | Windows `go test -mod=readonly ./dns/transport/... -count=1 -timeout 300s`、`go vet ./dns/transport/...`；M03 重复 `-count=10` | 全部 exit0：`FINAL3-DNS-ALL.log`、`FINAL3-VET.log`、`FINAL2-M03-REPEAT10.log`（5000 trial 每轮 0 泄漏） |
+| WSL Linux race | Go 1.27.4 WSL, `CGO_ENABLED=1`: `go test -mod=readonly -race ./dns/transport/... -count=1 -timeout 600s -v`；随后 `-race ./dns/transport -run TestM03 -count=3` | 均 **exit0**：`FINAL3-DNS-RACE.log`、`FINAL3-M03-RACE-COUNT3.log`；早期 `FINAL-DNS-RACE-R2.log`、`FINAL-M03-RACE-COUNT5.log` 也 exit0（均 WSL Linux，非 Windows） |
+
+**仍不声称：** 真实外网/移动网络 DoQ 长稳、iOS/真实 Darwin 设备运行、整仓全测试/全平台 release 构建；上述实际 DoQ 为本地 loopback，对真实 resolver 的网络差额保留。当前 shared multiplexer `exchangeAsync` 仍是潜伏路径（生产 dispatch serial），修复的 `ConnPoolSingle` lease/retire/ID 生命周期同时覆盖实际 DoQ pool 消费者。等待 Codex 对新固定源码 `436de5fb6a` 的复审；未签收不推 root `testing`。

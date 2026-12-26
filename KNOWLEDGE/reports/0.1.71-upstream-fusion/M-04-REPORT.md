@@ -36,3 +36,13 @@
 - 未跑 race（本机 CGO 未启用且无 gcc，M-07 已记录）；未跑 Android/iOS；未做完整 `go test ./...`（只跑受影响 common/bufio 与 root route batch 相关）。
 - 该修复依赖 inner writer 对零长度 buffer 的支持；已查 `packet_batch_mmsg.go` 在 `buffer.IsEmpty()` 时不设 iovec（零长度发送）且 writer 释放全部 buffers，但 native 运行证据仍如上待补。
 - 旧 fork 消费边界：sing dev `c9c504` 是候选 commit 的祖先；新 pin `05b87adf9973` 位于已消费的 `mem-reclaim/sing`（696f5）之上。候选仅在 fork 分支 `v171/m04-zero-datagram`（已推），未推正式 `dev`/`mem-reclaim/sing`；root/testing 未推，等独立复验与源码签收。
+
+## 4. Codex 源码签收、正式引用推进与残余差额
+
+Codex `review:3`（请求 `31af06e4-344a-4860-8268-7eaa198f7e5b`；回执 `codex/M04-M07-M03-RECHECK-31af06e4/RECHECK.md`）明确：**签收** sing `05b87adf9973869eb3260a78ce39f642ab5d1426` 与 kernel `bd5f4aa671d16bda894089d72ce254955b0ba42b` 的 M-04 消费增量；**仅授权** `Piggy-Cat-bit-shadow/sing` 的 `refs/heads/dev` 与 `refs/heads/mem-reclaim/sing` 从 `v171/m04-zero-datagram` 普通快进到 `05b87adf9973`，未授权 sing-vmess dev、kernel testing 或 Actions。
+
+- **主窗口已按授权执行（回执 `m04/PUSH-RECEIPT.md`）：** push 前 `ls-remote` 读回 dev=`c9c5041cf36ba275e8b3375c112317a59a20f6ca`、mem-reclaim/sing=`696f5d21c77e23b900702ddd18f96d0f40de96d1`，与授权起点一致；两次 `git push origin <target>:refs/heads/<name>` rc=0；push 后 `ls-remote` 两条均=`05b87adf9973869eb3260a78ce39f642ab5d1426`。无 force，未推其他引用，未触发测试 Action。
+- **观察字段更新（kernel commit `d4b17c1e7c`）：** `release/pin-runs.json` 的 sing 行按实测改为 `tip=05b87adf9973`、`pin=05b87adf9973`、`relation=identical`、`observed_at=2026-12-26`，note 记录 Codex 签收与真实 fast-forward；未把 root kernel/testing 写成已推。
+- **平台受限签收：** Codex 在 WSL Linux 自带真实 UDP loopback 与原生 `sendmmsg` 路径三轮 race 通过混合空包、全空包、超长 EMSGSIZE partial mask、关闭后发送；`M04-POSIX-NATIVE` 补记 **Linux WSL 通过**。Windows 无 native raw UDP creator 的 10 项仍 SKIP 不计 PASS；Darwin 原生发送、真机及全仓验证未完成。
+- **仍开放的非阻断键：** `M04-PROD-PATH-TESTS` 需将真实 creator/UOT/CopyPacketWithCounters 精简探针吸收成 sing 长期回归；`M04-POSIX-NATIVE` 继续跟踪 NetBSD/Darwin 原生及真机差额，不声称全平台 native PASS。
+- **边界：** kernel `bd5f4aa` 已含 M-07 前序 pin，不能作为独立 M-04 的 testing 推进点；本轮 M-04 签收不授权 kernel testing。M-04 代码已在 sing 两个正式引用落地，但 root 的候选 pin 与 `testing` 仍待整批（M-07/M-07b/M-03 等）签收后再推进。
