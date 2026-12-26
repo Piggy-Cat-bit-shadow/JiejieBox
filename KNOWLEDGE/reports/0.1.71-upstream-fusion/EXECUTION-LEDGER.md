@@ -1,6 +1,6 @@
 # JiejieBox v0.1.71 全仓库债务清理与选择性上游融合 — 唯一实时执行台账
 
-> **唯一任务 ID：** `JJB-0.1.71-FUSION-20261226`　**更新时间：** 2026-12-27T06:48:57+08:00　**唯一写入者：** DSH 主窗口 `lead`（`session-2823d6aa-0249-4710-afbb-4343cb7bdc1b`）
+> **唯一任务 ID：** `JJB-0.1.71-FUSION-20261226`　**更新时间：** 2026-12-27T06:50:32+08:00　**唯一写入者：** DSH 主窗口 `lead`（`session-2823d6aa-0249-4710-afbb-4343cb7bdc1b`）
 > 配套任务书：`C:\Deepseek\.codex-collab\JiejieBox-0.1.71-全仓库债务清理与选择性上游融合施工计划书.md` 及配套 Debug 计划书（同目录）。本台账是两份计划共享的唯一状态账；**子代理只写自己的证据目录，不写本台账**。
 
 ## 1. 任务身份、绑定与 Goal 回显
@@ -10,9 +10,9 @@
 | 统一任务 ID | `JJB-0.1.71-FUSION-20261226` |
 | 目标版本 | `v0.1.71`（当前基线 `release/JIEJIE_VERSION=0.1.70`，尚未升版） |
 | 主执行窗口 | DSH 主窗口 `session-2823d6aa-0249-4710-afbb-4343cb7bdc1b` |
-| 唯一任务级 Goal | `goal-72c37449-cd94-48f1-821b-59f06dfe7f12`；revision `6`；phase `active`；roundsStarted `27`；maxGoalRounds `256`（2026-12-27T06:48:57+08:00 读回） |
+| 唯一任务级 Goal | `goal-72c37449-cd94-48f1-821b-59f06dfe7f12`；revision `6`；phase `active`；roundsStarted `27`；maxGoalRounds `256`（2026-12-27T06:50:32+08:00 读回） |
 | Codex 技术领航/独立审核绑定 | 桥接 `C:/Deepseek/.tools/dsh-codex-relay/codex-bridge.py`；本会话已核对并登记 -> `01a2b25c-26c8-73f1-94fc-8478b91a2518`（由本轮审计线程核实，绑定备份 bindings.json.bak-before-jjb-0.1.71）。已接受请求：无。 |
-| 正式施工基线 | 开工冻结源码基线 `1e91214a8190e060f733dd72f92796438f132351`（审计提交）；live `origin/testing@c80ab22b921280a304fbccff530266ae7dfdce97`（截至读回，仅新增 docs 台账/清理/M-07 证据提交，源码与 source-lock 树未变）。集成工作树 `C:/Deepseek/.worktrees/v171-integration` 本地分支 `v171/integration` 现含 M-07（a928）+ M-03（ccd7）代码候选，**未推 testing**，等源码签收；未 force push。 |
+| 正式施工基线 | 开工冻结源码基线 `1e91214a8190e060f733dd72f92796438f132351`（审计提交）；live `origin/testing@3c7870dc60e853efd81c3bc9dfa033e8d60e0e14`（截至读回，仅新增 docs 台账/清理/M-07 证据提交，源码与 source-lock 树未变）。集成工作树 `C:/Deepseek/.worktrees/v171-integration` 本地分支 `v171/integration` 现含 M-07（a928）+ M-03（ccd7）代码候选，**未推 testing**，等源码签收；未 force push。 |
 | 唯一状态账 | 本文件（工作树 `KNOWLEDGE/reports/0.1.71-upstream-fusion/EXECUTION-LEDGER.md`，由主窗口提交/推送） |
 | 本地证据根 | `C:\Deepseek\.codex-collab\0.1.71-upstream-fusion-evidence\`（脚本、快照、日志、派工单、回传） |
 | 原始审计材料（只读） | 提交 `1e91214a8190e060f733dd72f92796438f132351` 的 `KNOWLEDGE/reports/JiejieBox-全仓库债务清理与选择性上游融合审计报告.md` 与 `full-audit-2026-12-26-evidence/`（本地只读克隆 `C:\Deepseek\.tmp\jjb-audit\kernel\`）；已读 census/cross-verification/source-lock/host-test 与报告核心条款。 |
@@ -24,7 +24,7 @@
 
 ## 2. 开工现场：实时 refs、工作树与消费（不是历史结论）
 
-**快照：** 开工 `snapshots/live-refs-20261226-220643.json`；清理最新 `snapshots/live-refs-20261226-224017.json`、`snapshots/worktree-audit.json`、`snapshots/branch-classification.json`（实时 own-origin `ls-remote` 与本地 `for-each-ref`/`worktree list`/`status`）。自有远端 21 仓，实时 **27 个 heads**；JiejieBox `testing` 由审计时 `ba52d037600a` 前进到 `1e91214a8190e060f733dd72f92796438f132351`（审计 docs 提交）再到本窗口 docs 台账 `c80ab22b921280a304fbccff530266ae7dfdce97`，源码树/锁未变。其余 20 个自有远端 head 与审计冻结一致，未发现新增/删除/移动 own-origin 分支。全部 21 仓实时 heads 已落盘，外部 23 仓无自有 origin 分支（沿用审计冻结上游坐标，仅作消费/上游复核，不做分支删除对象）。下表为**清理后**的本地主克隆/分支数/注册 worktree 现状。
+**快照：** 开工 `snapshots/live-refs-20261226-220643.json`；清理最新 `snapshots/live-refs-20261226-224017.json`、`snapshots/worktree-audit.json`、`snapshots/branch-classification.json`（实时 own-origin `ls-remote` 与本地 `for-each-ref`/`worktree list`/`status`）。自有远端 21 仓，实时 **27 个 heads**；JiejieBox `testing` 由审计时 `ba52d037600a` 前进到 `1e91214a8190e060f733dd72f92796438f132351`（审计 docs 提交）再到本窗口 docs 台账 `3c7870dc60e853efd81c3bc9dfa033e8d60e0e14`，源码树/锁未变。其余 20 个自有远端 head 与审计冻结一致，未发现新增/删除/移动 own-origin 分支。全部 21 仓实时 heads 已落盘，外部 23 仓无自有 origin 分支（沿用审计冻结上游坐标，仅作消费/上游复核，不做分支删除对象）。下表为**清理后**的本地主克隆/分支数/注册 worktree 现状。
 
 | 自有仓 | 实时 origin heads（前 12 位） | 本地主克隆 HEAD（branch） | 本地分支数 | 注册 worktree | 主克隆 dirty 行 |
 | --- | --- | --- | --- | --- | --- |
@@ -285,11 +285,13 @@
 - 2026-12-27T06:44:33+08:00 **M-14 起始host smoke（非完整/未签）：** kernel testing c80，Go1.27.4 shipped tags，选定既有M14相关Go host tests Windows `M14-HOST-SMOKE-WINDOWS.log` **20PASS0FAIL0SKIP**（libbox19+daemon1，总28.0s含编译）；WSLroot同组 `-race` **20PASS0FAIL0SKIP**无DATA RACE（外层119.3s，libbox1.638s/daemon1.110s）。覆盖standalone sibling lease存活与独立释放、StreamSession在OnProgress/OnResult/OnError中关闭不死锁/显式关闭静默/断连报告、慢subscriber可见丢事件/late可重建、closed monitor拒绝迟到callback且不能覆写网络路径、registration identity生命周期、closed during refresh拒绝、Apple reload建立fresh OOM service无旧receipt。尝试common/tls Apple tests Windows `[no tests to run]`（平台tags，未执行不计PASS）。**未做**真实Swift/Kotlin FFI订阅、Apple NE/PacketFlow、旧instance deinit/weakref/计数、跨native慢迟到callback、ABI/消费者/设备/签名；仅起始smoke，M14/DBG18=HOST_SMOKE_PASS__APPLE_DEVICE_SWIFT_KOTLIN_ABI_NOT_VERIFIED__NOT_SIGNED。证据 `m14/M-14-HOST-SMOKE-REPORT.md`、logs。无产品改动/Release。
 
 - 2026-12-27T06:44:33+08:00 **M-12 固定窗口 resume 后正式 PASS_LOCAL_SCOPED（完整M12仍OPEN）：** 按用户要求不新开，原thread `01a2b479-695e-7e02-9e26-b760a0c76bfa` quota恢复后 exec resume，35.4s rc0给 **PASS_LOCAL_SCOPED** for kernel30a945a39d/testingc80/sing-tuna04；Full M12 OPEN，无testing授权/remote edits/Release。独立表：Windows原组54PASS0FAIL2SKIP19.788s；WSLroot组race60/0/0 62.950s；elevated Windows nativeTUN test-only patch2/0/0 14.009s；supplemental ownership/timer Windows16/0/0 1.778s、WSLrace16/0/0 3.035s；无race findings。确认TCP30,720及UDP50,000末表空；混流保留4长流、WSL highwater107在4..256内；Windows GC heap reductions2,551,768B(single)/1,704,464B(two-engine)，readpool64→4→64；elevated GSO16/84max14650B，WSLrace13/81max14542B；Linux组额外12个UDP GSO/GRO场景PASS（旧报告漏述已补）；无residual test TUN adapter、worktrees clean。已readback两项纠正(UDP五批/highwater4..256)，无blocking discrepancy。**保留资格：** headerless GSO negative control的tcpSegmentCount依赖GSO metadata，不能独立证明严格single-segment wire-size；TCP fixture比较receipt count未逐字节payload compare；HeapAlloc仅Go heap不是OS resident。full gaps：OS private/working set/resident pages/native kernel pool；吞吐CPU/p99/长soak；physical NIC/其他平台；默认16384实灌饱和；永久跨平台Windows提权测试支持。M12/DBG16=PASS_LOCAL_SCOPED__FULL_M12_OPEN，不完整签收。证据 `m12/M-12-REPORT.md`、`codex/FRESH-M12-REVIEW-RESUME-LAST.md/.jsonl/.status.json`。固定窗口偏好 state REVIEW-WINDOW-POLICY：以后继续同一窗口除非安全限制。
+
+- 2026-12-27T06:50:32+08:00 **知识入口/docs-only修复 publication通过并实推 testing：** d3e43f5a首次固定窗口审给Technical PASS/Publication WITHHELD：生成器重写64条历史bullet时间戳06:05:44→06:44:33、section6仍旧NO_VERDICT。修生成器按未改正文保留旧时间、改读 `state/goal-snapshot.json`；恢复testing c80的64条06:05:44，7条新记录保持06:44:33；section6更新M12 PASS_LOCAL_SCOPED/full M12 OPEN，Goal rev6/round27。新候选 `3c7870dc60e853efd81c3bc9dfa033e8d60e0e14` 同一固定thread `01a2b479-...` resume，58.4s给 **Technical PASS / Publication PASS**；授权normal FF only origin/testing c80ab22→exact3c7870，即前双ref检查/漂移即停/post-read。Lead pre-read testingc80+v171candidate exact、ancestor rc0、push rc0、post-read **testing=v171/m07=3c7870dc60e853efd81c3bc9dfa033e8d60e0e14**。总diff c80→3c仅 KNOWLEDGE/BASELINE.md +12、KNOWLEDGE/reports/README.md +3、EXECUTION-LEDGER.md；blackbox checker c80 fail8→3c exit0/problems[]；自动CI重新触发需另readback（不手动触发、不预宣绿）。`KB-ENTRY-FACTS-20261227` local→PUBLISHED_TO_TESTING__CHECKER_PASS；KB-01整体发布面仍未完成，无Release/tag。证据 `codex/FRESH-KB-DOCS-PUB-REVIEW-*` (withheld) 与 `FRESH-KB-DOCS-PUB2-REVIEW-*`、state、cleanup checker JSON。
 ## 6. 当前批次、在途、下一步
 
-- **当前批次 todo：** `origin/testing=c80ab22b921280a304fbccff530266ae7dfdce97`。候选 `v171/m07` 包含知识入口修复与 M12/M14/WIN receipts docs；docs-only publication review对 `d3e43f5a` 给 Technical PASS 但 withhold：旧日志时间戳被重生成覆盖、section6 M12仍NO_VERDICT。本候选已使生成器按未改正文保留历史时间（以testing c80 06:05:44账为基准），并更新本节为最终状态；新精确SHA需固定窗口再审。
-- **在途：** 无reviewer运行；以后审核固定复用 `01a2b479-695e-7e02-9e26-b760a0c76bfa`，仅安全/策略拒答才换。用户重启DSH为High。
-- **下一步：** ① 校验历史64时间戳未变、仅新/改正文用now，送固定窗口审新精确docs SHA；明确授权后才可FF testing（仅docs），然后回读自动CI。② c80 CI已读回：linux-netns/Release contract/Upstream merge guard/Android binding/mobile/Android core success，Verify与Maintenance ledger均failed在同一check-knowledge-facts八项，候选修复已本地PASS。③ M12=PASS_LOCAL_SCOPED/full OPEN；M14起始smoke未签；M05/M09/M16full/M08/M10/M02/发布面继续。Goal active、完整51键未满足，无Release/tag。
+- **当前批次 todo：** `origin/testing=3c7870dc60e853efd81c3bc9dfa033e8d60e0e14`（仅docs知识入口/chronology修复从c80快进，正常FF已回读）；随后本receipt docs只推v171/m07。自动CI需新SHA回读，之前c80的Verify/Maintenance都failed于已修的check-knowledge-facts八项，其余已success；不预宣新CI绿。
+- **在途：** 无reviewer运行；固定审核窗口 `01a2b479-695e-7e02-9e26-b760a0c76bfa` 复用中，未换窗口。DSH当前High（用户重启）。
+- **下一步：** ① 只读回查新testing3c自动CI是否Verify/Maintenance转绿；② M12=PASS_LOCAL_SCOPED/full OPEN，M14仅起始host smoke，M05/M09/M16full/M08/M10/M02/知识发布面继续；③ 生成器现在保留历史时间戳；未来更新勿重写证据chronology。Goal active、完整51键未满足，不Release/tag。
 
 ## 7. 未验证/环境差额（初始）
 
