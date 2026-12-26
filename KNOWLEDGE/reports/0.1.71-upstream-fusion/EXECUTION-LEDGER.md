@@ -1,6 +1,6 @@
 # JiejieBox v0.1.71 全仓库债务清理与选择性上游融合 — 唯一实时执行台账
 
-> **唯一任务 ID：** `JJB-0.1.71-FUSION-20261226`　**更新时间：** 2026-12-26T22:13:35+08:00　**唯一写入者：** DSH 主窗口 `lead`（`session-2823d6aa-0249-4710-afbb-4343cb7bdc1b`）
+> **唯一任务 ID：** `JJB-0.1.71-FUSION-20261226`　**更新时间：** 2026-12-26T22:43:50+08:00　**唯一写入者：** DSH 主窗口 `lead`（`session-2823d6aa-0249-4710-afbb-4343cb7bdc1b`）
 > 配套任务书：`C:\Deepseek\.codex-collab\JiejieBox-0.1.71-全仓库债务清理与选择性上游融合施工计划书.md` 及配套 Debug 计划书（同目录）。本台账是两份计划共享的唯一状态账；**子代理只写自己的证据目录，不写本台账**。
 
 ## 1. 任务身份、绑定与 Goal 回显
@@ -10,9 +10,9 @@
 | 统一任务 ID | `JJB-0.1.71-FUSION-20261226` |
 | 目标版本 | `v0.1.71`（当前基线 `release/JIEJIE_VERSION=0.1.70`，尚未升版） |
 | 主执行窗口 | DSH 主窗口 `session-2823d6aa-0249-4710-afbb-4343cb7bdc1b` |
-| 唯一任务级 Goal | `goal-72c37449-cd94-48f1-821b-59f06dfe7f12`；revision `1`；phase `active`；roundsStarted `0`；maxGoalRounds `256`（2026-12-26T22:13:35+08:00 读回） |
+| 唯一任务级 Goal | `goal-72c37449-cd94-48f1-821b-59f06dfe7f12`；revision `1`；phase `active`；roundsStarted `0`；maxGoalRounds `256`（2026-12-26T22:43:50+08:00 读回） |
 | Codex 技术领航/独立审核绑定 | 桥接 `C:/Deepseek/.tools/dsh-codex-relay/codex-bridge.py`；本会话已核对并登记 -> `01a2b25c-26c8-73f1-94fc-8478b91a2518`（由本轮审计线程核实，绑定备份 bindings.json.bak-before-jjb-0.1.71）。已接受请求：无。 |
-| 正式施工基线 | JiejieBox `origin/testing@1e91214a8190e060f733dd72f92796438f132351`（= 审计提交；`git ls-remote` 实时读回，2026-12-26 22:06 +08:00）。集成工作树 `C:/Deepseek/.worktrees/v171-integration`，本地分支 `v171/integration`（未推）。 |
+| 正式施工基线 | 开工冻结源码基线 `1e91214a8190e060f733dd72f92796438f132351`（审计提交）；清理后 live `origin/testing@b47a56de5fa599b610fff74409f53f62c0b84c65`（仅新增本台账/寄存器 docs 提交，源码与 source-lock 树未变）。集成工作树 `C:/Deepseek/.worktrees/v171-integration`，本地分支 `v171/integration` 已随台账推送至 testing；未 force push。 |
 | 唯一状态账 | 本文件（工作树 `KNOWLEDGE/reports/0.1.71-upstream-fusion/EXECUTION-LEDGER.md`，由主窗口提交/推送） |
 | 本地证据根 | `C:\Deepseek\.codex-collab\0.1.71-upstream-fusion-evidence\`（脚本、快照、日志、派工单、回传） |
 | 原始审计材料（只读） | 提交 `1e91214a8190e060f733dd72f92796438f132351` 的 `KNOWLEDGE/reports/JiejieBox-全仓库债务清理与选择性上游融合审计报告.md` 与 `full-audit-2026-12-26-evidence/`（本地只读克隆 `C:\Deepseek\.tmp\jjb-audit\kernel\`）；已读 census/cross-verification/source-lock/host-test 与报告核心条款。 |
@@ -24,44 +24,44 @@
 
 ## 2. 开工现场：实时 refs、工作树与消费（不是历史结论）
 
-**快照：** `snapshots/live-refs-20261226-220643.json`、`snapshots/worktree-audit.json`、`snapshots/branch-classification.json`（实时 origin `ls-remote` 与本地 `for-each-ref`/`worktree list`/`status`）。自有远端 21 仓，实时 **27 个 heads**；JiejieBox `testing` 由审计时 `ba52d037600a` 前进到 `1e91214a8190e060f733dd72f92796438f132351`（审计文档提交，源码树/锁未变）。其余 20 个自有远端 head 与审计冻结一致，未发现新增/删除/移动 own-origin 分支。全部 21 仓实时 heads 已落盘，外部 23 仓无自有 origin 分支（沿用审计冻结上游坐标，仅作消费/上游复核，不做分支删除对象）。
+**快照：** 开工 `snapshots/live-refs-20261226-220643.json`；清理最新 `snapshots/live-refs-20261226-224017.json`、`snapshots/worktree-audit.json`、`snapshots/branch-classification.json`（实时 own-origin `ls-remote` 与本地 `for-each-ref`/`worktree list`/`status`）。自有远端 21 仓，实时 **27 个 heads**；JiejieBox `testing` 由审计时 `ba52d037600a` 前进到 `1e91214a8190e060f733dd72f92796438f132351`（审计 docs 提交）再到本窗口 docs 台账 `b47a56de5fa599b610fff74409f53f62c0b84c65`，源码树/锁未变。其余 20 个自有远端 head 与审计冻结一致，未发现新增/删除/移动 own-origin 分支。全部 21 仓实时 heads 已落盘，外部 23 仓无自有 origin 分支（沿用审计冻结上游坐标，仅作消费/上游复核，不做分支删除对象）。下表为**清理后**的本地主克隆/分支数/注册 worktree 现状。
 
 | 自有仓 | 实时 origin heads（前 12 位） | 本地主克隆 HEAD（branch） | 本地分支数 | 注册 worktree | 主克隆 dirty 行 |
 | --- | --- | --- | --- | --- | --- |
-| JiejieBox | `jjb-tf-receipt/v1/0.1.70-202612261905@989627fc9258, testing@1e91214a8190` | `f8edfbe50d27` (testing) | 190 | 123 | 2 |
-| cronet-go | `go@2b465c6aa954, main@3fc684b5354b` | `650e9d70f514` (main) | 30 | 3 | 0 |
+| JiejieBox | `jjb-tf-receipt/v1/0.1.70-202612261905@989627fc9258, testing@b47a56de5fa5` | `f8edfbe50d27` (testing) | 33 | 27 | 2 |
+| cronet-go | `go@2b465c6aa954, main@3fc684b5354b` | `650e9d70f514` (main) | 9 | 2 | 0 |
 | JiejieBoxFlutter | `main@e8292ca847e5` | `a3dc00ac4aca` (main) | 1 | 1 | 0 |
-| mieru | `main@834596bf16f7` | `5f60842f44d4` (l05) | 12 | 4 | 0 |
-| naiveproxy | `cronet-go-dev-v154-patch5@fd822b95363c` | `0ca66a007655` (cronet-go-dev-v154-patch5) | 7 | 1 | 0 |
-| quic-go | `sagernet@0614fe229ad0` | `61b6144fd83e` (sagernet) | 4 | 3 | 0 |
-| satelite-one | `main@1a985d12c1b8` | `1a985d12c1b8` (main) | 5 | 2 | 0 |
-| sing | `chain/session-association@c6bc970f27b0, dev@c9c5041cf36b, mem-reclaim/sing@696f5d21c77e` | `ba6f3196f2f8` (dev) | 17 | 3 | 0 |
-| sing-anytls | `main@71fe2dcbcf16` | `63e840ef247f` (main) | 5 | 2 | 0 |
-| sing-box-dashboard | `main@1822cfc4f591` | `63a68d8cb2a7` (main) | 3 | 1 | 0 |
+| mieru | `main@834596bf16f7` | `5f60842f44d4` (l05) | 6 | 4 | 0 |
+| naiveproxy | `cronet-go-dev-v154-patch5@fd822b95363c` | `0ca66a007655` (cronet-go-dev-v154-patch5) | 1 | 1 | 0 |
+| quic-go | `sagernet@0614fe229ad0` | `61b6144fd83e` (sagernet) | 2 | 3 | 0 |
+| satelite-one | `main@1a985d12c1b8` | `1a985d12c1b8` (main) | 1 | 2 | 0 |
+| sing | `chain/session-association@c6bc970f27b0, dev@c9c5041cf36b, mem-reclaim/sing@696f5d21c77e` | `ba6f3196f2f8` (dev) | 5 | 3 | 0 |
+| sing-anytls | `main@71fe2dcbcf16` | `63e840ef247f` (main) | 2 | 2 | 0 |
+| sing-box-dashboard | `main@1822cfc4f591` | `63a68d8cb2a7` (main) | 1 | 1 | 0 |
 | sing-box-drover | `main@0ebf3793b8c3, testing@9ae305304cdc` | `0ebf3793b8c3` (main) | 1 | 1 | 0 |
-| sing-box-for-android | `main@ed0a251201bb` | `860f717414d4` (main) | 23 | 5 | 0 |
-| sing-box-for-apple | `main@3cd7d43744ca` | `3cb43097f084` (mac-gui-lifecycle-rebase) | 14 | 2 | 0 |
-| sing-box-for-desktop | `main@15ba7327a661` | `7b682595fa98` (main) | 6 | 1 | 0 |
-| sing-quic | `main@e70ba9003b00` | `b1bdd25bdc71` (main) | 7 | 3 | 0 |
+| sing-box-for-android | `main@ed0a251201bb` | `860f717414d4` (main) | 4 | 1 | 0 |
+| sing-box-for-apple | `main@3cd7d43744ca` | `3cb43097f084` (mac-gui-lifecycle-rebase) | 3 | 1 | 0 |
+| sing-box-for-desktop | `main@15ba7327a661` | `7b682595fa98` (main) | 1 | 1 | 0 |
+| sing-quic | `main@e70ba9003b00` | `b1bdd25bdc71` (main) | 3 | 3 | 0 |
 | sing-shadowsocks | `dev@22b76cd75792` | `22b76cd75792` (r26-audit-fix) | 2 | 1 | 0 |
 | sing-shadowsocks2 | `dev@0683bfcbab71` | `` () | 0 | 0 | 0 |
-| sing-tun | `dev@6a832a205f7d, mem-reclaim/sing-tun@9b2d94171635` | `23065a929505` (dev) | 42 | 5 | 1 |
-| sing-vmess | `dev@0fd6b4954fb2` | `0fd6b4954fb2` (r26-audit-fix) | 2 | 3 | 0 |
-| utls | `main@c6684e030883` | `66ffa90de8c2` (main) | 3 | 1 | 0 |
-| wireguard-go | `awg3-inject@20c14314dacf` | `7e0ef173eeba` (awg3-inject) | 3 | 1 | 0 |
+| sing-tun | `dev@6a832a205f7d, mem-reclaim/sing-tun@9b2d94171635` | `23065a929505` (dev) | 6 | 4 | 1 |
+| sing-vmess | `dev@0fd6b4954fb2` | `0fd6b4954fb2` (r26-audit-fix) | 2 | 1 | 0 |
+| utls | `main@c6684e030883` | `66ffa90de8c2` (main) | 1 | 1 | 0 |
+| wireguard-go | `awg3-inject@20c14314dacf` | `7e0ef173eeba` (awg3-inject) | 1 | 1 | 0 |
 
 - **缺失/特殊本地克隆：** `sing-shadowsocks2` 无 `C:\Deepseek\sing-shadowsocks2`（审计使用 `.tmp/jjb-audit/repos/sing-shadowsocks2` 读对象，非用户工作树；无本地 heads）；`sing-shadowsocks`、`sing-vmess` 的主克隆在 `C:\Deepseek\forks\`。`forks/mieru`、`forks/sing-quic`、`sing-box` 是审计列明的旧副本（另见旧克隆 4 行），未混入主克隆 worktree 计数。
 - **主克隆异常（审计已记录）：** `C:\Deepseek\JiejieBox` 主工作树停在 `f8edfbe50d27`（behind 1592），其 `.git/config` `core.worktree=/mnt/c/Deepseek/.worktrees/ffi-kernel-migration` 是失效 WSL 路径；`git -C` 若不设 `GIT_WORK_TREE` 会失败。此为主克隆本地配置缺陷，不修改历史、不当作源码缺陷；本轮只读快照通过 `--git-dir/--work-tree` 与链接工作树读取。修复前不覆盖旧工作树。
 - **实时消费 pin（基线源码锁，未变）：** `release/source-lock.json` blob `f37e00c722cdb367463534ee914c31af09081a7a`；13 Go 模块/3 clients/nested Dashboard/29 native module 映射；审计 source-lock 副本与本基线一致（见审计 source-lock-0.1.70.json）。本里程碑不把开发主线消费视为发布；v0.1.71 尚未构造候选。
-- **dirty 工作树（保全，不删除）：** JiejieBox 主克隆 2 子模块指针、`chain-session`（1 untracked probe）、`chain-socks`（3 untracked probe）、`mem-reclaim-adversarial`（3 untracked probe）、`mem03-tf-entry/build/old-ctx-debug`（6 modified +1 untracked）、`mem04-flakediag`（1 modified test）、外部 `C:/Users/Jie/.codex/worktrees/jjb068docs/JiejieBox`（README 1 modified）、`C:/Users/Jie/.codex/worktrees/kd61/JiejieBox`（4 modified）、`sing-tun` 主克隆（`?? stack_go_reassembly_order_test.go`）。其它 registered worktree 当前 `status --porcelain` 为清洁。详见 `registers/worktrees-live.tsv`。
-- **分支初步分类（read-only 快照，未执行删除）：** 本地 heads 377 个（含主克隆/分支）；相对 live mainline：祖先可安全候选/补丁等价/独有/受保护等分类在 `registers/branches-live.tsv`。原件 `snapshots/branch-classification.json` 保留每个分支 sha、subject、cherry +/-。任何删除须先回写删除前后 refs 与 worktree 处置。
+- **清理后保留的 dirty 工作树（全部保全，不删除；9 个）：** JiejieBox 主克隆 2 子模块指针、`chain-session`（1 untracked probe）、`chain-socks`（3 untracked probe）、`mem-reclaim-adversarial`（3 untracked probe）、`mem03-tf-entry/build/old-ctx-debug`（7 dirty）、`mem04-flakediag`（1 modified test）、外部 `C:/Users/Jie/.codex/worktrees/jjb068docs/JiejieBox`（README 1 modified）、`C:/Users/Jie/.codex/worktrees/kd61/JiejieBox`（4 modified）、`sing-tun` 主克隆（`?? stack_go_reassembly_order_test.go`）。其余保留 worktree `status --porcelain` 为清洁。详见 `registers/worktrees-live.tsv`。
+- **分支 / worktree 清理已执行（保守批次，详见 `BRANCH-CLEANUP-REPORT.md`）：** 注册 worktree 166→61（移除 102 个仅 clean+safe 内容，prune 3 个失效 prunable 元数据）；本地 heads 377→85（成功删除 296 个本地引用，事后恢复 4 个本地正式主线名到 live SHA，净减 292）。**已删 296/296 逐条对真实 live mainline 重证 PASS，0 失败**：167 个为 live mainline 祖先 + 129 个补丁等价。远端未删任何分支（27→27 heads，唯一变化 JiejieBox testing docs 提交）。431 条审计分支行逐行处置见 `registers/audit-branch-disposition.tsv`。剩余 85 个本地 heads：20 主线名 / 49 独有提交待逐提交评估 / 15 已合入但 checkout 在保留 worktree / 1 旧上游历史待审；因此 BR-01 仍为 IN_PROGRESS，不能把安全清理子集冒充全量分支处置完成。
 
 ## 3. 主验收矩阵（27 个可枚举主键；状态为实时）
 
 | 主键 | 目标 / 入口 | 可观察通过条件与关键反例 | DBG | Owner | 状态 | 候选 / 证据 | 下一动作 |
 | --- | --- | --- | --- | --- | --- | --- | --- |
-| BR-01 | 全仓分支/worktree 清理与保全 | 先保全后删除；431 审计分支记录 + 当前 refs 均有处置；删除前后 refs、独有提交、worktree 清单可回读 | DBG-01 | lead | IN_PROGRESS | `1e91214a8190e060f733dd72f92796438f132351`; 待取证 | 当前 IN_PROGRESS：live refs/worktree/branch 分类快照已落盘，尚未删除 |
-| BR-02 | 受保护引用与最终仓库干净状态 | main/test/consume/generated/receipt/AWG 引用保留；每仓 git status 无意外输出；所有修改推送正式主线 | DBG-01 | lead | OPEN | `1e91214a8190e060f733dd72f92796438f132351`; 待取证 | OPEN：引用与最终清洁验证在清理执行后 |
+| BR-01 | 全仓分支/worktree 清理与保全 | 先保全后删除；431 审计分支记录 + 当前 refs 均有处置；删除前后 refs、独有提交、worktree 清单可回读 | DBG-01 | lead | IN_PROGRESS | `b47a56de5fa599b610fff74409f53f62c0b84c65`; BRANCH-CLEANUP-REPORT.md；102 个 clean+safe worktree 移除、296 个本地分支删除并 296/296 对真实 live mainline 重证 PASS（167 ancestor + 129 patch-equiv）；431/431 审计分支行 disposition；snapshots/live-refs.json、worktree-audit.json、branch-classification.json；cleanup/VERIFY-DELETED-BRANCHES.json | IN_PROGRESS 继续：49 个独有本地分支逐提交判 S/A/B/X；36 个外部/主克隆 worktree 归属协调；旧克隆 4 行待归档；不得把安全清理子集冒充全量完成 |
+| BR-02 | 受保护引用与最终仓库干净状态 | main/test/consume/generated/receipt/AWG 引用保留；每仓 git status 无意外输出；所有修改推送正式主线 | DBG-01 | lead | IN_PROGRESS | `b47a56de5fa599b610fff74409f53f62c0b84c65`; cleanup/PROTECTED-REFS-CHECK.json：远端 27→27 heads 未被清理删除，唯一变化为 JiejieBox testing 的 docs-only 台账提交 b47a56de；本地 20 个主线名均存在，其中 14 个仍落后 live（无缺失）；回执与 431 行登记 | 最终验收前复跑全部自有仓 git status --short/远端 refs 回读、确认所有修改推送；现在不提前签收 |
 | UP-01 | 509 当前上游事件逐项复核与选择性处置 | 每一 current SHA 有分类、当前覆盖、行为和处置；不能只按标题/patch-id 核销；实施项有正反例 | DBG-02 | lead + triage | OPEN | `1e91214a8190e060f733dd72f92796438f132351`; 待取证 | OPEN：register 已建立；pending triage |
 | HD-01 | 253 历史债务原始键复核 | 253 唯一原始键一个不少；最终状态差集可重算；未验证/设备差额如实保留 | DBG-03 | lead + triage | OPEN | `1e91214a8190e060f733dd72f92796438f132351`; 待取证 | OPEN：register 已建立；pending 重核 |
 | PT-01 | 180 Fork 补丁退休候选复核 | 150 pairs + 30 specs 保留/退休需有后像、后继依赖与行为证据；不得批量删补丁 | DBG-04 | lead + triage | OPEN | `1e91214a8190e060f733dd72f92796438f132351`; 待取证 | OPEN：register 已建立；pending 复核 |
@@ -92,7 +92,7 @@
 
 | DBG 键 | 对应主键 | 必须提交的证据 | 状态 | 当前说明 |
 | --- | --- | --- | --- | --- |
-| DBG-01 | BR-01/BR-02 | refs 前后对照、worktree 清单、独有提交处置、删除回执、受保护 refs 正常 | OPEN | 待主验收键证据 |
+| DBG-01 | BR-01/BR-02 | refs 前后对照、worktree 清单、独有提交处置、删除回执、受保护 refs 正常 | IN_PROGRESS | 已执行保守清理并留存前后 refs/worktree、逐条删除证明与 431 行映射；独有提交/外部树/旧克隆剩余，未签收最终 PASS |
 | DBG-02 | UP-01 | 509 项逐项来源、patch-id、行为差异和处置复核 | OPEN | 待主验收键证据 |
 | DBG-03 | HD-01 | 253 原始 ID 与最终状态差集；无漏项、重复、虚假关闭 | OPEN | 待主验收键证据 |
 | DBG-04 | PT-01 | 180 项补丁退休/保留理由和后像证据 | OPEN | 待主验收键证据 |
@@ -124,24 +124,27 @@
 | 上游事件统一台账（含 history-only） | 793（其中 membership=current **509**，history-only 另列） | `registers/upstream-events.tsv` | 全部 `PENDING_TRIAGE / OPEN`；审计分类/覆盖仅为初判，非最终决策 |
 | 历史债务原始业务键 | **253**（唯一） | `registers/historical-debt.tsv` | 全部 `PENDING_TRIAGE / OPEN`；旧 CLOSED/OPEN 不自动继承 |
 | Fork 补丁退休候选 | **180**（150 pair + 30 spec） | `registers/retirement-candidates.tsv` | 全部 `PENDING_TRIAGE / OPEN`；不批量删补丁 |
-| 当前分支（remote-live + local） | 404 | `registers/branches-live.tsv` | 见分类；不盲删独有 |
-| 注册 worktree | 166 | `registers/worktrees-live.tsv` | 见分类；脏树保全 |
+| 当前分支（remote-live + local） | 112 | `registers/branches-live.tsv` | 见分类；不盲删独有 |
+| 注册 worktree | 61 | `registers/worktrees-live.tsv` | 见分类；脏树保全 |
+| 431 条审计分支逐行处置 | 431 | `registers/audit-branch-disposition.tsv` | 154+129 已删并重证；其余受保护/保留/旧克隆；无遗漏 |
 
 寄存器字段：原始 ID、仓库、SHA/patch-id、审计初判（分类/覆盖/建议）、decision、owner、candidate、evidence、status、next_action。主窗口唯一更新；子代理只回传各自证据。`per-file-evidence.tsv.gz` 仅按具体路径/函数查阅，不整表灌入。
 
 ## 5. 执行日志（本轮）
 
-- 2026-12-26T22:13:35+08:00 开工：`get_goal` 返回 null -> `create_goal` 建唯一任务级 Goal（含任务书/Debug 文件/完整验收/唯一台账/清理/发布/结案）并读回 `id/revision/phase/roundsStarted/maxGoalRounds`；修正本会话桥接绑定（备份 `bindings.json.bak-before-jjb-0.1.71`）并 `binding` 读回 `01a2b25c-26c8-73f1-94fc-8478b91a2518`。
-- 2026-12-26T22:13:35+08:00 完整读取两份计划书及本地通用/骨架/编写指南/桥接使用说明；读取审计 census/cross-verification/source-lock/host-test 及各仓阶段核心表；确认现场 `origin/testing = 1e91214a8190e060f733dd72f92796438f132351`、基线 source-lock 同审计（f37e00…）。
-- 2026-12-26T22:13:35+08:00 创建隔离集成工作树 `C:\Deepseek\.worktrees\v171-integration`（branch `v171/integration`，基于 `origin/testing`），未改源码/未推远端。此工作树用于本台账提交；旧的 122+ registered worktrees 与外部 Codex worktree 保留不动。
-- 2026-12-26T22:13:35+08:00 落盘 live-refs/worktree-audit/branch-classification 与上游/历史/补丁/分支/worktree 寄存器；见 §2。分支清理只在读阶段，待执行回执写回。
+- 2026-12-26T22:43:50+08:00 开工：`get_goal` 返回 null -> `create_goal` 建唯一任务级 Goal（含任务书/Debug 文件/完整验收/唯一台账/清理/发布/结案）并读回 `id/revision/phase/roundsStarted/maxGoalRounds`；修正本会话桥接绑定（备份 `bindings.json.bak-before-jjb-0.1.71`）并 `binding` 读回 `01a2b25c-26c8-73f1-94fc-8478b91a2518`。
+- 2026-12-26T22:43:50+08:00 完整读取两份计划书及本地通用/骨架/编写指南/桥接使用说明；读取审计 census/cross-verification/source-lock/host-test 及各仓阶段核心表；确认现场 `origin/testing = 1e91214a8190e060f733dd72f92796438f132351`、基线 source-lock 同审计（f37e00…）。
+- 2026-12-26T22:43:50+08:00 创建隔离集成工作树 `C:\Deepseek\.worktrees\v171-integration`（branch `v171/integration`，基于 `origin/testing`），用其写下唯一台账；提交 `b47a56de5fa599b610fff74409f53f62c0b84c65` docs-only，已 `push origin HEAD:testing`（[skip ci]，源码/锁树未变）。
+- 2026-12-26T22:43:50+08:00 落盘 live-refs/worktree-audit/branch-classification 与上游/历史/补丁/分支/worktree 寄存器；第一次提交 `b47a56de5f` 为开工台账。
+- 2026-12-26T22:43:50+08:00 **保守清理执行：** 逐 worktree 当前 status + live-mainline 祖先/补丁等价判定，白名单只删除 clean+safe 的 `.worktrees` 项并归档删除前后 refs；`cleanup/20261226-221940/receipt.json` 记 97 个 worktree OK/293 分支 OK/5 个 submodule 拒绝；复核无脏后 `--force --force` 移除 5 个 clean+safe 子模块 worktree（`forced-submodule-worktrees.json`）；`prune-receipt.json` 清理 3 个早已不存在路径的登记；第二份 `cleanup/20261226-223835/receipt.json` 删除 3 个已解除 checkout 的本地分支。共移除 102 worktree、296 分支引用，恢复 4 个被错误命中的本地主线名（指向 live）。
+- 2026-12-26T22:43:50+08:00 **独立于删除脚本重证：** `scripts/verify_cleanup.py` 对 296 个已删 SHA 对真实 live own-origin mainline 判断：167 ancestor + 129 patch-equiv，296/296 PASS、0 fail（`cleanup/VERIFY-DELETED-BRANCHES.json`）。`cleanup/PROTECTED-REFS-CHECK.json` 证实 27→27 live heads，唯一变化为 docs-only JiejieBox testing 提交。`scripts/audit_branch_disposition.py` 将 431/431 审计分支行（427 主克隆 + 4 旧克隆）映射到 disposition 并断言唯一；`BRANCH-CLEANUP-REPORT.md` 记录剩余项。
 
 ## 6. 当前批次、在途、下一步
 
 - **当前批次 todo（同时用 `todo_write`）：** (1) 读现场/审计与建 Goal、绑定、台账；(2) 实时 refs/worktree/branch 快照与分类；(3) 执行低风险安全清理（清洁且 merged/patch-equivalent 的内部 worktree + 本地分支），保存删除前后证据；(4) 431 审计分支记录逐行对账与保护 refs 回读；(5) 写分支清理报告并更新 BR-01/02；(6) 进入首批 M-07/M-03/M-01/M-02 的负控与实现；(7) 更新接续卡。
 - **在途 subagent/后台作业：** 无（尚未派发；本窗口 `subagent` 可用，需先落盘自包含派工单）。
 - **已接受 Codex 请求：** 无。首次澄清计划计数时仅随首次技术/候选材料送审，不空转等待；绑定已核对。
-- **下一步（可立即执行第一条）：** 用 `scripts/plan_worktree_cleanup.py` 的保守白名单仅移除干净、无独有内容且属本仓 `.worktrees` 的 worktree 并删对应安全分支；先保存完整 SHA/refs/补丁等价证据；脏树、外部 worktree、独有提交、live remote 与消费/回执一律保留。随后刷新本台账与 BR-01/02。
+- **下一步（可立即执行第一条）：** 分支安全清理与本批证据已完成，进入 §8 首批功能工作：先在 sing-vmess（消费 pin `0fd6b4954fb2`，上游候选 `cfd88b812f47`）做 M-07 的 wrapper owner 分析、旧候选负控与新回归；同时启动 sing（M-02/M-04）和 root（M-03）的只读取证/派工单落盘。49 个独有本地分支和 36 个外部/主克隆 worktree 继续保留，留待 BR-01 后续逐提交决策，不阻塞源码工作。
 
 ## 7. 未验证/环境差额（初始）
 
