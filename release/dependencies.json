@@ -105,7 +105,7 @@
       "slug": "Piggy-Cat-bit-shadow/sing-vmess",
       "branch": "dev",
       "policy": "update",
-      "note": "Round26 new fork replace: upstream module github.com/sagernet/sing-vmess routes to Piggy-Cat-bit-shadow/sing-vmess. 2026-12-26 v0.1.71 M-07 candidate replace tip 35c50919dc4a53b706fc5d019fd47f33d7a89f72, v0.2.9-0.20261226144938-35c50919dc4a; retains VLESS Vision short fragmented initial header caching, VMess AEAD/legacy short header reads, AEAD nonce wrap rejection and adds MuxConnWrapper StatusEnd close/Eof ownership fix. Fork dev promotion pending source sign-off; Codex rejected the first kernel candidate for M-07-WSCLOSE (WebSocket close-frame/write interleaving), remediated in kernel 99f395f6ed with serialized WebSocket writers and bounded Close. Not yet re-reviewed; dev remains 0fd6b4954fb2."
+      "note": "Round26 new fork replace: upstream module github.com/sagernet/sing-vmess routes to Piggy-Cat-bit-shadow/sing-vmess. 2026-12-26 v0.1.71 M-07/M-07b candidate replace tip 2a72617bfd39ad984b9d892ea5454bc5cd8e8222, v0.2.9-0.20261226153124-2a72617bfd39; retains VLESS Vision short fragmented initial header caching, VMess AEAD/legacy short header reads, AEAD nonce wrap rejection and adds MuxConnWrapper StatusEnd close/Eof ownership plus M-07b terminal abnormal EOF/OptionError close and latch. Fork dev promotion pending source sign-off; Codex rejected the first kernel candidate for M-07-WSCLOSE (WebSocket close-frame/write interleaving), remediated in kernel 99f395f6ed with serialized WebSocket writers and bounded Close. Not yet re-reviewed; dev remains 0fd6b4954fb2."
     },
     {
       "module": "github.com/enfein/mieru/v3",

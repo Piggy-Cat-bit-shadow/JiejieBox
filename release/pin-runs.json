@@ -3384,11 +3384,11 @@
       "repo": "Piggy-Cat-bit-shadow/sing-vmess",
       "branch": "dev",
       "tip": "0fd6b4954fb2e87b64b44844a6aa1cf921e0edc6",
-      "pin": "35c50919dc4a",
+      "pin": "2a72617bfd39",
       "relation": "ahead",
       "policy": "update",
       "observed_at": "2026-12-26",
-      "note": "2026-12-26 v0.1.71 M-07 candidate: actual observed fork dev tip remains 0fd6b4954fb2; candidate pin 35c50919dc4a (v0.2.9-0.20261226144938-35c50919dc4a) exists only on fork candidate branch v171/m07-eof and is ahead of dev. Fork dev promotion pending source sign-off and remediation of Codex-returned M-07-WSCLOSE; do not record as identical until remote dev actually advances."
+      "note": "2026-12-26 v0.1.71 M-07/M-07b candidate: actual observed fork dev tip remains 0fd6b4954fb2; candidate pin 2a72617bfd39 (v0.2.9-0.20261226153124-2a72617bfd39, branch v171/m07-eof) is ahead of dev and contains 35c5091 StatusEnd close + M-07b terminal abnormal EOF/OptionError close/latch. Kernel candidate additionally has WebSocket close/write serialization 99f395f6ed. Fork dev promotion pending Codex source sign-off; do not record identical until remote dev actually advances."
     },
     {
       "repo": "Piggy-Cat-bit-shadow/mieru",

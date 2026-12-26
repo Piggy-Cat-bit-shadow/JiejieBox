@@ -109,9 +109,9 @@
     },
     {
       "module": "github.com/sagernet/sing-vmess",
-      "pinned": "35c50919dc4a",
+      "pinned": "2a72617bfd39",
       "target": "github.com/Piggy-Cat-bit-shadow/sing-vmess",
-      "version": "v0.2.9-0.20261226144938-35c50919dc4a"
+      "version": "v0.2.9-0.20261226153124-2a72617bfd39"
     },
     {
       "module": "github.com/enfein/mieru/v3",
