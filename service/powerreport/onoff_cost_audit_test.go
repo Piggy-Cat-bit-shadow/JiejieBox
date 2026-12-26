@@ -22,6 +22,10 @@ type powerReportOnOffAudit struct {
 	WorkerProcessPasses    uint64  `json:"workerProcessPasses"`
 	AuxiliaryProviderCalls uint64  `json:"auxiliaryProviderCalls"`
 	HeapObjectsAfterGC     uint64  `json:"heapObjectsAfterGc"`
+	Rows                   int     `json:"rows"`
+	Events                 int     `json:"events"`
+	ProfilesRetained       int     `json:"profilesRetained"`
+	ProfileRunning         bool    `json:"profileRunning"`
 }
 
 // TestPowerReportOnOffIdleCostAudit is the reproducible, gated companion to the hot-path
@@ -117,6 +121,12 @@ func TestPowerReportOnOffIdleCostAudit(t *testing.T) {
 				audit.WorkerNotifyWakeups = recorder.workerNotifyWakes.Load() - notifyWakeBase
 				audit.WorkerProcessPasses = audit.WorkerTimerWakeups + audit.WorkerNotifyWakeups
 				audit.AuxiliaryProviderCalls = providerCalls.Load() - providerBase
+				recorder.access.Lock()
+				audit.Rows = len(recorder.rows)
+				audit.Events = len(recorder.events)
+				audit.ProfilesRetained = len(recorder.profiles)
+				audit.ProfileRunning = recorder.profileFile != nil
+				recorder.access.Unlock()
 				if recorder.Close() != nil {
 					// Close is outside the measured interval but must not leave the temp draft
 					// behind in a way that hides a failure.
