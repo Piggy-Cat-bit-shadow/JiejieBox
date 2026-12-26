@@ -9,3 +9,7 @@ package main
 func heapProfileSampleCount() int64 {
 	return -1
 }
+
+func allocsProfileSampleCount() int64 {
+	return -1
+}

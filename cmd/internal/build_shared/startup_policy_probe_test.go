@@ -37,12 +37,13 @@ type startupProbePhase struct {
 }
 
 type startupProbeRateReport struct {
-	Schema                       string `json:"schema"`
-	MemProfileRate               int64  `json:"mem_profile_rate"`
-	HeapProfileSamplesAtMain     int64  `json:"heap_profile_samples_at_main"`
-	BucketsAtMain                uint64 `json:"buckets_at_main"`
-	BucketsAfterAlloc            uint64 `json:"buckets_after_alloc"`
-	HeapProfileSamplesAfterAlloc int64  `json:"heap_profile_samples_after_alloc"`
+	Schema                         string `json:"schema"`
+	MemProfileRate                 int64  `json:"mem_profile_rate"`
+	HeapProfileSamplesAtMain       int64  `json:"heap_profile_samples_at_main"`
+	BucketsAtMain                  uint64 `json:"buckets_at_main"`
+	BucketsAfterAlloc              uint64 `json:"buckets_after_alloc"`
+	HeapProfileSamplesAfterAlloc   int64  `json:"heap_profile_samples_after_alloc"`
+	AllocsProfileSamplesAfterAlloc int64  `json:"allocs_profile_samples_after_alloc"`
 }
 
 type startupProbeStackReport struct {
@@ -143,6 +144,27 @@ func decodeRateReport(t *testing.T, output []byte) startupProbeRateReport {
 	require.NoError(t, json.Unmarshal(output, &report), "probe output was not one JSON object: %s", output)
 	require.Equal(t, startupProbeSchema, report.Schema)
 	return report
+}
+
+// TestDefaultStartupPolicySamplesHeapAndAllocs is the v0.1.70 product decision on a real child
+// process: the shipped default links the exact rate, the runtime reads it at process start, and a
+// known multi-site allocation leaves non-empty, parseable heap AND allocs profiles after compac-
+// tion. The OFF/coarse controls above still prove the rate, not the workload, is responsible.
+func TestDefaultStartupPolicySamplesHeapAndAllocs(t *testing.T) {
+	if testing.Short() {
+		t.Skip("this test builds and runs child processes; -short skips it")
+	}
+	policy := DefaultStartupPolicy()
+	binary, artifact := buildStartupProbe(t, policy, "")
+	require.True(t, policy.LinkedGODEBUGDefaultsArePresent(artifact))
+	report := decodeRateReport(t, runStartupProbe(t, binary, "-mode", "rate", "-allocmib", "64"))
+	require.Equal(t, int64(RuntimeMemProfileRateDefault), report.MemProfileRate)
+	require.Greater(t, report.HeapProfileSamplesAfterAlloc, int64(0), "heap profile must contain samples")
+	require.Greater(t, report.AllocsProfileSamplesAfterAlloc, int64(0), "allocs profile must contain samples")
+	require.GreaterOrEqual(t, report.BucketsAfterAlloc, uint64(1_400_000),
+		"the default sampling rate must allocate the real profiling bucket table")
+	t.Logf("DEFAULT_HEAP_ALLOCS_SAMPLED rate=%d heapSamples=%d allocsSamples=%d buckets=%d",
+		report.MemProfileRate, report.HeapProfileSamplesAfterAlloc, report.AllocsProfileSamplesAfterAlloc, report.BucketsAfterAlloc)
 }
 
 func decodeStackReport(t *testing.T, output []byte) startupProbeStackReport {

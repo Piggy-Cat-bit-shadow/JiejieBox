@@ -20,3 +20,10 @@ import (
 func heapProfileSampleCount() int64 {
 	return int64(pprof.Lookup("heap").Count())
 }
+
+// allocsProfileSampleCount checks the second consumer path the diagnostic report uses. In Go's
+// runtime heap and allocs share the same allocation samples but are distinct profiles, so a
+// build can exhibit a valid heap profile while the allocs view is disabled or empty.
+func allocsProfileSampleCount() int64 {
+	return int64(pprof.Lookup("allocs").Count())
+}

@@ -205,6 +205,7 @@ type rateReport struct {
 	BucketsAfterAlloc       uint64 `json:"buckets_after_alloc"`
 	HeapObjectsAfterAlloc   uint64 `json:"heap_objects_after_alloc"`
 	HeapProfileSamples      int64  `json:"heap_profile_samples_after_alloc"`
+	AllocsProfileSamples    int64  `json:"allocs_profile_samples_after_alloc"`
 	GCCount                 uint32 `json:"gc_count"`
 	WallMillis              int64  `json:"wall_millis"`
 }
@@ -233,6 +234,7 @@ func runRate(header reportHeader, allocMiB int) {
 	report.BucketsAfterAlloc = readUint64("/memory/classes/profiling/buckets:bytes")
 	report.HeapObjectsAfterAlloc = memStats.HeapObjects
 	report.HeapProfileSamples = heapProfileSampleCount()
+	report.AllocsProfileSamples = allocsProfileSampleCount()
 	report.GCCount = memStats.NumGC
 	report.WallMillis = time.Since(started).Milliseconds()
 	emit(report)
