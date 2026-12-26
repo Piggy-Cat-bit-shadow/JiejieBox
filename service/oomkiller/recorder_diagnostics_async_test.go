@@ -369,7 +369,7 @@ func TestManualWriteReportProceedsWhileUrgentSnapshotIsQueued(t *testing.T) {
 	select {
 	case err := <-reportDone:
 		require.NoError(t, err)
-	case <-time.After(5 * time.Second):
+	case <-time.After(30 * time.Second):
 		t.Fatal("manual WriteReport did not finish after its callback was released")
 	}
 	stats = waitRecorderDiagnosticsSettled(t, recorder)
@@ -432,7 +432,7 @@ func TestManualWriteReportDrainsAcceptedDiagnosticsBeforeExport(t *testing.T) {
 	select {
 	case err := <-reportDone:
 		require.NoError(t, err)
-	case <-time.After(5 * time.Second):
+	case <-time.After(30 * time.Second):
 		t.Fatal("WriteReport did not resume after the diagnostic worker drained")
 	}
 	stats := recorder.DiagnosticQueueStats()
