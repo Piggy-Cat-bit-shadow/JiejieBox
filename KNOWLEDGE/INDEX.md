@@ -1,5 +1,9 @@
 # 知识索引：按任务查找文档（Knowledge index — route first, read narrowly）
 
+## LX 1.15 三方调查（2026-12-27 固定快照）
+
+- [调查台账与证据](reports/lx-115-survey/JiejieBox-LX-1.15全量修复与架构演进三方对照调查台账.md) — LX 全版本线、历史架构及 v0.1.71 冻结候选。含源码差异、实测与未闭项。
+
 ## 2026-12-26 v0.1.70 正式发布入口（`0c4deb5a138c`）
 
 - [本版变化与跨仓核验](releases/v0.1.70.md) · [发布事实与下游状态](modules/ci-release.md) · [版本索引](releases/README.md)
