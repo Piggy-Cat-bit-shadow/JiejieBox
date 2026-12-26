@@ -65,6 +65,14 @@ SELF_PATHS = ("docs/fork/upstream-retirement-batch2.md",
               "docs/fork/upstream-retirement-unmarked.tsv",
               "docs/fork/upstream-retirement-ledger.md",
               "docs/fork/upstream-retirement-b3.md")
+# Derived evidence is not a maintenance marker. The 2026-12-26 full-audit report copies an
+# R-SPEC table and writes prose such as "代码 SPEC 30 项"; scanning it blamed that report's own
+# commit onto existing patch groups and invented an ANALYSIS row for a SPEC id no code uses.
+# Exclude only this new report: the historical-debt ledgers were already in the frozen baseline
+# and remain scanned so their recorded footprint/commits do not silently change.
+EVIDENCE_REPORT_PATHS = (
+    "KNOWLEDGE/reports/JiejieBox-全仓库债务清理与选择性上游融合审计报告.md",
+)
 
 HEADER = ["spec", "commit_shas", "patch_ids", "first_date", "last_date", "trigger_marker",
           "consumer_files", "regression_exact", "regression_surface", "upstream_status",
@@ -316,7 +324,8 @@ def main():
         if not path.is_file() or path.suffix not in (".go", ".md"):
             continue
         rel = path.relative_to(ROOT).as_posix()
-        if rel.startswith(".git/") or "/node_modules/" in rel or rel in SELF_PATHS:
+        if (rel.startswith(".git/") or "/node_modules/" in rel or rel in SELF_PATHS
+                or rel in EVIDENCE_REPORT_PATHS):
             continue
         try:
             lines = path.read_text(encoding="utf-8").splitlines()
