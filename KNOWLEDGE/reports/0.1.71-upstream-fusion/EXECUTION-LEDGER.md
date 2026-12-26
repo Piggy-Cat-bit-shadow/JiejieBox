@@ -1,6 +1,6 @@
 # JiejieBox v0.1.71 全仓库债务清理与选择性上游融合 — 唯一实时执行台账
 
-> **唯一任务 ID：** `JJB-0.1.71-FUSION-20261226`　**更新时间：** 2026-12-27T07:07:13+08:00　**唯一写入者：** DSH 主窗口 `lead`（`session-2823d6aa-0249-4710-afbb-4343cb7bdc1b`）
+> **唯一任务 ID：** `JJB-0.1.71-FUSION-20261226`　**更新时间：** 2026-12-27T07:09:21+08:00　**唯一写入者：** DSH 主窗口 `lead`（`session-2823d6aa-0249-4710-afbb-4343cb7bdc1b`）
 > 配套任务书：`C:\Deepseek\.codex-collab\JiejieBox-0.1.71-全仓库债务清理与选择性上游融合施工计划书.md` 及配套 Debug 计划书（同目录）。本台账是两份计划共享的唯一状态账；**子代理只写自己的证据目录，不写本台账**。
 
 ## 1. 任务身份、绑定与 Goal 回显
@@ -10,9 +10,9 @@
 | 统一任务 ID | `JJB-0.1.71-FUSION-20261226` |
 | 目标版本 | `v0.1.71`（当前基线 `release/JIEJIE_VERSION=0.1.70`，尚未升版） |
 | 主执行窗口 | DSH 主窗口 `session-2823d6aa-0249-4710-afbb-4343cb7bdc1b` |
-| 唯一任务级 Goal | `goal-72c37449-cd94-48f1-821b-59f06dfe7f12`；revision `6`；phase `active`；roundsStarted `27`；maxGoalRounds `256`（2026-12-27T07:07:13+08:00 读回） |
+| 唯一任务级 Goal | `goal-72c37449-cd94-48f1-821b-59f06dfe7f12`；revision `6`；phase `active`；roundsStarted `27`；maxGoalRounds `256`（2026-12-27T07:09:21+08:00 读回） |
 | Codex 技术领航/独立审核绑定 | 桥接 `C:/Deepseek/.tools/dsh-codex-relay/codex-bridge.py`；本会话已核对并登记 -> `01a2b25c-26c8-73f1-94fc-8478b91a2518`（由本轮审计线程核实，绑定备份 bindings.json.bak-before-jjb-0.1.71）。已接受请求：无。 |
-| 正式施工基线 | 开工冻结源码基线 `1e91214a8190e060f733dd72f92796438f132351`（审计提交）；live `origin/testing@3c7870dc60e853efd81c3bc9dfa033e8d60e0e14`（截至读回，仅新增 docs 台账/清理/M-07 证据提交，源码与 source-lock 树未变）。集成工作树 `C:/Deepseek/.worktrees/v171-integration` 本地分支 `v171/integration` 现含 M-07（a928）+ M-03（ccd7）代码候选，**未推 testing**，等源码签收；未 force push。 |
+| 正式施工基线 | 开工冻结源码基线 `1e91214a8190e060f733dd72f92796438f132351`（审计提交）；live `origin/testing@5c8f8dca32120250eeda637f8b6434c664392bce`（截至读回，仅新增 docs 台账/清理/M-07 证据提交，源码与 source-lock 树未变）。集成工作树 `C:/Deepseek/.worktrees/v171-integration` 本地分支 `v171/integration` 现含 M-07（a928）+ M-03（ccd7）代码候选，**未推 testing**，等源码签收；未 force push。 |
 | 唯一状态账 | 本文件（工作树 `KNOWLEDGE/reports/0.1.71-upstream-fusion/EXECUTION-LEDGER.md`，由主窗口提交/推送） |
 | 本地证据根 | `C:\Deepseek\.codex-collab\0.1.71-upstream-fusion-evidence\`（脚本、快照、日志、派工单、回传） |
 | 原始审计材料（只读） | 提交 `1e91214a8190e060f733dd72f92796438f132351` 的 `KNOWLEDGE/reports/JiejieBox-全仓库债务清理与选择性上游融合审计报告.md` 与 `full-audit-2026-12-26-evidence/`（本地只读克隆 `C:\Deepseek\.tmp\jjb-audit\kernel\`）；已读 census/cross-verification/source-lock/host-test 与报告核心条款。 |
@@ -24,7 +24,7 @@
 
 ## 2. 开工现场：实时 refs、工作树与消费（不是历史结论）
 
-**快照：** 开工 `snapshots/live-refs-20261226-220643.json`；清理最新 `snapshots/live-refs-20261226-224017.json`、`snapshots/worktree-audit.json`、`snapshots/branch-classification.json`（实时 own-origin `ls-remote` 与本地 `for-each-ref`/`worktree list`/`status`）。自有远端 21 仓，实时 **27 个 heads**；JiejieBox `testing` 由审计时 `ba52d037600a` 前进到 `1e91214a8190e060f733dd72f92796438f132351`（审计 docs 提交）再到本窗口 docs 台账 `3c7870dc60e853efd81c3bc9dfa033e8d60e0e14`，源码树/锁未变。其余 20 个自有远端 head 与审计冻结一致，未发现新增/删除/移动 own-origin 分支。全部 21 仓实时 heads 已落盘，外部 23 仓无自有 origin 分支（沿用审计冻结上游坐标，仅作消费/上游复核，不做分支删除对象）。下表为**清理后**的本地主克隆/分支数/注册 worktree 现状。
+**快照：** 开工 `snapshots/live-refs-20261226-220643.json`；清理最新 `snapshots/live-refs-20261226-224017.json`、`snapshots/worktree-audit.json`、`snapshots/branch-classification.json`（实时 own-origin `ls-remote` 与本地 `for-each-ref`/`worktree list`/`status`）。自有远端 21 仓，实时 **27 个 heads**；JiejieBox `testing` 由审计时 `ba52d037600a` 前进到 `1e91214a8190e060f733dd72f92796438f132351`（审计 docs 提交）再到本窗口 docs 台账 `5c8f8dca32120250eeda637f8b6434c664392bce`，源码树/锁未变。其余 20 个自有远端 head 与审计冻结一致，未发现新增/删除/移动 own-origin 分支。全部 21 仓实时 heads 已落盘，外部 23 仓无自有 origin 分支（沿用审计冻结上游坐标，仅作消费/上游复核，不做分支删除对象）。下表为**清理后**的本地主克隆/分支数/注册 worktree 现状。
 
 | 自有仓 | 实时 origin heads（前 12 位） | 本地主克隆 HEAD（branch） | 本地分支数 | 注册 worktree | 主克隆 dirty 行 |
 | --- | --- | --- | --- | --- | --- |
@@ -291,11 +291,13 @@
 - 2026-12-27T07:00:54+08:00 **WIN-01/docs-only发布后CI推进到 disposition 门禁；子代理并行修正并验证：** testing3c自动仅Maintenance run52020662366触发；check-knowledge-facts与两行为suite已PASS，失败在 `docs/fork/DISPOSITION-1718cc952a..0f8a77f3.md` 仍将32946849e4标STILL-PRESENT，M13 exact88b rewrite后reverse-apply失败。按子代理 `disposition-fix` 的隔离验证，将**仅该行**降UNVERIFIED，明说ce634旧blob93633f同postimage、3c后不apply；M13新增nextOffset>offset，测added62/63 present removed13/19 gone(75/82)，原非DNS拒绝保留且更严但不能称STILL-PRESENT/REWRITTEN-EQUIVALENT；summary MATCHED-H11→10、UNVERIFIED110→111。实际 `python scripts/ci/upstream-disposition.py --check ...` **PASS 136rows/10 STILL-PRESENT re-verified against27d**；knowledge checker仍PASS；diff仅该docs3行。CI子代理确认3c只有Maintenance触发，其他workflow因paths未跑（不能继承c80绿）；后续push含KNOWLEDGE变更可自动重跑，无手动Actions。M14子代理只读审计：20 smoke仅窄Go host；重大缺口含Go admitted callback可在Close后继续执行(closeAndWait无prod caller)、Apple旧provider强引用环/path monitor超时stop遗留、Swift listener/订阅跨FFI未测、Android JVM fences未跑、ABI/消费者仍旧0.1.70生产者。均已记state，不冒签收。
 
 - 2026-12-27T07:07:13+08:00 **固定窗口审disposition候选044发现CI检查全部3份ledger；补齐两旧账后三份checker全PASS：** thread `01a2b479...` 对044给Technical FAIL complete gate / Publication WITHHELD：044自身修正（两docs文件，knowledge PASS，136rows10STILL-PRESENT）正确，但CI循环所有 `docs/fork/DISPOSITION-*.md`，另两旧账仍含同一逻辑DNS patch pid `eb88ed637f26` 的STILL-PRESENT且reverse-apply失败：`DISPOSITION-fcb5e9cd7e..1718cc952a.md` df4ca50322测75/82、summary MATCHED-H18→17 UNVERIFIED125→126；`DISPOSITION-fcb5e9cd7e..d1abdf6e6d.md` cf6f1449d9同样75/82、MATCHED-H25→24 UNVERIFIED73→74。两行按同事实口径降UNVERIFIED并说明旧tip blob原样但当前M13后不apply、非DNS拒绝保留且更严、需行为裁定不得称REWRITTEN-EQUIVALENT。实际逐一 `upstream-disposition --check` **全exit0**：136行10STILL-PRESENT、185行14、168行12；knowledge仍PASS。已记 `DISPOSITION-32946849-20261227` all3 LOCAL_CHECK_PASS/new candidate pending；testing仍3c docs-only，待固定窗口审新精确SHA后才可推并自动重触Maintenance。
+
+- 2026-12-27T07:09:21+08:00 **三份disposition修复候选固定窗口技术+publication PASS并实推testing5c8：** thread `01a2b479...` resume整组复核新候选 `5c8f8dca32120250eeda637f8b6434c664392bce`回复 **Technical PASS / Publication PASS**：3份disposition independently pass against5c8（136/185/168rows；10/14/12 STILL-PRESENT revalidated；3修正row同pid eb88ed637f26且各75/82）；knowledge facts PASS；73条prior execution entries保持；累计diff4 docs文件(3disposition+execution ledger)。授权normal FF only origin/testing3c7870→exact5c8f8d，即前双ref检查/漂移停/post-read。Lead pre-read exact、ancestor rc0、push rc0、post-read **testing=v171/m07=5c8f8dca32120250eeda637f8b6434c664392bce**。因candidate含docs/fork+KNOWLEDGE，07:09自动触发 Verify、Maintenance ledger、Upstream merge guard、Android libbox binding/Android Core ARM64 5个run均queued（无手动Actions）；后续CI完成真值另readback，不能凭c80旧绿/queued当PASS。state DISPOSITION...=PUBLISHED_TO_TESTING__ALL3_CHECKERS_PASS，CI-5c8-TESTING=QUEUED。
 ## 6. 当前批次、在途、下一步
 
-- **当前批次 todo：** `origin/testing=3c7870dc60e853efd81c3bc9dfa033e8d60e0e14`。自动Maintenance已过知识fact但disposition gate报旧DNS STILL-PRESENT；现有docs候选补齐**全部3份DISPOSITION ledger**对应行（1份044+另2份新改）及台账receipt。三份checker本地全PASS，knowledge PASS，候选待提交/固定窗口审新精确SHA。
-- **在途：** 无独立长任务（三子代理已回，disposition子代理仅收尾确认）。固定Codex窗口 `01a2b479-695e-7e02-9e26-b760a0c76bfa` 复用；DSH High。审计子代理结果已记state。
-- **下一步：** ① commit/push新docs候选，送同一窗口审only normal FF testing3c→new；明确PASS后pre/post-read；新候选改KNOWLEDGE**会**自动触发Maintenance，不手动Actions；读真实completed success，不把c80其他绿继承给新SHA。② M12 PASS_LOCAL_SCOPED/full OPEN；M14初始smoke且有实质缺口（Go late callback admitted afterClose、Apple强引用环/监控遗留、旧0.1.70ABI），M05/M09/M16full/M08/M10/M02/发布面继续；多派只读子代理并行、最终同一Codex窗口。Goal active完整51键未满足，无Release/tag。
+- **当前批次 todo：** `origin/testing=v171/m07=5c8f8dca32120250eeda637f8b6434c664392bce`（3份disposition+KNOWLEDGE docs-only，固定窗口Technical+Publication PASS后normal FF实推回读）。自动触发的5个workflows初始queued（Verify/Maintenance/Upstream guard/Android binding/Android Core ARM64），须读取completed真实结果；之后本receipt docs只推v171/m07。
+- **在途：** 无固定Codex reviewer运行（本窗口01a2b479...可复用）；三子代理已回且结果记state；当前DSH High。多派只读子代理并行策略已记录，正式审核仍单窗口。
+- **下一步：** ① 收5c8自动CI结果（Maintenance需completed success包括disposition与后续检查；其他workflow若fail需据日志处理）。② M12=PASS_LOCAL_SCOPED/full OPEN；M14仅host smoke且子代理发现late callback/Apple引用环等实质缺口；M05/M09/M16full/M08/M10/M02/发布面继续。③ 后续先做依赖图并行分工：只读审计/CI/复现给子代理，共享文件/refs由lead串行；固定窗口审新SHA。Goal active完整51键未满足，无Release/tag。
 
 ## 7. 未验证/环境差额（初始）
 
