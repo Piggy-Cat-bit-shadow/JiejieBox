@@ -3307,7 +3307,7 @@
       "pin": "a04f7d006464",
       "relation": "ahead",
       "policy": "update",
-      "observed_at": "2026-12-23",
+      "observed_at": "2026-12-27",
       "note": "2026-12-27 WIN-01 independent PASS exact a04f7d006464 (v0.9.7-0.20261226220432-a04f7d006464) on fork branch v171/win01-readicmp; tracked fork dev 6a832a205f7d relation ahead; official SagerNet dev d50/main098 contain upstream 580ba1550030. ReadICMP uses net.IPConn.ReadFromIP payload-only for IPv6 ipConn so Windows zero control-buffer ancillary truncation no longer blocks replies; other paths unchanged. Includes signed M-01 R8 026a ancestry. Root pin metadata synchronized for fresh pin review; testing stays88b until exact authorization. No release."
     },
     {
