@@ -644,36 +644,39 @@ func (m *queryMultiplexer) completeConnDone(queryId uint16, connCtx context.Cont
 
 func (m *queryMultiplexer) take(queryId uint16) *pendingQuery {
 	m.queryAccess.Lock()
-	pending, loaded := m.queries[queryId]
-	if !loaded {
-		m.queryAccess.Unlock()
+	pending := m.removePendingLocked(queryId)
+	m.queryAccess.Unlock()
+	if pending == nil {
 		return nil
 	}
-	delete(m.queries, queryId)
-	m.queryAccess.Unlock()
 	pending.stopContext()
 	pending.stopConn()
 	return pending
 }
 
-func (m *queryMultiplexer) complete(queryId uint16, response *mDNS.Msg, err error, releaseConn bool) {
-	pending := m.take(queryId)
-	if pending == nil {
-		return
+// removePendingLocked removes one outstanding query. The caller holds
+// queryAccess. Stopping the context/connection callbacks happens after the
+// lock is released by take or by the caller.
+func (m *queryMultiplexer) removePendingLocked(queryId uint16) *pendingQuery {
+	pending, loaded := m.queries[queryId]
+	if !loaded {
+		return nil
 	}
-	if releaseConn {
-		m.connection.Release(pending.conn, true)
-	}
-	if response != nil {
-		response.Id = pending.message.Id
-	}
-	pending.callback(response, err)
-	m.closeIdleConnection()
+	delete(m.queries, queryId)
+	return pending
 }
 
 func (m *queryMultiplexer) completeContextDone(queryId uint16, ctx context.Context) {
-	pending := m.take(queryId)
+	// Removal and the timeout's progress test share queryAccess with
+	// recvLoop's response acceptance below. A response either is accepted
+	// before this removal (and advances readEpoch) or finds no query and is
+	// ignored; a timeout either records its generation before a sibling is
+	// accepted (so that accepted response can withdraw the soft request) or
+	// sees the advance and does not record one.
+	m.queryAccess.Lock()
+	pending := m.removePendingLocked(queryId)
 	if pending == nil {
+		m.queryAccess.Unlock()
 		return
 	}
 	err := ctx.Err()
@@ -683,8 +686,11 @@ func (m *queryMultiplexer) completeContextDone(queryId uint16, ctx context.Conte
 		// their sibling exchanges must not be poisoned by this one's deadline.
 		// Release below returns this query's lease and performs the physical
 		// Close only when the last shared holder has also returned.
-		m.connection.retireSharedWhenIdle(pending.conn, err)
+		m.connection.retireSharedWhenIdleAt(pending.conn, err, pending.readEpoch)
 	}
+	m.queryAccess.Unlock()
+	pending.stopContext()
+	pending.stopConn()
 	m.connection.Release(pending.conn, true)
 	pending.callback(nil, err)
 	m.closeIdleConnection()
@@ -697,14 +703,44 @@ func (m *queryMultiplexer) recvLoop(conn *multiplexConn) {
 			m.connection.Invalidate(conn, &queryMultiplexerReadError{cause: err})
 			return
 		}
-		conn.readEpoch.Add(1)
-		// A successful read is evidence that the socket is making progress.
-		// Withdraw a pending retirement request recorded by a query deadline so
-		// a late reply cannot cause the last healthy holder to close the socket.
-		m.connection.resumeShared(conn)
-		if message == nil {
+		if !m.acceptSharedResponse(conn, message) {
 			continue
 		}
-		m.complete(message.Id, message, nil, true)
 	}
+}
+
+// acceptSharedResponse accepts one read only if it is a matching response for
+// a query that is still pending on this exact connection. Within one
+// queryAccess critical section it removes that query, withdraws a soft
+// timeout retirement from the same accepted-read generation, and advances the
+// generation. Empty reads, responses for already removed queries, unknown
+// transaction IDs, responses for another connection, and responses whose
+// question does not match therefore neither advance the generation nor
+// withdraw a retirement. A mismatched response is dropped without touching
+// the still-pending query it happened to name.
+func (m *queryMultiplexer) acceptSharedResponse(conn *multiplexConn, message *mDNS.Msg) bool {
+	if message == nil {
+		return false
+	}
+	m.queryAccess.Lock()
+	pending := m.queries[message.Id]
+	if pending == nil || pending.conn != conn ||
+		!dnsResponseMatchesQuery(message, pending.message, message.Id) {
+		m.queryAccess.Unlock()
+		return false
+	}
+	delete(m.queries, message.Id)
+	generation := conn.readEpoch.Load()
+	m.connection.resumeSharedAt(conn, generation)
+	conn.readEpoch.Add(1)
+	m.queryAccess.Unlock()
+
+	pending.stopContext()
+	pending.stopConn()
+	response := message
+	response.Id = pending.message.Id
+	m.connection.Release(pending.conn, true)
+	pending.callback(response, nil)
+	m.closeIdleConnection()
+	return true
 }

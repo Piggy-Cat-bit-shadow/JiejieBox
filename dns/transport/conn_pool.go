@@ -84,8 +84,21 @@ type connPoolState[T comparable] struct {
 	// lease (and no waiter is still collecting this connection).
 	sharedRetiring    bool
 	sharedRetireCause error
-	sharedCtx         context.Context
-	sharedCancel      context.CancelCauseFunc
+	// sharedRetireHard records an explicit non-reuse request (Release with
+	// reuse=false). Unlike a soft timeout retirement, it is never withdrawn by
+	// later socket progress; it stays until the same connection has drained.
+	sharedRetireHard bool
+	// sharedRetireEpoch binds a soft retirement request to the accepted-read
+	// generation of the multiplexer that recorded it. A matching response can
+	// withdraw only the soft request from that generation.
+	sharedRetireEpoch uint64
+	// sharedWake is closed and replaced whenever a waiter blocked on a
+	// retiring shared connection may be able to make progress (soft retirement
+	// withdrawn, or the drained connection removed). Waiting acquires are not
+	// counted in sharedWaiters: they must never keep a retired socket alive.
+	sharedWake   chan struct{}
+	sharedCtx    context.Context
+	sharedCancel context.CancelCauseFunc
 
 	connecting *connPoolConnect[T]
 }
@@ -115,9 +128,10 @@ func NewConnPool[T comparable](options ConnPoolOptions[T]) *ConnPool[T] {
 func newConnPoolState[T comparable](mode ConnPoolMode) *connPoolState[T] {
 	ctx, cancel := context.WithCancelCause(context.Background())
 	state := &connPoolState[T]{
-		ctx:    ctx,
-		cancel: cancel,
-		all:    make(map[T]struct{}),
+		ctx:        ctx,
+		cancel:     cancel,
+		all:        make(map[T]struct{}),
+		sharedWake: make(chan struct{}),
 	}
 	if mode == ConnPoolOrdered {
 		state.idleElements = make(map[T]*list.Element[T])
@@ -211,15 +225,17 @@ func (p *ConnPool[T]) AcquireShared(ctx context.Context, dial func(context.Conte
 
 func (p *ConnPool[T]) Release(conn T, reuse bool) {
 	p.access.Lock()
+	// A late return is not ownership of a new close. Close/Reset and every
+	// removal path close the connection once while dropping it from tracking;
+	// an untracked or already-closed-pool Release must be a no-op so a late
+	// holder cannot issue a second physical Close.
 	if p.closed {
 		p.access.Unlock()
-		p.options.Close(conn, net.ErrClosed)
 		return
 	}
 	state := p.state
 	if _, tracked := state.all[conn]; !tracked {
 		p.access.Unlock()
-		p.options.Close(conn, net.ErrClosed)
 		return
 	}
 	if p.options.Mode == ConnPoolSingle {
@@ -235,8 +251,9 @@ func (p *ConnPool[T]) Release(conn T, reuse bool) {
 				p.options.Close(conn, net.ErrClosed)
 				return
 			}
-			if !reuse || !p.keepIdle.Load() || state.sharedRetiring {
+			if !reuse {
 				state.sharedRetiring = true
+				state.sharedRetireHard = true
 				if state.sharedRetireCause == nil {
 					state.sharedRetireCause = net.ErrClosed
 				}
@@ -244,14 +261,10 @@ func (p *ConnPool[T]) Release(conn T, reuse bool) {
 			if state.sharedUsers > 0 {
 				state.sharedUsers--
 			}
-			if state.sharedRetiring && state.sharedUsers == 0 && state.sharedWaiters == 0 {
-				cause := state.sharedRetireCause
-				if cause == nil {
-					cause = net.ErrClosed
-				}
-				p.removeConn(state, conn, cause)
+			retiredConn, cause, shouldRetire := p.settleSharedIdleLocked(state)
+			if shouldRetire {
 				p.access.Unlock()
-				p.options.Close(conn, cause)
+				p.options.Close(retiredConn, cause)
 				return
 			}
 			p.access.Unlock()
@@ -290,9 +303,43 @@ func (p *ConnPool[T]) Release(conn T, reuse bool) {
 	p.access.Unlock()
 }
 
+// settleSharedIdleLocked removes the current shared connection once there is
+// no owner or dial waiter left and either an explicit/soft retirement is
+// pending or the idle-retention policy forbids keeping it. The caller holds
+// p.access and must call options.Close outside the lock when shouldRetire is
+// true. Keeping this transition in one place makes every path that gives up a
+// shared connection (Release, cancelled/collecting waiters, and a failed
+// collector after a newer dial succeeded) finish the same departure.
+func (p *ConnPool[T]) settleSharedIdleLocked(state *connPoolState[T]) (T, error, bool) {
+	var zero T
+	if p.options.Mode != ConnPoolSingle || state == nil || p.state != state ||
+		!state.hasShared || state.sharedUsers != 0 || state.sharedWaiters != 0 {
+		return zero, nil, false
+	}
+	if !state.sharedRetiring && p.keepIdle.Load() {
+		return zero, nil, false
+	}
+	conn := state.shared
+	cause := net.ErrClosed
+	if state.sharedRetiring && state.sharedRetireCause != nil {
+		cause = state.sharedRetireCause
+	}
+	p.removeConn(state, conn, cause)
+	return conn, cause, true
+}
+
 // retireSharedWhenIdle asks the pool to retire conn once its remaining shared
 // leases are released. It does not disturb other holders of the same socket.
+// This is the generic soft-retirement entry point (generation zero); the
+// multiplexer uses retireSharedWhenIdleAt with its accepted-read generation.
 func (p *ConnPool[T]) retireSharedWhenIdle(conn T, cause error) {
+	p.retireSharedWhenIdleAt(conn, cause, 0)
+}
+
+// retireSharedWhenIdleAt records a soft timeout retirement for the current
+// accepted-read generation. An explicit non-reuse request already present is
+// never downgraded to a soft one.
+func (p *ConnPool[T]) retireSharedWhenIdleAt(conn T, cause error, generation uint64) {
 	p.access.Lock()
 	defer p.access.Unlock()
 	if p.closed || p.state == nil {
@@ -302,16 +349,22 @@ func (p *ConnPool[T]) retireSharedWhenIdle(conn T, cause error) {
 	if p.options.Mode != ConnPoolSingle || !state.hasShared || state.shared != conn {
 		return
 	}
-	state.sharedRetiring = true
-	if cause != nil {
-		state.sharedRetireCause = cause
+	if state.sharedRetireHard || state.sharedRetiring {
+		// Preserve the first retirement request and its generation. In
+		// particular a later timeout cannot make an explicit non-reuse
+		// request soft again.
+		return
 	}
+	state.sharedRetiring = true
+	state.sharedRetireCause = cause
+	state.sharedRetireEpoch = generation
 }
 
 // resumeShared withdraws a pending retirement request after the socket has
 // demonstrably made progress again (for example, a read completed for another
 // query). Without this, a late reply after a timeout could close a healthy
-// connection when its last holder finishes normally.
+// connection when its last holder finishes normally. Explicit non-reuse is
+// final and is never withdrawn here.
 func (p *ConnPool[T]) resumeShared(conn T) {
 	p.access.Lock()
 	defer p.access.Unlock()
@@ -322,8 +375,45 @@ func (p *ConnPool[T]) resumeShared(conn T) {
 	if p.options.Mode != ConnPoolSingle || !state.hasShared || state.shared != conn {
 		return
 	}
+	if !state.sharedRetiring || state.sharedRetireHard {
+		return
+	}
 	state.sharedRetiring = false
 	state.sharedRetireCause = nil
+	state.sharedRetireEpoch = 0
+	p.signalSharedLocked(state)
+}
+
+// resumeSharedAt withdraws only the soft retirement recorded for generation.
+// It reports whether a request was actually withdrawn. The multiplexer calls
+// this while holding queryAccess, after it has accepted a response for an
+// existing query on the same connection, so a timeout's retire decision and a
+// response's progress decision share one serialization boundary.
+func (p *ConnPool[T]) resumeSharedAt(conn T, generation uint64) bool {
+	p.access.Lock()
+	defer p.access.Unlock()
+	if p.closed || p.state == nil {
+		return false
+	}
+	state := p.state
+	if p.options.Mode != ConnPoolSingle || !state.hasShared || state.shared != conn ||
+		!state.sharedRetiring || state.sharedRetireHard || state.sharedRetireEpoch != generation {
+		return false
+	}
+	state.sharedRetiring = false
+	state.sharedRetireCause = nil
+	state.sharedRetireEpoch = 0
+	p.signalSharedLocked(state)
+	return true
+}
+
+// signalSharedLocked wakes acquires waiting for a retiring shared connection
+// to either be withdrawn or drained and removed. Caller holds p.access.
+func (p *ConnPool[T]) signalSharedLocked(state *connPoolState[T]) {
+	if state.sharedWake != nil {
+		close(state.sharedWake)
+	}
+	state.sharedWake = make(chan struct{})
 }
 
 // AcquireFresh returns a connection that did NOT come from the pool and is owned outright by the
@@ -395,9 +485,10 @@ func (p *ConnPool[T]) SetKeepIdle(keep bool) {
 
 func (p *ConnPool[T]) Invalidate(conn T, cause error) {
 	p.access.Lock()
+	// Close already took ownership of every tracked connection. A concurrent
+	// late Invalidate must not close it again.
 	if p.closed {
 		p.access.Unlock()
-		p.options.Close(conn, cause)
 		return
 	}
 	state := p.state
@@ -449,11 +540,17 @@ func (p *ConnPool[T]) removeConn(state *connPoolState[T], conn T, cause error) {
 			state.sharedUsers = 0
 			state.sharedRetiring = false
 			state.sharedRetireCause = nil
+			state.sharedRetireHard = false
+			state.sharedRetireEpoch = 0
 			state.sharedCtx = nil
 			if state.sharedCancel != nil {
 				state.sharedCancel(cause)
 				state.sharedCancel = nil
 			}
+			// Acquires blocked on a retiring shared connection must wake and
+			// re-evaluate after it has drained and been removed. Closing the
+			// old channel is a broadcast; a fresh one serves the next wait.
+			p.signalSharedLocked(state)
 		}
 	case ConnPoolOrdered:
 		if element, loaded := state.idleElements[conn]; loaded {
@@ -669,6 +766,24 @@ func (p *ConnPool[T]) acquireShared(ctx context.Context, dial func(context.Conte
 		if current.hasShared {
 			conn := current.shared
 			if p.options.IsAlive(conn) {
+				if current.sharedRetiring {
+					// A retiring connection (explicit non-reuse or an
+					// unrevoked soft timeout) must drain, not be kept alive
+					// by fresh leases. Wait without being counted as a dial
+					// waiter so the last existing holder can still retire it.
+					// A valid sibling response can withdraw only the soft
+					// request; removal or that withdrawal broadcasts wake.
+					wake := current.sharedWake
+					p.access.Unlock()
+					select {
+					case <-ctx.Done():
+						return zero, nil, false, ctx.Err()
+					case <-current.ctx.Done():
+						continue
+					case <-wake:
+						continue
+					}
+				}
 				created := !current.sharedClaimed
 				current.sharedClaimed = true
 				current.sharedUsers++
@@ -733,18 +848,7 @@ func (p *ConnPool[T]) releaseSharedWaiterLocked(state *connPoolState[T]) (retire
 	if state.sharedWaiters > 0 {
 		state.sharedWaiters--
 	}
-	if p.options.Mode != ConnPoolSingle || p.state != state || !state.hasShared ||
-		!state.sharedRetiring || state.sharedUsers != 0 || state.sharedWaiters != 0 {
-		var zero T
-		return zero, nil, false
-	}
-	retiredConn = state.shared
-	cause = state.sharedRetireCause
-	if cause == nil {
-		cause = net.ErrClosed
-	}
-	p.removeConn(state, retiredConn, cause)
-	return retiredConn, cause, true
+	return p.settleSharedIdleLocked(state)
 }
 
 func (p *ConnPool[T]) connectSingle(current *connPoolState[T], state *connPoolConnect[T], ctx context.Context, dial func(context.Context) (T, error)) {
@@ -809,7 +913,11 @@ func (p *ConnPool[T]) collectShared(current *connPoolState[T], state *connPoolCo
 	current.sharedWaiters--
 	if state.err != nil {
 		err := state.err
+		retiredConn, cause, shouldRetire := p.settleSharedIdleLocked(current)
 		p.access.Unlock()
+		if shouldRetire {
+			p.options.Close(retiredConn, cause)
+		}
 		if startDial {
 			return zero, nil, false, false, err
 		}
@@ -824,7 +932,24 @@ func (p *ConnPool[T]) collectShared(current *connPoolState[T], state *connPoolCo
 		return zero, nil, false, false, net.ErrClosed
 	}
 	if !current.hasShared {
+		retiredConn, cause, shouldRetire := p.settleSharedIdleLocked(current)
 		p.access.Unlock()
+		if shouldRetire {
+			p.options.Close(retiredConn, cause)
+		}
+		return zero, nil, false, true, nil
+	}
+	if current.sharedRetiring {
+		// The dial produced a connection, but before this waiter collected
+		// it a holder explicitly retired it (or a timeout marked it soft).
+		// Do not turn this waiter into a fresh lease that keeps it alive.
+		// Account for the departure and let the last remaining waiter finish
+		// retirement; then retry, which will wait for drain or a new dial.
+		retiredConn, cause, shouldRetire := p.settleSharedIdleLocked(current)
+		p.access.Unlock()
+		if shouldRetire {
+			p.options.Close(retiredConn, cause)
+		}
 		return zero, nil, false, true, nil
 	}
 
