@@ -22,10 +22,10 @@ func TestTouchBecomesInactiveWhenRecordingCloses(t *testing.T) {
 	require.NotNil(t, recorder)
 	attribution := &Attribution{Outbound: "proxy"}
 	require.True(t, recorder.Touch(DirectionInbound, 4096, attribution))
-	notifyWakes, timerWakes := recorder.workerNotifyWakes.Load(), recorder.workerTimerWakes.Load()
 
 	require.NoError(t, manager.Close())
 	require.Nil(t, manager.Recorder())
+	notifyWakes, timerWakes := recorder.workerNotifyWakes.Load(), recorder.workerTimerWakes.Load()
 	before := recorder.lastActivity.Load()
 	require.False(t, recorder.Touch(DirectionInbound, 4096, attribution),
 		"a live connection's captured Recorder must reject I/O after recording stops")
