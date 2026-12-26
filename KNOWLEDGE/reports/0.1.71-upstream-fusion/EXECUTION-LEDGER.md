@@ -1,6 +1,6 @@
 # JiejieBox v0.1.71 全仓库债务清理与选择性上游融合 — 唯一实时执行台账
 
-> **唯一任务 ID：** `JJB-0.1.71-FUSION-20261226`　**更新时间：** 2026-12-27T06:50:32+08:00　**唯一写入者：** DSH 主窗口 `lead`（`session-2823d6aa-0249-4710-afbb-4343cb7bdc1b`）
+> **唯一任务 ID：** `JJB-0.1.71-FUSION-20261226`　**更新时间：** 2026-12-27T07:00:54+08:00　**唯一写入者：** DSH 主窗口 `lead`（`session-2823d6aa-0249-4710-afbb-4343cb7bdc1b`）
 > 配套任务书：`C:\Deepseek\.codex-collab\JiejieBox-0.1.71-全仓库债务清理与选择性上游融合施工计划书.md` 及配套 Debug 计划书（同目录）。本台账是两份计划共享的唯一状态账；**子代理只写自己的证据目录，不写本台账**。
 
 ## 1. 任务身份、绑定与 Goal 回显
@@ -10,7 +10,7 @@
 | 统一任务 ID | `JJB-0.1.71-FUSION-20261226` |
 | 目标版本 | `v0.1.71`（当前基线 `release/JIEJIE_VERSION=0.1.70`，尚未升版） |
 | 主执行窗口 | DSH 主窗口 `session-2823d6aa-0249-4710-afbb-4343cb7bdc1b` |
-| 唯一任务级 Goal | `goal-72c37449-cd94-48f1-821b-59f06dfe7f12`；revision `6`；phase `active`；roundsStarted `27`；maxGoalRounds `256`（2026-12-27T06:50:32+08:00 读回） |
+| 唯一任务级 Goal | `goal-72c37449-cd94-48f1-821b-59f06dfe7f12`；revision `6`；phase `active`；roundsStarted `27`；maxGoalRounds `256`（2026-12-27T07:00:54+08:00 读回） |
 | Codex 技术领航/独立审核绑定 | 桥接 `C:/Deepseek/.tools/dsh-codex-relay/codex-bridge.py`；本会话已核对并登记 -> `01a2b25c-26c8-73f1-94fc-8478b91a2518`（由本轮审计线程核实，绑定备份 bindings.json.bak-before-jjb-0.1.71）。已接受请求：无。 |
 | 正式施工基线 | 开工冻结源码基线 `1e91214a8190e060f733dd72f92796438f132351`（审计提交）；live `origin/testing@3c7870dc60e853efd81c3bc9dfa033e8d60e0e14`（截至读回，仅新增 docs 台账/清理/M-07 证据提交，源码与 source-lock 树未变）。集成工作树 `C:/Deepseek/.worktrees/v171-integration` 本地分支 `v171/integration` 现含 M-07（a928）+ M-03（ccd7）代码候选，**未推 testing**，等源码签收；未 force push。 |
 | 唯一状态账 | 本文件（工作树 `KNOWLEDGE/reports/0.1.71-upstream-fusion/EXECUTION-LEDGER.md`，由主窗口提交/推送） |
@@ -287,11 +287,13 @@
 - 2026-12-27T06:44:33+08:00 **M-12 固定窗口 resume 后正式 PASS_LOCAL_SCOPED（完整M12仍OPEN）：** 按用户要求不新开，原thread `01a2b479-695e-7e02-9e26-b760a0c76bfa` quota恢复后 exec resume，35.4s rc0给 **PASS_LOCAL_SCOPED** for kernel30a945a39d/testingc80/sing-tuna04；Full M12 OPEN，无testing授权/remote edits/Release。独立表：Windows原组54PASS0FAIL2SKIP19.788s；WSLroot组race60/0/0 62.950s；elevated Windows nativeTUN test-only patch2/0/0 14.009s；supplemental ownership/timer Windows16/0/0 1.778s、WSLrace16/0/0 3.035s；无race findings。确认TCP30,720及UDP50,000末表空；混流保留4长流、WSL highwater107在4..256内；Windows GC heap reductions2,551,768B(single)/1,704,464B(two-engine)，readpool64→4→64；elevated GSO16/84max14650B，WSLrace13/81max14542B；Linux组额外12个UDP GSO/GRO场景PASS（旧报告漏述已补）；无residual test TUN adapter、worktrees clean。已readback两项纠正(UDP五批/highwater4..256)，无blocking discrepancy。**保留资格：** headerless GSO negative control的tcpSegmentCount依赖GSO metadata，不能独立证明严格single-segment wire-size；TCP fixture比较receipt count未逐字节payload compare；HeapAlloc仅Go heap不是OS resident。full gaps：OS private/working set/resident pages/native kernel pool；吞吐CPU/p99/长soak；physical NIC/其他平台；默认16384实灌饱和；永久跨平台Windows提权测试支持。M12/DBG16=PASS_LOCAL_SCOPED__FULL_M12_OPEN，不完整签收。证据 `m12/M-12-REPORT.md`、`codex/FRESH-M12-REVIEW-RESUME-LAST.md/.jsonl/.status.json`。固定窗口偏好 state REVIEW-WINDOW-POLICY：以后继续同一窗口除非安全限制。
 
 - 2026-12-27T06:50:32+08:00 **知识入口/docs-only修复 publication通过并实推 testing：** d3e43f5a首次固定窗口审给Technical PASS/Publication WITHHELD：生成器重写64条历史bullet时间戳06:05:44→06:44:33、section6仍旧NO_VERDICT。修生成器按未改正文保留旧时间、改读 `state/goal-snapshot.json`；恢复testing c80的64条06:05:44，7条新记录保持06:44:33；section6更新M12 PASS_LOCAL_SCOPED/full M12 OPEN，Goal rev6/round27。新候选 `3c7870dc60e853efd81c3bc9dfa033e8d60e0e14` 同一固定thread `01a2b479-...` resume，58.4s给 **Technical PASS / Publication PASS**；授权normal FF only origin/testing c80ab22→exact3c7870，即前双ref检查/漂移即停/post-read。Lead pre-read testingc80+v171candidate exact、ancestor rc0、push rc0、post-read **testing=v171/m07=3c7870dc60e853efd81c3bc9dfa033e8d60e0e14**。总diff c80→3c仅 KNOWLEDGE/BASELINE.md +12、KNOWLEDGE/reports/README.md +3、EXECUTION-LEDGER.md；blackbox checker c80 fail8→3c exit0/problems[]；自动CI重新触发需另readback（不手动触发、不预宣绿）。`KB-ENTRY-FACTS-20261227` local→PUBLISHED_TO_TESTING__CHECKER_PASS；KB-01整体发布面仍未完成，无Release/tag。证据 `codex/FRESH-KB-DOCS-PUB-REVIEW-*` (withheld) 与 `FRESH-KB-DOCS-PUB2-REVIEW-*`、state、cleanup checker JSON。
+
+- 2026-12-27T07:00:54+08:00 **WIN-01/docs-only发布后CI推进到 disposition 门禁；子代理并行修正并验证：** testing3c自动仅Maintenance run52020662366触发；check-knowledge-facts与两行为suite已PASS，失败在 `docs/fork/DISPOSITION-1718cc952a..0f8a77f3.md` 仍将32946849e4标STILL-PRESENT，M13 exact88b rewrite后reverse-apply失败。按子代理 `disposition-fix` 的隔离验证，将**仅该行**降UNVERIFIED，明说ce634旧blob93633f同postimage、3c后不apply；M13新增nextOffset>offset，测added62/63 present removed13/19 gone(75/82)，原非DNS拒绝保留且更严但不能称STILL-PRESENT/REWRITTEN-EQUIVALENT；summary MATCHED-H11→10、UNVERIFIED110→111。实际 `python scripts/ci/upstream-disposition.py --check ...` **PASS 136rows/10 STILL-PRESENT re-verified against27d**；knowledge checker仍PASS；diff仅该docs3行。CI子代理确认3c只有Maintenance触发，其他workflow因paths未跑（不能继承c80绿）；后续push含KNOWLEDGE变更可自动重跑，无手动Actions。M14子代理只读审计：20 smoke仅窄Go host；重大缺口含Go admitted callback可在Close后继续执行(closeAndWait无prod caller)、Apple旧provider强引用环/path monitor超时stop遗留、Swift listener/订阅跨FFI未测、Android JVM fences未跑、ABI/消费者仍旧0.1.70生产者。均已记state，不冒签收。
 ## 6. 当前批次、在途、下一步
 
-- **当前批次 todo：** `origin/testing=3c7870dc60e853efd81c3bc9dfa033e8d60e0e14`（仅docs知识入口/chronology修复从c80快进，正常FF已回读）；随后本receipt docs只推v171/m07。自动CI需新SHA回读，之前c80的Verify/Maintenance都failed于已修的check-knowledge-facts八项，其余已success；不预宣新CI绿。
-- **在途：** 无reviewer运行；固定审核窗口 `01a2b479-695e-7e02-9e26-b760a0c76bfa` 复用中，未换窗口。DSH当前High（用户重启）。
-- **下一步：** ① 只读回查新testing3c自动CI是否Verify/Maintenance转绿；② M12=PASS_LOCAL_SCOPED/full OPEN，M14仅起始host smoke，M05/M09/M16full/M08/M10/M02/知识发布面继续；③ 生成器现在保留历史时间戳；未来更新勿重写证据chronology。Goal active、完整51键未满足，不Release/tag。
+- **当前批次 todo：** `origin/testing=3c7870dc60e853efd81c3bc9dfa033e8d60e0e14`；仅Maintenance自动run且失败在disposition stale row。候选v171/m07含该行UNVERIFIED修正+KNOledge ledger receipt（待审精确SHA）；两本地checker PASS。其他workflows未在3c触发，不继承c80成功。
+- **在途：** 三个子代理ci-3c-audit、m14-apple-audit、disposition-fix完成；固定审核窗口 `01a2b479-695e-7e02-9e26-b760a0c76bfa` 空闲，等待新docs-only publication复核。DSH High（用户重启）；以后局部调查多派子代理，同一Codex窗口最终审。
+- **下一步：** ① 送新精确候选到固定窗口审 only normal FF testing3c→new docs（含disposition修正+KNOWLEDGE receipt，自动重触发Maintenance）；授权后pre/post-read并等真实completed success，不手动Actions。② M12仅PASS_LOCAL_SCOPED full OPEN；M14仅host smoke且有上述新缺口，M05/M09/M16full/M08/M10/M02/发布面继续；③ parallelize independent read-only audits via subagents. Goal active完整51键未满足，无Release/tag。
 
 ## 7. 未验证/环境差额（初始）
 
