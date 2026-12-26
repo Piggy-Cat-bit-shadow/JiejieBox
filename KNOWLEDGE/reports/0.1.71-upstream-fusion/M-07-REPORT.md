@@ -129,3 +129,17 @@ review:4（请求 `c05acdfd-f04f-4442-916f-c12408ae5d67`，candidate 436de）在
 ### root 消费新 pin
 
 kernel `88961ed282` 更新 go.mod/test replace → `v0.2.9-0.20261226161123-1cd23119eab9`、go.sum/test go.sum、release/source-lock、pin-runs/dependencies note、Vision tripwire replacement 与注释（require 仍 b26a… 不变；仅 mux_wrapper.go + 新 timeout test 相对上次审计 2a72617 变化，source-shape/runtime tripwire 保持）。实跑 `R3-ROOT-SINGVMESS.log`：M07b 9/9（含 R3 3）+ 原 M07 3/3 PASS；`R3-VISION.log` 7/7 无 SKIP；`R3-MODULE.log` 解析新伪版本；`R3-MOD-VERIFY.log`、`R3-TIDY-DIFF.log` exit0。最终固定候选为 `JieJieBox@88961ed2828fac1603da4f61fac76770d4b5ca59`；等待中性措辞 Codex review:5，未签收不推 dev/testing。
+
+## 10. 全新独立线程复验发现与 R4 终态所有权收敛（`4bd564fb2e`）
+
+用户要求改措辞并开新窗口后，独立新线程 `01a2b32b-8b7f-7831-a9fc-8d5d7a9848a0`（`codex exec --json`，不复用旧线程）对固定 88961 运行 332.8s。基线 WebSocket/M07b/Vision/DNS 全包等全部通过，但其新测试矩阵 `C:/Deepseek/.tmp/fresh-r3-review/kernel/transport/v2raywebsocket/fresh_r3_review_test.go` 暴露两处真实失败（最终回复被平台内容策略拦截，无正式回执，不算签收）：
+
+- `TestFreshPeerTerminal/client/compete`：本地 `go c.Close()` 与对端 Close 同时进行时 wire 只收到 `8882…`（Client Close header+mask 6 字节）后 EOF，缺 2 字节 payload。原因：对端 Close 路径 CAS 失败后直接 `closeRaw()`，把正在由本地 Close 发出的 Close 帧从中间截断；另外用 mutex 串行整个 Close/应答会在同步 net.Pipe 上产生“c.Read 等锁、local Close 写 payload 等 peer 读、peer写 payload等 c.Read”的环。
+- `TestFreshPeerTerminal/server/partial`（后重跑也影响 client/partial 的调度）：数据写已写出部分帧、对端 Close 到达；处理器先读对端 Close payload 后对端立即开始读取我方残帧，阻塞写被 drain 成成功（`blocked write succeeded`）。必须在对端能开始 drain 之前打断写者。
+
+**R4 修复 `4bd564fb2e`：**
+1. `WebsocketConn` 增加 `terminalOnce/terminalDone`；`Writer.closeSent` CAS 现在作为**整个终态交换的唯一所有权 token**，不再让 mutex 跨同步写等待持有。`Close` 开头即 CAS 取得权；失败者等待 `<-terminalDone` 后返回，不拦截胜者的帧、不提前 raw close。胜者写最多一帧 Close、raw once 后 close `terminalDone`。
+2. `handlePeerClose`：closed=true 后先 CAS `closeSent`；若失败（本地 Close 已拥有）仍读取对端 Close payload 以便对端同步 WriteFrame 完成，然后等 `terminalDone`；若成功，则先 `SetWriteDeadline(now)` 打断阻塞数据写，**立即获取 writeAccess 等写者真正退出**，持锁期间再读有界 Close payload（不让对端先开始 drain 残帧），确认 `abortClose` 后决定丢弃/回复；无 abort 则重设未来 deadline、置 allowCloseReply、解锁，经 defaultControl/WriteRaw 同一 gate 写完整一帧 reply，最后 raw once 与 finishTerminal。deadline失败先 raw close 且不回复。每次错误路径都释放 writeAccess。
+3. 本地 Close 的 deadline 失败、abortClose、部分帧、无应答等旧逻辑保留；`terminalDone` 保证竞争双方 Read/Write/Close 返回前底层只 close 一次，胜者帧完整。
+
+**验证 exit0：** `m07b/R4-WS-FRESH-RETRY.log`（10 个 client/server×normal/fragment/partial/deadline/compete 组合全 PASS）、`R4-WS-FRESH-COUNT20.log`（`-run TestM07FreshPeerTerminal -count=20`）、`R4-WS-COUNT3-FINAL.log`（全部 TestM07 三轮）、`R4-WS-RACE.log`（WSL Linux Go1.27.4 CGO `-race ./transport/v2raywebsocket -run TestM07`）、`R4-WS-TAGGED-FULL.log`（DEFAULT_BUILD_TAGS_WINDOWS：SIP003/WebSocket/v2rayquic/shadowsocks）、`R4-WS-VET-TAGGED.log`；`R4-ROOT-SINGVMESS.log`（9/9 M07b+3/3 M07）、`R4-VISION.log`（7/7 无SKIP）。M07b fresh 额外测试 `TestM07bFreshExtraHeaderOffsets`（每个 split offset 0..len(frame)-1）PASS（`R4-M07B-FRESH.log`；副本保留在 `m07b/m07b_fresh_offsets_test.go`，未改 sing-vmess 发布 pin）。固定新源码 `JieJieBox@4bd564fb2e`；第二全新线程 `01a2b335-064c-72e1-824f-206f255abff0` 已用只读新简报启动（不引用旧策略/历史文件），等待结果；未签收不推 dev/testing。

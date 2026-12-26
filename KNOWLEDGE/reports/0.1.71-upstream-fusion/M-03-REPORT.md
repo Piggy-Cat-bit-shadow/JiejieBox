@@ -101,3 +101,12 @@ Codex review:4（请求 `c05acdfd-f04f-4442-916f-c12408ae5d67`，candidate 436de
 5. **响应对象被原地改 ID**：回调交付改为浅拷贝 response 后恢复原 caller ID，不篡改 recv/message 对象；Codex 测试复用同一 response 做新 pending 接受因此通过，普通响应内容/ID 语义不变。
 
 **R3 验证（`m03/`, `m07b/`，均 exit0）：** `R3-DNS-LIFETIME-FIXED.log`（全部 M03 含五项新回归）、`R3-DNS-ALL.log`（DNS 全包）、`R3-DNS-RACE.log`（WSL Linux Go1.27.4 CGO `-race ./dns/transport -run TestM03`）、`R3-DNS-FULL-RACE.log`（WSL `-race ./dns/transport/...` 全包）。新增 DNS 修复不改变 R2 DoQ/ID 测试：`R3-DNS-ALL.log` 内 `TestM03R2ActualDoQ...` 与 65536 ID 测试均 PASS。候选新源码 `88961ed282`，此前 436de 的 `refresh`/source pin在 root docs 中另记；等待以中性措辞重提 Codex review:5，未签收仍不推 testing。
+
+## 7. 全新独立线程复验发现与 R4 整改（`4bd564fb2e`）
+
+按用户要求新建独立 Codex 会话线程 `01a2b32b-8b7f-7831-a9fc-8d5d7a9848a0`（`codex exec --json`，全新上下文，不续接旧线程）对固定 88961 做发布前复核。线程运行 332.8s：根模块/WS/DNS 全包与 WSL race 等基线通过，但写出新的真实红例；其最终消息写入前仍被平台内容策略拦截（无正式回执，不算签收）。主窗口读取隔离副本 `C:/Deepseek/.tmp/fresh-r3-review/kernel/dns/transport/fresh_r3_review_test.go` 与 JSONL 工具日志，将三个 DNS 探针适配为 `dns/transport/m03_r3_fresh_test.go` 并整改 `4bd564fb2e0e51484a4d918f79f24e8b05837e87`：
+
+1. **旧写失败按数字 ID 误删新查询**（`TestFreshOldWriteAfterReset`）：旧 `exchangeAsync` write 阻塞期间 `Reset`，旧 connCtx 回调已把旧 pending 删除并 callback 一次；新 conn 注册同 ID=0 的新 pending 后旧写返回 net.ErrClosed，旧路径 `m.take(queryId)` 只按 16 位数字 ID 删除新 pending、随后又回调旧 callback → 旧回调两次、新回调零、新 lease 仍占用。修：新增 `registerPending(...) (id,*pendingQuery,err)`，`exchangeAsync` 捕获该次注册指针；新增 `takeIf(queryId, expected)`，仅 `m.queries[id]==expected` 才删除并 stop 回调。旧写失败现在 `takeIf` 为 nil，不触碰新 pending、不二次回调；`register` 旧签名保留供兼容测试。
+2. **拨号完成与取消同时就绪时取消者仍获 lease**（`TestFreshCanceledCollector`）：`select {case <-state.done: ... case <-ctx.Done():...}` 两 case 同时 ready 可随机选中 state.done；`collectShared` 授出 lease 后未再查 ctx。修：`acquireShared` 在 collect 成功返回后立刻检查 `ctx.Err()`，非 nil 则 `p.Release(conn,true)` 归还未使用 lease 并返回 ctx 错误；不把取消者计给外部。取消已发生在等待前的入口检查在 R3 已有。64 次受控时序用例现在始终 context.Canceled、不取得 lease。
+3. **有序/串行 idle 连接预取消仍返回连接**（`TestFreshSerialIdleCanceled`）：`acquireOrdered` 取 idle 前未检查 ctx，已取消的 serial `Acquire` 拿到 idle conn err=nil。修：acquireOrdered 每轮 p.access 锁内先 `ctx.Err()`，取消直接返回 context.Canceled，不摘 idle/不拨号。
+4. **适配测试与验证：** `m03_r3_fresh_test.go` 三探针只改名 TestM03Fresh*、不改断言。日志：`m03/R4-DNS-M03-ALL.log`（全部 M03 含 3 fresh，PASS；其中 64 轮取消 collector 全部通过）、`R4-DNS-ALL.log`（DNS 全包 PASS）、`R4-DNS-RACE.log`（WSL Go1.27.4 CGO `-race ./dns/transport -run TestM03` PASS）。R4 没有更改 M-07b/DoQ/ID 生命周期语义；原 DoQ/65536/扩展测试继续 PASS。固定新源码为 `JieJieBox@4bd564fb2e`，未推 root testing，等待第二个全新线程结果。
