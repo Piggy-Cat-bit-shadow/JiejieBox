@@ -17,7 +17,10 @@ toolchain go1.27.5
 // link with release/LDFLAGS' -X runtime.godebugDefault=..., which REPLACES this computed default
 // string instead of merging into it: that list must keep tlssecpmlkem=0 (and the other names in
 // `go version -m`'s DefaultGODEBUG), or the shipped ClientHello is the 7-group 1.26 set.
+// Go 1.27.5 also changes the default curve order and key share (tlsdemote256ecc); pin that back
+// too so the shipped ClientHello stays the measured pre-1.27.5 group set.
 godebug tlssecpmlkem=0
+godebug tlsdemote256ecc=0
 
 require (
 	filippo.io/age v1.3.1

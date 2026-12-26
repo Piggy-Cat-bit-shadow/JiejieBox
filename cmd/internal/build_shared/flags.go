@@ -25,7 +25,8 @@ import "strings"
 // in its push path filter (android-core-arm64.yml, mobile-contract.yml, windows-boxdd-tests.yml):
 // editing only the flags is a change to the shipped wire, and a filter that does not match it lets
 // that change ship with no artifact built from it.
-const godebugDefaults = "multipathtcp=0,tlssha1=1,tlssecpmlkem=0,tracebacklabels=0,x509sslcertoverrideplatform=0"
+// tlsdemote256ecc=0 keeps the measured pre-1.27.5 ClientHello while taking go1.27.5's fixes.
+const godebugDefaults = "multipathtcp=0,tlssha1=1,tlssecpmlkem=0,tracebacklabels=0,x509sslcertoverrideplatform=0,tlsdemote256ecc=0"
 
 func LinkerFlags(version string, debug bool) string {
 	return linkerFlags(version, debug, godebugDefaults)

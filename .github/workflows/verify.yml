@@ -465,7 +465,7 @@ jobs:
         # dropped the TLS compatibility list would send a different ClientHello on every slice.
         run: |
           set -euo pipefail
-          compat="multipathtcp=0,tlssha1=1,tlssecpmlkem=0,tracebacklabels=0,x509sslcertoverrideplatform=0"
+          compat="multipathtcp=0,tlssha1=1,tlssecpmlkem=0,tracebacklabels=0,x509sslcertoverrideplatform=0,tlsdemote256ecc=0"
           default="$(go run ./cmd/internal/build_libbox -print-startup-policy)"
           want="$compat,memprofilerate=524288,adaptivestackstart=0"
           if [ "$default" != "$want" ]; then

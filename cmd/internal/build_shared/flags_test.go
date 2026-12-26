@@ -55,6 +55,8 @@ func TestLinkerFlagsCarryTheReleaseGODEBUGDefaults(t *testing.T) {
 			"build_shared and release/LDFLAGS disagree on runtime.godebugDefault (debug=%v); because -X replaces the go.mod-computed default, the shorter list changes the ClientHello every shipped libbox/boxdd build sends", debug)
 		require.Contains(t, got, "tlssecpmlkem=0",
 			"the shipped libraries must keep the pre-1.26 key-share set the product's camouflage is built for")
+		require.Contains(t, got, "tlsdemote256ecc=0",
+			"go1.27.5 must not silently switch the default ClientHello to a P-384 key share")
 	}
 }
 

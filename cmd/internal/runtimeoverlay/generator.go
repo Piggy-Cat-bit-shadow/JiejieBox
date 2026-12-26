@@ -39,7 +39,7 @@ type edit struct {
 	group string
 }
 
-// The literals below are the reviewed anchors in Go 1.27.4, whitespace included. They are
+// The literals below are the reviewed anchors in Go 1.27.4 and 1.27.5, whitespace included. They are
 // written as raw strings with explicit tabs because gofmt runs on THIS file, not on the
 // toolchain's, and a tab that quietly became a space would turn an exact match into a silent
 // miss. ReviewReviewedToolchain asserts every one of them against the live GOROOT.

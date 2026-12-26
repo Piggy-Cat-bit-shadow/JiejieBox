@@ -191,7 +191,7 @@ func TestFFIJSONKeepsForkTagContract(t *testing.T) {
 		t.Fatal("with_low_memory must be scoped per target, not global")
 	}
 	for _, value := range []string{config.Variables["GODEBUG"], config.Variables["APPLE_GODEBUG"]} {
-		for _, setting := range []string{"multipathtcp=0", "tlssha1=1", "tlssecpmlkem=0", "tracebacklabels=0", "x509sslcertoverrideplatform=0"} {
+		for _, setting := range []string{"multipathtcp=0", "tlssha1=1", "tlssecpmlkem=0", "tlsdemote256ecc=0", "tracebacklabels=0", "x509sslcertoverrideplatform=0"} {
 			if !strings.Contains(value, setting) {
 				t.Errorf("godebug default %q is missing %s", value, setting)
 			}

@@ -16,6 +16,7 @@ var compatibilityEntries = []string{
 	"multipathtcp=0",
 	"tlssha1=1",
 	"tlssecpmlkem=0",
+	"tlsdemote256ecc=0",
 	"tracebacklabels=0",
 	"x509sslcertoverrideplatform=0",
 }
@@ -49,7 +50,7 @@ func TestStartupPolicyKeepsTheCompatibilityDefaults(t *testing.T) {
 			require.False(t, seen[key], "policy %q produced %s twice in %q", text, key, composed)
 			seen[key] = true
 		}
-		for _, base := range []string{"multipathtcp", "tlssha1", "tlssecpmlkem", "tracebacklabels", "x509sslcertoverrideplatform"} {
+		for _, base := range []string{"multipathtcp", "tlssha1", "tlssecpmlkem", "tlsdemote256ecc", "tracebacklabels", "x509sslcertoverrideplatform"} {
 			require.True(t, seen[base], "policy %q lost %s", text, base)
 		}
 	}
@@ -130,7 +131,7 @@ func TestStartupPolicyLinkStrings(t *testing.T) {
 
 	memoryFirst, err := ParseStartupPolicy("memprofilerate=off,adaptivestackstart=off")
 	require.NoError(t, err)
-	const wantGODEBUG = "multipathtcp=0,tlssha1=1,tlssecpmlkem=0,tracebacklabels=0,x509sslcertoverrideplatform=0,memprofilerate=0,adaptivestackstart=0"
+	const wantGODEBUG = "multipathtcp=0,tlssha1=1,tlssecpmlkem=0,tracebacklabels=0,x509sslcertoverrideplatform=0,tlsdemote256ecc=0,memprofilerate=0,adaptivestackstart=0"
 	require.Equal(t, wantGODEBUG, memoryFirst.GODEBUGDefaults())
 
 	releaseFlags := LinkerFlagsWithStartupPolicy("v1.2.3", false, memoryFirst)

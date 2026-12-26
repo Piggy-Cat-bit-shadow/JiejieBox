@@ -14,7 +14,7 @@
 // called into the core holds one.
 //
 // Clash/Hako moved three constants and two code paths in the runtime to address this. This
-// package is the same idea re-derived against Go 1.27.4 and fitted to this fork's own build
+// package is the same idea re-derived against Go 1.27.4 and re-verified against Go 1.27.5, fitted to this fork's own build
 // chain, because the runtime source is the one dependency that is already installed on the
 // build machine and therefore cannot be patched in place.
 //

@@ -9,8 +9,8 @@
   "variables": {
     "VERSION": "unknown",
     "COMMIT": "unknown",
-    "GODEBUG": "multipathtcp=0,tlssha1=1,tlssecpmlkem=0,tracebacklabels=0,x509sslcertoverrideplatform=0",
-    "APPLE_GODEBUG": "multipathtcp=0,tlssha1=1,tlssecpmlkem=0,tracebacklabels=0,x509sslcertoverrideplatform=0,memprofilerate=524288,adaptivestackstart=0",
+    "GODEBUG": "multipathtcp=0,tlssha1=1,tlssecpmlkem=0,tracebacklabels=0,x509sslcertoverrideplatform=0,tlsdemote256ecc=0",
+    "APPLE_GODEBUG": "multipathtcp=0,tlssha1=1,tlssecpmlkem=0,tracebacklabels=0,x509sslcertoverrideplatform=0,tlsdemote256ecc=0,memprofilerate=524288,adaptivestackstart=0",
     "OUT": "../../build/ffi"
   },
   "build": {

@@ -127,8 +127,8 @@ func TestToolchainCheckRefusesAToolchainInsideTheModuleCache(t *testing.T) {
 
 func TestToolchainCheckRefusesAPatchedGOROOT(t *testing.T) {
 	toolchain := hostToolchain(t)
-	if toolchain.GOVersion != "go1.27.4" {
-		t.Skip("the fixture below rewrites a go1.27.4 file")
+	if _, reviewed := reviewedToolchains[toolchain.GOVersion]; !reviewed {
+		t.Skipf("the fixture copies only reviewed files; %s is not reviewed", toolchain.GOVersion)
 	}
 	dir := t.TempDir()
 	copyReviewedFiles(t, toolchain, dir)

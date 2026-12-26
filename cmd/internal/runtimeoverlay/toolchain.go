@@ -69,7 +69,7 @@ func Probe(goBinary, dir string, env []string) (Toolchain, error) {
 // move one line of `proc.go` without changing anything this repository controls, and the
 // failure mode of that is not a compile error - it is an edit that no longer replaces anything
 // (caught by the anchor count) or, worse, an edit whose anchor still matches while the code
-// around it means something else. `go1.27.4` and `go1.27.5` are the same version string to a
+// around it means something else. `go1.27.5` and `go1.27.6` are the same version string to a
 // `>=` comparison and different runtimes to this package.
 //
 // So the pin is the digest of the four (and, with group B, five) files, the version string is

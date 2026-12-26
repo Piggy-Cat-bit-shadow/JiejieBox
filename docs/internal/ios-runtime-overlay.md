@@ -13,7 +13,7 @@ is changed by this work.
 The overlay is not a separate experimental build. It rides in the existing Apple Libbox path:
 
 ```
-go.mod                     go 1.26.0 / toolchain go1.27.4        (the toolchain the overlay is pinned to)
+go.mod                     go 1.26.11 / toolchain go1.27.5        (the toolchain the overlay is pinned to)
   └─ cmd/internal/build_libbox      -target apple -platform ios/arm64,macos/arm64
        │  prepareRuntimeOverlay()   resolves mode -> cmd/internal/runtimeoverlay
        │                            writes patched GOROOT files + overlay.json in a temp dir,
@@ -43,7 +43,9 @@ Two properties matter and are enforced:
 
 The starting point is Clash/Hako's `cmd/build_libbox` runtime overlay. It was read in full, not
 skimmed, and re-derived against Go 1.27.4 because two of its anchors sit next to code that has
-changed since Go 1.26 (the adaptive starting stack size, in particular).
+changed since Go 1.26 (the adaptive starting stack size, in particular). The five pinned runtime
+files are byte-identical in Go 1.27.5, so the same anchors and edits remain reviewed for the
+go1.27.5 pin.
 
 | Upstream idea | Runtime invariant it touches | Expected gain | Risk | What this fork does |
 |---|---|---|---|---|
@@ -81,7 +83,7 @@ The marker names every value the plan set, so a slice compiled with a different 
 the check, and the verifier reports "an overlay marker, but not this one" separately from "no marker
 at all" - the first is a stale plan, the second is an injection that never happened.
 
-## 3. What each item does, in Go 1.27.4 terms
+## 3. What each item does, in Go 1.27.4/1.27.5 terms
 
 Anchors are literal strings in the toolchain's own files; each must occur **exactly once** and the
 file must hash to the pinned value. `TestAnchorsAreUniqueInTheReviewedRuntime` re-checks the
@@ -205,9 +207,11 @@ for both modes, so the same pipeline proves whichever is selected.
 ## 4. Evidence
 
 All numbers below are from this host, with the commands given. They are **not** `phys_footprint`:
-that needs a Network Extension on a device and is `NEEDS_DEVICE` (see §7).
+that needs a Network Extension on a device and is `NEEDS_DEVICE` (see §7). They were taken on the
+then-pinned Go 1.27.4; Go 1.27.5 keeps the five pinned runtime files byte-identical, so they remain
+the historical baseline, not a fresh Go 1.27.5 number set.
 
-Environment: Windows 11 / amd64, Go 1.27.4 (the pinned toolchain), 12 logical cores; the group B
+Environment: Windows 11 / amd64, Go 1.27.4 (the then-pinned toolchain), 12 logical cores; the group B
 probe ran under WSL2 Ubuntu 24.04 / linux-amd64 with the same Go 1.27.4.
 
 ### 4.1 How to reproduce
@@ -436,7 +440,7 @@ The overlay fails closed on any toolchain that is not in `reviewedToolchains`
 4. Re-run `go test ./cmd/internal/runtimeoverlay/ -count=1 -v` and update §4's numbers if the
    toolchain changed them.
 
-A patch bump is NOT automatically compatible: `go1.27.5` is the same version to a `>=` comparison
+A patch bump is NOT automatically compatible: `go1.27.6` is the same version to a `>=` comparison
 and a different runtime to this package.
 
 ## 7. NOT PROVEN - the device gap
