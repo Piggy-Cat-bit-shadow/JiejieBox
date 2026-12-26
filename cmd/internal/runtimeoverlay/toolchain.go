@@ -93,6 +93,13 @@ var reviewedToolchains = map[string]reviewedToolchain{
 		sourceASMArm64:            "47f9313d4f956b4159dcf8b292bf340a12adb6b58ee9a94360fe948045e2c5db",
 		"src/runtime/asm_amd64.s": "71da1bf81ac9a5972ab4ddaccb0f2bab4c9272a888991a34721e520513f458bd",
 	}},
+	"go1.27.5": {files: map[string]string{
+		sourceMSpanSet:            "85faad45efe16dc88c72253e6279f58e2cb161d948534dda5c47672243ad367a",
+		sourceMalloc:              "69e2dc64c34699e7fb8dcaae3eafd396834f42755ef3ad0b1e287ae43198bcea",
+		sourceProc:                "40d15ce858cf058cff92606001a29ee1689db88c121a2f0c283163a0d64a7375",
+		sourceASMArm64:            "47f9313d4f956b4159dcf8b292bf340a12adb6b58ee9a94360fe948045e2c5db",
+		"src/runtime/asm_amd64.s": "71da1bf81ac9a5972ab4ddaccb0f2bab4c9272a888991a34721e520513f458bd",
+	}},
 }
 
 // ReviewedVersions lists the toolchain versions the overlay supports, sorted.

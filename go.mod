@@ -2,7 +2,7 @@ module github.com/sagernet/sing-box
 
 go 1.26.11
 
-toolchain go1.27.4
+toolchain go1.27.5
 
 // The go line moved to 1.26 so that golang.org/x/net v0.63.0 and golang.org/x/crypto v0.59.0 - the
 // releases that cover every advisory govulncheck reported as reachable - can be required at all.
