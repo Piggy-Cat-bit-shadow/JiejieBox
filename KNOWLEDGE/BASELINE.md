@@ -1,5 +1,16 @@
 # 基线（Baseline）
 
+## v0.1.69 发布身份（2026-12-26）
+
+| | |
+|---|---|
+| 版本 | `release/JIEJIE_VERSION` = `0.1.69`；`v0.1.69^{}:release/source-lock.json` 的 `release_version` 同值，blob `d4c9614fe903e0491b224f4dea1d86bfc265890e` |
+| 发布身份 | **`v0.1.69` 已公开**：annotated tag `80d8d37b400297fea35cf8a34c52bad6a4c5c1a0` → 剥离 **`959b88c72ecbc365877634f12bf710e65a4db75d`**；[Release](https://github.com/Piggy-Cat-bit-shadow/JiejieBox/releases/tag/v0.1.69) ID `497906368`，createdAt `2026-12-26T01:15:37Z`，publishedAt **`2026-12-26T01:16:19Z`**，`isDraft=false`、`isPrerelease=false`，11 项附件共 472,060,999 B；正文 API 13,547 UTF-8 bytes、SHA256 `272e3f493c20ffcfbec009b016aa00a325d365375598c4890b3e25711941a4d0`（与 tag CHANGELOG 经 `release-notes.py` 提取一致） |
+| 发布时范围 | `v0.1.68^{}..v0.1.69^{}` = **114 commits**（first-parent 114、merge 0），**218 files / +28,299 −1,121**；13 Go pin + 3 clients + nested Dashboard；最终 runtime 为 r8 签收 `fb760e7bef6c57f1be7369a755c7eddb60481d6d`，其后仅发布输入/证据接线（Android `f39c96c` 版本号、pin/selector proof、Apple CI 测试 env 接线），不计运行时变化 |
+| pin 来源 | `v0.1.69^{}:release/source-lock.json`（blob `d4c9614f…`）：13 Go + 3 clients；`clients/android=f39c96c3d4f280a359c5627eb15601fbde0ab465`（0.1.69/757，双 ABI producer `fb760e7be`），`clients/apple=e16ed4ed5a48959af049e1724661a5d66a0bb896`；逐条见下方 [v0.1.69 正式依赖 pin](#v0.1.69-正式依赖-pin13-go--3-clients另列嵌套-dashboard) |
+| 发布运行/下游 | `Kernel release` **51873321192 attempt 1 success**；审批 run `51873203139` 产生 annotated `release-approval/v0.1.69` `3a197326b262c53f5c0a429060a30fd312cbda50`（approved_at `2026-12-26T00:49:36Z`）。Satelite **excluded**；iPhone TestFlight preflight `51876497328` attempt1 success（仅 probe）、upload `51876701617` attempt1 success，build `202612260920`，durable receipt `f448511c…` state `uploaded`、upload_exit=0、uploaded_at `2026-12-26T01:30:08Z`；**ASC processing/内部测试组未读回（not-checked）**；macOS TestFlight 本轮未执行；版本页 **FILLED** |
+| 广泛 Production Baseline | 仍为 `0.1.45` 的 `3032ca5199dbd151be0b2cd006fba191b87cc1e8`（历史完整校准点）；本轮为 v0.1.69 版本范围刷新，不宣称全库/全模块重审完成 |
+
 ## v0.1.68 发布身份（2026-12-25）
 
 v0.1.68 已于 2026-12-25T04:33:15Z 公开，11 项附件，Satelite 按审批排除。TestFlight 最终结果待回读。正式 tag 剥离到 `d684aa66b436b0537abc4add23edcf69c2b2e425`。正式锁与文档更新基点 `aba6caacfc` 的锁一致。发布后有工作流修订，代码变更范围按正式 tag 计算。详见 [发布事实](modules/ci-release.md)、[版本页](releases/v0.1.68.md) 和 [消费表](modules/child-repositories.md)。模块级全库校准仍保留历史基线。
@@ -43,9 +54,9 @@ v0.1.65 tag 树的发布锁**（发布时 10 条 Go pin；当前 13 条，另 3 
 | 发布时范围 | 2026-12-16 的 `v0.1.65`：iPhone 自签配置导入（副本模式/沙盒暂存/安全读取）、Hako UI 接线与全面审计修复、三轮 Codex 复审修复、Android 0.1.65/753 锁与双 ABI AAR 绑定；发布时 Go pin 10 条与 0.1.64 相同，Apple `7931887adec1`/Android `f58052134250`；168 行内容完整性 `CONTENT-COMPLETE=NO`。这些是发布历史，不是当前消费 pin |
 | 候选知识目标 | 当前 `testing` 候选是上节 `605d24e228`（版本 0.1.66，未发布）；v0.1.65 发布树为 `569dcc2f…`。客户端消费以当前 `release/source-lock.json` 与下表为准；真机 `IOS-FI-01`/`IOS-FI-04` 仍 `NEEDS_DEVICE` |
 
-### v0.1.69 候选当前消费 pin（13 Go + 3 clients，另列嵌套 Dashboard；未发布）
+### v0.1.69 正式依赖 pin（13 Go + 3 clients，另列嵌套 Dashboard）
 
-> **2026-12-26：** 下表已按当前 `0.1.69` 候选 `04831755a97ae0483d4ba6410d7a42cf9984bf1f` 的 `release/source-lock.json` 更新 sing、sing-tun 与 Apple 三行；它是候选消费，不是 `v0.1.68` 正式 tag 的发布锁。v0.1.68 的发布 pin 以 `v0.1.68^{}:release/source-lock.json` 为准。最终 `v0.1.69` tag 回读后，仍须核对发布锁并推进相应入口。
+> **来源：`v0.1.69^{}:release/source-lock.json`（blob `d4c9614fe903e0491b224f4dea1d86bfc265890e`），不是树 tip。** 相对 `v0.1.68^{}` 的发布锁，sing、sing-tun、clients/apple 前进，clients/android 从 `319ec9bc…` 前进到 `f39c96c3…`（仅发布版本号）；其余 pin、Cronet 原生层、Desktop 与 nested Dashboard 均同前。最终 tag 及锁已回读，逐条见下方表。
 
 | 模块 | pin | 说明 |
 |---|---|---|

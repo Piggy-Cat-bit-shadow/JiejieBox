@@ -1,8 +1,8 @@
 # Apple 自签、命令通道与本地回环（Apple self-signing, command channel and loopback）
 
-## 2026-12-26 v0.1.69 候选：Power Report 默认开启与隔离残稿（pin `e16ed4e`）
+## 2026-12-26 v0.1.69 正式发布：Power Report 默认开启与隔离残稿（pin `e16ed4e`）
 
-Apple `e16ed4ed5a48959af049e1724661a5d66a0bb896` 是 v0.1.69 的候选消费（未发布，最终树待回读）。`Library/Shared/DiagnosticDefaults.swift` 在 `TESTFLIGHT` 或 `SELFSIGN` 编译的 iPhone 分发中把 Power Report 默认设为 true，使首次启动即可能落盘；普通/App Store/Debug 仍默认 false，已存的显式 false 或 true 保持优先，OOMKiller/Recorder 开关是另一项。[Power Report 专题](power-report-diagnostics-0169.md) 记录同 pin 的预览保头尾、隔离草稿列表/导出、Power-only 状态副本、PacketFlow 旧代围栏和按有效预算低水位停止读取。Apple 修改仅有 host/Swift shim 与静态证据，无 Apple SDK、Xcode 或真机；最终 tag、签名/构建回执和 ASC 状态待发布读回。[子仓库消费](child-repositories.md)。
+Apple `e16ed4ed5a48959af049e1724661a5d66a0bb896` 是正式 v0.1.69 的发布 pin。`Library/Shared/DiagnosticDefaults.swift` 在 `TESTFLIGHT` 或 `SELFSIGN` 编译的 iPhone 分发中把 Power Report 默认设为 true，使首次启动即可能落盘；普通/App Store/Debug 仍默认 false，已存的显式 false 或 true 保持优先，OOMKiller/Recorder 开关是另一项。[Power Report 专题](power-report-diagnostics-0169.md) 记录同 pin 的预览保头尾、隔离草稿列表/导出、Power-only 状态副本、PacketFlow 旧代围栏和按有效预算低水位停止读取。v0.1.69 Release 的 Apple libbox 与 `jiejie-ios-selfsign-unsigned-0.1.69.ipa` 已公开且资产回读通过；Apple 修改仍只有 host/Swift shim 与静态证据，无 Apple SDK、Xcode 或真机。正式 iOS TestFlight 已上传（build 202612260920，Apple transport 接受），`asc.state=not-checked`，ASC 处理/测试组未读回，macOS TF 未执行。[子仓库消费](child-repositories.md)。
 
 ## 2026-12-16 发布后：iPhone 自签配置导入与 Hako UI 审计修复（Apple pin `7931887`）
 

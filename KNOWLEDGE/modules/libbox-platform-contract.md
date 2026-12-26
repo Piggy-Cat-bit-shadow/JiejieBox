@@ -1,8 +1,8 @@
 # libbox 与平台契约（libbox and the platform contract）
 
-## v0.1.69 候选诊断接口口径（未发布，`04831755a9`）
+## v0.1.69 正式诊断接口口径（`959b88c72ecb`）
 
-本版报告/诊断字段是 schema v2 的加性扩展，不把旧报告缺失字段补成 0；`SetupOptions` 字段列表未变。Power Report 默认值变化在 Apple 客户端 `clients/apple@e16ed4e`（仅 iPhone TestFlight/自签默认 true，已保存选择优先），不是 Go 层改默认。新增的 `oom.*`、`memoryDiagnostics`、`resourceSnapshot`、`PowerReportOptions.MemoryPressure`、OOM snapshot/dump 预算与残稿状态详见 [Power Report 与内存诊断](power-report-diagnostics-0169.md)；P0/P1 已在当前候选 048 修复并有 host 残余成本披露，仍需最终复验、真实 tag/CI/批准与发布回读，不能把 host 证据当设备收益。
+本版报告/诊断字段是 schema v2 的加性扩展，不把旧报告缺失字段补成 0；`SetupOptions` 字段列表未变。Power Report 默认值变化在 Apple 客户端 `clients/apple@e16ed4e`（仅 iPhone TestFlight/自签默认 true，已保存选择优先），不是 Go 层改默认。新增的 `oom.*`、`memoryDiagnostics`、`resourceSnapshot`、`PowerReportOptions.MemoryPressure`、OOM snapshot/dump 预算与残稿状态详见 [Power Report 与内存诊断](power-report-diagnostics-0169.md)；P0/P1 修复与 host 残余成本已按最终 `v0.1.69` 记录，host 证据不等于设备收益。最终发布 tag 为 `v0.1.69` → `959b88c72ecb`，发布事实见 [ci-release](ci-release.md)。
 
 ## 0.1.64 平台契约增量（sing-ffi 后）
 

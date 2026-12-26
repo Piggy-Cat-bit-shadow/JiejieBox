@@ -1,8 +1,8 @@
-# v0.1.69 Power Report 与内存诊断（未发布候选）
+# v0.1.69 Power Report 与内存诊断
 
-> **范围固定点：`04831755a97ae0483d4ba6410d7a42cf9984bf1f`，2026-12-26。** 本页只记录候选源码行为与宿主证据，不是 v0.1.69 已发布的事实。最终 tag、发布树、附件、运行与下游回执待回读；最终 root 还可能在 048 后新增观察/Android bind 提交。
+> **正式发布树：`v0.1.69` → `959b88c72ecbc365877634f12bf710e65a4db75d`，2026-12-26T01:16:19Z 公开。** 本页描述该 tag 的源码行为、host 证据与发布时边界；最终 `source-lock` blob `d4c9614fe903e0491b224f4dea1d86bfc265890e`，运行时由 Codex r8 签收 `fb760e7bef6c57f1be7369a755c7eddb60481d6d`，之后到 M 仅发布输入/证据接线（非运行时变化）。发布事实见 [ci-release.md](ci-release.md)。
 >
-> **审阅状态（2026-12-26）：** 用户最终审核为**架构方向通过、工程实现有条件通过**，不改顶层架构、只做小范围收尾。8d 复审的 P0（诊断关闭后 gate details 仍格式化）已由 `dde4f599c4` 修复并在 delta7 独立复验：gate 在 `attempt==nil` 只做 predicate，各分支 **0 alloc/0 B**；diagnostics-on 条件文本/顺序不变。P1 见 [内存回收专题](memory-reclaim-closed-loop-0169.md) 的已修说明（`cc80cd1448`、`7650e9edcd`、`6d5e8671b3`）。**P0 修复不等于全路径零分配或零成本**：实际 no-observer poll 仍有 planner 的 3 alloc/312 B；4 MiB 是磁盘预算不是 RSS。诊断/报告只读，架构与 host 证据不能证明设备内存收益或长期稳定；最终签收/CI仍待回读。
+> **审阅状态（2026-12-26）：** 用户最终审核为**架构方向通过、工程实现有条件通过**；8d 复审的 P0（诊断关闭后 gate details 仍格式化）已由 `dde4f599c4` 修复并在 delta7 独立复验：gate 在 `attempt==nil` 只做 predicate，各分支 **0 alloc/0 B**；diagnostics-on 条件文本/顺序不变。P1 与阈值/授权最后由 `cc80cd1448`、`7650e9edcd`、`6d5e8671b3`、`0122fbe23e`、`dfad28dcf7`、`fb760e7bef` 等收敛。**P0 修复不等于全路径零分配或零成本**：no-observer poll 仍有 planner 的 3 alloc/312 B；4 MiB 是磁盘预算不是 RSS。诊断/报告只读，架构与 host 证据不能证明设备内存收益或长期稳定。
 
 ## 1. 从 v0.1.68 的报告到本版加性诊断
 
@@ -52,4 +52,4 @@ v0.1.68 已有 Power Report v2、OOM timeline 和初步 MemoryDirector 记录；
 
 **策略归属：** 26 MiB ordinary 评估线、zeroIdle/quiet 的 23 MiB 例外、30 MiB Armed 下允许 DNS/TUN 明确空闲候选、关键 `FreezeReadGrowth` 仅 Critical 等实现边界详见 [内存回收专题](memory-reclaim-closed-loop-0169.md) §1A/§4。它们是用户最终裁决的本版策略，不是只读诊断调整；仍不改变 Power Report 的 OOM/诊断默认之外的用户配置默认。
 
-**未验边界（DEVICE-01）**：以上是 Windows/Go host 测试、Swift shim 或静态验证能覆盖的范围；没有 Apple SDK/Xcode/真机，未证明 iPhone NetworkExtension 的 PacketFlow 真正 apply/freeze/cap/drain/resume、Jetsam/footprint、24/72/7 日墙钟、真实断电/ENOSPC/短写、OS 物理退页或长期功耗。Power Report 开启后的采样/aux/Swift 队列成本仍需真机测量；host 成本数字不是设备功耗。Android v0.1.69 AAR/绑定也尚未完成，[child-repositories.md](child-repositories.md) 和发布草稿保留此缺口。验收应把架构/权责、实现完整性、运行效率、内存收益与长期稳定分开；诊断能帮助定位不等于回收有净收益。
+**未验边界（DEVICE-01）**：以上是 Windows/Go host 测试、Swift shim 或静态验证能覆盖的范围；没有 Apple SDK/Xcode/真机，未证明 iPhone NetworkExtension 的 PacketFlow 真正 apply/freeze/cap/drain/resume、Jetsam/footprint、24/72/7 日墙钟、真实断电/ENOSPC/短写、OS 物理退页或长期功耗。Power Report 开启后的采样/aux/Swift 队列成本仍需真机测量；host 成本数字不是设备功耗。v0.1.69 的 Android 双 ABI 绑定与公开 SFA APK 已有最终发布证据，见 [child-repositories.md](child-repositories.md) 与 [ci-release.md](ci-release.md)；这不替代真机 VPNService/Doze 等设备验证。验收应把架构/权责、实现完整性、运行效率、内存收益与长期稳定分开；诊断能帮助定位不等于回收有净收益。

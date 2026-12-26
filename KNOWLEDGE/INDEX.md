@@ -1,10 +1,11 @@
 # 知识索引：按任务查找文档（Knowledge index — route first, read narrowly）
 
-## 2026-12-26 v0.1.69 候选专题入口（未发布，`04831755a9`）
+## 2026-12-26 v0.1.69 正式发布入口（`959b88c72ecb`）
 
-- [内存回收闭环（未发布候选）](modules/memory-reclaim-closed-loop-0169.md)：Director ordinary 决策权、单执行器与四层计量、DNS 512 KiB 量子、TUN 生命周期/增长门、Flow/carrier/reference 与 sing BufferObserver 边界。
-- [Power Report 与内存诊断（未发布候选）](modules/power-report-diagnostics-0169.md)：启动/动作/反弹事件、资源快照、报告预算续段、压力降级、残稿读取/导出与 iPhone TF/自签默认开启。
-- 这不是公开版入口；8d 复审的 P0/P1 与用户 26 MiB/Armed 策略裁决已进入候选，仍须保留 host 残余成本与无设备收益证据的边界，最终 tag/发布事实待回读。正式发布仍以 [v0.1.68 页](releases/v0.1.68.md) 和 [发布索引](releases/README.md) 为准。
+- [本版变化、依赖与发布边界](releases/v0.1.69.md) · [发布事实与下游状态](modules/ci-release.md) · [正式发布索引](releases/README.md)
+- [内存回收闭环](modules/memory-reclaim-closed-loop-0169.md)：Director ordinary 决策权/结果责任、P1 pending 证据、26 MiB 与 23 MiB 例外、Armed DNS/TUN 权限、实测触发授权、DNS 5s 冷却+512KiB 保留、TUN 生命周期/读增长与 sing BufferObserver。
+- [Power Report 与内存诊断](modules/power-report-diagnostics-0169.md)：启动/动作/反弹事件、资源快照、预算续段、压力降级、残稿读取/导出与 iPhone TF/自签默认开启；P0 gate 0 分配、planner 残余成本及 4MiB 磁盘预算边界。
+- 最终 runtime 为 Codex r8 签收的 `fb760e7be`（r10 签收发布接线 M）；`Kernel release` `51873321192` attempt 1 success，11 项附件/Release 已公开。iPhone TF 上传 `51876701617` success、durable receipt uploaded（build `202612260920`；ASC 未读），macOS TF 未执行，Satelite excluded；DEVICE-01/物理 RSS/长期稳定仍未验。
 
 ## 2026-12-25 v0.1.68 正式发布入口
 

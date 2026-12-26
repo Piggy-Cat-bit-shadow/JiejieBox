@@ -1,10 +1,14 @@
 # 验收索引（Acceptance index）
 
-## v0.1.69 候选核验（未发布，`04831755a9`）
+## v0.1.69 正式发布验收（`959b88c72ecb`，2026-12-26）
 
-这只固定候选期 host 范围，**不是 v0.1.69 已发布、最终 CI 通过或真机验收**。可复核的真实记录包括：`RETURN-delta6.md` 的 no-layer 17/17 host PASS、同组 race 17/17 无 DATA RACE 与 18 事件归档回读；`RETURN-delta7.md` 对 `dde4` 的 gate 10 项 off 分支 0 alloc/0 B 及 on golden 文本/顺序一致、`cc80` 的 pending 12/12 + race 的真实 poll 红绿；`POLICY/RETURN.md` 记录 26 MiB/Armed 策略、全 `service/oomkiller` exit 0（213.547s）、`dns` exit0、定向 race exit0。早期 22 键台账为 16 `PASS_HOST` / 5 `PARTIAL` / 1 `BLOCKED_DEVICE`，不能写成全 PASS。**残余：no-observer 实际 poll 3 alloc/312B（planner）、observer-on 成本更高、light snapshot host GC-off ~369B/goroutine TotalAlloc（4MiB 是磁盘预算不是 RSS）**；P0/P1 已按用户最终补充修复，不能声称全路径零成本和收益。delta8/最终 exact-SHA CI/批准仍待回读。[内存专题](modules/memory-reclaim-closed-loop-0169.md)§6 给出来源/重跑入口，[诊断专题](modules/power-report-diagnostics-0169.md)§3/§5 给出成本与设备边界；`DEVICE-01` 仍 `BLOCKED_DEVICE`，Android v0.1.69 AAR/绑定与 Satelite/TF 面未完成。
+[版本页](releases/v0.1.69.md) 固定 tag `v0.1.69` object `80d8d37b400297fea35cf8a34c52bad6a4c5c1a0` → peeled `959b88c72ecbc365877634f12bf710e65a4db75d`，2026-12-26T01:16:19Z 公开、11 项附件（472,060,999 B）、Satelite excluded；`Kernel release` `51873321192` attempt 1 的必需 jobs 成功，真实 `release-approval/v0.1.69` 对象 `3a197326b262c53f5c0a429060a30fd312cbda50` 由 run `51873203139` 产生并绑定 M。最终 runtime 经 Codex r8 签收 `fb760e7bef6c57f1be7369a755c7eddb60481d6d`，M 的发布接线经 r10 签收。发布事实见 [ci-release.md](modules/ci-release.md)。
 
-**验收分栏（用户 2026-12-26 最终意见）：** 架构与权责设计方向通过；工程实现为“有条件通过”，P0/P1 与 26 MiB/Armed 策略已在候选测试中落实，仍须完成最终复验与真实 CI；运行效率尚未充分证明；内存收益与长期稳定待运行验证。不得用架构升级、静态/host 证据或统一 ActionID 替代设备内存效果证明；验收应分别回答 Director 是否对机会处置/失败换手段/低收益升级/完成后继续/压力恢复负责，以及危机执行后是否归还控制、资源预算变化、未完成义务与下一步问题。
+- **host/源码验收（固定 `fb760e7b` / `959b88c7`）：** delta6 的 no-layer 17/17 host PASS 与同一归档 18 事件；delta7 的 gate off 分支 0 alloc/0 B、on 文本/顺序一致、pending 12/12+race；delta8 的 below-resume flake 定位于 host goroutine/quiet 噪声并由 b07a test-only 消噪（非产品回退）；delta10/11 的实测授权（38 forecast 不授权 reset/Flow，40 实测至多一次，35 保持/34 退出）、Guard cover 只读一次及 `Finish` 清账、Armed DNS 5s 冷却/512KiB 保留均 PASS；Codex r8 在 `fb760e7b` 签收，r10 签收 M。26 MiB ordinary、23 MiB zeroIdle/quiet 例外，Armed DNS/TUN，Armed TUN 只 idle 不 freeze，旧 Critical permit 不入 Armed；`eligible-not-selected`/own in-flight 等 P1 规则保留。
+- **运行成本/边界：** P0 gate 已修但有残余——no-observer 真实 poll 约 3 alloc/312 B 在 planner，observer-on 约 22 alloc/2.7KB，PowerReport sample ~21µs/3.7KB/49 alloc，Critical 只抑制 CPU profile/自动六 profile 而不阻止周期采样；light snapshot host GC-off ~369B/goroutine TotalAlloc（4MiB 是磁盘预算非 RSS）。早期 22 键台账的 16 `PASS_HOST`/5 `PARTIAL`/1 `BLOCKED_DEVICE` 不透支到本版全项；最终 release CI/审批与公开回读为 `VERIFIED_CI`，不是设备验收。
+- **下游/未验：** Satelite excluded；iPhone TestFlight source=release preflight `51876497328` attempt1 success（仅 probe）、upload `51876701617` attempt1 success（build `202612260920`，authorize 与 sign/export/upload 成功）；durable receipt `f448511c…` 最终 `ios.state=uploaded`、upload_exit=0、uploaded_at `2026-12-26T01:30:08Z`，**已上传，Apple transport 接受；ASC processing/内部测试组 `asc.state=not-checked`，不能写 processed/测试者可用**；macOS TestFlight 本轮未执行（审批覆盖但未运行）。`DEVICE-01` 仍 `BLOCKED_DEVICE`：无 Apple SDK/真机，未证明物理退页、原生堆归因、长期稳定或内存净收益。
+
+**验收分栏（用户 2026-12-26 最终意见）：** 架构与权责设计方向通过；工程实现“有条件通过”，发布前要求已按最终候选闭合；运行效率只部分证明，内存收益与长期稳定仍待真机运行数据。不得用架构升级、静态/host 证据或统一 ActionID 替代设备内存效果证明；验收分别回答 Director 对机会处置/失败换手段/低收益升级/完成后继续/压力恢复的责任，以及危机执行后归还控制、资源预算变化、未完成义务与下一步问题的边界。
 
 ## v0.1.68 专项核验（d684aa66）
 

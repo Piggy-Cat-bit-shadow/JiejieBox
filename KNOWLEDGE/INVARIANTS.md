@@ -1,8 +1,9 @@
 # 不变量（Invariants）
 
-## v0.1.69 候选回收与诊断边界（未发布，`04831755a9`）
+## v0.1.69 回收与诊断边界（正式 `959b88c72ecb`）
 
 - **普通回收决策权可转，执行与安全边界不转。** 只有 NE 且 Director 已接线时 ordinary-layered-reclaim 由 Director 选择；仍复用唯一执行器/claim/分层实现，`zeroIdle`、`quiet`、crisis、post-close 与未接线路径保留原归属。一次动作只能有一份 action ID 与分层结果；无层执行、缺测、自然 footprint 下降或迟到旧代不得冒充 owner 释放，不计 `creditedBytes`，不得无故消耗低收益机会或危机 latch。canonical NE 的 ordinary 评估线是 26 MiB（仅限 `resume==23 MiB` 的标准 ladder）；zeroIdle 持续空载 10s 与 quiet 保留 23 MiB 生命周期例外；30 MiB Armed、35 MiB 退出、40 MiB 危急触发/GOMEMLIMIT、512 KiB/30s 不变；Normal 26–29 MiB 只有 ordinary，DNS/TUN 从 Armed 起（明确空闲、不含 handed/in-use、不得在 Armed freeze），Flow retire/carrier/network reset/runtime GC 仍 Critical。
+- **预测不是破坏授权。** 增长率预测/未测系统压力只可提升 effective warning/admission；网络重置与主动 Flow 退役的首次授权必须来自新鲜实测达到触发线。38/39 MiB 预测只能走 Armed 安全保护（DNS/TUN），不得退役 Flow/重置；实测 40 MiB 同一 episode 至多一次，35 MiB 保持、34 MiB 退出。forecast-only Guard early idle-owner shed 一次，不能留下永远不 Finish 的 deferred cover；实测授权 crisis 的 cover 必须 `Finish(true/false)` 恰一次。Armed DNS 成功/部分续作仍受 5s SuccessCooldown，至少保留 512 KiB 缓存（Used≤512KiB 不再出候选）；Critical 仍可紧急续作至 0/Normal 恢复。
 - **权力与结果责任成对。** Director 接手 ordinary 后必须对机会是否被处置、失败后换手段、低收益后升级、完成后继续、压力解除后恢复负责；危机路径可独立紧急执行，但结束后必须交还资源/预算变化、未完成义务和下一步问题，失效旧状态不能继续支配新代。子系统是资源管理第一责任人，中央调度不替代 owner 释放或掩盖其开销。用户最终审核为“架构方向通过、工程实现有条件通过”，不是实现/收益验收通过。
 - **详细观测是只读，未知不是零。** `detailsSampled=false` 不代表没有候选；DNS ledger、TUN 逻辑容量、GrowthBudget units、copy requested/backing、`creditedBytes` 不得相加成 RSS/物理页。copy capacity 只在显式 opt-in、最终 Release 的 userspace stream read buffer 范围内实测；splice/packet/writer-private/pool 与原生的归因缺口保留。报告关闭、续段、压力降级必须保留 complete 的真实性。
 - **P0/P1 修复后的边界。** gate 的 diagnostics-off 分支须只在 `record` 时构造文本，保持 on 文本/顺序与谓词短路；实际 no-observer poll 仍可有 planner 的 3 alloc/312B，禁止宣称全路径零分配。普通机会在 gate 关闭/busy/独立候选排序中保留，只有选中才消费；显式拒绝/低收益/耗尽、回升、退出普通带、zeroIdle、legacy cooldown、crisis/pressure/postclose/stop、代际/policy/budget 变化按设计失效；自身 ordinary 在飞不得把自己的 drop 排为第二条。详见 [内存回收专题](modules/memory-reclaim-closed-loop-0169.md) §2A、[诊断专题](modules/power-report-diagnostics-0169.md) §3。

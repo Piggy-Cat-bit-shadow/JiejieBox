@@ -1,21 +1,21 @@
-## 开发入口（Development entry, 2026-12-25）
+## 开发入口（Development entry, 2026-12-26）
 
 这是 fork 的知识库入口。**先区分以下五项**：读任何结论前，先确认它属于哪一档；混用这四档是本知识库
 历史上最主要的错误来源。
 
 | 身份 | 当前值 | 说明 |
 | --- | --- | --- |
-| **公开版**（public release） | `v0.1.68`（2026-12-25） | v0.1.68 已于 2026-12-25T04:33:15Z 公开，11 项附件，Satelite 按审批排除。TestFlight 最终结果待回读。 [版本页](releases/v0.1.68.md) · [发布事实](modules/ci-release.md) |
-| **当前验收目标（快照）** | `v0.1.68` · `d684aa66b436b0537abc4add23edcf69c2b2e425` | 发布锁含 13 Go 模块、3 个客户端与嵌套 Dashboard。[链式代理与内存管理](modules/chain-and-memory-0168.md) · [基线](BASELINE.md) |
-| **知识分支的校准快照（不是最新发布）** | 本知识分支的模块级校准基于公开 `v0.1.66` 树 **`1d02244078`**；Apple `aaa52c0f6103…`、Android `3bf73ae12466…`、Desktop `15ba7327a661…`、nested dashboard `1822cfc4f591…`、Cronet root/all `86ab484d435f`、sing-quic `e70ba9003b00` | 这一档是历史固定树，不是最新发布或未来 `testing` tip；v0.1.68 的发布事实已补，但没有据此重做全部模块级校准。逐条 pin 与当前消费以 [BASELINE](BASELINE.md) / `release/source-lock.json` 为准。 |
+| **公开版**（public release） | `v0.1.69`（2026-12-26） | v0.1.69 已于 2026-12-26T01:16:19Z 公开，11 项附件，Satelite 按审批排除；iPhone TestFlight 已上传（Apple transport 接受，ASC 处理/测试组未读回），macOS TestFlight 本轮未执行。[版本页](releases/v0.1.69.md) · [发布事实](modules/ci-release.md) |
+| **当前验收目标（快照）** | `v0.1.69` · `959b88c72ecbc365877634f12bf710e65a4db75d` | 发布锁含 13 Go 模块、3 个客户端与嵌套 Dashboard。[内存回收闭环](modules/memory-reclaim-closed-loop-0169.md) · [Power Report 与内存诊断](modules/power-report-diagnostics-0169.md) · [基线](BASELINE.md) |
+| **知识分支的校准快照（不是最新发布）** | 本知识分支的模块级校准基于公开 `v0.1.66` 树 **`1d02244078`**；Apple `aaa52c0f6103…`、Android `3bf73ae12466…`、Desktop `15ba7327a661…`、nested dashboard `1822cfc4f591…`、Cronet root/all `86ab484d435f`、sing-quic `e70ba9003b00` | 这一档是历史固定树，不是最新发布或未来 `testing` tip；v0.1.69 的发布事实已补，但没有据此重做全部模块级校准。逐条 pin 与当前消费以 [BASELINE](BASELINE.md) / `release/source-lock.json` 为准。 |
 | **v0.1.66 核验范围（历史快照）** | 五项内核判据（U10 / F12·F10 / H3-08 / R1-02 / F01）经独立复核通过；Android 双 ABI 装配与消费入口经定向复审通过 | 这是 v0.1.66 的已审核范围，不自动外推到后续版本；范围之外一律按未验处理，见下 |
 | **生产基线**（production baseline：模块校准的历史点） | `0.1.45` 源码目标 `3032ca5199dbd151be0b2cd006fba191b87cc1e8`；`v0.1.47`–`v0.1.59` 的模块级校准（2026-12-02 窗口） | 归档性质，见本节之后的各历史窗口 |
 
-### v0.1.69 未发布候选专题（2026-12-26）
+### v0.1.69 正式发布专题（2026-12-26）
 
-当前源码候选 `04831755a97ae0483d4ba6410d7a42cf9984bf1f` 已做本版范围模块刷新：[内存回收闭环](modules/memory-reclaim-closed-loop-0169.md) · [Power Report 与内存诊断](modules/power-report-diagnostics-0169.md)。草稿保留在发布证据目录而不进正式索引；本页公开版仍为 `v0.1.68`。8d 复审的 P0/P1 及用户 26 MiB/Armed 策略裁决已进入候选（`dde4f599c4`、`cc80cd1448`、`7650e9edcd`、`6d5e8671b3`、`6bf29adc2e`），但仍有 host 残余成本与设备收益边界，最终 root、tag、lock、CI、附件与下游回执尚未回读，不得把该候选专题当成已发布或收益已证。
+已发布 `v0.1.69` 的 annotated tag `80d8d37b400297fea35cf8a34c52bad6a4c5c1a0` 剥离到 `959b88c72ecbc365877634f12bf710e65a4db75d`，Release 于 2026-12-26T01:16:19Z 公开、11 项附件、Satelite excluded。本版范围模块已刷新：[内存回收闭环](modules/memory-reclaim-closed-loop-0169.md) · [Power Report 与内存诊断](modules/power-report-diagnostics-0169.md) · [版本页](releases/v0.1.69.md) · [发布事实](modules/ci-release.md)。r8 签收最终 runtime `fb760e7be`，r10 签收发布接线 M；正式 CI `51873321192` attempt 1 成功。P0/P1 与 26 MiB/Armed 策略已修并保留 host 成本边界；iPhone TestFlight 上传 run `51876701617` 成功、durable receipt 已读回 `uploaded`（build `202612260920`；ASC 处理/测试组未读回），macOS 本轮未执行。架构/实现/效率/收益分开，设备内存净收益仍未知。
 
-**明确未验**（不得据本知识库推断为已验）：Apple 客户端 pin `aaa52c0f6103` 的真机行为（`IOS-FI-01`/`IOS-FI-04` 保持 `NEEDS_DEVICE`，用户已明确批准该边界发布）、macOS native-TUN 设备行为、arm64 真机与 Doze、官方服务端互通、TestFlight 的 App Store Connect 处理完成与内部测试组可用；
+**明确未验**（不得据本知识库推断为已验）：Apple 客户端 pin `e16ed4e` 的真机行为（`IOS-FI-01`/`IOS-FI-04` 保持 `NEEDS_DEVICE`）、macOS native-TUN 设备行为、arm64 真机与 Doze、官方服务端互通、iPhone TestFlight 的 App Store Connect 处理完成 / 内部测试组可用（已上传仅到 transport 层；macOS TestFlight 本轮未执行）；
 Android 客户端的真实设备安装/VPNService 行为，以及 Desktop/dashboard 的真机/打包运行行为。
 `SKIP` 不算 `PASS`。`v0.1.65` 的**公开发布**本身已有回读证据（tag annotated `7e173279` → 剥离 `569dcc2f`、11 项附件、
 `Kernel release` run `49871963508` attempt 2、Satelite run `49880813613` 与 TestFlight upload run `49881149445`），

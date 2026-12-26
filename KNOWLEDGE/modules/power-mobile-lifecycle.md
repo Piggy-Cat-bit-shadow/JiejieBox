@@ -1,8 +1,8 @@
 # 功耗与移动端生命周期（Power and mobile lifecycle）
 
-## v0.1.69 候选作用域（2026-12-26，未发布）
+## v0.1.69 作用域（2026-12-26 正式发布）
 
-固定源码快照为 `04831755a97ae0483d4ba6410d7a42cf9984bf1f`（`0.1.69` 候选；最终 tag/发布事实待回读）。本版把 NE ordinary drop/shrink 的选择权交给已接线的 MemoryDirector，但保留危机、单执行器、owner 许可与 legacy `zeroIdle`/`quiet`；用户最终裁决为 **26 MiB ordinary 评估线（仅 canonical NE）**、zeroIdle 持续空载 10s + quiet 的 **23 MiB 生命周期例外**，30 MiB Armed 下允许 DNS/TUN 明确空闲候选，而 Flow retire/carrier/network reset/runtime GC 仍 Critical；TUN Armed 仅 `ReadSlotBytes+SlabsCached*32KiB`、不含 handed/in-use 且不 FreezeReadGrowth；旧 Critical permit 不得在 Armed 执行 freeze，单 executor/许可/撤销/代际不变。阈值 30/35/40 MiB、GOMEMLIMIT 40 MiB、512 KiB、30s 冷却不变，不新增 manager/executor/状态机。详见 [内存回收闭环](memory-reclaim-closed-loop-0169.md) §1A/§4、[Power Report 与内存诊断](power-report-diagnostics-0169.md)。P0/P1 已在候选修复并保留 host 成本残余；最终复验/真实 CI/设备效果仍待读回，host 测试不等于 DEVICE-01。
+固定源码为正式 `v0.1.69` tag 剥离 `959b88c72ecbc365877634f12bf710e65a4db75d`；最终 runtime 由 Codex r8 签收 `fb760e7bef6c57f1be7369a755c7eddb60481d6d`，之后仅发布输入/接线。本版把 NE ordinary drop/shrink 的选择权交给已接线的 MemoryDirector，但保留危机、单执行器、owner 许可与 legacy `zeroIdle`/`quiet`；用户最终裁决为 **26 MiB ordinary 评估线（仅 canonical NE）**、zeroIdle 持续空载 10s + quiet 的 **23 MiB 生命周期例外**，30 MiB Armed 下允许 DNS/TUN 明确空闲候选，而 Flow retire/carrier/network reset/runtime GC 仍 Critical；TUN Armed 仅 `ReadSlotBytes+SlabsCached*32KiB`、不含 handed/in-use 且不 FreezeReadGrowth；旧 Critical permit 不得在 Armed 执行 freeze，单 executor/许可/撤销/代际不变。**增长率预测只作早期预警/非破坏性保护，不授权网络重置或退役 Flow；首次破坏授权须实测≥40 MiB，已授权危机仍 35 MiB 退出且同 episode 至多一次；Armed DNS 续作保留 5s 冷却与至少512KiB缓存。** 阈值 30/35/40 MiB、GOMEMLIMIT 40 MiB、512 KiB floor、30s 低收益冷却不变，不新增 manager/executor/状态机。详见 [内存回收闭环](memory-reclaim-closed-loop-0169.md) §1A/§4、[Power Report 与内存诊断](power-report-diagnostics-0169.md)。正式 CI 与公开回读见 [ci-release](ci-release.md)；host 残余成本、DEVICE-01、内存收益/长期稳定仍待验证。
 
 ## 0.1.45 按需隧道与回收反馈（2026-11-13 scoped delta）
 

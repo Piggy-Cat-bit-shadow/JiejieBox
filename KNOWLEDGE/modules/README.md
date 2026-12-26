@@ -1,8 +1,8 @@
 # 模块地图 —— 哪个任务该读哪个文件（Module map — which file to read for which task）
 
-## v0.1.69 候选专题（未发布，`04831755a9`）
+## v0.1.69 正式发布专题（`959b88c72ecb`）
 
-[内存回收闭环](memory-reclaim-closed-loop-0169.md)说明 MemoryDirector 接管 NE ordinary 的边界、单执行器与 receipt、DNS 量子、TUN 高压门、延迟重试、Flow/carrier 与引用图；[Power Report 与内存诊断](power-report-diagnostics-0169.md)说明加性事件、资源快照、容量续段、危急降级、残稿读写和 iPhone TestFlight/自签默认开启。候选 048 纳入 8d 复审的 P0/P1 修复与用户 26 MiB/Armed 策略；仍保留 host 成本残余、无设备收益证明与发布待回读边界。仍适用于其固定版本的历史入口：[v0.1.68 链式代理与内存](chain-and-memory-0168.md)、[移动生命周期](power-mobile-lifecycle.md)、[子仓库](child-repositories.md)、[CI 发布](ci-release.md)。
+[内存回收闭环](memory-reclaim-closed-loop-0169.md)说明最终发布的 Director ordinary 权责、26 MiB/23 MiB 例外、实测触发授权、Armed DNS/TUN 权限与有界续作、P1 pending 证据、DNS 量子、TUN 生命周期、Flow/carrier 与引用图；[Power Report 与内存诊断](power-report-diagnostics-0169.md)说明加性事件、资源快照、容量续段、危急降级、残稿读写和 iPhone TestFlight/自签默认开启。正式发布范围见 [v0.1.69](../releases/v0.1.69.md) 和 [ci-release](ci-release.md)；host 残余成本、无设备收益证明、iPhone TF 已上传但 ASC/测试组未读等边界仍保留。仍适用于其固定版本的历史入口：[v0.1.68 链式代理与内存](chain-and-memory-0168.md)、[移动生命周期](power-mobile-lifecycle.md)、[子仓库](child-repositories.md)、[CI 发布](ci-release.md)。
 
 ## v0.1.68 机制入口
 

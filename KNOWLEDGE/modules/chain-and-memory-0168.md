@@ -2,7 +2,7 @@
 
 本页以 `d684aa66b436b0537abc4add23edcf69c2b2e425` 为准。版本变化与发布状态见 [v0.1.68](../releases/v0.1.68.md)。两项改造都涉及资源的使用期限。链式拨号要保留仍在使用的旧节点，内存回收要等持有者确认资源已归还。
 
-> **后续变化（未发布候选）：** v0.1.69 在 `04831755a9` 的回收决策权、26 MiB/Armed 策略、DNS 量子、TUN 生命周期、Flow/carrier、copy capacity 与报告诊断变化见 [内存回收闭环](memory-reclaim-closed-loop-0169.md) 和 [Power Report 与内存诊断](power-report-diagnostics-0169.md)。本页继续固定描述 v0.1.68，不替换其历史证据，也不把候选写成已发布。
+> **后续变化（已发布的 v0.1.69）：** 在 `959b88c72ecb` 的回收决策权、26 MiB/Armed 实测授权策略、DNS 有界续作、TUN 生命周期、Flow/carrier、copy capacity 与报告诊断变化见 [内存回收闭环](memory-reclaim-closed-loop-0169.md) 和 [Power Report 与内存诊断](power-report-diagnostics-0169.md)。本页继续固定描述 v0.1.68，不替换其历史证据。
 
 ## 一次 SOCKS5 UDP 关联如何选路
 
