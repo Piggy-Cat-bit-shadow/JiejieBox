@@ -3304,11 +3304,11 @@
       "repo": "Piggy-Cat-bit-shadow/sing-tun",
       "branch": "dev",
       "tip": "6a832a205f7d53a3a5e870bf92565a14bfcab988",
-      "pin": "026a7fec929e",
+      "pin": "a04f7d006464",
       "relation": "ahead",
       "policy": "update",
       "observed_at": "2026-12-23",
-      "note": "2026-12-27 v0.1.71 M-01 R8 candidate sing-tun 026a7fec929e (v0.9.7-0.20261226170323-026a7fec929e) on fork branch v171/m01-fin-drain; tracked dev 6a832a205f7d, ahead. ReceiveResult now surfaces net.Error.Timeout after drainable FIN so route observers see timeout rather than EOF; splice guard retained. Root pin metadata synchronized; testing stays4d1 until new root pin review. No release."
+      "note": "2026-12-27 WIN-01 independent PASS exact a04f7d006464 (v0.9.7-0.20261226220432-a04f7d006464) on fork branch v171/win01-readicmp; tracked fork dev 6a832a205f7d relation ahead; official SagerNet dev d50/main098 contain upstream 580ba1550030. ReadICMP uses net.IPConn.ReadFromIP payload-only for IPv6 ipConn so Windows zero control-buffer ancillary truncation no longer blocks replies; other paths unchanged. Includes signed M-01 R8 026a ancestry. Root pin metadata synchronized for fresh pin review; testing stays88b until exact authorization. No release."
     },
     {
       "repo": "Piggy-Cat-bit-shadow/sing-quic",
