@@ -4,26 +4,81 @@ import (
 	"encoding/binary"
 	"io"
 	"math/rand"
+	"net"
+	"sync"
+	"sync/atomic"
 
 	"github.com/sagernet/sing/common/buf"
 	"github.com/sagernet/sing/common/bufio"
 	N "github.com/sagernet/sing/common/network"
 	"github.com/sagernet/ws"
+	"github.com/sagernet/ws/wsutil"
 )
 
 type Writer struct {
-	writer   N.ExtendedWriter
-	isServer bool
+	writer      N.ExtendedWriter
+	isServer    bool
+	writeAccess sync.Mutex
+	closed      atomic.Bool
 }
 
 func NewWriter(writer io.Writer, state ws.State) *Writer {
 	return &Writer{
-		bufio.NewExtendedWriter(writer),
-		state == ws.StateServerSide,
+		writer:   bufio.NewExtendedWriter(writer),
+		isServer: state == ws.StateServerSide,
 	}
 }
 
+func (w *Writer) state() ws.State {
+	if w.isServer {
+		return ws.StateServerSide
+	}
+	return ws.StateClientSide
+}
+
+// WriteMessage writes one complete masked (client) or unmasked (server) binary
+// frame. WebSocket control responses, data frames and the close frame all share
+// writeAccess, so a frame written as a header Write followed by a payload Write
+// cannot be interleaved by another writer.
+func (w *Writer) WriteMessage(p []byte) (int, error) {
+	w.writeAccess.Lock()
+	defer w.writeAccess.Unlock()
+	if w.closed.Load() {
+		return 0, net.ErrClosed
+	}
+	if err := wrapWsError(wsutil.WriteMessage(w.writer, w.state(), ws.OpBinary, p)); err != nil {
+		return 0, err
+	}
+	return len(p), nil
+}
+
+// WriteRaw writes pre-encoded WebSocket frame bytes (used by wsutil's control
+// frame handler for pong and close responses) under the same serialization as
+// ordinary data writes.
+func (w *Writer) WriteRaw(p []byte) (int, error) {
+	w.writeAccess.Lock()
+	defer w.writeAccess.Unlock()
+	if w.closed.Load() {
+		return 0, net.ErrClosed
+	}
+	return w.writer.Write(p)
+}
+
+type rawFrameWriter struct {
+	writer *Writer
+}
+
+func (w rawFrameWriter) Write(p []byte) (int, error) {
+	return w.writer.WriteRaw(p)
+}
+
 func (w *Writer) WriteBuffer(buffer *buf.Buffer) error {
+	w.writeAccess.Lock()
+	defer w.writeAccess.Unlock()
+	if w.closed.Load() {
+		buffer.Release()
+		return net.ErrClosed
+	}
 	var payloadBitLength int
 	dataLen := buffer.Len()
 	data := buffer.Bytes()

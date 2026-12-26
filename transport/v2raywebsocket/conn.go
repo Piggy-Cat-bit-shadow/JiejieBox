@@ -26,10 +26,15 @@ type WebsocketConn struct {
 	reader         *wsutil.Reader
 	controlHandler wsutil.FrameHandlerFunc
 	remoteAddr     net.Addr
+	closeOnce      sync.Once
+	closeErr       error
 }
 
 func NewConn(conn net.Conn, remoteAddr net.Addr, state ws.State) *WebsocketConn {
-	defaultControlHandler := wsutil.ControlFrameHandler(conn, state)
+	wsWriter := NewWriter(conn, state)
+	// Control replies (pong / close acknowledgement) are writes on the same
+	// connection as data frames; route them through the writer serialization.
+	defaultControlHandler := wsutil.ControlFrameHandler(rawFrameWriter{writer: wsWriter}, state)
 	controlHandler := func(header ws.Header, reader io.Reader) error {
 		if header.Length > ws.MaxControlFramePayloadSize {
 			return ws.ErrProtocolControlPayloadOverflow
@@ -47,21 +52,33 @@ func NewConn(conn net.Conn, remoteAddr net.Addr, state ws.State) *WebsocketConn 
 		},
 		controlHandler: controlHandler,
 		remoteAddr:     remoteAddr,
-		Writer:         NewWriter(conn, state),
+		Writer:         wsWriter,
 	}
 }
 
 func (c *WebsocketConn) Close() error {
-	c.Conn.SetWriteDeadline(time.Now().Add(C.TCPTimeout))
-	frame := ws.NewCloseFrame(ws.NewCloseFrameBody(
-		ws.StatusNormalClosure, "",
-	))
-	if c.state == ws.StateClientSide {
-		frame = ws.MaskFrameInPlace(frame)
-	}
-	ws.WriteFrame(c.Conn, frame)
-	c.Conn.Close()
-	return nil
+	c.closeOnce.Do(func() {
+		// Reject new data/control writes before waiting. An already-running
+		// write may be blocked on the socket: expire its write deadline so it
+		// returns and releases writeAccess instead of holding Close forever.
+		c.Writer.closed.Store(true)
+		_ = c.Conn.SetWriteDeadline(time.Now())
+		c.Writer.writeAccess.Lock()
+		defer c.Writer.writeAccess.Unlock()
+		// The expired deadline only interrupted the previous owner. Give the
+		// close frame its own bounded write window.
+		_ = c.Conn.SetWriteDeadline(time.Now().Add(C.TCPTimeout))
+		frame := ws.NewCloseFrame(ws.NewCloseFrameBody(
+			ws.StatusNormalClosure, "",
+		))
+		if c.state == ws.StateClientSide {
+			frame = ws.MaskFrameInPlace(frame)
+		}
+		writeErr := ws.WriteFrame(c.Conn, frame)
+		closeErr := c.Conn.Close()
+		c.closeErr = errors.Join(wrapWsError(writeErr), closeErr)
+	})
+	return c.closeErr
 }
 
 func (c *WebsocketConn) Read(b []byte) (n int, err error) {
@@ -98,12 +115,7 @@ func (c *WebsocketConn) Read(b []byte) (n int, err error) {
 }
 
 func (c *WebsocketConn) Write(p []byte) (n int, err error) {
-	err = wrapWsError(wsutil.WriteMessage(c.Conn, c.state, ws.OpBinary, p))
-	if err != nil {
-		return
-	}
-	n = len(p)
-	return
+	return c.Writer.WriteMessage(p)
 }
 
 func (c *WebsocketConn) RemoteAddr() net.Addr {
