@@ -65,12 +65,12 @@ CONTRACT_CHECK="$script_dir/libbox-ffi-contract.py"
 # the prior release version bumps. The lock file, sing-ffi Kotlin sources and AAR binding are
 # byte-identical to 801365de2f02, so this is a version pin move, not a new binding or ABI.
 VERIFIED_ANDROID_SHA="f39c96c3d4f280a359c5627eb15601fbde0ab465"
-# e16ed4ed is the 2026-12-26 memory-diagnostics Apple pin on top of verified 3cd7d437.
-# It adds bounded report archive/draft reads, explicit PowerReport defaults and PacketFlow
-# generation/budget fixes. Diff against 3cd7d437 does not move Frameworks/Libbox, Sources/Libbox
-# or Package.swift, so the sing-ffi binding files are unchanged. Host Swift checks cover the
-# changed sources; real Apple SDK compile remains a native CI gate (no local SDK claim).
-VERIFIED_APPLE_SHA="e16ed4ed5a48959af049e1724661a5d66a0bb896"
+# e16ed4ed is the v0.1.69 Apple pin on top of verified 3cd7d437. b6781677 is its v0.1.70
+# child: local subscriptions suspend in background, foreground cadence is ordinary3s/live1s,
+# and live demand is view-owned. It does not move Frameworks/Libbox, Sources/Libbox or
+# Package.swift; host policy tests cover the changed Swift sources. Real Apple SDK compile
+# and native lifecycle remain CI/device gates.
+VERIFIED_APPLE_SHA="b6781677cf1bbe6d03e5d3ad623b7a19f89e0159"
 
 client_root=""
 skip_client=0

@@ -3414,11 +3414,11 @@
       "repo": "Piggy-Cat-bit-shadow/sing-box-for-apple",
       "branch": "main",
       "tip": "3cd7d43744cac3affe1aee56b28d920786535daa",
-      "pin": "e16ed4ed5a48959af049e1724661a5d66a0bb896",
+      "pin": "b6781677cf1bbe6d03e5d3ad623b7a19f89e0159",
       "relation": "ahead",
       "policy": "update",
-      "observed_at": "2026-12-25",
-      "note": "2026-12-23 JJB-IOS-MEM-02 M09: Apple main tip 890634cc2142 (optional PacketFlow memory control + retained counters + reload order); Windows hostcheck/parse pass, Xcode/device M18."
+      "observed_at": "2026-12-26",
+      "note": "2026-12-26 v0.1.70 candidate: Apple mem04/apple-consumer-fix b6781677 adds local subscription background suspension, foreground 3s/live1s cadence and view-owned live-demand lease on e16ed4ed. Host Swift policy tests pass; real Apple CI compile still required."
     },
     {
       "repo": "Piggy-Cat-bit-shadow/sing-box-for-android",
