@@ -90,7 +90,6 @@ import (
 	"sync"
 
 	"github.com/sagernet/sing-box/adapter"
-	"github.com/sagernet/sing/common/byteformats"
 )
 
 // pressureRegistry owns the set of NetworkExtension services sharing the process-wide
@@ -231,15 +230,9 @@ func goMemoryPressureCallback() {
 	}
 	sample := readMemorySample(policyModeNetworkExtension)
 	for _, s := range services {
-		s.logger.Warn("memory pressure: critical, usage: ", byteformats.FormatMemoryBytes(sample.usage))
-		if s.recorder != nil {
-			s.recorder.recordPressure(sample)
-		}
-		if timer := s.adaptiveTimer.Load(); timer != nil {
-			timer.notifyPressure()
-		}
-		if s.recorder != nil {
-			s.recorder.snapshot(SnapshotReasonPressure, sample, false, false)
-		}
+		// The urgent notify/executor handoff happens inside handleMemoryPressure before the
+		// recorder accepts the pressure fact and snapshot on its bounded worker. This callback
+		// therefore never waits for recorder disk I/O, metadata providers or a manual export.
+		s.handleMemoryPressure(sample)
 	}
 }

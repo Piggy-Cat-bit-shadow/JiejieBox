@@ -1,5 +1,7 @@
 package oomkiller
 
+import "github.com/sagernet/sing/common/byteformats"
+
 // notifyPressure handles a memory-pressure event from the platform's dispatch source.
 //
 // # Why this lives outside the darwin-only file
@@ -41,6 +43,19 @@ package oomkiller
 // observer whose sample and state transition overlap the timer's, and it is what produced the
 // "periodic GC from a callback" shape the old code had.
 func (t *adaptiveTimer) notifyPressure() {
+	t.notifyPressureInternal(nil)
+}
+
+// notifyPressureWithDiagnostics is the Darwin callback path: the urgent reclaim is submitted
+// first, then the pressure fact and its diagnostic snapshot are handed to the recorder's
+// bounded worker. Enqueueing under the same timer lock makes the ordering with stop()
+// deterministic - a callback that lost to stop() records nothing, while one that submitted a
+// reclaim has its diagnostic job accepted before stop can flush and join the executor.
+func (t *adaptiveTimer) notifyPressureWithDiagnostics(sample memorySample) {
+	t.notifyPressureInternal(&sample)
+}
+
+func (t *adaptiveTimer) notifyPressureInternal(sample *memorySample) {
 	t.access.Lock()
 
 	// Read the active state and decide under the same lock, so Close cannot stop the timer
@@ -60,6 +75,11 @@ func (t *adaptiveTimer) notifyPressure() {
 	// lock before it waits, so a callback either enqueued before that (and its barrier token is
 	// observed) or sees the flag and never enqueues.
 	t.submitPressureLocked()
+	if sample != nil && t.recorder != nil {
+		// Nonblocking handoff: this only updates the recorder's preallocated ring. All file
+		// writes, metadata providers and snapshots run on its single worker.
+		t.recorder.enqueuePressureDiagnostics(*sample)
+	}
 
 	// Accelerate the observation without calling poll() from the callback. If a poll is already in
 	// flight this Reset only schedules another; the observation sequence guard keeps their state
@@ -69,4 +89,18 @@ func (t *adaptiveTimer) notifyPressure() {
 	}
 
 	t.access.Unlock()
+}
+
+// handleMemoryPressure is the platform-neutral body of the Darwin callback, kept here so its
+// ordering can be tested without a Darwin build. The urgent notification is submitted first;
+// pressure evidence and its snapshot are then handed to the recorder's bounded worker.
+func (s *Service) handleMemoryPressure(sample memorySample) {
+	s.logger.Warn("memory pressure: critical, usage: ", byteformats.FormatMemoryBytes(sample.usage))
+	if timer := s.adaptiveTimer.Load(); timer != nil {
+		timer.notifyPressureWithDiagnostics(sample)
+		return
+	}
+	if s.recorder != nil {
+		s.recorder.enqueuePressureDiagnostics(sample)
+	}
 }

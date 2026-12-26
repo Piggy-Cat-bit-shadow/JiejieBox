@@ -82,6 +82,9 @@ const (
 	// snapshot must not run a synchronous full heap dump (crisisResetHeapDumpSkipReason).
 	// It is additive; older readers ignore it.
 	eventTypeHeapDumpSkip = "heapDumpSkip"
+	// eventTypeDiagnosticOverflow records loss counts when the bounded urgent-diagnostic queue
+	// is full. It is additive and never substitutes for a lost diagnostic fact.
+	eventTypeDiagnosticOverflow = "diagnosticOverflow"
 
 	heapDumpResultOK      = "ok"
 	heapDumpResultFailed  = "failed"
@@ -148,6 +151,19 @@ type ReportStatus struct {
 	// ObservedBudget.
 	MinObservedBudget uint64
 	MaxObservedBudget uint64
+	// Diagnostic queue accounting snapshots the urgent pressure/reset handoff at the time
+	// this metadata is rendered. These are additive counters: older report readers ignore
+	// them, while a report can distinguish an empty queue from one that lost urgent facts.
+	DiagnosticQueueCapacity      int
+	DiagnosticQueueDepth         int
+	DiagnosticQueueAccepted      uint64
+	DiagnosticQueueFinished      uint64
+	DiagnosticQueueFailed        uint64
+	DiagnosticDroppedPressure    uint64
+	DiagnosticDroppedReset       uint64
+	DiagnosticDroppedClosed      uint64
+	DiagnosticOverflowEvents     uint64
+	DiagnosticQueueHighWatermark int
 }
 
 // ObservedBudget is an ADVISORY, instantaneous estimate of the budget the process appears to
@@ -230,6 +246,12 @@ type Recorder struct {
 	heapDumpWriter   func(*os.File)
 	// Zero selects maxSnapshotPayloadBytes; tests use a tiny budget.
 	snapshotPayloadBudgetBytes int64
+	// eventWriteHook is a test-only seam immediately before events.jsonl is appended while
+	// access is held. It lets a test block a diagnostic worker at the same point as a slow
+	// disk write without changing production locking or adding another I/O path.
+	eventWriteHook func(path string)
+
+	diagnostics recorderDiagnosticQueue
 }
 
 type retainedHeapDump struct {
@@ -366,6 +388,13 @@ type eventRecord struct {
 	SnapshotPayloadBudgetExceeded bool   `json:"snapshotPayloadBudgetExceeded,omitempty"`
 	// FootprintUnavailable means the event's memoryBytes is not a measurement. See timelineRow.
 	FootprintUnavailable bool `json:"footprintUnavailable,omitempty"`
+	// Diagnostic overflow accounting. eventTypeDiagnosticOverflow carries the losses since the
+	// previous such event; the total is cumulative for the recorder's lifetime.
+	DiagnosticDropped         uint64 `json:"diagnosticDropped,omitempty"`
+	DiagnosticDroppedPressure uint64 `json:"diagnosticDroppedPressure,omitempty"`
+	DiagnosticDroppedReset    uint64 `json:"diagnosticDroppedReset,omitempty"`
+	DiagnosticDroppedTotal    uint64 `json:"diagnosticDroppedTotal,omitempty"`
+	DiagnosticQueueCapacity   int    `json:"diagnosticQueueCapacity,omitempty"`
 }
 
 type runtimeStats struct {
@@ -390,7 +419,7 @@ func NewRecorder(options RecorderOptions) *Recorder {
 	if recorderLogger == nil {
 		recorderLogger = logger.NOP()
 	}
-	return &Recorder{
+	recorder := &Recorder{
 		basePath:              options.BasePath,
 		draftPath:             filepath.Join(options.BasePath, DraftDirectoryName),
 		logger:                recorderLogger,
@@ -415,6 +444,8 @@ func NewRecorder(options RecorderOptions) *Recorder {
 		},
 		lastSnapshotAt: make(map[string]time.Time),
 	}
+	recorder.initDiagnosticQueue()
+	return recorder
 }
 
 func (r *Recorder) Start() {
@@ -429,6 +460,11 @@ func (r *Recorder) Start() {
 }
 
 func (r *Recorder) Close() error {
+	// Stop accepting diagnostic handoffs, then wait for every accepted fact to drain (and
+	// every unrecorded overflow count to be written) before taking the snapshot/access locks
+	// and removing the draft. A worker blocked on its own disk/provider call therefore cannot
+	// be abandoned, and a late enqueue is counted as closed rather than touching a dead draft.
+	r.stopDiagnostics()
 	r.snapshotAccess.Lock()
 	defer r.snapshotAccess.Unlock()
 	r.access.Lock()
@@ -445,6 +481,10 @@ func (r *Recorder) Close() error {
 }
 
 func (r *Recorder) Relocate(basePath string) {
+	// Accepted facts still describe the old draft. Let them finish before resetting the
+	// recorder state and moving the path, so the handoff cannot split one reset across two
+	// directories or let an old path job race the reset below.
+	r.flushDiagnostics()
 	r.snapshotAccess.Lock()
 	defer r.snapshotAccess.Unlock()
 	r.access.Lock()
@@ -484,6 +524,10 @@ func (r *Recorder) releaseDraftLocked() {
 }
 
 func (r *Recorder) WriteReport() error {
+	// A manual report is a completeness boundary: drain accepted pressure/reset facts first
+	// so the exported copy includes them. This happens outside the snapshot lock, so a
+	// concurrent automatic worker cannot hold up the drain behind it.
+	r.flushDiagnostics()
 	sample := sampleFromTotal(memory.Total())
 	if memory.AvailableAvailable() {
 		sample.availableKnown = true
@@ -639,7 +683,6 @@ func (r *Recorder) sample(sample memorySample, state pressureState, connections 
 	r.chown(timelinePath)
 }
 
-//nolint:unused
 func (r *Recorder) recordPressure(sample memorySample) {
 	r.access.Lock()
 	defer r.access.Unlock()
@@ -669,9 +712,7 @@ func (r *Recorder) recordStateChange(state pressureState, sample memorySample) {
 	})
 }
 
-func (r *Recorder) recordReset(reason string, before memorySample, after memorySample, connections int, reportOnly bool) {
-	r.access.Lock()
-	defer r.access.Unlock()
+func (r *Recorder) appendResetEventLocked(reason string, before memorySample, after memorySample, connections int, reportOnly bool) {
 	r.observeLocked(before)
 	r.denseUntil = time.Now().Add(denseSampleWindow)
 	r.appendEventLocked(eventRecord{
@@ -909,6 +950,10 @@ func (r *Recorder) recordHeapDumpSkip(reason string, heapDump bool, skipReason s
 	}
 	r.access.Lock()
 	defer r.access.Unlock()
+	r.appendHeapDumpSkipLocked(reason, skipReason)
+}
+
+func (r *Recorder) appendHeapDumpSkipLocked(reason string, skipReason string) {
 	r.appendEventLocked(eventRecord{
 		Type:               eventTypeHeapDumpSkip,
 		Reason:             reason,
@@ -1176,6 +1221,9 @@ func (r *Recorder) appendEventLocked(event eventRecord) {
 	}
 	event.At = time.Now().UTC().Format(time.RFC3339)
 	eventsPath := filepath.Join(r.draftPath, eventsFileName)
+	if r.eventWriteHook != nil {
+		r.eventWriteHook(eventsPath)
+	}
 	err = appendRecord(eventsPath, event)
 	if err != nil {
 		r.logger.Error(E.Cause(err, "OOM report: write events"))
@@ -1190,7 +1238,19 @@ func (r *Recorder) writeMetadataLocked() {
 		return
 	}
 	r.status.RecordedAt = time.Now()
-	content, err := json.Marshal(r.metadataCallback(r.status))
+	status := r.status
+	stats := r.DiagnosticQueueStats()
+	status.DiagnosticQueueCapacity = stats.QueueCapacity
+	status.DiagnosticQueueDepth = stats.QueueDepth
+	status.DiagnosticQueueAccepted = stats.Accepted
+	status.DiagnosticQueueFinished = stats.Finished
+	status.DiagnosticQueueFailed = stats.Failed
+	status.DiagnosticDroppedPressure = stats.DroppedPressure
+	status.DiagnosticDroppedReset = stats.DroppedReset
+	status.DiagnosticDroppedClosed = stats.DroppedClosed
+	status.DiagnosticOverflowEvents = stats.OverflowEvents
+	status.DiagnosticQueueHighWatermark = stats.HighWatermark
+	content, err := json.Marshal(r.metadataCallback(status))
 	if err != nil {
 		return
 	}

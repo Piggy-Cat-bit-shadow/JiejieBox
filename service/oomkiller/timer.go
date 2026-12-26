@@ -4392,13 +4392,13 @@ func (t *adaptiveTimer) runCrisisReclaim(request *reclaimRequest) (coveredShed b
 		})
 	}
 	if t.recorder != nil {
-		t.recorder.recordReset(request.reason, current, after, request.connections, request.reportOnly)
-		// This branch runs inside the single reclaim executor right after a crisis reset. A
-		// synchronous full heap dump stops the world and writes the whole heap, so the automatic
-		// reset snapshot must not take one; the old condition is recorded as a skipped dump and
-		// the ordinary snapshot proceeds without it. Manual WriteReport still takes a full dump.
-		t.recorder.recordHeapDumpSkip(SnapshotReasonReset, t.belowTrigger(after), crisisResetHeapDumpSkipReason)
-		t.recorder.snapshot(SnapshotReasonReset, current, false, false)
+		// Hand the actual reset decision, its measured after-state and the skip decision to the
+		// recorder's bounded worker before returning to the single executor. Everything slow -
+		// draft/event/metadata writes and the light snapshot callback - stays off the urgent
+		// executor and post-close obligations continue immediately. Passing value snapshots means
+		// the delayed record still describes the reset that really ran, not later timer state.
+		t.recorder.enqueueResetDiagnostics(request.reason, current, after, request.connections,
+			request.reportOnly, t.belowTrigger(after))
 	}
 	if request.reportOnly {
 		// Report-only does not retire the network, so the pool layer the explicit pass owed is

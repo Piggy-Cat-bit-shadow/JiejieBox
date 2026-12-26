@@ -557,6 +557,7 @@ func TestCrisisResetSnapshotSkipsSynchronousHeapDump(t *testing.T) {
 	fixture.runCrisis(t)
 	require.Equal(t, int32(1), fixture.resets.Load(), "the fixture must reach the destructive reset")
 	require.Equal(t, int32(2), fixture.collections.Load())
+	waitRecorderDiagnosticsSettled(t, recorder)
 
 	events := readRecorderEventMaps(t, draftPath)
 	var resetEvent, snapshotEvent, skipEvent map[string]any

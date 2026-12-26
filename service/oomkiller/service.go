@@ -870,6 +870,10 @@ func (s *Service) stopTimer() {
 	}
 	s.pressure.Store(uint32(tun.MemoryPressureNone))
 	if s.recorder != nil {
+		// The timer barrier above stops new urgent handoffs (and their accepted reclaim has
+		// already joined the executor); drain accepted diagnostic facts before the stop event
+		// so a reload cannot write old pressure/reset evidence after its stop marker.
+		s.recorder.flushDiagnostics()
 		s.recorder.instanceStopped(state)
 	}
 }
