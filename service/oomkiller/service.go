@@ -87,6 +87,12 @@ func (s *Service) EnableMemoryDiagnostics(sink MemoryDiagnosticSink) *MemoryDiag
 // EnableMemoryDiagnostics installs a fresh observer; a timer that starts in between does not
 // inherit one. It schedules no work and changes no policy.
 func (s *Service) DisableMemoryDiagnostics() {
+	// Finalize the observer while its sink is still attached: seal any trailing repeated-Offer
+	// aggregate and deliver ready events before the feed is detached. This is a no-op when the
+	// sink/recorder is already stopping; Snapshot still retains the sealed aggregate regardless.
+	if observer := s.diagnostics.Load(); observer != nil {
+		observer.Finalize()
+	}
 	s.diagnostics.Store(nil)
 	if timer := s.adaptiveTimer.Load(); timer != nil {
 		timer.diagnostics.Store(nil)

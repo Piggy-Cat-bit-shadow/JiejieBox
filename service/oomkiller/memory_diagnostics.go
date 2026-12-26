@@ -22,7 +22,12 @@ package oomkiller
 //   - MemoryDiagnosticSink.RecordMemoryDiagnostic MUST be non-blocking: append to the caller's
 //     own bounded queue; never call back into oomkiller, never block on I/O. The callback runs on
 //     the timer poll goroutine / reclaim executor goroutine before its lifecycle barrier is done.
-//   - Snapshot returns copies of the last 64 events (oldest first). No owner is called.
+//   - Snapshot returns copies of the last 64 stored events (oldest first). No owner is called.
+//     Consecutive semantically identical no-candidate / all-rejected Offer events are folded
+//     into one stored Offer with additive MemoryDiagnosticAggregate metadata (raw sequence and
+//     time span, exact count, min/max footprint). A key event or any changed Offer seals the
+//     previous aggregate before itself; non-Offer events are never merged. See
+//     memory_diagnostics_aggregation.go for the exact key and the explicit Finalize boundary.
 //
 // Nothing in this file is a new scheduling decision or a second read of a one-shot gate.
 
@@ -36,8 +41,10 @@ const (
 	// memoryDiagnosticRingSize bounds the snapshot kept per observer (same order of magnitude as
 	// the existing reclaim ring; the report integrator can copy only the new tail).
 	memoryDiagnosticRingSize = 64
-	// memoryDiagnosticPendingSize bounds events waiting for post-unlock sink delivery. A sink that
-	// stops draining loses events (counted in DroppedPending) rather than growing memory.
+	// memoryDiagnosticPendingSize bounds sealed events waiting for post-unlock sink delivery
+	// (an aggregate counts as one record). A sink that stops draining loses records (their raw
+	// observation counts and record count are in DroppedPending/DroppedPendingRecords) rather
+	// than growing memory.
 	memoryDiagnosticPendingSize = 128
 )
 
@@ -80,6 +87,10 @@ type MemoryDiagnosticEvent struct {
 	GCRun                    *MemoryDiagnosticGCRun    `json:"gcRun,omitempty"`
 	Reclaim                  *MemoryDiagnosticReclaim  `json:"reclaim,omitempty"`
 	Rebound                  *MemoryDiagnosticRebound  `json:"rebound,omitempty"`
+	// Aggregation is additive and present only on a repeated unchanged Offer (Count >= 2).
+	// It spans this event's first raw Offer through the raw sequence/time/count/min/max in
+	// MemoryDiagnosticAggregate. All other event kinds are never merged.
+	Aggregation *MemoryDiagnosticAggregate `json:"aggregation,omitempty"`
 }
 
 // MemoryDiagnosticCondition is one predicate of a real decision, recorded in evaluation order.
@@ -375,13 +386,20 @@ type MemoryDiagnosticRebound struct {
 }
 
 // MemoryDiagnosticSnapshot is the consistent point-in-time copy of the bounded feed.
+// Events/EventSequence count raw producer observations (an aggregate contributes Count);
+// Recent contains the stored records (a currently open aggregate is already visible there).
+// DroppedPending counts raw observations lost to pending overflow (DroppedPendingRecords counts
+// the aggregated records); RingEvicted/RingEvictedRawEvents count snapshot-ring evictions.
 type MemoryDiagnosticSnapshot struct {
-	Enabled        bool                    `json:"enabled"`
-	Events         uint64                  `json:"events"`
-	RingCapacity   int                     `json:"ringCapacity"`
-	DroppedPending uint64                  `json:"droppedPending,omitempty"`
-	EventSequence  uint64                  `json:"eventSeq"`
-	Recent         []MemoryDiagnosticEvent `json:"recent"`
+	Enabled               bool                    `json:"enabled"`
+	Events                uint64                  `json:"events"`
+	RingCapacity          int                     `json:"ringCapacity"`
+	DroppedPending        uint64                  `json:"droppedPending,omitempty"`
+	DroppedPendingRecords uint64                  `json:"droppedPendingRecords,omitempty"`
+	RingEvicted           uint64                  `json:"ringEvicted,omitempty"`
+	RingEvictedRawEvents  uint64                  `json:"ringEvictedRawEvents,omitempty"`
+	EventSequence         uint64                  `json:"eventSeq"`
+	Recent                []MemoryDiagnosticEvent `json:"recent"`
 }
 
 // MemoryDiagnosticObserver is the optional bounded feed. The zero value is not enabled; use
@@ -396,8 +414,18 @@ type MemoryDiagnosticObserver struct {
 	events   uint64
 	eventSeq uint64
 
-	pending        []MemoryDiagnosticEvent
-	droppedPending uint64
+	pending               []MemoryDiagnosticEvent
+	droppedPending        uint64 // raw observations lost when a queued event was evicted
+	droppedPendingRecords uint64 // aggregated events lost when a queued event was evicted
+
+	// openMemoryDiagnosticAggregate is the trailing run of semantically identical Offer
+	// events. It already occupies openAggregateIndex in the ring (so Snapshot sees the live
+	// count/min/max) but is queued to pending only once sealed by a change or key event.
+	openMemoryDiagnosticAggregate bool
+	openAggregateIndex            int
+
+	ringEvicted          uint64
+	ringEvictedRawEvents uint64
 }
 
 func newMemoryDiagnosticObserver(sink MemoryDiagnosticSink) *MemoryDiagnosticObserver {
@@ -405,14 +433,19 @@ func newMemoryDiagnosticObserver(sink MemoryDiagnosticSink) *MemoryDiagnosticObs
 }
 
 // SetSink installs or replaces the optional forwarder. Pending undelivered events are dropped
-// (counted) so a stopped sink cannot retain memory.
+// (counted) so a stopped sink cannot retain memory. A currently open aggregate is kept open in
+// the ring across the change (never silently lost): it is visible in Snapshot and will be
+// delivered to the new sink once sealed.
 func (o *MemoryDiagnosticObserver) SetSink(sink MemoryDiagnosticSink) {
 	if o == nil {
 		return
 	}
 	o.access.Lock()
 	if o.sink != sink {
-		o.droppedPending += uint64(len(o.pending))
+		for _, event := range o.pending {
+			o.droppedPending += memoryDiagnosticEventRawCount(event)
+		}
+		o.droppedPendingRecords += uint64(len(o.pending))
 		o.pending = nil
 	}
 	o.sink = sink
@@ -422,6 +455,10 @@ func (o *MemoryDiagnosticObserver) SetSink(sink MemoryDiagnosticSink) {
 // stage freezes one event into the ring and queues it for the post-unlock sink flush. It never
 // calls the sink. It is safe to call while holding t.access / releaseAccess: only this leaf
 // mutex is taken and no owner or I/O is touched.
+//
+// Consecutive semantically-equal no-candidate/rejected-candidate Offers are folded into the
+// open aggregate (already in the ring, but not yet queued). Any other event or changed Offer
+// seals it first, so the aggregate is always delivered before the event that ended its run.
 func (o *MemoryDiagnosticObserver) stage(event MemoryDiagnosticEvent) {
 	if o == nil {
 		return
@@ -430,18 +467,24 @@ func (o *MemoryDiagnosticObserver) stage(event MemoryDiagnosticEvent) {
 	o.eventSeq++
 	event.EventSequence = o.eventSeq
 	o.events++
-	o.ring[o.ringNext] = event
-	o.ringNext = (o.ringNext + 1) % memoryDiagnosticRingSize
-	if o.ringLen < memoryDiagnosticRingSize {
-		o.ringLen++
-	}
-	if o.sink != nil {
-		if len(o.pending) < memoryDiagnosticPendingSize {
-			o.pending = append(o.pending, event)
-		} else {
-			o.droppedPending++
+	if memoryDiagnosticOfferAggregatable(event) {
+		if o.openMemoryDiagnosticAggregate {
+			open := &o.ring[o.openAggregateIndex]
+			if memoryDiagnosticOfferAggregateEqual(*open, event) {
+				memoryDiagnosticAggregateExtend(open, event)
+				o.access.Unlock()
+				return
+			}
+			o.sealMemoryDiagnosticAggregateLocked()
 		}
+		o.openAggregateIndex = o.appendMemoryDiagnosticRingLocked(event)
+		o.openMemoryDiagnosticAggregate = true
+		o.access.Unlock()
+		return
 	}
+	o.sealMemoryDiagnosticAggregateLocked()
+	o.appendMemoryDiagnosticRingLocked(event)
+	o.queueMemoryDiagnosticPendingLocked(event)
 	o.access.Unlock()
 }
 
@@ -465,7 +508,23 @@ func (o *MemoryDiagnosticObserver) flush() {
 	}
 }
 
+// Finalize is the report-finalization boundary: it seals the currently open aggregate (if any)
+// and synchronously delivers all ready events to the installed sink. Call it before the report
+// recorder is closed so a trailing aggregate is not left open only in Snapshot. It never calls
+// a sink under the observer lock; the sink contract remains non-blocking. More events staged
+// later start a new aggregate as usual. Finalize is safe to call repeatedly and on nil.
+func (o *MemoryDiagnosticObserver) Finalize() {
+	if o == nil {
+		return
+	}
+	o.access.Lock()
+	o.sealMemoryDiagnosticAggregateLocked()
+	o.access.Unlock()
+	o.flush()
+}
+
 // Snapshot returns the last bounded events oldest-first. The slices are copies owned by caller.
+// A currently open Offer aggregate is already its newest ring entry with live span metadata.
 func (o *MemoryDiagnosticObserver) Snapshot() MemoryDiagnosticSnapshot {
 	if o == nil {
 		return MemoryDiagnosticSnapshot{}
@@ -473,11 +532,14 @@ func (o *MemoryDiagnosticObserver) Snapshot() MemoryDiagnosticSnapshot {
 	o.access.Lock()
 	defer o.access.Unlock()
 	snapshot := MemoryDiagnosticSnapshot{
-		Enabled:        true,
-		Events:         o.events,
-		RingCapacity:   memoryDiagnosticRingSize,
-		DroppedPending: o.droppedPending,
-		EventSequence:  o.eventSeq,
+		Enabled:               true,
+		Events:                o.events,
+		RingCapacity:          memoryDiagnosticRingSize,
+		DroppedPending:        o.droppedPending,
+		DroppedPendingRecords: o.droppedPendingRecords,
+		RingEvicted:           o.ringEvicted,
+		RingEvictedRawEvents:  o.ringEvictedRawEvents,
+		EventSequence:         o.eventSeq,
 	}
 	snapshot.Recent = make([]MemoryDiagnosticEvent, 0, o.ringLen)
 	start := o.ringNext - o.ringLen
@@ -492,9 +554,10 @@ func (o *MemoryDiagnosticObserver) Snapshot() MemoryDiagnosticSnapshot {
 	return snapshot
 }
 
-// DroppedPendingCount reports observer-level backpressure loss without allocating a snapshot.
-// The daemon sink carries this cumulative value in every delivered diagnostic payload once it
-// is non-zero, so report readers can distinguish a complete stream from an observer-side hole.
+// DroppedPendingCount reports observer-level backpressure loss in raw diagnostic observations
+// (an aggregated record contributes its Count) without allocating a snapshot. The daemon sink
+// carries this cumulative value in every delivered diagnostic payload once it is non-zero, so
+// report readers can distinguish a complete stream from an observer-side hole.
 func (o *MemoryDiagnosticObserver) DroppedPendingCount() uint64 {
 	if o == nil {
 		return 0
@@ -578,6 +641,10 @@ func copyMemoryDiagnosticEvent(event MemoryDiagnosticEvent) MemoryDiagnosticEven
 	if event.Rebound != nil {
 		rebound := *event.Rebound
 		event.Rebound = &rebound
+	}
+	if event.Aggregation != nil {
+		aggregate := *event.Aggregation
+		event.Aggregation = &aggregate
 	}
 	return event
 }

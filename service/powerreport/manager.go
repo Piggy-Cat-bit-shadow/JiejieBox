@@ -170,11 +170,14 @@ func (m *Manager) Close() error {
 		m.access.Unlock()
 		return nil
 	}
-	err := recorder.Close()
 	listeners := m.recordingStateListenersLocked()
 	m.access.Unlock()
+	// Detach producers before closing their recorder. In particular the oomkiller diagnostics
+	// observer flushes its trailing aggregation when the state listener disables it; closing the
+	// recorder first would leave that final aggregate outside the archive. The manager slot is
+	// already nil, so listener code observes "recording off" without taking access again.
 	notifyRecordingStateListeners(listeners)
-	return err
+	return recorder.Close()
 }
 
 func (m *Manager) Recorder() *Recorder {
