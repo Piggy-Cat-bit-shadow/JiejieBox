@@ -3304,11 +3304,11 @@
       "repo": "Piggy-Cat-bit-shadow/sing-tun",
       "branch": "dev",
       "tip": "6a832a205f7d53a3a5e870bf92565a14bfcab988",
-      "pin": "4de628471148",
+      "pin": "026a7fec929e",
       "relation": "ahead",
       "policy": "update",
       "observed_at": "2026-12-23",
-      "note": "2026-12-26 v0.1.71 M-01 source independently re-reviewed PASS on sing-tun 4de6284711 (v0.9.7-0.20261226165323-4de628471148); accepted for root consumption/publication; tracked dev observation remains 6a832a205f7d, pin ahead. R7 excludes active/pending splice flows from application-drainable detach so RST during blocked splice upload cannot strand GoConn/slabs; fork memory owners retained. No dev ref push or release approved."
+      "note": "2026-12-27 v0.1.71 M-01 R8 candidate sing-tun 026a7fec929e (v0.9.7-0.20261226170323-026a7fec929e) on fork branch v171/m01-fin-drain; tracked dev 6a832a205f7d, ahead. ReceiveResult now surfaces net.Error.Timeout after drainable FIN so route observers see timeout rather than EOF; splice guard retained. Root pin metadata synchronized; testing stays4d1 until new root pin review. No release."
     },
     {
       "repo": "Piggy-Cat-bit-shadow/sing-quic",
