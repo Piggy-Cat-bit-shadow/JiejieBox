@@ -1,6 +1,6 @@
 # JiejieBox v0.1.71 全仓库债务清理与选择性上游融合 — 唯一实时执行台账
 
-> **唯一任务 ID：** `JJB-0.1.71-FUSION-20261226`　**更新时间：** 2026-12-27T07:09:21+08:00　**唯一写入者：** DSH 主窗口 `lead`（`session-2823d6aa-0249-4710-afbb-4343cb7bdc1b`）
+> **唯一任务 ID：** `JJB-0.1.71-FUSION-20261226`　**更新时间：** 2026-12-27T07:10:53+08:00　**唯一写入者：** DSH 主窗口 `lead`（`session-2823d6aa-0249-4710-afbb-4343cb7bdc1b`）
 > 配套任务书：`C:\Deepseek\.codex-collab\JiejieBox-0.1.71-全仓库债务清理与选择性上游融合施工计划书.md` 及配套 Debug 计划书（同目录）。本台账是两份计划共享的唯一状态账；**子代理只写自己的证据目录，不写本台账**。
 
 ## 1. 任务身份、绑定与 Goal 回显
@@ -10,7 +10,7 @@
 | 统一任务 ID | `JJB-0.1.71-FUSION-20261226` |
 | 目标版本 | `v0.1.71`（当前基线 `release/JIEJIE_VERSION=0.1.70`，尚未升版） |
 | 主执行窗口 | DSH 主窗口 `session-2823d6aa-0249-4710-afbb-4343cb7bdc1b` |
-| 唯一任务级 Goal | `goal-72c37449-cd94-48f1-821b-59f06dfe7f12`；revision `6`；phase `active`；roundsStarted `27`；maxGoalRounds `256`（2026-12-27T07:09:21+08:00 读回） |
+| 唯一任务级 Goal | `goal-72c37449-cd94-48f1-821b-59f06dfe7f12`；revision `6`；phase `active`；roundsStarted `27`；maxGoalRounds `256`（2026-12-27T07:10:53+08:00 读回） |
 | Codex 技术领航/独立审核绑定 | 桥接 `C:/Deepseek/.tools/dsh-codex-relay/codex-bridge.py`；本会话已核对并登记 -> `01a2b25c-26c8-73f1-94fc-8478b91a2518`（由本轮审计线程核实，绑定备份 bindings.json.bak-before-jjb-0.1.71）。已接受请求：无。 |
 | 正式施工基线 | 开工冻结源码基线 `1e91214a8190e060f733dd72f92796438f132351`（审计提交）；live `origin/testing@5c8f8dca32120250eeda637f8b6434c664392bce`（截至读回，仅新增 docs 台账/清理/M-07 证据提交，源码与 source-lock 树未变）。集成工作树 `C:/Deepseek/.worktrees/v171-integration` 本地分支 `v171/integration` 现含 M-07（a928）+ M-03（ccd7）代码候选，**未推 testing**，等源码签收；未 force push。 |
 | 唯一状态账 | 本文件（工作树 `KNOWLEDGE/reports/0.1.71-upstream-fusion/EXECUTION-LEDGER.md`，由主窗口提交/推送） |
@@ -293,6 +293,8 @@
 - 2026-12-27T07:07:13+08:00 **固定窗口审disposition候选044发现CI检查全部3份ledger；补齐两旧账后三份checker全PASS：** thread `01a2b479...` 对044给Technical FAIL complete gate / Publication WITHHELD：044自身修正（两docs文件，knowledge PASS，136rows10STILL-PRESENT）正确，但CI循环所有 `docs/fork/DISPOSITION-*.md`，另两旧账仍含同一逻辑DNS patch pid `eb88ed637f26` 的STILL-PRESENT且reverse-apply失败：`DISPOSITION-fcb5e9cd7e..1718cc952a.md` df4ca50322测75/82、summary MATCHED-H18→17 UNVERIFIED125→126；`DISPOSITION-fcb5e9cd7e..d1abdf6e6d.md` cf6f1449d9同样75/82、MATCHED-H25→24 UNVERIFIED73→74。两行按同事实口径降UNVERIFIED并说明旧tip blob原样但当前M13后不apply、非DNS拒绝保留且更严、需行为裁定不得称REWRITTEN-EQUIVALENT。实际逐一 `upstream-disposition --check` **全exit0**：136行10STILL-PRESENT、185行14、168行12；knowledge仍PASS。已记 `DISPOSITION-32946849-20261227` all3 LOCAL_CHECK_PASS/new candidate pending；testing仍3c docs-only，待固定窗口审新精确SHA后才可推并自动重触Maintenance。
 
 - 2026-12-27T07:09:21+08:00 **三份disposition修复候选固定窗口技术+publication PASS并实推testing5c8：** thread `01a2b479...` resume整组复核新候选 `5c8f8dca32120250eeda637f8b6434c664392bce`回复 **Technical PASS / Publication PASS**：3份disposition independently pass against5c8（136/185/168rows；10/14/12 STILL-PRESENT revalidated；3修正row同pid eb88ed637f26且各75/82）；knowledge facts PASS；73条prior execution entries保持；累计diff4 docs文件(3disposition+execution ledger)。授权normal FF only origin/testing3c7870→exact5c8f8d，即前双ref检查/漂移停/post-read。Lead pre-read exact、ancestor rc0、push rc0、post-read **testing=v171/m07=5c8f8dca32120250eeda637f8b6434c664392bce**。因candidate含docs/fork+KNOWLEDGE，07:09自动触发 Verify、Maintenance ledger、Upstream merge guard、Android libbox binding/Android Core ARM64 5个run均queued（无手动Actions）；后续CI完成真值另readback，不能凭c80旧绿/queued当PASS。state DISPOSITION...=PUBLISHED_TO_TESTING__ALL3_CHECKERS_PASS，CI-5c8-TESTING=QUEUED。
+
+- 2026-12-27T07:10:53+08:00 **5c8自动CI后续只读回读：disposition已过，Maintenance推进到upstream-retirement生成物漂移；Verify仍in_progress：** run数据：Upstream merge guard、Android libbox binding、Android Core ARM64 success；Maintenance ledger completed failure出现在 `check-upstream-retirement.py`：`docs/fork/upstream-retirement-batch2.tsv`、`.md` generated files no longer match tree，提示 `python scripts/ci/upstream-retirement-batch2.py --write`；knowledge-facts与三份disposition checker已通过，不再阻在那里。Verify run52022776053仍in_progress（07:10:43回读），不等=绿。未手动Actions。state CI-5c8-TESTING记录真实结果；下轮可派只读子代理在隔离副本运行生成器，检查最小diff/事实影响和review，由lead决定合并；如Verify后面另有失败据日志再拆。无产品/refs变更，testing仍5c8，v171 docs updated separately。
 ## 6. 当前批次、在途、下一步
 
 - **当前批次 todo：** `origin/testing=v171/m07=5c8f8dca32120250eeda637f8b6434c664392bce`（3份disposition+KNOWLEDGE docs-only，固定窗口Technical+Publication PASS后normal FF实推回读）。自动触发的5个workflows初始queued（Verify/Maintenance/Upstream guard/Android binding/Android Core ARM64），须读取completed真实结果；之后本receipt docs只推v171/m07。
