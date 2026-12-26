@@ -3383,12 +3383,12 @@
     {
       "repo": "Piggy-Cat-bit-shadow/sing-vmess",
       "branch": "dev",
-      "tip": "35c50919dc4a53b706fc5d019fd47f33d7a89f72",
+      "tip": "0fd6b4954fb2e87b64b44844a6aa1cf921e0edc6",
       "pin": "35c50919dc4a",
-      "relation": "identical",
+      "relation": "ahead",
       "policy": "update",
       "observed_at": "2026-12-26",
-      "note": "2026-12-26 v0.1.71 M-07 candidate: sing-vmess dev tip 35c50919dc4a, pin v0.2.9-0.20261226144938-35c50919dc4a (Round26 Vision/EOF fixes retained; MuxConnWrapper StatusEnd closes per-dial transport exactly once, EOF is stable, sibling streams unaffected). Fork dev promotion pending independent review; candidate currently on fork branch v171/m07-eof."
+      "note": "2026-12-26 v0.1.71 M-07 candidate: actual observed fork dev tip remains 0fd6b4954fb2; candidate pin 35c50919dc4a (v0.2.9-0.20261226144938-35c50919dc4a) exists only on fork candidate branch v171/m07-eof and is ahead of dev. Fork dev promotion pending source sign-off and remediation of Codex-returned M-07-WSCLOSE; do not record as identical until remote dev actually advances."
     },
     {
       "repo": "Piggy-Cat-bit-shadow/mieru",

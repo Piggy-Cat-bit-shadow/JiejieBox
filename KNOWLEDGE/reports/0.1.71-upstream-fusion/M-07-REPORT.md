@@ -1,4 +1,4 @@
-# M-07：VMess mux EOF / underlay Close 专项报告（独立复验 PASS，待 Codex 源码签收/推主线）
+# M-07：VMess mux EOF / underlay Close 专项报告（Codex 退回 M-07-WSCLOSE → 已整改，待新 SHA 复审）
 
 **任务：** `JJB-0.1.71-FUSION-20261226`　**验收键：** M-07 / DBG-05　**状态：** `READY_FOR_REVIEW`（不冒充 DONE）
 **执行：** DSH 主窗口 `lead`（本包由主窗口直接施工；未先灌根因给任何复验者）
@@ -52,7 +52,27 @@
 
 - 未在真实外部 VMess/v2ray-plugin 服务端上做互操作实测；只做了源码所有权、协议帧单测、真实 root consumer wrapper 测试、真实 v2rayquic 共享 stream 隔离回归。该外部互操作差额保留。
 - 未跑 race（见上）；未跑带完整 Windows release tags 的整套构建/全仓测试；尚未跑 Linux/macOS/iOS/Android。
-- 尚未处理 `WriteBuffer` 的并发 writer 或 `Read` 并发调用（M-07 范围是 EOF/Close/sibling）。正常数据 frame 解析、Vision/VMess AEAD Round26 原有回归全部保持通过。
+- ~~尚未处理 `WriteBuffer` 的并发 writer~~ → 已由 Codex 退回整改 `M-07-WSCLOSE` 修复（见 §6）；`Read` 并发调用仍未宣称支持（本次单 reader 语义；`readEnded` 未加锁，不把 net.Conn 全并发语义冒充已覆盖）。正常数据 frame 解析、Vision/VMess AEAD Round26 原有回归保持通过。
 - **独立复验回执（已读回）：** `returns/M07-INDEPENDENT-REVIEW/RETURN.md`，结论 **PASS / 签收** 固定对 sing-vmess `35c50919dc4a` + kernel `a92881a270`（M-07 blobs 在后续 ccd7/c4bf 未变）；复跑旧候选 0/3、上游仅一行 1/3、新候选 3/3、sing-vmess 全包、root tags 全量相关包、Vision 7/7 无 SKIP、真实 v2raywebsocket 本地 e2e（真 WebSocket server/client，双流：首流 EOF 真关其物理 conn、sibling 仍通、dials=2）、独立对抗 probe（部分读、Close 错误缓存、并发 Close、300 轮竞争、EOF 后 Write、shared 计数）全部 PASS；模块身份与下载 hash 一致。
 - **未证明差额：** race 未能构建（无 gcc；clang/MSVC link LNK1143）、真实外部 v2ray-plugin 互操作、非 Windows 平台、整仓库测试未跑（只跑受影响包与指定回归包）。
 - **独立复验列出的非阻断新问题（已登记，不在本次 M-07 签收范围）：** `M-07b` 异常 EOF/OptionError 处理：非 StatusEnd 的截断 header/payload 或 `StatusKeep+OptionError` 不 Close/不锁存；`StatusEnd+OptionError` 被当纯 EOF（旧行为）。`M-07` 原签收只覆盖正常 StatusEnd/重复 EOF/exactly-once Close/真实 websocket 路径。StatusEnd 内部 Close 的 error 被丢弃、只能由后续显式 Close 取到；`MuxConnWrapper` 含 `sync.Once` 不应按值复制。`M-07b` 归入下一轮 M-07 整改，不把旧行为冒充已修。
+
+## 6. Codex 复审退回 M-07-WSCLOSE 与整改（新固定候选，待复审）
+
+- **Codex 回执（请求 329e6671，status=completed，2026-12-26）：** `codex/M07-CODEX-RECHECK-329e6671/RECHECK.md`。**裁定：退回 M-07 源码签收，不授权推 dev/testing/Actions。** 方向（EOF 主动关独占 conn、sync.Once+closeErr）正确；但真实 WebSocket 消费链存在关闭竞争：
+  - `sing-vmess mux_wrapper.go:53` 在 EOF 同步调 `Close`；`transport/v2raywebsocket/conn.go:54` 的 Close 用 `ws.WriteFrame` 分两次 raw Write 写 close header(6 字节)与 payload(2 字节)；同时普通 `Write`（wsutil.WriteMessage 也分 header/payload）或 `WriteBuffer` 可在中间插入 binary frame。
+  - Codex 独立固定候选复现：`kernel-write-competition_test.go` 观察到写长度 6/27/2（close header、binary frame、close payload），Write 返回成功；`codex_m07_peer_test.go` 真实 net.Pipe+ws.ReadFrame 对端收不到合法 close code；两个反例各重复 3 次 **6/6 失败**。原上游一行 Close 同样经过此 WebSocket Close，且缺幂等/稳定 EOF。
+  - 另阻断：a928 的 `release/pin-runs.json` 把 dev 写成 35c/identical，实际远端 dev 仍 0fd6；整改必须按真实观察（tip=dev实际、pin ahead），不得预填未发生的推进。
+- **主窗口复现：** 将 Codex 两红例作为 kernel 测试（`transport/sip003/m07_ws_competition_test.go`、`m07_ws_peer_test.go`；不改断言语义）在旧候选 `b80d20a6fb` 上复跑：**原两红 FAIL**（6/27/2 穿插、对端无效 close）——`m07b/NEGATIVE-CODEX-RED.log`。
+- **整改实现（kernel commit `99f395f6ed48343336b6fbd729618f4f2d8173cc`，仅 `transport/v2raywebsocket/{writer,conn}.go`）：**
+  - `Writer` 新增 `writeAccess sync.Mutex` + `closed atomic.Bool`。`WriteMessage`（普通 Write）持锁检查 closed 后 `wsutil.WriteMessage`；`WriteBuffer` 持锁检查 closed 后按原逻辑组完整 frame 再写，closed 时 `buffer.Release()` 返回 `net.ErrClosed`；`WriteRaw` 给 control handler 的 pong/close 应答经由 `rawFrameWriter` 同一把锁串行化。
+  - `NewConn` 的 `wsutil.ControlFrameHandler` 改用 `rawFrameWriter{wsWriter}`（不再直接写 raw conn），控制帧路径与数据帧共用写闸。
+  - `WebsocketConn` 增 `closeOnce/closeErr`；`Close` 首次：① `Writer.closed.Store(true)` 拒绝新数据/控制写；② `c.Conn.SetWriteDeadline(time.Now())` 打断已阻塞的在途写，使其返回并释放 writeAccess（不把 Close 永久堵在一把锁上）；③ 获 `writeAccess` 后重置 deadline=`now+TCPTimeout`，在锁内 `ws.WriteFrame` 一次完整 close header+payload（客户端 mask）不被穿插；④ `c.Conn.Close()` 真正关底层；⑤ `errors.Join(wrapWsError(writeErr), closeErr)` 缓存首错，重复 Close 返回同一结果。`WebsocketConn.Write` 委托 `Writer.WriteMessage`。
+  - **没有**新增 QUIC mux 功能；`v2ray-plugin` QUIC 分支 mux 仍 0 不走 wrapper；QUIC StreamWrapper 仅是共享 owner 防御性核验。
+- **整改自验（证据 `m07b/`）：**
+  - 原 Codex 两红改为绿：`go test -mod=readonly ./transport/sip003 -run TestM07 -count=5 -v` → **exit0 全PASS**（旧候选红 log 保留；新绿 `FIXED-WS-CLOSE.log`）。
+  - 新同步/生命周期测试 `transport/v2raywebsocket/conn_sync_test.go`：`-run TestM07Websocket -count=3 -v` → exit0；关闭后 Write、WriteBuffer 返回 net.ErrClosed 且 buffer 已释放；Close 后重复 Close 安全；阻塞中的在途 Write 被 deadline 有界打断，随后对端收到唯一合法 FIN CLOSE(1000) frame 且不再允许写。日志 `WS-SYNC-TESTS.log`。
+  - 全包默认 tags：`./transport/v2raywebsocket ./transport/sip003 ./protocol/shadowsocks/...` → exit0；`WS-ALL.log`。
+  - 全包 `DEFAULT_BUILD_TAGS_WINDOWS`：`./transport/sip003 ./transport/v2raywebsocket ./transport/v2rayquic ./protocol/shadowsocks/...` → exit0；`WS-TAGGED-FULL.log`。`go vet` 上述三包+`./dns/transport`+`./protocol/vless/encryption` → exit0；`VET-WS-DNS.log`。
+- **消费观察修正：** `release/pin-runs.json` 的 sing-vmess 行改回真实 `tip=0fd6b4954fb2`、`pin=35c50919dc4a`、`relation=ahead`，note 明确候选仅在非主线 `v171/m07-eof`、须等签收并推进 dev 后才可填 identical；`release/source-lock.json`/go.mod 仍是待签收候选身份（未声称已在主线）。dependencies note 同步待签收口径。
+- **待办：** 新 kernel 固定候选为包含 `99f395f6ed` 的 HEAD（并含 M-03 R1 `d5695f0aee`；见台账）；先推候选分支 `v171/m07`，再送 Codex 复审新 SHA，取得签收前不推 dev/testing。`M-07b` 仍 OPEN（异常 EOF/OptionError 旧行为）。完整 `Read` 并发语义仍未声称；本机 race 仍受 gcc/cgo 限制（Codex 已在 WSL/Linux race PASS 了 sing-vmess 层）。§5 中“未跑带完整 tags”已由本轮整改后的 tagged 定向包覆盖取代，但整仓全 tags 构建仍未跑。
