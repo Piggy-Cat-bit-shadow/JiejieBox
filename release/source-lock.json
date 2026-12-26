@@ -91,9 +91,9 @@
     },
     {
       "module": "github.com/sagernet/sing-anytls",
-      "pinned": "71fe2dcbcf16",
+      "pinned": "73917437d02b",
       "target": "github.com/Piggy-Cat-bit-shadow/sing-anytls",
-      "version": "v0.0.0-20261220192832-71fe2dcbcf16"
+      "version": "v0.0.0-20261226183345-73917437d02b"
     },
     {
       "module": "github.com/sagernet/sing-shadowsocks",

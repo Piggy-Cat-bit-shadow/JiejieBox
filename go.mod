@@ -471,7 +471,7 @@ replace github.com/sagernet/sing-tun => github.com/Piggy-Cat-bit-shadow/sing-tun
 
 replace github.com/metacubex/utls => github.com/Piggy-Cat-bit-shadow/utls v1.8.8-0.20261220160810-c6684e030883
 
-replace github.com/sagernet/sing-anytls => github.com/Piggy-Cat-bit-shadow/sing-anytls v0.0.0-20261220192832-71fe2dcbcf16
+replace github.com/sagernet/sing-anytls => github.com/Piggy-Cat-bit-shadow/sing-anytls v0.0.0-20261226183345-73917437d02b
 
 // The 2026-11-21 pin (44aaf95) adds a per-session unread-payload byte counter that covers
 // recvChan, recvBuf, recvQueue and unreadBuf, releases it only as Read consumes bytes, and returns

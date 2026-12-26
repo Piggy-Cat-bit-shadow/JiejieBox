@@ -3354,11 +3354,11 @@
       "repo": "Piggy-Cat-bit-shadow/sing-anytls",
       "branch": "main",
       "tip": "71fe2dcbcf16722ac7a30ee0e2001ef948ac6259",
-      "pin": "71fe2dcbcf16",
-      "relation": "identical",
+      "pin": "73917437d02b",
+      "relation": "ahead",
       "policy": "update",
-      "observed_at": "2026-12-21",
-      "note": "2026-12-21 round25b independently reviewed PASS consume: sing-anytls main tip 71fe2dcbcf16, pin v0.0.0-20261220192832-71fe2dcbcf16 (idleExpiryState single-RLock atomic snapshot removes stale-T0 cleanup window)."
+      "observed_at": "2026-12-27",
+      "note": "2026-12-27 v0.1.71 M-11 remediation candidate: sing-anytls branch v171/m11-deadline-retire exact73917437d02b (v0.0.0-20261226183345-73917437d02b) on main tip71fe2dcbcf16722ac7a30ee0e2001ef948ac6259; independent R5 review PASS exact candidate for kernel AnyTLS pin consumption within M11 scope. Fixes unbounded stream Close during active blocked write, Reset cannot interrupt prologue Write, pending retired-session publication to post-boundary waiters, and Close/deadline-setter races; Windows69 tests, vet, WSL race, stress x20 and independent probes x100 pass. Main not advanced. Kernel pin review pending."
     },
     {
       "repo": "Piggy-Cat-bit-shadow/sing-shadowsocks",
