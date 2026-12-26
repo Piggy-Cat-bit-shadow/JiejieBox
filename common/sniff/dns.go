@@ -60,10 +60,19 @@ func DomainNameQuery(ctx context.Context, metadata *adapter.InboundContext, pack
 	}
 	additionalCount := int(binary.BigEndian.Uint16(packet[10:12]))
 	for range additionalCount {
-		_, offset, err = mDNS.UnpackRR(packet, offset)
+		var nextOffset int
+		_, nextOffset, err = mDNS.UnpackRR(packet, offset)
 		if err != nil {
 			return err
 		}
+		if nextOffset <= offset {
+			// miekg/dns reports a zero-value header with a nil error when
+			// UnpackRR starts at the exact end of the message. The header's
+			// ARCOUNT cannot be satisfied by that non-record: a real RR
+			// always advances the offset.
+			return os.ErrInvalid
+		}
+		offset = nextOffset
 	}
 	if offset != len(packet) {
 		return os.ErrInvalid
