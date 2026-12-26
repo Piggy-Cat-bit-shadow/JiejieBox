@@ -55,9 +55,9 @@
   "go_modules": [
     {
       "module": "github.com/sagernet/sing",
-      "pinned": "696f5d21c77e",
+      "pinned": "05b87adf9973",
       "target": "github.com/Piggy-Cat-bit-shadow/sing",
-      "version": "v0.9.7-0.20261225155007-696f5d21c77e"
+      "version": "v0.9.7-0.20261226150603-05b87adf9973"
     },
     {
       "module": "github.com/sagernet/sing-tun",
