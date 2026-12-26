@@ -299,7 +299,13 @@ func TestAuxiliarySnapshotIsReadOutsideRecorderLockByWorker(t *testing.T) {
 	t.Cleanup(func() { _ = manager.Close() })
 	recorder := manager.Recorder()
 	recorderPtr.Store(recorder)
-	require.Eventually(t, func() bool { return calls.Load() >= 2 }, 2*time.Second, 10*time.Millisecond)
+	require.Eventually(t, func() bool { return calls.Load() >= 1 }, 2*time.Second, 10*time.Millisecond)
+	require.Eventually(t, func() bool {
+		recorder.access.Lock()
+		defer recorder.access.Unlock()
+		return len(recorder.rows) > 0 && recorder.rows[len(recorder.rows)-1].ResourceSnapshot != nil
+	}, 2*time.Second, 10*time.Millisecond)
+	require.EqualValues(t, 1, calls.Load(), "unchanged stable samples reuse the captured result without a duplicate provider call")
 	require.NoError(t, manager.Close())
 	archives, err := os.ReadDir(filepath.Join(filepath.Dir(recorder.draftPath), ReportsDirectoryName))
 	require.NoError(t, err)
@@ -319,12 +325,15 @@ func TestAuxiliarySnapshotIsReadOutsideRecorderLockByWorker(t *testing.T) {
 		require.Equal(t, row.MemoryV2.SampleSeq, snapshot.SampleSeq)
 		require.Equal(t, "apple.packetFlow", snapshot.Provider)
 		require.Equal(t, DiagnosticComplete, snapshot.Completeness)
+		require.NotEmpty(t, snapshot.CapturedAt)
+		require.GreaterOrEqual(t, snapshot.FreshnessMS, int64(0))
 		require.GreaterOrEqual(t, snapshot.CapturedToSampleMS, int64(0))
 		require.Contains(t, string(snapshot.Data), `"pendingBytes":0`)
 		require.Contains(t, string(snapshot.Data), `"estimated":false`)
 	}
 	require.GreaterOrEqual(t, checked, 1)
 	require.True(t, lockWasFree.Load(), "Swift-compatible provider callback must run outside recorder.access")
+	require.EqualValues(t, 2, calls.Load(), "Close may add one bounded best-effort fresh capture after the stable window")
 }
 
 // D18-return negative control 1: a platform queue.sync that never returns must not keep
@@ -431,16 +440,12 @@ func TestAuxiliaryResultFromReplacedGenerationIsRejected(t *testing.T) {
 	}))
 	recorder := manager.Recorder()
 	draftEvents := filepath.Join(recorder.draftPath, eventsFileName)
-	draftTimeline := filepath.Join(recorder.draftPath, timelineFileName)
 	require.Eventually(t, func() bool {
 		events, err := os.ReadFile(draftEvents)
-		if err != nil || !strings.Contains(string(events), "urgent-after-reload") {
-			return false
-		}
-		timeline, err := os.ReadFile(draftTimeline)
-		return err == nil && strings.Contains(string(timeline), "providerStaleGeneration")
+		return err == nil && strings.Contains(string(events), "urgent-after-reload") &&
+			strings.Contains(string(events), "providerStaleGeneration")
 	}, 3*time.Second, 10*time.Millisecond)
-	raw, err := os.ReadFile(draftTimeline)
+	raw, err := os.ReadFile(draftEvents)
 	require.NoError(t, err)
 	require.NotContains(t, string(raw), "data-gen-old", "old generation values must be rejected even with valid JSON")
 }

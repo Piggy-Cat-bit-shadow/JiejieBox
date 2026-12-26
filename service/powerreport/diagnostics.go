@@ -21,6 +21,7 @@ const (
 	eventTypeMemoryDiagnostic  = "memory-diagnostic"
 	eventTypeMemoryCheckpoint  = "memory-checkpoint"
 	eventTypeMemoryObservation = "memory-observation"
+	eventTypeResourceSnapshot  = "resource-snapshot"
 
 	DiagnosticComplete    = "complete"
 	DiagnosticPartial     = "partial"
@@ -35,6 +36,21 @@ const (
 	maxDiagnosticPayloadBytes = 16 * 1024
 	maxAuxiliarySnapshotBytes = 64 * 1024
 	auxiliarySnapshotWait     = 500 * time.Millisecond
+
+	// Full resource reads can be platform-bridge calls, so they are deliberately slower than the
+	// cheap basic-metrics poll. A stable Normal band is re-read at most once a minute; every
+	// non-Normal band, including Warning/Armed and Unknown, uses the tighter 30-second bound.
+	// Basic samples continue to follow the existing poll/burst intervals unchanged.
+	auxiliarySnapshotNormalCadence   = 60 * time.Second
+	auxiliarySnapshotElevatedCadence = 30 * time.Second
+	// A pull-only pressure callback can move to Armed between captures without a producer event.
+	// The existing worker therefore wakes at least this often to observe that callback cheaply;
+	// it still captures only at the applicable tier (or on an explicit transition request).
+	auxiliarySnapshotPressureCheck = 30 * time.Second
+	// Close never waits indefinitely for the optional sampler. This small grace only covers a
+	// fresh close capture when the provider is already idle; after it, the cached immutable result
+	// (or explicit absence) is used and shutdown continues.
+	auxiliarySnapshotCloseWait = 500 * time.Millisecond
 )
 
 // auxiliaryProviderSlots bounds blocking optional-provider calls process-wide. Closing a
@@ -109,30 +125,84 @@ type AuxiliaryMemorySnapshot struct {
 }
 
 type capturedAuxiliarySnapshot struct {
-	provider     string
-	generation   string
-	observed     time.Time
-	completeness string
-	missing      []string
-	data         json.RawMessage
+	provider    string
+	generation  string
+	observed    time.Time
+	capturedAt  time.Time
+	requestedAt time.Time
+	trigger     string
+	actionID    string
+	operationID string
+	// requestGeneration is the generation the triggering event carried at request time. The
+	// provider's own generation stays in generation; the generation validator is still checked
+	// against the live instance when the response arrives.
+	requestGeneration string
+	completeness      string
+	missing           []string
+	data              json.RawMessage
+	// reused marks an attachment of the last immutable result. Its original capturedAt and
+	// observed timestamps are preserved; freshness is always derived from them.
+	reused bool
+	// urgent is recorder metadata (not provider data): an event-triggered capture result requests
+	// the same early flush its triggering key event does.
+	urgent bool
 }
 
-// resourceSnapshotRecord is attached to one periodic timeline row. SampleSeq ties it to the
-// exact memory snapshot taken in the same worker cycle; ObservedAt/CapturedToSampleMS retain
-// that the external read happened before the memory read and never claim simultaneity.
+// auxiliarySnapshotRequest is the coalesced producer-side request. Production appends the key
+// event and sets this flag without invoking or waiting for the provider. The worker consumes the
+// first request metadata and any number of later events only strengthen the same pending flag.
+type auxiliarySnapshotRequest struct {
+	requestedAt time.Time
+	reason      string
+	actionID    string
+	operationID string
+	generation  string
+	urgent      bool
+}
+
+// auxiliarySnapshotPending is one in-flight provider request. It is owned by the recording worker
+// but kept on the Recorder so a late reply can be collected after the bounded 500 ms wait.
+type auxiliarySnapshotPending struct {
+	reply       chan AuxiliaryMemorySnapshot
+	requestedAt time.Time
+	deadline    time.Time
+	reason      string
+	actionID    string
+	operationID string
+	generation  string
+	urgent      bool
+	timedOut    bool
+}
+
+// resourceSnapshotRecord is attached to one periodic timeline row, key event, or standalone
+// resource-snapshot result event. SampleSeq ties a row attachment to the exact memory snapshot
+// taken in the same worker cycle; ObservedAt/CapturedToSampleMS retain that the external read
+// happened before the memory read and never claim simultaneity.
 type resourceSnapshotRecord struct {
-	Version            int             `json:"version"`
-	ReportID           string          `json:"reportId"`
-	ProcessEpoch       string          `json:"processEpoch"`
-	SampleSeq          uint64          `json:"sampleSeq"`
-	Provider           string          `json:"provider"`
-	Generation         string          `json:"generation,omitempty"`
-	ObservedAt         string          `json:"observedAt"`
-	ObservedMonoMS     int64           `json:"observedMonoMS"`
-	CapturedToSampleMS int64           `json:"capturedToSampleMs"`
-	Completeness       string          `json:"completeness"`
-	Missing            []string        `json:"missing,omitempty"`
-	Data               json.RawMessage `json:"data,omitempty"`
+	Version            int    `json:"version"`
+	ReportID           string `json:"reportId"`
+	ProcessEpoch       string `json:"processEpoch"`
+	SampleSeq          uint64 `json:"sampleSeq,omitempty"`
+	Provider           string `json:"provider"`
+	Generation         string `json:"generation,omitempty"`
+	ObservedAt         string `json:"observedAt"`
+	ObservedMonoMS     int64  `json:"observedMonoMS"`
+	CapturedToSampleMS int64  `json:"capturedToSampleMs"`
+	// CapturedAt/CapturedMonoMS are when the recorder served this immutable observation (at or
+	// before attachment, never later). They never move when the same result is reused on a later
+	// row or event. FreshnessMS is the age from that original capture at this attachment, so a
+	// reused snapshot is never presented as newly captured. CapturedToSampleMS remains the
+	// backward-compatible age from ObservedAt.
+	CapturedAt          string          `json:"capturedAt"`
+	CapturedMonoMS      int64           `json:"capturedMonoMS"`
+	FreshnessMS         int64           `json:"freshnessMs"`
+	RequestedAt         string          `json:"requestedAt,omitempty"`
+	RequestedGeneration string          `json:"requestedGeneration,omitempty"`
+	Trigger             string          `json:"trigger,omitempty"`
+	Reused              bool            `json:"reused,omitempty"`
+	Completeness        string          `json:"completeness"`
+	Missing             []string        `json:"missing,omitempty"`
+	Data                json.RawMessage `json:"data,omitempty"`
 }
 
 type sampleDiagnosticRecord struct {
@@ -357,7 +427,7 @@ func (r *Recorder) newDiagnosticRecord(kind string, observed time.Time, recorded
 func isCriticalEvent(event eventRecord) bool {
 	switch event.Type {
 	case eventTypeMemoryDiagnostic, eventTypeMemoryCheckpoint, eventTypeMemoryObservation,
-		eventTypeReclaim, eventTypeCloseAllRequested, eventTypeCloseAllTraversal:
+		eventTypeResourceSnapshot, eventTypeReclaim, eventTypeCloseAllRequested, eventTypeCloseAllTraversal:
 		return true
 	}
 	return false
@@ -431,10 +501,17 @@ func (r *Recorder) RecordMemoryDiagnostic(event MemoryDiagnosticEvent) bool {
 	record.ObservationSeq = event.ObservationSeq
 	ev := r.newEvent(eventTypeMemoryDiagnostic, now)
 	ev.Diagnostic = record
+	resourceTrigger := diagnosticTriggersResourceSnapshot(record.Kind, event.Urgent)
+	if resourceTrigger {
+		r.attachCachedAuxiliarySnapshotLocked(&ev, now)
+	}
 	if !r.appendEventLocked(ev) {
 		return false
 	}
 	r.captureRecentHistoryLocked(now, "memory-diagnostic")
+	if resourceTrigger {
+		r.requestAuxiliarySnapshotLocked("diagnostic:"+record.Kind, now, record.ActionID, record.OperationID, record.Generation, true)
+	}
 	if event.Urgent {
 		r.quickFlushRequested.Store(true)
 	}
@@ -515,11 +592,18 @@ func (r *Recorder) drainQueuedDiagnosticsLocked(allowClosed bool) {
 			record.ObservationSeq = item.observationSeq
 			event := r.newEvent(eventTypeMemoryDiagnostic, recorded)
 			event.Diagnostic = record
+			resourceTrigger := diagnosticTriggersResourceSnapshot(record.Kind, item.urgent)
+			if resourceTrigger {
+				r.attachCachedAuxiliarySnapshotLocked(&event, recorded)
+			}
 			if !r.appendEventLocked(event) {
 				return
 			}
 			r.captureRecentHistoryLocked(recorded, "memory-diagnostic")
 			r.diagnosticDrained.Add(1)
+			if resourceTrigger {
+				r.requestAuxiliarySnapshotLocked("diagnostic:"+record.Kind, recorded, record.ActionID, record.OperationID, record.Generation, true)
+			}
 			if item.kind == "oom.reclaim" && item.actionID != "" && item.generation != "" && len(r.events) < eventCapacity {
 				// The daemon adapter stamps the fixed Box UUID on producer events. Attach a
 				// fresh actual reading to the same action identity/generation, outside any
@@ -625,10 +709,16 @@ func (r *Recorder) recordSnapshotDiagnostic(eventType, name, source, generation,
 	record.Memory = snapshot
 	ev := r.newEvent(eventType, now)
 	ev.Diagnostic = record
+	r.attachCachedAuxiliarySnapshotLocked(&ev, now)
 	if !r.appendEventLocked(ev) {
 		return false
 	}
 	r.captureRecentHistoryLocked(now, eventType)
+	reason := "checkpoint:" + name
+	if eventType == eventTypeMemoryObservation {
+		reason = "observation:" + name
+	}
+	r.requestAuxiliarySnapshotLocked(reason, now, actionID, operationID, generation, true)
 	if urgent {
 		r.quickFlushRequested.Store(true)
 	}
@@ -652,8 +742,10 @@ func (r *Recorder) appendObservationLocked(now time.Time, name, source, generati
 	record.Memory = snapshot
 	event := r.newEvent(eventTypeMemoryObservation, now)
 	event.Diagnostic = record
+	r.attachCachedAuxiliarySnapshotLocked(&event, now)
 	r.appendEventLocked(event)
 	r.captureRecentHistoryLocked(now, "memory-observation")
+	r.requestAuxiliarySnapshotLocked("observation:"+name, now, actionID, operationID, generation, true)
 	if urgent {
 		r.quickFlushRequested.Store(true)
 	}
@@ -667,15 +759,18 @@ func (r *Recorder) recordStartDiagnosticLocked(now time.Time, snapshot *memorySn
 	record.Memory = snapshot
 	ev := r.newEvent(eventTypeMemoryCheckpoint, now)
 	ev.Diagnostic = record
+	r.attachCachedAuxiliarySnapshotLocked(&ev, now)
 	r.appendEventLocked(ev)
 	r.quickFlushRequested.Store(true)
 }
 
 // runAuxiliarySnapshotSampler is the only caller of the optional provider. It is started only
-// when a provider exists, owns no timer/poll and references only the callback and two channels,
+// when a provider exists, owns no timer/poll and references only the callback and channels,
 // never the Recorder or a Box. A provider blocked in a platform queue.sync therefore cannot
-// hold the recording worker, its locks, or a retired instance captured by the recorder.
-func runAuxiliarySnapshotSampler(requests <-chan chan AuxiliaryMemorySnapshot, done <-chan struct{}, provider func() AuxiliaryMemorySnapshot) {
+// hold the recording worker, its locks, or a retired instance captured by the recorder. The
+// notify channel lets a late reply wake the existing worker so it can be attached with its real
+// capture time without polling or adding another goroutine.
+func runAuxiliarySnapshotSampler(requests <-chan chan AuxiliaryMemorySnapshot, done <-chan struct{}, notify chan struct{}, provider func() AuxiliaryMemorySnapshot) {
 	for {
 		// Prefer shutdown after a blocked provider finally returns: do not start another call.
 		select {
@@ -696,6 +791,12 @@ func runAuxiliarySnapshotSampler(requests <-chan chan AuxiliaryMemorySnapshot, d
 			<-auxiliaryProviderSlots
 			select {
 			case reply <- observation:
+				if notify != nil {
+					select {
+					case notify <- struct{}{}:
+					default:
+					}
+				}
 			case <-done:
 				return
 			}
@@ -718,53 +819,398 @@ func callAuxiliarySnapshotProvider(provider func() AuxiliaryMemorySnapshot) (obs
 }
 
 func unavailableAuxiliaryObservation(missing string) *capturedAuxiliarySnapshot {
+	now := time.Now()
 	return &capturedAuxiliarySnapshot{
-		provider: "auxiliarySampler", observed: time.Now(),
+		provider: "auxiliarySampler", observed: now, capturedAt: now,
 		completeness: DiagnosticUnavailable, missing: []string{missing},
 	}
 }
 
+func auxiliarySnapshotCadence(pressure MemoryPressure) time.Duration {
+	if pressure == MemoryPressureNormal {
+		return auxiliarySnapshotNormalCadence
+	}
+	// Warning is the existing powerreport name for the Armed band. Critical and Unknown are
+	// tighter still in meaning; they get the same upper bound rather than a slower Normal tier.
+	return auxiliarySnapshotElevatedCadence
+}
+
+func auxiliarySnapshotPressureName(pressure MemoryPressure) string {
+	switch pressure {
+	case MemoryPressureNormal:
+		return "normal"
+	case MemoryPressureWarning:
+		return "armed"
+	case MemoryPressureCritical:
+		return "critical"
+	default:
+		return "unknown"
+	}
+}
+
+// diagnosticTriggersResourceSnapshot separates the small set of action/anomaly diagnostics from
+// the routine per-poll offer/gate stream. The latter stays on the tiered schedule; urgent
+// reclaim/gc-run/rebound facts and the typed action observations stay on the immediate path.
+func diagnosticTriggersResourceSnapshot(kind string, urgent bool) bool {
+	if urgent {
+		return true
+	}
+	switch kind {
+	case "oom.reclaim", "oom.gc-run", "oom.rebound", "reclaim", "gc-run", "rebound":
+		return true
+	default:
+		return false
+	}
+}
+
+// observeAuxiliaryPressureLocked notices a band change through the existing callback even when a
+// producer did not call RecordMemoryPressure. Caller holds access.
+func (r *Recorder) observeAuxiliaryPressureLocked(now time.Time) {
+	pressure := MemoryPressureUnknown
+	if r.memoryPressure != nil {
+		pressure = r.memoryPressure()
+	}
+	if !r.auxiliaryPressureKnown {
+		r.auxiliaryPressure = pressure
+		r.auxiliaryPressureKnown = true
+		return
+	}
+	if pressure == r.auxiliaryPressure {
+		return
+	}
+	previous := r.auxiliaryPressure
+	r.auxiliaryPressure = pressure
+	r.requestAuxiliarySnapshotLocked(fmt.Sprintf("pressure-transition:%s->%s",
+		auxiliarySnapshotPressureName(previous), auxiliarySnapshotPressureName(pressure)),
+		now, "", "", "", true)
+}
+
+// requestAuxiliarySnapshotLocked coalesces an immediate capture request into a flag on the
+// existing recorder. It never invokes the provider or waits for a reply. A producer that appends
+// several key events before the worker wakes therefore causes one follow-up provider call while
+// every event itself is still appended. Caller holds access.
+func (r *Recorder) requestAuxiliarySnapshotLocked(reason string, at time.Time, actionID, operationID, generation string, urgent bool) bool {
+	if r == nil || !r.started || r.closed || r.auxRequests == nil {
+		return false
+	}
+	if reason == "" {
+		reason = "request"
+	}
+	if !r.auxiliaryRequested {
+		r.auxiliaryRequest = auxiliarySnapshotRequest{
+			requestedAt: at, reason: reason, actionID: actionID, operationID: operationID,
+			generation: generation, urgent: urgent,
+		}
+		r.auxiliaryRequested = true
+	} else {
+		request := &r.auxiliaryRequest
+		if request.requestedAt.IsZero() {
+			request.requestedAt = at
+		}
+		if request.reason == "" {
+			request.reason = reason
+		}
+		if request.actionID == "" {
+			request.actionID = actionID
+		}
+		if request.operationID == "" {
+			request.operationID = operationID
+		}
+		if request.generation == "" {
+			request.generation = generation
+		}
+		request.urgent = request.urgent || urgent
+	}
+	r.notifyWorker()
+	return true
+}
+
+// RequestResourceSnapshot is the non-blocking producer edge for a full resource capture. It is
+// safe to call from a reclaim/action path: it only sets a coalesced request and wakes the
+// existing recording worker, never the provider. Use a reason such as "before-reclaim" where a
+// pre-action reading is wanted; the post-action paths (reclaim observation, checkpoints and
+// urgent anomaly diagnostics) call the same coalesced flag themselves.
+func (r *Recorder) RequestResourceSnapshot(reason string) bool {
+	if r == nil {
+		return false
+	}
+	now := time.Now()
+	r.access.Lock()
+	accepted := r.requestAuxiliarySnapshotLocked(reason, now, "", "", "", true)
+	r.access.Unlock()
+	return accepted
+}
+
+// RecordMemoryPressure is the push form of a pressure-band transition. The callback remains the
+// source of truth for the tiered cadence; reporting the new band here makes the transition an
+// immediate capture edge instead of waiting for the next 60/30-second worker wake. Repeating the
+// current band is a no-op. It never waits for the provider.
+func (r *Recorder) RecordMemoryPressure(pressure MemoryPressure) bool {
+	if r == nil {
+		return false
+	}
+	now := time.Now()
+	r.access.Lock()
+	defer r.access.Unlock()
+	if !r.started || r.closed {
+		return false
+	}
+	previous := r.auxiliaryPressure
+	known := r.auxiliaryPressureKnown
+	r.auxiliaryPressure = pressure
+	r.auxiliaryPressureKnown = true
+	if known && previous == pressure {
+		return true
+	}
+	reason := "pressure-observed:" + auxiliarySnapshotPressureName(pressure)
+	if known {
+		reason = "pressure-transition:" + auxiliarySnapshotPressureName(previous) + "->" + auxiliarySnapshotPressureName(pressure)
+	}
+	r.requestAuxiliarySnapshotLocked(reason, now, "", "", "", true)
+	return true
+}
+
+// auxiliaryCaptureDueLocked implements the tiered gate independently of the basic-metrics
+// sample/burst cadence. Caller holds access.
+func (r *Recorder) auxiliaryCaptureDueLocked(now time.Time) (auxiliarySnapshotRequest, bool) {
+	if r.auxiliaryRequested {
+		request := r.auxiliaryRequest
+		if request.requestedAt.IsZero() {
+			request.requestedAt = now
+		}
+		if request.reason == "" {
+			request.reason = "request"
+		}
+		return request, true
+	}
+	if r.auxiliaryLastAttemptAt.IsZero() ||
+		now.Sub(r.auxiliaryLastAttemptAt) >= auxiliarySnapshotCadence(r.auxiliaryPressure) {
+		return auxiliarySnapshotRequest{
+			requestedAt: now,
+			reason:      "periodic-" + auxiliarySnapshotPressureName(r.auxiliaryPressure),
+		}, true
+	}
+	return auxiliarySnapshotRequest{}, false
+}
+
+// workerWakeDelayLocked keeps the single existing worker timer honest about the next capture
+// deadline and the bounded wait for an in-flight reply. Without this the default fallback is ten
+// minutes, which cannot satisfy a 60/30-second upper bound on a quiet process. Caller holds access.
+func (r *Recorder) workerWakeDelayLocked(now time.Time) time.Duration {
+	delay := r.fallbackInterval
+	if delay <= 0 {
+		delay = defaultFallbackInterval
+	}
+	if r.draftBudgetSealed.Load() || r.auxRequests == nil || !r.started || r.closed {
+		return delay
+	}
+	if pending := r.auxiliaryPending; pending != nil {
+		if !pending.timedOut {
+			if remaining := pending.deadline.Sub(now); remaining < delay {
+				if remaining < 0 {
+					remaining = 0
+				}
+				delay = remaining
+			}
+			return delay
+		}
+		if r.memoryPressure != nil && auxiliarySnapshotPressureCheck < delay {
+			delay = auxiliarySnapshotPressureCheck
+		}
+		return delay
+	}
+	if r.auxiliaryRequested || r.auxiliaryLastAttemptAt.IsZero() {
+		return 0
+	}
+	if remaining := r.auxiliaryLastAttemptAt.Add(auxiliarySnapshotCadence(r.auxiliaryPressure)).Sub(now); remaining < delay {
+		if remaining < 0 {
+			remaining = 0
+		}
+		delay = remaining
+	}
+	if r.memoryPressure != nil && auxiliarySnapshotPressureCheck < delay {
+		delay = auxiliarySnapshotPressureCheck
+	}
+	return delay
+}
+
+func (r *Recorder) workerWakeDelay() time.Duration {
+	r.access.Lock()
+	defer r.access.Unlock()
+	return r.workerWakeDelayLocked(time.Now())
+}
+
+// attachCachedAuxiliarySnapshotLocked gives a key event the last completed immutable result
+// without waiting for a new provider call. The original observed/captured timestamps are kept,
+// Reused is set and freshness is computed at this event's time, so a reused result cannot look
+// newly captured. Caller holds access.
+func (r *Recorder) attachCachedAuxiliarySnapshotLocked(event *eventRecord, at time.Time) {
+	if event == nil || r.auxiliaryLatest == nil {
+		return
+	}
+	cached := *r.auxiliaryLatest
+	cached.reused = true
+	event.ResourceSnapshot = r.resourceSnapshotRecord(0, at, &cached)
+}
+
+// appendResourceSnapshotEventLocked records the result of one capture attempt, including an
+// explicit failure. This is additive to timeline rows and preserves the capturedAt/freshness
+// contract even when the current basic-poll cadence does not produce a row at this instant.
+// Caller holds access.
+func (r *Recorder) appendResourceSnapshotEventLocked(now time.Time, captured *capturedAuxiliarySnapshot) {
+	if captured == nil || !r.started || (r.closed && !r.auxiliaryClosing) {
+		return
+	}
+	event := r.newEvent(eventTypeResourceSnapshot, now)
+	event.Source = "powerreport.recorder.auxiliarySnapshot"
+	event.ActionID = captured.actionID
+	event.OperationID = captured.operationID
+	event.ResourceSnapshot = r.resourceSnapshotRecord(0, now, captured)
+	r.appendEventLocked(event)
+	if captured.completeness == DiagnosticUnavailable || captured.urgent {
+		r.quickFlushRequested.Store(true)
+	}
+}
+
+func (r *Recorder) recordAuxiliaryFailureLocked(now time.Time, pending *auxiliarySnapshotPending, reason string) *capturedAuxiliarySnapshot {
+	captured := &capturedAuxiliarySnapshot{
+		provider: "auxiliarySampler", observed: now, capturedAt: now,
+		completeness: DiagnosticUnavailable, missing: []string{reason},
+	}
+	if pending != nil {
+		captured.requestedAt = pending.requestedAt
+		captured.trigger = pending.reason
+		captured.actionID = pending.actionID
+		captured.operationID = pending.operationID
+		captured.requestGeneration = pending.generation
+		captured.urgent = pending.urgent
+	}
+	r.auxiliaryLatest = captured
+	r.appendResourceSnapshotEventLocked(now, captured)
+	r.signalAuxiliaryCloseLocked()
+	return captured
+}
+
+func (r *Recorder) signalAuxiliaryCloseLocked() {
+	if r.auxiliaryCloseDone == nil {
+		return
+	}
+	close(r.auxiliaryCloseDone)
+	r.auxiliaryCloseDone = nil
+}
+
+func (r *Recorder) completeAuxiliarySnapshotLocked(now time.Time, pending *auxiliarySnapshotPending, observation AuxiliaryMemorySnapshot) *capturedAuxiliarySnapshot {
+	if observation.Completeness != DiagnosticUnavailable && r.validateAuxiliarySnapshot != nil &&
+		!r.validateAuxiliarySnapshot(observation) {
+		return r.recordAuxiliaryFailureLocked(now, pending, "providerStaleGeneration")
+	}
+	captured := encodeAuxiliaryObservation(observation)
+	captured.capturedAt = now
+	if pending != nil {
+		captured.requestedAt = pending.requestedAt
+		captured.trigger = pending.reason
+		captured.actionID = pending.actionID
+		captured.operationID = pending.operationID
+		captured.requestGeneration = pending.generation
+		captured.urgent = pending.urgent
+	}
+	r.auxiliaryLatest = captured
+	r.appendResourceSnapshotEventLocked(now, captured)
+	r.signalAuxiliaryCloseLocked()
+	return captured
+}
+
 // captureAuxiliaryIfDue runs on the recording worker, but never calls the potentially blocking
-// provider itself. It hands a one-shot reply channel to the optional sampler and waits with a
-// hard timeout that also wakes on recorder shutdown. A slow provider can delay this sample by at
-// most auxiliarySnapshotWait; Recorder.Close closes done and does not await the sampler.
+// provider itself. It hands a one-shot reply channel to the optional sampler and waits at most
+// auxiliarySnapshotWait for a fast reply. The wait also wakes on recorder shutdown. On timeout it
+// records an explicit unavailable result and keeps the pending request: a late reply is collected
+// later with its real capturedAt instead of being mislabeled as fresh. Recorder.Close closes done
+// and does not await the sampler.
 func (r *Recorder) captureAuxiliaryIfDue(now time.Time) *capturedAuxiliarySnapshot {
 	if r == nil || r.auxRequests == nil {
 		return nil
 	}
 	r.access.Lock()
-	if !r.started || r.closed {
+	if !r.started || (r.closed && !r.auxiliaryClosing) {
 		r.access.Unlock()
 		return nil
 	}
-	interval := r.sampleNano
-	if r.inBurstLocked(now) {
-		interval = int64(r.burstInterval)
+	r.observeAuxiliaryPressureLocked(now)
+
+	if pending := r.auxiliaryPending; pending != nil {
+		select {
+		case observation := <-pending.reply:
+			r.auxiliaryPending = nil
+			captured := r.completeAuxiliarySnapshotLocked(now, pending, observation)
+			r.access.Unlock()
+			return captured
+		default:
+			if !pending.timedOut && !now.Before(pending.deadline) {
+				pending.timedOut = true
+				captured := r.recordAuxiliaryFailureLocked(now, pending, "snapshotProviderTimeout")
+				r.access.Unlock()
+				return captured
+			}
+			r.access.Unlock()
+			return nil
+		}
 	}
-	due := int64(now.Sub(r.baseTime))-r.lastSampleAt.Load() >= interval
-	r.access.Unlock()
+
+	request, due := r.auxiliaryCaptureDueLocked(now)
 	if !due {
+		r.access.Unlock()
 		return nil
 	}
+	// Consume this request. A later key event during the wait sets the flag again and is served
+	// on the next worker pass; all of its own diagnostic event was already appended synchronously.
+	r.auxiliaryRequested = false
+	r.auxiliaryRequest = auxiliarySnapshotRequest{}
+
 	reply := make(chan AuxiliaryMemorySnapshot, 1)
+	pending := &auxiliarySnapshotPending{
+		reply: reply, requestedAt: request.requestedAt, deadline: now.Add(auxiliarySnapshotWait),
+		reason: request.reason, actionID: request.actionID, operationID: request.operationID,
+		generation: request.generation, urgent: request.urgent,
+	}
 	select {
 	case r.auxRequests <- reply:
+		r.auxiliaryPending = pending
+		r.auxiliaryLastAttemptAt = now
+		r.access.Unlock()
 	default:
-		return unavailableAuxiliaryObservation("snapshotProviderBusy")
+		r.auxiliaryLastAttemptAt = now
+		captured := r.recordAuxiliaryFailureLocked(now, pending, "snapshotProviderBusy")
+		r.access.Unlock()
+		return captured
 	}
 	timer := time.NewTimer(auxiliarySnapshotWait)
 	defer timer.Stop()
 	select {
 	case observation := <-reply:
-		if observation.Completeness != DiagnosticUnavailable && r.validateAuxiliarySnapshot != nil &&
-			!r.validateAuxiliarySnapshot(observation) {
-			return unavailableAuxiliaryObservation("providerStaleGeneration")
+		r.access.Lock()
+		if r.auxiliaryPending != pending {
+			r.access.Unlock()
+			return nil
 		}
-		return encodeAuxiliaryObservation(observation)
+		r.auxiliaryPending = nil
+		if !r.started || (r.closed && !r.auxiliaryClosing) {
+			r.access.Unlock()
+			return nil
+		}
+		captured := r.completeAuxiliarySnapshotLocked(now, pending, observation)
+		r.access.Unlock()
+		return captured
 	case <-r.done:
 		return nil
 	case <-timer.C:
-		return unavailableAuxiliaryObservation("snapshotProviderTimeout")
+		r.access.Lock()
+		var captured *capturedAuxiliarySnapshot
+		if r.auxiliaryPending == pending && !pending.timedOut {
+			pending.timedOut = true
+			captured = r.recordAuxiliaryFailureLocked(now, pending, "snapshotProviderTimeout")
+		}
+		r.access.Unlock()
+		return captured
 	}
 }
 
@@ -775,7 +1221,7 @@ func encodeAuxiliaryObservation(observation AuxiliaryMemorySnapshot) *capturedAu
 	}
 	captured := &capturedAuxiliarySnapshot{
 		provider: observation.Provider, generation: observation.Generation,
-		observed: observed, completeness: DiagnosticComplete,
+		observed: observed, capturedAt: observed, completeness: DiagnosticComplete,
 	}
 	captured.missing = append([]string(nil), observation.Missing...)
 	captured.completeness = diagnosticCompleteness(observation.Completeness, captured.missing)
@@ -806,18 +1252,40 @@ func (r *Recorder) resourceSnapshotRecord(sampleSeq uint64, sampleTime time.Time
 	if captured == nil {
 		return nil
 	}
-	return &resourceSnapshotRecord{
-		Version:            MemoryDiagnosticsVersion,
-		ReportID:           r.reportID,
-		ProcessEpoch:       r.processEpochID,
-		SampleSeq:          sampleSeq,
-		Provider:           captured.provider,
-		Generation:         captured.generation,
-		ObservedAt:         captured.observed.UTC().Format(time.RFC3339Nano),
-		ObservedMonoMS:     int64(captured.observed.Sub(r.baseTime) / time.Millisecond),
-		CapturedToSampleMS: sampleTime.Sub(captured.observed).Milliseconds(),
-		Completeness:       captured.completeness,
-		Missing:            append([]string(nil), captured.missing...),
-		Data:               append(json.RawMessage(nil), captured.data...),
+	capturedAt := captured.capturedAt
+	if capturedAt.IsZero() {
+		capturedAt = captured.observed
 	}
+	observed := captured.observed
+	if observed.IsZero() {
+		observed = capturedAt
+	}
+	freshness := sampleTime.Sub(capturedAt).Milliseconds()
+	if freshness < 0 {
+		freshness = 0
+	}
+	record := &resourceSnapshotRecord{
+		Version:             MemoryDiagnosticsVersion,
+		ReportID:            r.reportID,
+		ProcessEpoch:        r.processEpochID,
+		SampleSeq:           sampleSeq,
+		Provider:            captured.provider,
+		Generation:          captured.generation,
+		ObservedAt:          observed.UTC().Format(time.RFC3339Nano),
+		ObservedMonoMS:      int64(observed.Sub(r.baseTime) / time.Millisecond),
+		CapturedToSampleMS:  sampleTime.Sub(observed).Milliseconds(),
+		CapturedAt:          capturedAt.UTC().Format(time.RFC3339Nano),
+		CapturedMonoMS:      int64(capturedAt.Sub(r.baseTime) / time.Millisecond),
+		FreshnessMS:         freshness,
+		Trigger:             captured.trigger,
+		RequestedGeneration: captured.requestGeneration,
+		Reused:              captured.reused,
+		Completeness:        captured.completeness,
+		Missing:             append([]string(nil), captured.missing...),
+		Data:                append(json.RawMessage(nil), captured.data...),
+	}
+	if !captured.requestedAt.IsZero() {
+		record.RequestedAt = captured.requestedAt.UTC().Format(time.RFC3339Nano)
+	}
+	return record
 }

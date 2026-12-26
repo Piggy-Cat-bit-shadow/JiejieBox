@@ -275,6 +275,19 @@ type Recorder struct {
 	profileSkips             map[string]uint64
 	profilePayloadSkipped    bool
 	profilePayloadSkipReason string
+	// Tiered full-resource snapshot state, guarded by access. auxiliaryLatest is the immutable
+	// result of the last attempt (success or an explicit failure); cached reuse copies its
+	// original capturedAt and freshness, never its timestamp. auxiliaryPending survives a bounded
+	// wait timeout so a late provider reply can still be attached with its real capture time.
+	auxiliaryPending       *auxiliarySnapshotPending
+	auxiliaryRequested     bool
+	auxiliaryRequest       auxiliarySnapshotRequest
+	auxiliaryClosing       bool
+	auxiliaryCloseDone     chan struct{}
+	auxiliaryLastAttemptAt time.Time
+	auxiliaryPressure      MemoryPressure
+	auxiliaryPressureKnown bool
+	auxiliaryLatest        *capturedAuxiliarySnapshot
 	// flushAccess serialises the file writes of one flushed batch. It is never held together with
 	// access, so a slow disk cannot block a producer.
 	flushAccess sync.Mutex
@@ -430,15 +443,24 @@ func (r *Recorder) Start() error {
 	r.lastSampleAt.Store(int64(now.Sub(r.baseTime)))
 	r.lastFlushAt = now
 	r.started = true
+	r.auxiliaryLastAttemptAt = now
+	r.auxiliaryPressure = MemoryPressureUnknown
+	if r.memoryPressure != nil {
+		r.auxiliaryPressure = r.memoryPressure()
+	}
+	r.auxiliaryPressureKnown = true
 	// The startup snapshot was previously used only to seed deltas and then discarded. Keep it
 	// as its own real-instant event; it is not a synthesized first periodic row.
 	r.recordStartDiagnosticLocked(now, snapshot)
+	r.requestAuxiliarySnapshotLocked("startup", now, "", "", "", true)
 	r.beginWakeWindowLocked(now)
 	r.updateDeviceStateLocked(now)
 	if r.auxiliarySnapshot != nil {
-		// One sampler only when the optional provider is configured. It is not waited on during
-		// Close: a blocked platform queue.sync must not prevent final flush/archive.
-		go runAuxiliarySnapshotSampler(r.auxRequests, r.done, r.auxiliarySnapshot)
+		// One sampler only when the optional provider is configured. Close never joins the
+		// sampler: an already in-flight call is not queued behind, and a fresh close attempt is
+		// bounded by auxiliarySnapshotCloseWait so a blocked platform queue.sync cannot prevent
+		// final flush/archive.
+		go runAuxiliarySnapshotSampler(r.auxRequests, r.done, r.notify, r.auxiliarySnapshot)
 	}
 	go r.worker()
 	r.notifyWorker()
@@ -470,6 +492,16 @@ func (r *Recorder) close(sealAtBudget bool) error {
 		<-done
 		return r.closeErr
 	}
+	var closeAuxiliaryDone chan struct{}
+	if r.auxRequests != nil && r.auxiliaryPending == nil && !r.draftBudgetSealed.Load() {
+		// Best effort: give a fast provider the chance to supply a genuinely fresh close reading.
+		// The wait below is bounded. An already in-flight call is never queued behind for Close;
+		// the cached immutable result with its original capturedAt/freshness remains the fallback.
+		closeAuxiliaryDone = make(chan struct{})
+		r.auxiliaryCloseDone = closeAuxiliaryDone
+		r.auxiliaryClosing = true
+		r.requestAuxiliarySnapshotLocked("close", time.Now(), "", "", "", true)
+	}
 	r.closed = true
 	r.closeDone = make(chan struct{})
 	// Fence all diagnostic producers before the worker stops. A producer that already holds the
@@ -478,6 +510,20 @@ func (r *Recorder) close(sealAtBudget bool) error {
 	r.diagnosticClosed = true
 	r.diagnosticAccess.Unlock()
 	r.access.Unlock()
+	if closeAuxiliaryDone != nil {
+		timer := time.NewTimer(auxiliarySnapshotCloseWait)
+		select {
+		case <-closeAuxiliaryDone:
+		case <-timer.C:
+		}
+		timer.Stop()
+		r.access.Lock()
+		if r.auxiliaryCloseDone == closeAuxiliaryDone {
+			r.auxiliaryCloseDone = nil
+		}
+		r.auxiliaryClosing = false
+		r.access.Unlock()
+	}
 	close(r.done)
 	<-r.workerDone
 	now := time.Now()
@@ -753,8 +799,10 @@ func (r *Recorder) RecordServiceStart(createdAt time.Time, reload bool) {
 	event := r.newEvent(eventTypeService, now)
 	event.LogBaseMonoMS = int64(createdAt.Sub(r.baseTime) / time.Millisecond)
 	event.Reload = reload
+	r.attachCachedAuxiliarySnapshotLocked(&event, now)
 	r.appendEventLocked(event)
 	r.captureRecentHistoryLocked(now, "service-start")
+	r.requestAuxiliarySnapshotLocked("service-start", now, "", "", "", true)
 	r.access.Unlock()
 	r.notifyWorker()
 }
@@ -788,6 +836,7 @@ func (r *Recorder) recordCloseAllEvent(eventType string, operationID string, con
 	event.ConnectionsAfter = connectionsAfter
 	event.DurationMS = duration.Milliseconds()
 	event.ReclaimAccepted = reclaimAccepted
+	r.attachCachedAuxiliarySnapshotLocked(&event, now)
 	r.appendEventLocked(event)
 	if eventType == eventTypeCloseAllTraversal {
 		// The old traversal event stays exactly the same; this real reading sits beside it so a
@@ -795,6 +844,7 @@ func (r *Recorder) recordCloseAllEvent(eventType string, operationID string, con
 		r.appendObservationLocked(time.Now(), "after-close-all-traversal", "powerreport.recorder.RecordCloseAllTraversal", "", "", operationID, 0, true)
 	}
 	r.captureRecentHistoryLocked(now, eventType)
+	r.requestAuxiliarySnapshotLocked(eventType, now, "", operationID, "", true)
 	r.armBurstLocked("close-all", now)
 	r.access.Unlock()
 	r.notifyWorker()
@@ -829,7 +879,9 @@ func (r *Recorder) RecordReclaimWithIdentity(kind string, stage string, at time.
 	if !cooldownUntil.IsZero() {
 		event.CooldownUntil = cooldownUntil.UTC().Format(time.RFC3339)
 	}
+	r.attachCachedAuxiliarySnapshotLocked(&event, time.Now())
 	r.appendEventLocked(event)
+	r.requestAuxiliarySnapshotLocked("reclaim:"+kind, at, actionID, operationID, "", true)
 	// Capture a fresh reading adjacent to the executor's credited before/after record. This is
 	// an observation, never a new reclaim decision, GC call or sampling-timer change. Critical
 	// completions request an early worker flush; normal ones follow the existing burst cadence.
@@ -980,7 +1032,7 @@ func (r *Recorder) notifyWorker() {
 
 func (r *Recorder) worker() {
 	defer close(r.workerDone)
-	timer := time.NewTimer(r.fallbackInterval)
+	timer := time.NewTimer(r.workerWakeDelay())
 	defer timer.Stop()
 	for {
 		select {
@@ -988,9 +1040,15 @@ func (r *Recorder) worker() {
 			return
 		case <-r.notify:
 		case <-timer.C:
-			timer.Reset(r.fallbackInterval)
+		}
+		if !timer.Stop() {
+			select {
+			case <-timer.C:
+			default:
+			}
 		}
 		r.process()
+		timer.Reset(r.workerWakeDelay())
 	}
 }
 
@@ -1169,6 +1227,12 @@ func (r *Recorder) sampleLocked(now time.Time) *profileRequest {
 func (r *Recorder) sampleLockedWithAuxiliary(now time.Time, auxiliary *capturedAuxiliarySnapshot) *profileRequest {
 	previous := r.previous
 	snapshot := r.readMemorySnapshot(now)
+	usedAuxiliary := auxiliary
+	if usedAuxiliary == nil && r.auxiliaryLatest != nil {
+		cached := *r.auxiliaryLatest
+		cached.reused = true
+		usedAuxiliary = &cached
+	}
 	mode := "regular"
 	expectedInterval := r.sampleNano
 	if r.closed {
@@ -1215,7 +1279,7 @@ func (r *Recorder) sampleLockedWithAuxiliary(now time.Time, auxiliary *capturedA
 		NetworkPathUpdates: current.networkPathUpdates - previous.networkPathUpdates,
 		MemoryV2:           snapshot,
 		MemoryDiagnostics:  diagnostic,
-		ResourceSnapshot:   r.resourceSnapshotRecord(snapshot.SampleSeq, now, auxiliary),
+		ResourceSnapshot:   r.resourceSnapshotRecord(snapshot.SampleSeq, now, usedAuxiliary),
 	}
 	row.MemoryBytes = snapshot.legacyFootprint()
 	r.attachConnectionStatsLocked(&row)

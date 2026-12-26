@@ -212,6 +212,10 @@ type eventRecord struct {
 	// Diagnostic is the versioned additive envelope on memory-diagnostic, memory-checkpoint
 	// and memory-observation events. Old readers ignore this field.
 	Diagnostic *memoryDiagnosticRecord `json:"memoryDiagnostics,omitempty"`
+	// ResourceSnapshot is the optional bounded full-resource account attached to a key event or
+	// to a standalone resource-snapshot result event. Reused results keep their original
+	// capturedAt and growing freshness; old readers ignore the field.
+	ResourceSnapshot *resourceSnapshotRecord `json:"resourceSnapshot,omitempty"`
 }
 
 type wakeWindow struct {

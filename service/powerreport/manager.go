@@ -248,3 +248,22 @@ func (m *Manager) RecordMemoryCheckpoint(checkpoint MemoryCheckpoint) bool {
 	}
 	return false
 }
+
+// RecordMemoryPressure forwards a pressure-band transition so the active recorder can request
+// an immediate full resource snapshot. Repeating the current band is a no-op; this never waits
+// for the optional provider.
+func (m *Manager) RecordMemoryPressure(pressure MemoryPressure) bool {
+	if recorder := m.Recorder(); recorder != nil {
+		return recorder.RecordMemoryPressure(pressure)
+	}
+	return false
+}
+
+// RequestResourceSnapshot requests an immediate coalesced full resource capture on the active
+// recorder. It is non-blocking and safe for action/reclaim producers that need a pre-action edge.
+func (m *Manager) RequestResourceSnapshot(reason string) bool {
+	if recorder := m.Recorder(); recorder != nil {
+		return recorder.RequestResourceSnapshot(reason)
+	}
+	return false
+}
