@@ -97,7 +97,7 @@ sing-shadowsocks	local	dev	22b76cd757929c0d5a9e42bb5889a19acb1ec7f0	RETAINED_PRO
 sing-shadowsocks	local	r26-audit-fix	22b76cd757929c0d5a9e42bb5889a19acb1ec7f0	RETAINED_SAFE_CONTENT_IN_RETAINED_WORKTREE		C:/Deepseek/forks/sing-shadowsocks	RETAINED	snapshots/branch-classification.json	内容已合入/补丁等价但仍在保留的脏树/外部/worktree 内 checkout，保留
 sing-shadowsocks2	remote-live	dev	0683bfcbab713ebe537c1ddb25d931ab952e6aef	PROTECTED_MAINLINE	dev		OPEN	snapshots/live-refs.json + release/source-lock.json	保留
 sing-tun	remote-live	dev	6a832a205f7d53a3a5e870bf92565a14bfcab988	PROTECTED_MAINLINE	dev		OPEN	snapshots/live-refs.json + release/source-lock.json	保留
-sing-tun	remote-live	mem-reclaim/sing-tun	9b2d94171635d4a77aae91ae242d8468038c571a	PROTECTED_CONSUMPTION_OR_GENERATED_PIN	mem-reclaim/sing-tun		OPEN	snapshots/live-refs.json + release/source-lock.json	保留（正式消费/生成来源）
+sing-tun	remote-live	mem-reclaim/sing-tun	9b2d94171635d4a77aae91ae242d8468038c571a	REMOTE_HEAD_RETAIN_PENDING_REVIEW	mem-reclaim/sing-tun		OPEN	snapshots/live-refs.json + release/source-lock.json	未授权特定处置前保留并逐条核对消费/CI
 sing-tun	local	continuity/tun-teardown	f13bd4869eaba7d7dc6be2e93ce120dadda002bd	RETAINED_SAFE_CONTENT_IN_RETAINED_WORKTREE		C:/singtun-cc	RETAINED	snapshots/branch-classification.json	内容已合入/补丁等价但仍在保留的脏树/外部/worktree 内 checkout，保留
 sing-tun	local	dev	23065a929505bf72d31cd48dfe1799c3b58e869a	RETAINED_PROTECTED_MAINLINE_NAME	6a832a205f7d53a3a5e870bf92565a14bfcab988	C:/Deepseek/sing-tun	RETAINED	snapshots/branch-classification.json	保留本地正式主维护线名；落后不视为可删
 sing-tun	local	feat/a01-flow-acceptance	efe1d9844eb8c3325de78fb4865ca2b0dd0906b0	RETAINED_UNIQUE_COMMITS_PENDING_VALUE_REVIEW			OPEN	snapshots/branch-classification.json	独有内容；逐提交评估 S/A/B/X 后迁移/归档/明确排除，本轮不盲删
