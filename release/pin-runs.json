@@ -3323,12 +3323,12 @@
     {
       "repo": "Piggy-Cat-bit-shadow/quic-go",
       "branch": "sagernet",
-      "tip": "0614fe229ad0addd647c97a28ed03f255ad672ba",
-      "pin": "0614fe229ad0",
-      "relation": "identical",
+      "tip": "0614fe229ad0446e237a7f1a8e472ad844f82f3a",
+      "pin": "c3023fb469ec",
+      "relation": "ahead",
       "policy": "update",
-      "observed_at": "2026-12-21",
-      "note": "2026-12-22 post066 consume: quic-go sagernet tip 0614fe229ad0, pin v0.61.1-0.20261221161256-0614fe229ad0 (complete/empty FIN then CancelRead stays EOF; terminal error state separated from pooled-frame ownership; RESET_STREAM_AT after FIN dequeue honoured with reliable-prefix boundary; http3 typed-nil maybeReplaceError defense; JJB-POST066 Q-01-Q-04)."
+      "observed_at": "2026-12-27",
+      "note": "2026-12-27 v0.1.71 M-05 candidate: quic-go branch v171/m05-h3queue exact c3023fb469ec (v0.61.1-0.20261226175649-c3023fb469ec) ahead of sagernet tip 0614fe229ad0446e; independent candidate review PASS exact c302 for subsequent consumption. HTTP/3 per-stream datagram receive queue32->1024 closes deterministic1024x1200 burst drop992; strict bound, retained payload~1.23MB/full stream plus headers. Full http3/vet/kernel transport/masque suite passed independently. Full production burst/throughput/CPU/p99/GC heap evidence remains open. Tip field corrects prior nonexistent0614fe229ad0addd647c97a28ed03f255ad672ba; sagernet not advanced."
     },
     {
       "repo": "Piggy-Cat-bit-shadow/utls",
