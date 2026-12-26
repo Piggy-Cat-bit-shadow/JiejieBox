@@ -11,6 +11,7 @@ import (
 	"strconv"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"time"
 
 	E "github.com/sagernet/sing/common/exceptions"
@@ -252,6 +253,10 @@ type Recorder struct {
 	eventWriteHook func(path string)
 
 	diagnostics recorderDiagnosticQueue
+	// diagnosticSequence is the monotonic urgent-diagnostic ordinal assigned at enqueue before
+	// the capacity check; diagnosticBaseTime is the monotonic reference for loss time ranges.
+	diagnosticSequence atomic.Uint64
+	diagnosticBaseTime time.Time
 }
 
 type retainedHeapDump struct {
@@ -393,8 +398,19 @@ type eventRecord struct {
 	DiagnosticDropped         uint64 `json:"diagnosticDropped,omitempty"`
 	DiagnosticDroppedPressure uint64 `json:"diagnosticDroppedPressure,omitempty"`
 	DiagnosticDroppedReset    uint64 `json:"diagnosticDroppedReset,omitempty"`
+	DiagnosticDroppedClosed   uint64 `json:"diagnosticDroppedClosed,omitempty"`
 	DiagnosticDroppedTotal    uint64 `json:"diagnosticDroppedTotal,omitempty"`
 	DiagnosticQueueCapacity   int    `json:"diagnosticQueueCapacity,omitempty"`
+	// DiagnosticLosses is the per-entry additive loss detail of this overflow event: for each
+	// entry (queue-full, closed) the count, pressure/reset class split, inclusive first/last
+	// observed time and first/last urgent-diagnostic sequence actually lost.
+	DiagnosticLosses []recorderDiagnosticLoss `json:"diagnosticLosses,omitempty"`
+	// DiagnosticSeq is the urgent-diagnostic ordinal assigned at enqueue before any capacity
+	// check. On an accepted pressure/reset event it shows the gap left by refused jobs; on
+	// diagnosticOverflow events the range is in DiagnosticLosses. DiagnosticObservedAt is the
+	// enqueue (collection) time, distinct from the write-time `at`.
+	DiagnosticSeq        uint64 `json:"diagnosticSeq,omitempty"`
+	DiagnosticObservedAt string `json:"diagnosticObservedAt,omitempty"`
 }
 
 type runtimeStats struct {
@@ -442,7 +458,8 @@ func NewRecorder(options RecorderOptions) *Recorder {
 			{Name: "/gc/gomemlimit:bytes"},
 			{Name: "/gc/gogc:percent"},
 		},
-		lastSnapshotAt: make(map[string]time.Time),
+		lastSnapshotAt:     make(map[string]time.Time),
+		diagnosticBaseTime: time.Now(),
 	}
 	recorder.initDiagnosticQueue()
 	return recorder
@@ -683,7 +700,8 @@ func (r *Recorder) sample(sample memorySample, state pressureState, connections 
 	r.chown(timelinePath)
 }
 
-func (r *Recorder) recordPressure(sample memorySample) {
+func (r *Recorder) recordPressure(job recorderDiagnosticJob) {
+	sample := job.before
 	r.access.Lock()
 	defer r.access.Unlock()
 	r.observeLocked(sample)
@@ -694,6 +712,8 @@ func (r *Recorder) recordPressure(sample memorySample) {
 		AvailableBytes:       sample.available,
 		AvailableKnown:       sample.availableKnown,
 		FootprintUnavailable: sample.footprintUnavailable,
+		DiagnosticSeq:        job.sequence,
+		DiagnosticObservedAt: job.observedAt.UTC().Format(time.RFC3339Nano),
 	})
 }
 
@@ -712,19 +732,21 @@ func (r *Recorder) recordStateChange(state pressureState, sample memorySample) {
 	})
 }
 
-func (r *Recorder) appendResetEventLocked(reason string, before memorySample, after memorySample, connections int, reportOnly bool) {
-	r.observeLocked(before)
+func (r *Recorder) appendResetEventLocked(job recorderDiagnosticJob) {
+	r.observeLocked(job.before)
 	r.denseUntil = time.Now().Add(denseSampleWindow)
 	r.appendEventLocked(eventRecord{
 		Type:                 eventTypeReset,
-		Reason:               reason,
-		MemoryBytes:          before.usage,
-		AvailableBytes:       before.available,
-		AvailableKnown:       before.availableKnown,
-		FootprintUnavailable: before.footprintUnavailable,
-		MemoryAfterBytes:     after.usage,
-		Connections:          connections,
-		ReportOnly:           reportOnly,
+		Reason:               job.reason,
+		MemoryBytes:          job.before.usage,
+		AvailableBytes:       job.before.available,
+		AvailableKnown:       job.before.availableKnown,
+		FootprintUnavailable: job.before.footprintUnavailable,
+		MemoryAfterBytes:     job.after.usage,
+		Connections:          job.connections,
+		ReportOnly:           job.reportOnly,
+		DiagnosticSeq:        job.sequence,
+		DiagnosticObservedAt: job.observedAt.UTC().Format(time.RFC3339Nano),
 	})
 }
 

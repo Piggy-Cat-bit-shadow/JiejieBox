@@ -65,6 +65,41 @@ type MemoryDiagnosticSink interface {
 	RecordMemoryDiagnostic(event MemoryDiagnosticEvent)
 }
 
+// MemoryDiagnosticLossSink is an optional extension of MemoryDiagnosticSink. It lets the observer
+// report its bounded observer-side loss ledger OUT OF BAND: recording the loss never consumes an
+// event or pending slot, so a full pending queue cannot also swallow the account of what it
+// dropped. Return true only when the report was accepted for durable accounting; false leaves it
+// pending in the observer for retry on a later flush or Finalize.
+type MemoryDiagnosticLossSink interface {
+	RecordMemoryDiagnosticLoss(loss MemoryDiagnosticLossReport) bool
+}
+
+const (
+	// MemoryDiagnosticLossPendingFull is the entry for sealed records dropped because the bounded
+	// pending delivery queue was full (including a trailing aggregate sealed by Finalize).
+	MemoryDiagnosticLossPendingFull = "pending-full"
+	// MemoryDiagnosticLossSinkReplaced is the entry for pending records discarded when SetSink
+	// installed a different sink.
+	MemoryDiagnosticLossSinkReplaced = "sink-replaced"
+)
+
+// MemoryDiagnosticLossReport is one observer-side loss entry's incremental range since the last
+// acknowledged report. Records counts sealed records lost; Observations counts the raw
+// observations those records represented (an aggregate contributes Count). Time and sequence
+// values are inclusive bounds over records actually lost, never over surviving neighbours.
+type MemoryDiagnosticLossReport struct {
+	Entry                    string            `json:"entry"`
+	Records                  uint64            `json:"records"`
+	Observations             uint64            `json:"observations"`
+	FirstAt                  time.Time         `json:"firstAt,omitempty"`
+	LastAt                   time.Time         `json:"lastAt,omitempty"`
+	FirstEventSequence       uint64            `json:"firstEventSeq,omitempty"`
+	LastEventSequence        uint64            `json:"lastEventSeq,omitempty"`
+	FirstObservationSequence uint64            `json:"firstObservationSeq,omitempty"`
+	LastObservationSequence  uint64            `json:"lastObservationSeq,omitempty"`
+	Classes                  map[string]uint64 `json:"classes,omitempty"`
+}
+
 // MemoryDiagnosticFunc adapts a function to MemoryDiagnosticSink.
 type MemoryDiagnosticFunc func(event MemoryDiagnosticEvent)
 
@@ -400,6 +435,10 @@ type MemoryDiagnosticSnapshot struct {
 	RingEvictedRawEvents  uint64                  `json:"ringEvictedRawEvents,omitempty"`
 	EventSequence         uint64                  `json:"eventSeq"`
 	Recent                []MemoryDiagnosticEvent `json:"recent"`
+	// Loss is the cumulative observer-side loss ledger by entry: records, raw observations, time
+	// and sequence ranges, and key event classes. It is populated from the same bounded fields
+	// the out-of-band loss reports use and never depends on sink delivery.
+	Loss []MemoryDiagnosticLossReport `json:"loss,omitempty"`
 }
 
 // MemoryDiagnosticObserver is the optional bounded feed. The zero value is not enabled; use
@@ -426,6 +465,253 @@ type MemoryDiagnosticObserver struct {
 
 	ringEvicted          uint64
 	ringEvictedRawEvents uint64
+
+	// Observer-side loss ledger. lossTotal is cumulative and only read by Snapshot; lossUnreported
+	// holds entries not yet acknowledged by a MemoryDiagnosticLossSink; lossInFlight is the
+	// claimed snapshot currently being delivered by one flusher. All three are fixed-size arrays
+	// of plain counters/times (no slices, no maps) guarded by access, so recording a drop on the
+	// hot path cannot allocate or block.
+	lossTotal      [memoryDiagnosticLossEntryCount]memoryDiagnosticLossAccumulator
+	lossUnreported [memoryDiagnosticLossEntryCount]memoryDiagnosticLossAccumulator
+	lossInFlight   [memoryDiagnosticLossEntryCount]memoryDiagnosticLossAccumulator
+	lossDelivering bool
+}
+
+const (
+	memoryDiagnosticLossPendingFull = iota
+	memoryDiagnosticLossSinkReplaced
+	memoryDiagnosticLossEntryCount
+)
+
+var memoryDiagnosticLossEntryNames = [...]string{
+	MemoryDiagnosticLossPendingFull, MemoryDiagnosticLossSinkReplaced,
+}
+
+const (
+	memoryDiagnosticLossClassOffer = iota
+	memoryDiagnosticLossClassGCGate
+	memoryDiagnosticLossClassGCRun
+	memoryDiagnosticLossClassReclaim
+	memoryDiagnosticLossClassRebound
+	memoryDiagnosticLossClassOther
+	memoryDiagnosticLossClassCount
+)
+
+var memoryDiagnosticLossClassNames = [...]string{
+	"offer", "gc-gate", "gc-run", "reclaim", "rebound", "other",
+}
+
+func memoryDiagnosticLossClass(kind MemoryDiagnosticEventKind) int {
+	switch kind {
+	case MemoryDiagnosticEventOffer:
+		return memoryDiagnosticLossClassOffer
+	case MemoryDiagnosticEventGCGate:
+		return memoryDiagnosticLossClassGCGate
+	case MemoryDiagnosticEventGCRun:
+		return memoryDiagnosticLossClassGCRun
+	case MemoryDiagnosticEventReclaim:
+		return memoryDiagnosticLossClassReclaim
+	case MemoryDiagnosticEventRebound:
+		return memoryDiagnosticLossClassRebound
+	}
+	return memoryDiagnosticLossClassOther
+}
+
+// memoryDiagnosticLossAccumulator is a fixed, allocation-free per-entry loss range. It is guarded
+// by the observer's access mutex and never copied outside it.
+type memoryDiagnosticLossAccumulator struct {
+	records         uint64
+	observations    uint64
+	firstAt         time.Time
+	lastAt          time.Time
+	firstEventSeq   uint64
+	lastEventSeq    uint64
+	eventSeqRecords uint64
+	firstObsSeq     uint64
+	lastObsSeq      uint64
+	obsSeqRecords   uint64
+	classes         [memoryDiagnosticLossClassCount]uint64
+}
+
+func (a *memoryDiagnosticLossAccumulator) addRange(firstAt, lastAt time.Time, firstEventSeq, lastEventSeq, firstObsSeq, lastObsSeq uint64) {
+	if !firstAt.IsZero() || !lastAt.IsZero() {
+		if firstAt.IsZero() {
+			firstAt = lastAt
+		}
+		if lastAt.IsZero() {
+			lastAt = firstAt
+		}
+		if a.firstAt.IsZero() || firstAt.Before(a.firstAt) {
+			a.firstAt = firstAt
+		}
+		if a.lastAt.IsZero() || lastAt.After(a.lastAt) {
+			a.lastAt = lastAt
+		}
+	}
+	if firstEventSeq != 0 || lastEventSeq != 0 {
+		if firstEventSeq == 0 {
+			firstEventSeq = lastEventSeq
+		}
+		if lastEventSeq == 0 {
+			lastEventSeq = firstEventSeq
+		}
+		if a.eventSeqRecords == 0 {
+			a.firstEventSeq, a.lastEventSeq = firstEventSeq, lastEventSeq
+		} else {
+			if firstEventSeq < a.firstEventSeq {
+				a.firstEventSeq = firstEventSeq
+			}
+			if lastEventSeq > a.lastEventSeq {
+				a.lastEventSeq = lastEventSeq
+			}
+		}
+		a.eventSeqRecords++
+	}
+	if firstObsSeq != 0 || lastObsSeq != 0 {
+		if firstObsSeq == 0 {
+			firstObsSeq = lastObsSeq
+		}
+		if lastObsSeq == 0 {
+			lastObsSeq = firstObsSeq
+		}
+		if a.obsSeqRecords == 0 {
+			a.firstObsSeq, a.lastObsSeq = firstObsSeq, lastObsSeq
+		} else {
+			if firstObsSeq < a.firstObsSeq {
+				a.firstObsSeq = firstObsSeq
+			}
+			if lastObsSeq > a.lastObsSeq {
+				a.lastObsSeq = lastObsSeq
+			}
+		}
+		a.obsSeqRecords++
+	}
+}
+
+// account folds one dropped sealed diagnostic record into this entry, preserving its source
+// event/observation sequence range, observed time range and key event class. A sealed aggregate
+// contributes its whole raw-observation span (count/sequence/time from Aggregation).
+func (a *memoryDiagnosticLossAccumulator) account(event MemoryDiagnosticEvent) {
+	observations := memoryDiagnosticEventRawCount(event)
+	firstAt, lastAt := event.At, event.At
+	firstEventSeq, lastEventSeq := event.EventSequence, event.EventSequence
+	firstObsSeq, lastObsSeq := event.ObservationSequence, event.ObservationSequence
+	if firstObsSeq == 0 && event.Offer != nil {
+		firstObsSeq, lastObsSeq = event.Offer.ObservationSequence, event.Offer.ObservationSequence
+	}
+	if firstObsSeq == 0 && event.Rebound != nil {
+		firstObsSeq, lastObsSeq = event.Rebound.ObservationSequence, event.Rebound.ObservationSequence
+	}
+	if aggregate := event.Aggregation; aggregate != nil {
+		if aggregate.Count > 0 {
+			observations = aggregate.Count
+		}
+		if !aggregate.FirstAt.IsZero() {
+			firstAt = aggregate.FirstAt
+		}
+		if !aggregate.LastAt.IsZero() {
+			lastAt = aggregate.LastAt
+		}
+		if aggregate.FirstEventSequence != 0 || aggregate.LastEventSequence != 0 {
+			firstEventSeq, lastEventSeq = aggregate.FirstEventSequence, aggregate.LastEventSequence
+		}
+		if aggregate.FirstObservationSequence != 0 || aggregate.LastObservationSequence != 0 {
+			firstObsSeq, lastObsSeq = aggregate.FirstObservationSequence, aggregate.LastObservationSequence
+		}
+	}
+	a.addRange(firstAt, lastAt, firstEventSeq, lastEventSeq, firstObsSeq, lastObsSeq)
+	a.records++
+	a.observations += observations
+	a.classes[memoryDiagnosticLossClass(event.Kind)]++
+}
+
+// merge folds another accumulator into this one, used when a delivery attempt is refused and
+// the in-flight range returns to the unreported ledger.
+func (a *memoryDiagnosticLossAccumulator) merge(other memoryDiagnosticLossAccumulator) {
+	if other.records == 0 {
+		return
+	}
+	if !other.firstAt.IsZero() || !other.lastAt.IsZero() {
+		firstAt, lastAt := other.firstAt, other.lastAt
+		if firstAt.IsZero() {
+			firstAt = lastAt
+		}
+		if lastAt.IsZero() {
+			lastAt = firstAt
+		}
+		if a.firstAt.IsZero() || firstAt.Before(a.firstAt) {
+			a.firstAt = firstAt
+		}
+		if a.lastAt.IsZero() || lastAt.After(a.lastAt) {
+			a.lastAt = lastAt
+		}
+	}
+	if other.eventSeqRecords != 0 {
+		if a.eventSeqRecords == 0 {
+			a.firstEventSeq, a.lastEventSeq = other.firstEventSeq, other.lastEventSeq
+		} else {
+			if other.firstEventSeq < a.firstEventSeq {
+				a.firstEventSeq = other.firstEventSeq
+			}
+			if other.lastEventSeq > a.lastEventSeq {
+				a.lastEventSeq = other.lastEventSeq
+			}
+		}
+		a.eventSeqRecords += other.eventSeqRecords
+	}
+	if other.obsSeqRecords != 0 {
+		if a.obsSeqRecords == 0 {
+			a.firstObsSeq, a.lastObsSeq = other.firstObsSeq, other.lastObsSeq
+		} else {
+			if other.firstObsSeq < a.firstObsSeq {
+				a.firstObsSeq = other.firstObsSeq
+			}
+			if other.lastObsSeq > a.lastObsSeq {
+				a.lastObsSeq = other.lastObsSeq
+			}
+		}
+		a.obsSeqRecords += other.obsSeqRecords
+	}
+	a.records += other.records
+	a.observations += other.observations
+	for index := range a.classes {
+		a.classes[index] += other.classes[index]
+	}
+}
+
+func (a *memoryDiagnosticLossAccumulator) report(entry string) MemoryDiagnosticLossReport {
+	report := MemoryDiagnosticLossReport{
+		Entry:                    entry,
+		Records:                  a.records,
+		Observations:             a.observations,
+		FirstAt:                  a.firstAt,
+		LastAt:                   a.lastAt,
+		FirstEventSequence:       a.firstEventSeq,
+		LastEventSequence:        a.lastEventSeq,
+		FirstObservationSequence: a.firstObsSeq,
+		LastObservationSequence:  a.lastObsSeq,
+	}
+	var classes map[string]uint64
+	for index, count := range a.classes {
+		if count == 0 {
+			continue
+		}
+		if classes == nil {
+			classes = make(map[string]uint64, memoryDiagnosticLossClassCount)
+		}
+		classes[memoryDiagnosticLossClassNames[index]] = count
+	}
+	if len(classes) > 0 {
+		report.Classes = classes
+	}
+	return report
+}
+
+// accountLossLocked records one observer-side loss in the cumulative ledger (for Snapshot) and
+// the unreported ledger (for the next out-of-band delivery). Caller holds access.
+func (o *MemoryDiagnosticObserver) accountLossLocked(entry int, event MemoryDiagnosticEvent) {
+	o.lossTotal[entry].account(event)
+	o.lossUnreported[entry].account(event)
 }
 
 func newMemoryDiagnosticObserver(sink MemoryDiagnosticSink) *MemoryDiagnosticObserver {
@@ -444,6 +730,7 @@ func (o *MemoryDiagnosticObserver) SetSink(sink MemoryDiagnosticSink) {
 	if o.sink != sink {
 		for _, event := range o.pending {
 			o.droppedPending += memoryDiagnosticEventRawCount(event)
+			o.accountLossLocked(memoryDiagnosticLossSinkReplaced, event)
 		}
 		o.droppedPendingRecords += uint64(len(o.pending))
 		o.pending = nil
@@ -495,17 +782,58 @@ func (o *MemoryDiagnosticObserver) flush() {
 		return
 	}
 	o.access.Lock()
-	if len(o.pending) == 0 || o.sink == nil {
-		o.access.Unlock()
+	sink := o.sink
+	var batch []MemoryDiagnosticEvent
+	if sink != nil && len(o.pending) > 0 {
+		batch = o.pending
+		o.pending = nil
+	}
+	// Claim the unreported loss ledger for delivery before unlocking. Claims are delivered after
+	// the pending batch and through MemoryDiagnosticLossSink when the sink implements it, so a
+	// refused loss report consumes no event/pending slot and a full pending queue cannot hide
+	// the account of what it dropped. New drops during delivery accumulate in lossUnreported.
+	var reports []MemoryDiagnosticLossReport
+	var reportEntries []int
+	if sink != nil && !o.lossDelivering {
+		for entry := 0; entry < memoryDiagnosticLossEntryCount; entry++ {
+			if o.lossUnreported[entry].records == 0 {
+				continue
+			}
+			o.lossInFlight[entry] = o.lossUnreported[entry]
+			o.lossUnreported[entry] = memoryDiagnosticLossAccumulator{}
+			reports = append(reports, o.lossInFlight[entry].report(memoryDiagnosticLossEntryNames[entry]))
+			reportEntries = append(reportEntries, entry)
+		}
+		o.lossDelivering = len(reports) > 0
+	}
+	o.access.Unlock()
+	if sink == nil {
 		return
 	}
-	batch := o.pending
-	o.pending = nil
-	sink := o.sink
-	o.access.Unlock()
 	for _, event := range batch {
 		sink.RecordMemoryDiagnostic(event)
 	}
+	if len(reports) == 0 {
+		return
+	}
+	accepted := make([]bool, len(reports))
+	if lossSink, ok := sink.(MemoryDiagnosticLossSink); ok {
+		for index, report := range reports {
+			accepted[index] = lossSink.RecordMemoryDiagnosticLoss(report)
+		}
+	}
+	o.access.Lock()
+	for index, entry := range reportEntries {
+		if accepted[index] {
+			o.lossInFlight[entry] = memoryDiagnosticLossAccumulator{}
+		} else {
+			// Refused or unsupported: put the claimed range back for a later flush/Finalize.
+			o.lossUnreported[entry].merge(o.lossInFlight[entry])
+			o.lossInFlight[entry] = memoryDiagnosticLossAccumulator{}
+		}
+	}
+	o.lossDelivering = false
+	o.access.Unlock()
 }
 
 // Finalize is the report-finalization boundary: it seals the currently open aggregate (if any)
@@ -550,6 +878,12 @@ func (o *MemoryDiagnosticObserver) Snapshot() MemoryDiagnosticSnapshot {
 		event := o.ring[(start+index)%memoryDiagnosticRingSize]
 		event = copyMemoryDiagnosticEvent(event)
 		snapshot.Recent = append(snapshot.Recent, event)
+	}
+	for entry := 0; entry < memoryDiagnosticLossEntryCount; entry++ {
+		if o.lossTotal[entry].records == 0 {
+			continue
+		}
+		snapshot.Loss = append(snapshot.Loss, o.lossTotal[entry].report(memoryDiagnosticLossEntryNames[entry]))
 	}
 	return snapshot
 }

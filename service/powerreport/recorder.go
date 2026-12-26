@@ -183,7 +183,12 @@ type Recorder struct {
 	diagnosticOverflowDropped atomic.Uint64
 	diagnosticAccepted        atomic.Uint64
 	diagnosticDrained         atomic.Uint64
+	diagnosticClosedDropped   atomic.Uint64
 	diagnosticQueue           chan queuedMemoryDiagnostic
+	// diagnosticLosses is the additive ledger for diagnostics lost before the event array. Each
+	// accumulator has its own leaf mutex and is safe from producer goroutines; it is deliberately
+	// not guarded by access (see diagnostics.go).
+	diagnosticLosses diagnosticLossLedger
 
 	trafficAccess sync.RWMutex
 	traffic       map[trafficKey]*TrafficCounter
@@ -1711,6 +1716,55 @@ func (r *Recorder) recordDroppedEventLocked(event eventRecord) {
 	}
 	dropped.Events++
 	r.recordsDropped++
+	// Additive class breakdown: eventId/time bounds alone cannot say whether the discarded
+	// records were critical diagnostics or ordinary noise, especially when critical events
+	// survived inside the same eventId range.
+	if event.Type != "" {
+		if dropped.EventTypes == nil {
+			dropped.EventTypes = make(map[string]uint64, 4)
+		}
+		dropped.EventTypes[event.Type]++
+	}
+	diagnostic := event.Diagnostic
+	if diagnostic == nil {
+		return
+	}
+	detail := dropped.Diagnostic
+	if detail == nil {
+		detail = &recordLossDiagnostic{}
+		dropped.Diagnostic = detail
+	}
+	detail.Events++
+	if detail.Events == 1 {
+		detail.ObservedAtMin, detail.ObservedAtMax = diagnostic.ObservedAt, diagnostic.ObservedAt
+		detail.ObservedMonoMSMin, detail.ObservedMonoMSMax = diagnostic.ObservedMonoMS, diagnostic.ObservedMonoMS
+	} else {
+		if diagnostic.ObservedMonoMS < detail.ObservedMonoMSMin {
+			detail.ObservedMonoMSMin = diagnostic.ObservedMonoMS
+			detail.ObservedAtMin = diagnostic.ObservedAt
+		}
+		if diagnostic.ObservedMonoMS > detail.ObservedMonoMSMax {
+			detail.ObservedMonoMSMax = diagnostic.ObservedMonoMS
+			detail.ObservedAtMax = diagnostic.ObservedAt
+		}
+	}
+	if diagnostic.ObservationSeq != 0 {
+		if detail.ObservationSeqKnown == 0 {
+			detail.ObservationSeqMin, detail.ObservationSeqMax = diagnostic.ObservationSeq, diagnostic.ObservationSeq
+		} else {
+			if diagnostic.ObservationSeq < detail.ObservationSeqMin {
+				detail.ObservationSeqMin = diagnostic.ObservationSeq
+			}
+			if diagnostic.ObservationSeq > detail.ObservationSeqMax {
+				detail.ObservationSeqMax = diagnostic.ObservationSeq
+			}
+		}
+		detail.ObservationSeqKnown++
+	}
+	if detail.Classes == nil {
+		detail.Classes = make(map[string]uint64, diagnosticLossClassCount)
+	}
+	detail.Classes[diagnosticLossClassNames[diagnosticLossClassForEventRecord(event)]]++
 }
 
 // recordDroppedRowLocked accounts one discarded timeline row and extends the inclusive bounds of

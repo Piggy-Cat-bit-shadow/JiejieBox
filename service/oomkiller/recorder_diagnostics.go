@@ -1,6 +1,9 @@
 package oomkiller
 
-import "sync"
+import (
+	"sync"
+	"time"
+)
 
 const (
 	// recorderDiagnosticQueueCapacity bounds accepted urgent diagnostic handoffs. The ring
@@ -30,12 +33,109 @@ type recorderDiagnosticJob struct {
 	connections  int
 	reportOnly   bool
 	heapDumpSkip bool
+	// sequence is this recorder's monotonic urgent-diagnostic ordinal, assigned before any
+	// capacity check so a refused job has a stable source sequence and accepted events show the
+	// gaps that refused jobs left. observedAt is the enqueue instant (the collection time of
+	// the urgent fact); both survive an accepted job into its pressure/reset event.
+	sequence   uint64
+	observedAt time.Time
+}
+
+// recorderDiagnosticLossAccumulator is a bounded fixed-field loss range for one entry. It is
+// guarded by the diagnostic queue mutex; recording a refusal only updates these counters/times.
+type recorderDiagnosticLossAccumulator struct {
+	count         uint64
+	pressure      uint64
+	reset         uint64
+	firstAt       time.Time
+	lastAt        time.Time
+	firstSequence uint64
+	lastSequence  uint64
+}
+
+func (a *recorderDiagnosticLossAccumulator) add(job recorderDiagnosticJob) {
+	if a.count == 0 {
+		a.firstAt, a.lastAt = job.observedAt, job.observedAt
+		a.firstSequence, a.lastSequence = job.sequence, job.sequence
+	} else {
+		if job.observedAt.Before(a.firstAt) {
+			a.firstAt = job.observedAt
+		}
+		if job.observedAt.After(a.lastAt) {
+			a.lastAt = job.observedAt
+		}
+		if job.sequence < a.firstSequence {
+			a.firstSequence = job.sequence
+		}
+		if job.sequence > a.lastSequence {
+			a.lastSequence = job.sequence
+		}
+	}
+	a.count++
+	if job.kind == diagnosticKindReset {
+		a.reset++
+	} else {
+		a.pressure++
+	}
+}
+
+func (a recorderDiagnosticLossAccumulator) document(entry string, base time.Time) *recorderDiagnosticLoss {
+	if a.count == 0 {
+		return nil
+	}
+	return &recorderDiagnosticLoss{
+		Entry:               entry,
+		Count:               a.count,
+		Pressure:            a.pressure,
+		Reset:               a.reset,
+		FirstObservedAt:     a.firstAt.UTC().Format(time.RFC3339Nano),
+		LastObservedAt:      a.lastAt.UTC().Format(time.RFC3339Nano),
+		FirstObservedMonoMS: a.firstAt.Sub(base).Milliseconds(),
+		LastObservedMonoMS:  a.lastAt.Sub(base).Milliseconds(),
+		FirstSequence:       a.firstSequence,
+		LastSequence:        a.lastSequence,
+	}
+}
+
+// recorderDiagnosticLoss is one entry's loss detail inside a diagnosticOverflow event. All
+// counts, times and sequences are inclusive over the jobs actually refused since the previous
+// overflow event; Sequence is the recorder's urgent-diagnostic ordinal assigned before refusal.
+type recorderDiagnosticLoss struct {
+	Entry               string `json:"entry"` // queue-full | closed
+	Count               uint64 `json:"count"`
+	Pressure            uint64 `json:"pressure,omitempty"`
+	Reset               uint64 `json:"reset,omitempty"`
+	FirstObservedAt     string `json:"firstObservedAt,omitempty"`
+	LastObservedAt      string `json:"lastObservedAt,omitempty"`
+	FirstObservedMonoMS int64  `json:"firstObservedMonoMS"`
+	LastObservedMonoMS  int64  `json:"lastObservedMonoMS"`
+	FirstSequence       uint64 `json:"firstSequence,omitempty"`
+	LastSequence        uint64 `json:"lastSequence,omitempty"`
 }
 
 type recorderDiagnosticDrops struct {
-	total    uint64
-	pressure uint64
-	reset    uint64
+	total     uint64
+	pressure  uint64
+	reset     uint64
+	closed    uint64
+	queueFull recorderDiagnosticLossAccumulator
+	closedIn  recorderDiagnosticLossAccumulator
+}
+
+func (d *recorderDiagnosticDrops) addQueueFull(job recorderDiagnosticJob) {
+	d.total++
+	if job.kind == diagnosticKindReset {
+		d.reset++
+	} else {
+		d.pressure++
+	}
+	d.queueFull.add(job)
+}
+
+func (d *recorderDiagnosticDrops) addClosed(job recorderDiagnosticJob) {
+	d.total++
+	d.closed++
+	d.closedIn.add(job)
 }
 
 // RecorderDiagnosticStats is the lock-safe accounting for the bounded urgent-diagnostic queue.
@@ -87,6 +187,11 @@ type recorderDiagnosticQueue struct {
 	droppedClosed   uint64
 	overflowEvents  uint64
 	pendingDrops    recorderDiagnosticDrops
+	// finalized is set by stopDiagnostics after the worker has exited. Closed-gate refusals
+	// arriving after it only update the counters: the durable loss record has already been
+	// emitted and there is no open archive left to extend.
+	finalized bool
+	stopDone  chan struct{}
 }
 
 func (r *Recorder) initDiagnosticQueue() {
@@ -129,12 +234,18 @@ func (r *Recorder) enqueueResetDiagnostics(reason string, before memorySample, a
 // it only takes the queue mutex for the bounded ring update. If the ring is full the fact is
 // refused, its class is counted, and the worker writes an overflow event once it makes progress.
 func (r *Recorder) enqueueDiagnostic(job recorderDiagnosticJob) bool {
+	now := time.Now()
+	job.observedAt = now
+	job.sequence = r.diagnosticSequence.Add(1)
 	q := &r.diagnostics
 	q.access.Lock()
 	defer q.access.Unlock()
 	q.initLocked()
 	if q.stopping {
 		q.droppedClosed++
+		if !q.finalized {
+			q.pendingDrops.addClosed(job)
+		}
 		return false
 	}
 	capacity := len(q.ring)
@@ -145,12 +256,11 @@ func (r *Recorder) enqueueDiagnostic(job recorderDiagnosticJob) bool {
 	if (job.kind == diagnosticKindPressure && q.count >= pressureCapacity) || q.count >= capacity {
 		if job.kind == diagnosticKindReset {
 			q.droppedReset++
-			q.pendingDrops.reset++
+			q.pendingDrops.addQueueFull(job)
 		} else {
 			q.droppedPressure++
-			q.pendingDrops.pressure++
+			q.pendingDrops.addQueueFull(job)
 		}
-		q.pendingDrops.total++
 		return false
 	}
 	q.ring[q.tail] = job
@@ -226,7 +336,7 @@ func (r *Recorder) runDiagnostics(done chan struct{}) {
 func (r *Recorder) runDiagnosticJob(job recorderDiagnosticJob) error {
 	switch job.kind {
 	case diagnosticKindPressure:
-		r.recordPressure(job.before)
+		r.recordPressure(job)
 		return r.snapshot(SnapshotReasonPressure, job.before, false, false)
 	case diagnosticKindReset:
 		r.recordResetDiagnostics(job)
@@ -242,7 +352,7 @@ func (r *Recorder) runDiagnosticJob(job recorderDiagnosticJob) error {
 func (r *Recorder) recordResetDiagnostics(job recorderDiagnosticJob) {
 	r.access.Lock()
 	defer r.access.Unlock()
-	r.appendResetEventLocked(job.reason, job.before, job.after, job.connections, job.reportOnly)
+	r.appendResetEventLocked(job)
 	if job.heapDumpSkip {
 		r.appendHeapDumpSkipLocked(SnapshotReasonReset, crisisResetHeapDumpSkipReason)
 	}
@@ -250,17 +360,30 @@ func (r *Recorder) recordResetDiagnostics(job recorderDiagnosticJob) {
 
 func (r *Recorder) recordDiagnosticDrops(drops recorderDiagnosticDrops) {
 	stats := r.DiagnosticQueueStats()
-	r.access.Lock()
-	defer r.access.Unlock()
-	r.appendEventLocked(eventRecord{
+	base := r.diagnosticBaseTime
+	reason := "diagnostic-queue-full"
+	if drops.queueFull.count == 0 {
+		reason = "diagnostic-queue-closed"
+	}
+	event := eventRecord{
 		Type:                      eventTypeDiagnosticOverflow,
-		Reason:                    "diagnostic-queue-full",
+		Reason:                    reason,
 		DiagnosticDropped:         drops.total,
-		DiagnosticDroppedPressure: drops.pressure,
-		DiagnosticDroppedReset:    drops.reset,
+		DiagnosticDroppedPressure: drops.queueFull.pressure,
+		DiagnosticDroppedReset:    drops.queueFull.reset,
+		DiagnosticDroppedClosed:   drops.closed,
 		DiagnosticDroppedTotal:    stats.DroppedTotal,
 		DiagnosticQueueCapacity:   stats.QueueCapacity,
-	})
+	}
+	if loss := drops.queueFull.document("queue-full", base); loss != nil {
+		event.DiagnosticLosses = append(event.DiagnosticLosses, *loss)
+	}
+	if loss := drops.closedIn.document("closed", base); loss != nil {
+		event.DiagnosticLosses = append(event.DiagnosticLosses, *loss)
+	}
+	r.access.Lock()
+	defer r.access.Unlock()
+	r.appendEventLocked(event)
 }
 
 func (r *Recorder) DiagnosticQueueStats() RecorderDiagnosticStats {
@@ -314,7 +437,19 @@ func (r *Recorder) flushDiagnostics() {
 func (r *Recorder) stopDiagnostics() {
 	q := &r.diagnostics
 	q.access.Lock()
+	if q.stopping {
+		// Another Close is already stopping the queue: wait for its complete drain instead of
+		// racing it for the final pending-loss record.
+		done := q.stopDone
+		q.access.Unlock()
+		if done != nil {
+			<-done
+		}
+		return
+	}
 	q.stopping = true
+	q.stopDone = make(chan struct{})
+	stopDone := q.stopDone
 	if q.cond != nil {
 		q.cond.Broadcast()
 	}
@@ -324,4 +459,22 @@ func (r *Recorder) stopDiagnostics() {
 	if started && done != nil {
 		<-done
 	}
+	// The worker can exit between its last pendingDrops check and a concurrent refusal on the
+	// closed gate. Seal the accumulator and record that residual range now, while the recorder
+	// is still open and WriteReport/Close have not discarded the draft.
+	q.access.Lock()
+	q.finalized = true
+	drops := q.pendingDrops
+	q.pendingDrops = recorderDiagnosticDrops{}
+	q.access.Unlock()
+	if drops.total != 0 {
+		r.recordDiagnosticDrops(drops)
+		q.access.Lock()
+		q.overflowEvents++
+		q.cond.Broadcast()
+		q.access.Unlock()
+	}
+	q.access.Lock()
+	close(stopDone)
+	q.access.Unlock()
 }

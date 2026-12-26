@@ -40,11 +40,12 @@ func recentTestSample(index int) recentBasicSample {
 func TestDiagnosticRingStorageBudgetAndAddAllocations(t *testing.T) {
 	sampleSize := int(unsafe.Sizeof(recentBasicSample{}))
 	require.Equal(t, diagnosticRingSlotBudget, sampleSize,
-		"the compact basic sample must stay inside its 128-byte slot budget")
-	require.LessOrEqual(t, sampleSize, 128)
-	require.Equal(t, diagnosticRingCapacity*sampleSize, 8<<10, "the live ring keeps the 64-slot, 8 KiB sample payload")
-	require.Equal(t, 40<<10, diagnosticRingPayloadBudgetBytes,
-		"live + queued + in-flight snapshot sample payload is fixed at 40 KiB")
+		"the compact basic sample must equal its 136-byte slot budget")
+	require.LessOrEqual(t, sampleSize, 136)
+	require.Equal(t, diagnosticRingCapacity*sampleSize, 8704,
+		"the live ring keeps the 64-slot, 8.5 KiB sample payload")
+	require.Equal(t, 43520, diagnosticRingPayloadBudgetBytes,
+		"live + queued + in-flight snapshot sample payload is fixed at 42.5 KiB")
 	require.Equal(t, 48<<10, diagnosticRingMemoryBudgetBytes,
 		"the complete resident ring/queue/header budget is fixed at 48 KiB")
 

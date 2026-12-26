@@ -86,6 +86,9 @@ func (t *adaptiveTimer) notifyPressureInternal(sample *memorySample) {
 	// transitions ordered.
 	if t.timer != nil {
 		t.resetPollAfterEvent()
+		// Use the same event watermark for the baseline as for the urgent recheck: a poll that
+		// allocated its sequence before this notification must not consume either intent.
+		t.pendingPressureBaselineSeq = t.urgentPollSeq
 	}
 
 	t.access.Unlock()

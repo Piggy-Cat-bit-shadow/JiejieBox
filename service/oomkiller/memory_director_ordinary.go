@@ -133,8 +133,11 @@ func (t *adaptiveTimer) runDirectorOrdinaryReclaim(request *reclaimRequest) {
 		ActualReleasedBytes: 0,
 		BudgetVersion:       action.BudgetVersion,
 	})
-	if t.timer != nil {
-		t.timer.Reset(t.minInterval)
+	if t.timer != nil && !t.reclaimStopped {
+		// Same event-driven path as the other completion receipts: an in-flight poll started
+		// before this completion must not consume its cadence reset or replace its minInterval
+		// wake with the old regular deadline.
+		t.resetPollAfterEvent()
 	}
 	t.access.Unlock()
 }

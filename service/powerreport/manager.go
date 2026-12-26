@@ -284,6 +284,16 @@ func (m *Manager) EnqueueMemoryDiagnostic(event MemoryDiagnosticEvent) bool {
 	return false
 }
 
+// RecordDiagnosticLoss forwards one producer-reported upstream loss range to the active
+// recorder's out-of-band loss ledger. It consumes no diagnostic queue slot and never needs a
+// later accepted event; false means recording is off or the report was refused/closed.
+func (m *Manager) RecordDiagnosticLoss(report DiagnosticLossReport) bool {
+	if recorder := m.Recorder(); recorder != nil {
+		return recorder.RecordDiagnosticLoss(report)
+	}
+	return false
+}
+
 // RecordMemoryObservation takes a real-instant snapshot without changing periodic sampling.
 func (m *Manager) RecordMemoryObservation(observation MemoryObservation) bool {
 	if recorder := m.Recorder(); recorder != nil {
@@ -316,6 +326,16 @@ func (m *Manager) RecordMemoryPressure(pressure MemoryPressure) bool {
 func (m *Manager) RequestResourceSnapshot(reason string) bool {
 	if recorder := m.Recorder(); recorder != nil {
 		return recorder.RequestResourceSnapshot(reason)
+	}
+	return false
+}
+
+// RecordPollObservation forwards the OOM timer's already-measured scalar poll facts to the
+// active recorder's fixed recent-history ring. It never requests a full snapshot, profile or
+// worker wake; when recording is off it is a single nil Recorder check and returns false.
+func (m *Manager) RecordPollObservation(observationSeq uint64, observedAt time.Time, footprintBytes uint64, footprintValid bool, goroutines uint64, connectionsActive int64, connectionsValid bool) bool {
+	if recorder := m.Recorder(); recorder != nil {
+		return recorder.RecordPollObservation(observationSeq, observedAt, footprintBytes, footprintValid, goroutines, connectionsActive, connectionsValid)
 	}
 	return false
 }

@@ -1238,7 +1238,12 @@ func (t *adaptiveTimer) memoryDirectorStepWithFlowsAndTUNLocked(sample memorySam
 	crisisReboundWasLatched := t.memoryDirectorCrisisRebound
 	t.memoryDirectorObserveCrisisReboundLocked(sample, state, observationSequence)
 	crisisReboundArmedNow := !crisisReboundWasLatched && t.memoryDirectorCrisisRebound
-	t.memoryDirectorRefreshFlowReturnsLocked(now, observationSequence)
+	if t.memoryDirectorRefreshFlowReturnsLocked(now, observationSequence) && t.timer != nil && !t.reclaimStopped {
+		// A poll can be the observation that first sees an accepted flow return complete or
+		// time out. The confirming sample itself must not become the retest, so ask for the
+		// next observation at the urgent floor instead of leaving that to the regular ladder.
+		t.resetPollAfterEvent()
+	}
 	flowReturnPending := t.memoryDirectorPendingFlowReturnLocked()
 	if dnsSampled {
 		if !t.memoryDirectorHaveDNSGeneration || stats.PolicyGeneration != t.memoryDirectorDNSPolicyGeneration || stats.NetworkGeneration != t.memoryDirectorDNSNetworkGeneration {

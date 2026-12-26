@@ -425,8 +425,11 @@ func (t *adaptiveTimer) finishMemoryDirectorTUNTrim(action MemoryDirectorAction,
 			t.memoryDirectorIdleCooldown = until
 		}
 	}
-	if t.timer != nil {
-		t.timer.Reset(t.minInterval)
+	if t.timer != nil && !t.reclaimStopped {
+		// Same event-driven path as the other completion receipts: an in-flight poll started
+		// before this completion must not consume its cadence reset or replace its minInterval
+		// wake with the old regular deadline.
+		t.resetPollAfterEvent()
 	}
 	if t.memoryDirectorTUNAwaitDone == callDone {
 		t.memoryDirectorTUNAwaitDone = nil

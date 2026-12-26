@@ -92,6 +92,25 @@ type MemoryDiagnosticEvent struct {
 	Missing        []string
 	Payload        any
 	Urgent         bool
+	// Span is optional additive provenance for a record that represents a range of raw producer
+	// observations (for example one sealed OOM offer aggregate). A nil Span means exactly one
+	// observation at ObservationSeq/ObservedAt. It feeds loss accounting only; an accepted event
+	// keeps its existing archived shape. Like Payload it must be treated as immutable after the
+	// call (a queued copy keeps the pointer for a possible final-drop account).
+	Span *DiagnosticSourceSpan
+}
+
+// DiagnosticSourceSpan is optional additive provenance for one forwarded diagnostic record that
+// represents a range of raw producer observations. All sequence and time values are inclusive.
+// Zero values mean "not recorded" and must not be read as a real sequence or instant.
+type DiagnosticSourceSpan struct {
+	Observations        uint64    `json:"observations"`
+	FirstObservedAt     time.Time `json:"firstObservedAt,omitempty"`
+	LastObservedAt      time.Time `json:"lastObservedAt,omitempty"`
+	FirstObservationSeq uint64    `json:"firstObservationSeq,omitempty"`
+	LastObservationSeq  uint64    `json:"lastObservationSeq,omitempty"`
+	FirstEventSequence  uint64    `json:"firstEventSequence,omitempty"`
+	LastEventSequence   uint64    `json:"lastEventSequence,omitempty"`
 }
 
 // MemoryObservation asks the recorder to take a fresh reading at a critical edge. Unlike a
@@ -236,6 +255,7 @@ type queuedMemoryDiagnostic struct {
 	missing        []string
 	payload        json.RawMessage
 	urgent         bool
+	span           *DiagnosticSourceSpan
 }
 
 // memoryDiagnosticRecord is the common envelope for events. The recorder fills reportId,
@@ -542,7 +562,7 @@ func (r *Recorder) EnqueueMemoryDiagnostic(event MemoryDiagnosticEvent) bool {
 		kind: event.Kind, source: event.Source, generation: event.Generation,
 		actionID: event.ActionID, operationID: event.OperationID,
 		observationSeq: event.ObservationSeq, observed: observed, completeness: completeness,
-		missing: missing, payload: payload, urgent: event.Urgent,
+		missing: missing, payload: payload, urgent: event.Urgent, span: event.Span,
 	}
 	// The read gate closes only during Close and is otherwise uncontended. It closes the
 	// check-then-send race: once Close takes the write side, every earlier send has completed;
@@ -550,6 +570,10 @@ func (r *Recorder) EnqueueMemoryDiagnostic(event MemoryDiagnosticEvent) bool {
 	r.diagnosticAccess.RLock()
 	defer r.diagnosticAccess.RUnlock()
 	if r.diagnosticClosed {
+		// A refusal after the admission gate closed is still a lost diagnostic fact. The loss
+		// ledger is out of band: it needs no queue slot and no accepted event to become readable.
+		r.diagnosticClosedDropped.Add(1)
+		r.recordDiagnosticLossEvent(&r.diagnosticLosses.enqueueClosed, event, observed)
 		return false
 	}
 	select {
@@ -560,6 +584,7 @@ func (r *Recorder) EnqueueMemoryDiagnostic(event MemoryDiagnosticEvent) bool {
 	default:
 		r.diagnosticQueueDropped.Add(1)
 		r.diagnosticDropped.Add(1)
+		r.recordDiagnosticLossEvent(&r.diagnosticLosses.queueFull, event, observed)
 		return false
 	}
 }
@@ -642,7 +667,8 @@ func (r *Recorder) dropQueuedDiagnosticsLocked() {
 	}
 	for {
 		select {
-		case <-r.diagnosticQueue:
+		case item := <-r.diagnosticQueue:
+			r.recordDiagnosticLossItem(&r.diagnosticLosses.closeFinalDrop, item)
 			r.diagnosticOverflowDropped.Add(1)
 			r.diagnosticDropped.Add(1)
 		default:
@@ -1319,4 +1345,454 @@ func (r *Recorder) resourceSnapshotRecord(sampleSeq uint64, sampleTime time.Time
 		record.RequestedAt = captured.requestedAt.UTC().Format(time.RFC3339Nano)
 	}
 	return record
+}
+
+// -----------------------------------------------------------------------------
+// Diagnostic loss accounting for records dropped before the event array
+// -----------------------------------------------------------------------------
+//
+// recordLosses (recorder.go) answers "which eventId/time did the event stream lose" for records
+// that were assigned an eventId and then refused or evicted. The account below answers the same
+// question for records lost before that point: at the non-blocking producer queue, at the closed
+// admission gate, when a failed close flush discards accepted queue items, and at the upstream
+// OOM observer (reported out of band by RecordDiagnosticLoss). It deliberately does not depend on
+// an event slot, a queue slot, or a later accepted event: every rejection updates a compact
+// accumulator under a leaf mutex (never disk, worker, or recorder access), and Close renders the
+// accumulators into samplingStats.diagnosticLosses even when the rejected record was the last
+// one the producer ever offered.
+
+type diagnosticLossClass uint8
+
+const (
+	diagnosticLossClassOffer diagnosticLossClass = iota
+	diagnosticLossClassGCGate
+	diagnosticLossClassGCRun
+	diagnosticLossClassReclaim
+	diagnosticLossClassRebound
+	diagnosticLossClassCheckpoint
+	diagnosticLossClassObservation
+	diagnosticLossClassResourceSnapshot
+	diagnosticLossClassReclaimAction
+	diagnosticLossClassCloseAll
+	diagnosticLossClassUrgent
+	diagnosticLossClassOther
+	diagnosticLossClassCount
+)
+
+// diagnosticLossClassNames is a fixed vocabulary: loss accounting must not accumulate unbounded
+// event-kind strings on a producer path. Unknown kinds are counted as "other" (or "urgent" when
+// the producer marked the record urgent).
+var diagnosticLossClassNames = [...]string{
+	"offer", "gcGate", "gcRun", "reclaim", "rebound", "checkpoint",
+	"observation", "resourceSnapshot", "reclaimAction", "closeAll", "urgent", "other",
+}
+
+func diagnosticLossClassForKind(kind string, urgent bool) diagnosticLossClass {
+	switch kind {
+	case "oom.offer", "offer":
+		return diagnosticLossClassOffer
+	case "oom.gc-gate", "gc-gate", "gcGate":
+		return diagnosticLossClassGCGate
+	case "oom.gc-run", "gc-run", "gcRun":
+		return diagnosticLossClassGCRun
+	case "oom.reclaim", "reclaim":
+		return diagnosticLossClassReclaim
+	case "oom.rebound", "rebound":
+		return diagnosticLossClassRebound
+	case "checkpoint":
+		return diagnosticLossClassCheckpoint
+	case "observation":
+		return diagnosticLossClassObservation
+	case "resourceSnapshot":
+		return diagnosticLossClassResourceSnapshot
+	case "reclaimAction":
+		return diagnosticLossClassReclaimAction
+	case "closeAll":
+		return diagnosticLossClassCloseAll
+	}
+	if urgent {
+		return diagnosticLossClassUrgent
+	}
+	return diagnosticLossClassOther
+}
+
+func diagnosticLossClassFromName(name string) diagnosticLossClass {
+	for index, candidate := range diagnosticLossClassNames {
+		if candidate == name {
+			return diagnosticLossClass(index)
+		}
+	}
+	switch name {
+	case "gc-gate":
+		return diagnosticLossClassGCGate
+	case "gc-run":
+		return diagnosticLossClassGCRun
+	}
+	return diagnosticLossClassOther
+}
+
+func diagnosticLossClassForEventRecord(event eventRecord) diagnosticLossClass {
+	if event.Diagnostic != nil {
+		switch event.Type {
+		case eventTypeMemoryDiagnostic:
+			return diagnosticLossClassForKind(event.Diagnostic.Kind, false)
+		case eventTypeMemoryCheckpoint:
+			return diagnosticLossClassCheckpoint
+		case eventTypeMemoryObservation:
+			return diagnosticLossClassObservation
+		case eventTypeResourceSnapshot:
+			return diagnosticLossClassResourceSnapshot
+		}
+	}
+	switch event.Type {
+	case eventTypeReclaim:
+		return diagnosticLossClassReclaimAction
+	case eventTypeCloseAllRequested, eventTypeCloseAllTraversal:
+		return diagnosticLossClassCloseAll
+	}
+	return diagnosticLossClassOther
+}
+
+// diagnosticLossSample is one bounded update to a loss accumulator: a single lost record, or
+// (through a DiagnosticSourceSpan) one record standing for a range of raw observations.
+type diagnosticLossSample struct {
+	observedMin       time.Time
+	observedMax       time.Time
+	observationSeqMin uint64
+	observationSeqMax uint64
+	eventSeqMin       uint64
+	eventSeqMax       uint64
+	class             diagnosticLossClass
+	urgent            bool
+	observations      uint64
+}
+
+type diagnosticLossAccumulator struct {
+	// mu is a leaf lock: it is never held while taking access, diagnosticAccess, the flush lock,
+	// or while doing I/O. Only the producer recording a rejection and Close rendering the
+	// document touch these fields.
+	mu              sync.Mutex
+	records         uint64
+	observations    uint64
+	urgent          uint64
+	classes         [diagnosticLossClassCount]uint64
+	obsSeqKnown     uint64
+	obsSeqMin       uint64
+	obsSeqMax       uint64
+	eventSeqKnown   uint64
+	eventSeqMin     uint64
+	eventSeqMax     uint64
+	observedSet     bool
+	observedMin     time.Time
+	observedMax     time.Time
+	observedMonoMin int64
+	observedMonoMax int64
+}
+
+type diagnosticLossLedger struct {
+	queueFull            diagnosticLossAccumulator
+	enqueueClosed        diagnosticLossAccumulator
+	closeFinalDrop       diagnosticLossAccumulator
+	observerPendingFull  diagnosticLossAccumulator
+	observerSinkReplaced diagnosticLossAccumulator
+}
+
+func (a *diagnosticLossAccumulator) mergeObservedLocked(minAt, maxAt time.Time, base time.Time) {
+	if minAt.IsZero() && maxAt.IsZero() {
+		return
+	}
+	if minAt.IsZero() {
+		minAt = maxAt
+	}
+	if maxAt.IsZero() {
+		maxAt = minAt
+	}
+	if !a.observedSet {
+		a.observedSet = true
+		a.observedMin, a.observedMax = minAt, maxAt
+		a.observedMonoMin = minAt.Sub(base).Milliseconds()
+		a.observedMonoMax = maxAt.Sub(base).Milliseconds()
+		return
+	}
+	if minAt.Before(a.observedMin) {
+		a.observedMin = minAt
+		a.observedMonoMin = minAt.Sub(base).Milliseconds()
+	}
+	if maxAt.After(a.observedMax) {
+		a.observedMax = maxAt
+		a.observedMonoMax = maxAt.Sub(base).Milliseconds()
+	}
+}
+
+func (a *diagnosticLossAccumulator) account(sample diagnosticLossSample, base time.Time) {
+	a.mu.Lock()
+	defer a.mu.Unlock()
+	a.records++
+	observations := sample.observations
+	if observations == 0 {
+		observations = 1
+	}
+	a.observations += observations
+	if sample.urgent {
+		a.urgent++
+	}
+	a.classes[sample.class]++
+	a.mergeObservedLocked(sample.observedMin, sample.observedMax, base)
+	if sample.observationSeqMin != 0 || sample.observationSeqMax != 0 {
+		seqMin, seqMax := sample.observationSeqMin, sample.observationSeqMax
+		if seqMin == 0 {
+			seqMin = seqMax
+		}
+		if seqMax == 0 {
+			seqMax = seqMin
+		}
+		if a.obsSeqKnown == 0 {
+			a.obsSeqMin, a.obsSeqMax = seqMin, seqMax
+		} else {
+			if seqMin < a.obsSeqMin {
+				a.obsSeqMin = seqMin
+			}
+			if seqMax > a.obsSeqMax {
+				a.obsSeqMax = seqMax
+			}
+		}
+		a.obsSeqKnown++
+	}
+	if sample.eventSeqMin != 0 || sample.eventSeqMax != 0 {
+		seqMin, seqMax := sample.eventSeqMin, sample.eventSeqMax
+		if seqMin == 0 {
+			seqMin = seqMax
+		}
+		if seqMax == 0 {
+			seqMax = seqMin
+		}
+		if a.eventSeqKnown == 0 {
+			a.eventSeqMin, a.eventSeqMax = seqMin, seqMax
+		} else {
+			if seqMin < a.eventSeqMin {
+				a.eventSeqMin = seqMin
+			}
+			if seqMax > a.eventSeqMax {
+				a.eventSeqMax = seqMax
+			}
+		}
+		a.eventSeqKnown++
+	}
+}
+
+func (a *diagnosticLossAccumulator) accountReport(report DiagnosticLossReport, base time.Time) {
+	a.mu.Lock()
+	defer a.mu.Unlock()
+	records := report.Records
+	observations := report.Observations
+	if observations < records {
+		observations = records
+	}
+	a.records += records
+	a.observations += observations
+	a.urgent += report.Urgent
+	for name, count := range report.Classes {
+		if count == 0 {
+			continue
+		}
+		a.classes[diagnosticLossClassFromName(name)] += count
+	}
+	a.mergeObservedLocked(report.FirstObservedAt, report.LastObservedAt, base)
+	if report.FirstObservationSeq != 0 || report.LastObservationSeq != 0 {
+		seqMin, seqMax := report.FirstObservationSeq, report.LastObservationSeq
+		if seqMin == 0 {
+			seqMin = seqMax
+		}
+		if seqMax == 0 {
+			seqMax = seqMin
+		}
+		if a.obsSeqKnown == 0 {
+			a.obsSeqMin, a.obsSeqMax = seqMin, seqMax
+		} else {
+			if seqMin < a.obsSeqMin {
+				a.obsSeqMin = seqMin
+			}
+			if seqMax > a.obsSeqMax {
+				a.obsSeqMax = seqMax
+			}
+		}
+		a.obsSeqKnown += records
+	}
+	if report.FirstEventSequence != 0 || report.LastEventSequence != 0 {
+		seqMin, seqMax := report.FirstEventSequence, report.LastEventSequence
+		if seqMin == 0 {
+			seqMin = seqMax
+		}
+		if seqMax == 0 {
+			seqMax = seqMin
+		}
+		if a.eventSeqKnown == 0 {
+			a.eventSeqMin, a.eventSeqMax = seqMin, seqMax
+		} else {
+			if seqMin < a.eventSeqMin {
+				a.eventSeqMin = seqMin
+			}
+			if seqMax > a.eventSeqMax {
+				a.eventSeqMax = seqMax
+			}
+		}
+		a.eventSeqKnown += records
+	}
+}
+
+func (a *diagnosticLossAccumulator) snapshot() *diagnosticLossRange {
+	a.mu.Lock()
+	defer a.mu.Unlock()
+	if a.records == 0 {
+		return nil
+	}
+	out := &diagnosticLossRange{
+		Records:             a.records,
+		Observations:        a.observations,
+		ObservedMonoMSMin:   a.observedMonoMin,
+		ObservedMonoMSMax:   a.observedMonoMax,
+		ObservationSeqMin:   a.obsSeqMin,
+		ObservationSeqMax:   a.obsSeqMax,
+		ObservationSeqKnown: a.obsSeqKnown,
+		EventSeqMin:         a.eventSeqMin,
+		EventSeqMax:         a.eventSeqMax,
+		EventSeqKnown:       a.eventSeqKnown,
+		Urgent:              a.urgent,
+	}
+	if a.observedSet {
+		out.ObservedAtMin = a.observedMin.UTC().Format(time.RFC3339Nano)
+		out.ObservedAtMax = a.observedMax.UTC().Format(time.RFC3339Nano)
+	}
+	var classes map[string]uint64
+	for index, count := range a.classes {
+		if count == 0 {
+			continue
+		}
+		if classes == nil {
+			classes = make(map[string]uint64, len(diagnosticLossClassNames))
+		}
+		classes[diagnosticLossClassNames[index]] = count
+	}
+	if len(classes) > 0 {
+		out.Classes = classes
+	}
+	return out
+}
+
+// DiagnosticLossEntry names an upstream loss boundary that a producer reports out of band through
+// RecordDiagnosticLoss. Only these fixed entries exist; there is no caller-defined entry name.
+type DiagnosticLossEntry string
+
+const (
+	DiagnosticLossObserverPendingFull  DiagnosticLossEntry = "observerPendingFull"
+	DiagnosticLossObserverSinkReplaced DiagnosticLossEntry = "observerSinkReplaced"
+)
+
+// DiagnosticLossReport is one producer's bounded per-entry loss range. Records is the number of
+// diagnostic records that never reached this recorder; Observations is how many raw observations
+// those records represented (equal to Records for ordinary one-event records, larger for a sealed
+// aggregate). The time and sequence fields are inclusive bounds over what was actually lost.
+type DiagnosticLossReport struct {
+	Entry               DiagnosticLossEntry
+	Records             uint64
+	Observations        uint64
+	FirstObservedAt     time.Time
+	LastObservedAt      time.Time
+	FirstObservationSeq uint64
+	LastObservationSeq  uint64
+	FirstEventSequence  uint64
+	LastEventSequence   uint64
+	Urgent              uint64
+	Classes             map[string]uint64
+}
+
+// RecordDiagnosticLoss merges an upstream (for example OOM observer) loss range into the durable
+// loss ledger. It never consumes a diagnostic queue slot and never waits for disk or a worker, so
+// loss reporting keeps working while the queue is full or the recording is closing. Returns false
+// only for a nil/closed recorder or an unknown entry; the caller may retry a refused report.
+func (r *Recorder) RecordDiagnosticLoss(report DiagnosticLossReport) bool {
+	if r == nil || report.Records == 0 {
+		return false
+	}
+	var target *diagnosticLossAccumulator
+	switch report.Entry {
+	case DiagnosticLossObserverPendingFull:
+		target = &r.diagnosticLosses.observerPendingFull
+	case DiagnosticLossObserverSinkReplaced:
+		target = &r.diagnosticLosses.observerSinkReplaced
+	default:
+		return false
+	}
+	r.access.Lock()
+	defer r.access.Unlock()
+	if r.closed {
+		return false
+	}
+	target.accountReport(report, r.baseTime)
+	return true
+}
+
+func diagnosticLossSampleFromEvent(kind string, urgent bool, observed time.Time, observationSeq uint64, span *DiagnosticSourceSpan) diagnosticLossSample {
+	sample := diagnosticLossSample{
+		observedMin:       observed,
+		observedMax:       observed,
+		observationSeqMin: observationSeq,
+		observationSeqMax: observationSeq,
+		class:             diagnosticLossClassForKind(kind, urgent),
+		urgent:            urgent,
+		observations:      1,
+	}
+	if span == nil {
+		return sample
+	}
+	if span.Observations > 0 {
+		sample.observations = span.Observations
+	}
+	if !span.FirstObservedAt.IsZero() || !span.LastObservedAt.IsZero() {
+		sample.observedMin, sample.observedMax = span.FirstObservedAt, span.LastObservedAt
+		if sample.observedMin.IsZero() {
+			sample.observedMin = sample.observedMax
+		}
+		if sample.observedMax.IsZero() {
+			sample.observedMax = sample.observedMin
+		}
+	}
+	if span.FirstObservationSeq != 0 || span.LastObservationSeq != 0 {
+		sample.observationSeqMin, sample.observationSeqMax = span.FirstObservationSeq, span.LastObservationSeq
+	}
+	if span.FirstEventSequence != 0 || span.LastEventSequence != 0 {
+		sample.eventSeqMin, sample.eventSeqMax = span.FirstEventSequence, span.LastEventSequence
+	}
+	return sample
+}
+
+// recordDiagnosticLossEvent accounts one producer event refused before the queue (queue full or
+// the closed admission gate). Caller holds the diagnostic read gate (or is the single Close
+// path); only the accumulator leaf mutex is taken and no I/O happens here.
+func (r *Recorder) recordDiagnosticLossEvent(target *diagnosticLossAccumulator, event MemoryDiagnosticEvent, observed time.Time) {
+	target.account(diagnosticLossSampleFromEvent(event.Kind, event.Urgent, observed, event.ObservationSeq, event.Span), r.baseTime)
+}
+
+// recordDiagnosticLossItem accounts one accepted queue item discarded by a failed close flush.
+// The item already carries its source sequence, observed time, urgency, class and optional span.
+func (r *Recorder) recordDiagnosticLossItem(target *diagnosticLossAccumulator, item queuedMemoryDiagnostic) {
+	target.account(diagnosticLossSampleFromEvent(item.kind, item.urgent, item.observed, item.observationSeq, item.span), r.baseTime)
+}
+
+func diagnosticLossAccountDocument(r *Recorder) *diagnosticLossAccount {
+	if r == nil {
+		return nil
+	}
+	account := &diagnosticLossAccount{
+		QueueFull:            r.diagnosticLosses.queueFull.snapshot(),
+		EnqueueClosed:        r.diagnosticLosses.enqueueClosed.snapshot(),
+		CloseFinalDrop:       r.diagnosticLosses.closeFinalDrop.snapshot(),
+		ObserverPendingFull:  r.diagnosticLosses.observerPendingFull.snapshot(),
+		ObserverSinkReplaced: r.diagnosticLosses.observerSinkReplaced.snapshot(),
+	}
+	if account.QueueFull == nil && account.EnqueueClosed == nil && account.CloseFinalDrop == nil &&
+		account.ObserverPendingFull == nil && account.ObserverSinkReplaced == nil {
+		return nil
+	}
+	return account
 }

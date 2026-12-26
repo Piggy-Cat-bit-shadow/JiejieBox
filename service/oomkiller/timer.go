@@ -632,6 +632,21 @@ type adaptiveTimer struct {
 	// already applied. See observationSeq.
 	lastAppliedObservation uint64
 	observationSeq         atomic.Uint64
+	// urgentPollSeq is the highest observation sequence already issued when the latest
+	// event-driven urgent recheck was requested. A poll at or below this watermark started
+	// before that event: its sample may not consume the event's pending pressure baseline or
+	// one-shot cadence reset, and its ordinary re-arm may not postpone the event's earlier
+	// minInterval wake. Protected by t.access.
+	urgentPollSeq uint64
+	// urgentRecheckAt is the earliest still-owed event-driven recheck deadline. Repeated events
+	// coalesce onto the earliest future deadline instead of postponing it. It is cleared only
+	// when a poll whose sequence is strictly newer than urgentPollSeq applies. Protected by
+	// t.access.
+	urgentRecheckAt time.Time
+	// pendingPressureBaselineSeq is the observationSeq watermark captured by the pressure
+	// notification that set pendingPressureBaseline. Only a poll started strictly after this
+	// watermark may use its sample as the notification's growth baseline. Protected by t.access.
+	pendingPressureBaselineSeq uint64
 
 	// cleanupHook, when set, runs at the start of the destructive cleanup. Tests use it to
 	// hold a callback inside the barrier deterministically instead of racing goroutines and
@@ -1041,6 +1056,11 @@ func (t *adaptiveTimer) start(carriedState *timerState) {
 	if t.timer != nil {
 		return
 	}
+	// Event-driven recheck intent belongs to the old dispatch/lifecycle and never carries into
+	// this start (including a reload carrying the observable timerState).
+	t.urgentPollSeq = 0
+	t.urgentRecheckAt = time.Time{}
+	t.pendingPressureBaselineSeq = 0
 	t.crisisOwed = false
 	t.pressureGCNoYield = 0
 	t.pressureGCLevel = pressureStateNormal
@@ -1280,6 +1300,7 @@ func (t *adaptiveTimer) poll() {
 	// than moving the state backwards.
 	observation := t.observationSeq.Add(1)
 	sample := t.readSample()
+	observedAt := t.clockNow()
 	if hook := t.afterSampleHook; hook != nil {
 		hook()
 	}
@@ -1345,6 +1366,11 @@ func (t *adaptiveTimer) poll() {
 		return
 	}
 	t.lastAppliedObservation = observation
+	// This observation was allocated before the latest urgent event: its sample cannot consume
+	// that event's intent. Only a strictly newer poll may clear the pending urgent deadline.
+	if observation > t.urgentPollSeq {
+		t.urgentRecheckAt = time.Time{}
+	}
 	// From here on this poll is visible to stop(), including its telemetry below.
 	t.pressureCallbacks.Add(1)
 
@@ -1378,7 +1404,7 @@ func (t *adaptiveTimer) poll() {
 		t.prunePostCloseFollowUpUsedLocked()
 	}
 
-	if t.pendingPressureBaseline {
+	if t.pendingPressureBaseline && observation > t.pendingPressureBaselineSeq {
 		t.pressureBaseline = sample
 		t.pressureBaselineTime = time.Now()
 		t.pendingPressureBaseline = false
@@ -1391,13 +1417,17 @@ func (t *adaptiveTimer) poll() {
 		t.memoryDirectorResetCrisisReboundLocked()
 	}
 	if t.state == pressureStateNormal {
-		t.forceMinInterval = false
+		// A pre-event sample must not cancel a notification's one-shot fast recheck while the
+		// notification is still waiting for its first post-event observation.
+		if observation > t.urgentPollSeq {
+			t.forceMinInterval = false
+		}
 		if !t.pressureBaselineTime.IsZero() && time.Since(t.pressureBaselineTime) > t.maxInterval {
 			t.pressureBaselineTime = time.Time{}
 		}
 	}
-	interval := t.intervalForState()
-	t.timer.Reset(interval)
+	interval := t.intervalForStateForPoll(observation)
+	t.armPollAfterObservationLocked(interval, observation)
 	triggered := previousState != pressureStateTriggered && t.state == pressureStateTriggered
 	// The rate prediction may escalate an armed (or normal) sample before the footprint itself
 	// reaches the trigger. Keep that effective Triggered band for early warning and admission
@@ -1429,7 +1459,7 @@ func (t *adaptiveTimer) poll() {
 	if acceleration && interval > t.regularMinInterval {
 		t.currentInterval = t.regularMinInterval
 		interval = t.currentInterval
-		t.timer.Reset(interval)
+		t.armPollAfterObservationLocked(interval, observation)
 	}
 	if !sample.footprintUnavailable && sample.usage > 0 {
 		t.lastRegularSample = sample
@@ -1636,6 +1666,18 @@ func (t *adaptiveTimer) poll() {
 	// barrier is Done, so a stop cannot return while an old timer is still inside the sink.
 	t.flushMemoryDiagnostics()
 	defer t.pressureCallbacks.Done()
+	// The scalar observation belongs to the sample read above (before any post-sample hook) and is
+	// reported only from this applied, already-ordered poll path. The optional ring observer runs
+	// outside t.access, before the pressure-band callback, and never starts a worker or a wake.
+	t.notifyPowerReportPollObserved(PowerReportPollObservation{
+		ObservedAt:       observedAt,
+		ObservationSeq:   observation,
+		FootprintBytes:   sample.usage,
+		FootprintValid:   !sample.footprintUnavailable,
+		Goroutines:       goroutines,
+		Connections:      connections,
+		ConnectionsValid: t.connections != nil,
+	})
 	if pressureChanged {
 		t.notifyPowerReportPressureChanged()
 	}
@@ -2679,6 +2721,12 @@ func (t *adaptiveTimer) finishReclaimLocked(kind reclaimKind) {
 		t.memoryDirectorCrisisCompletedSeq = t.observationSeq.Load()
 		t.memoryDirectorCrisisCooldownUntil = t.idleCooldownUntil
 		t.memoryDirectorCrisisCompletedAt = now
+		// Completion publishes the rebound-evidence watermark; wake a strictly newer observation
+		// at the urgent floor so the first post-completion sample can be taken promptly instead
+		// of waiting for the regular ladder (which may still be at maxInterval).
+		if t.timer != nil && !t.reclaimStopped {
+			t.resetPollAfterEvent()
+		}
 	case reclaimDirector:
 		// The director owns its own receipt/cooldown accounting; nothing in the legacy
 		// in-flight flags belongs to it. inFlightReclaim was cleared at the top.
@@ -5262,9 +5310,35 @@ func (t *adaptiveTimer) availableThresholds(sample memorySample) pressureThresho
 // independent paths.
 func (t *adaptiveTimer) resetPollAfterEvent() {
 	t.regularCadenceReset.Store(true)
-	if t.timer != nil {
-		t.timer.Reset(t.minInterval)
+	// All polls already issued started before this event. Any one of them may still be between
+	// readSample and t.access; strict sequence ordering keeps them from consuming the event.
+	t.urgentPollSeq = t.observationSeq.Load()
+	now := time.Now()
+	next := now.Add(t.minInterval)
+	// Coalesce repeated events onto the earliest still-pending deadline. If the old deadline has
+	// already elapsed, its callback may already have started before this event's watermark, so a
+	// fresh wake is required rather than preserving an already-fired timer.
+	if t.urgentRecheckAt.IsZero() || !t.urgentRecheckAt.After(now) || next.Before(t.urgentRecheckAt) {
+		t.urgentRecheckAt = next
+		if t.timer != nil {
+			t.timer.Reset(t.minInterval)
+		}
 	}
+}
+
+// armPollAfterObservationLocked re-arms the regular poll for an observation that has finished
+// deciding, without letting a pre-event poll push back an earlier event-driven recheck. The
+// caller holds t.access. A poll started strictly after the event already consumed (and cleared)
+// its urgent deadline and continues through this helper normally.
+func (t *adaptiveTimer) armPollAfterObservationLocked(interval time.Duration, observation uint64) {
+	if t.timer == nil {
+		return
+	}
+	if observation <= t.urgentPollSeq && !t.urgentRecheckAt.IsZero() &&
+		!time.Now().Add(interval).Before(t.urgentRecheckAt) {
+		return
+	}
+	t.timer.Reset(interval)
 }
 
 // nextRegularInterval advances the v0.1.70 stable observation ladder 2s -> 4s -> 8s. The urgent
@@ -5308,11 +5382,23 @@ func (t *adaptiveTimer) intervalForStateValue(_ pressureState, _ bool, _ time.Ti
 	return t.nextRegularInterval(current)
 }
 
-// intervalForState consumes the event reset and advances the regular stable ladder. The caller
-// holds t.access. The independent system-pressure flag is consumed here so a notification earns
-// an urgent observation without pinning an Armed process to 100 ms forever.
+// intervalForState consumes the event reset and advances the regular stable ladder. It is the
+// direct unit-test entry point; poll uses intervalForStateForPoll so only a post-event observation
+// can consume urgent intent. The caller holds t.access.
 func (t *adaptiveTimer) intervalForState() time.Duration {
-	if t.regularCadenceReset.Swap(false) || t.forceMinInterval {
+	return t.intervalForStateConsumingUrgent(true)
+}
+
+// intervalForStateForPoll advances the regular ladder for one observation. Only an observation
+// allocated strictly after the latest urgent event may consume that event's one-shot cadence reset
+// or system-pressure fast-poll flag; a pre-event poll continues its ladder without cancelling the
+// newer notification. The caller holds t.access.
+func (t *adaptiveTimer) intervalForStateForPoll(observation uint64) time.Duration {
+	return t.intervalForStateConsumingUrgent(observation > t.urgentPollSeq)
+}
+
+func (t *adaptiveTimer) intervalForStateConsumingUrgent(consumeUrgent bool) time.Duration {
+	if consumeUrgent && (t.regularCadenceReset.Swap(false) || t.forceMinInterval) {
 		t.currentInterval = 0
 		t.forceMinInterval = false
 	}

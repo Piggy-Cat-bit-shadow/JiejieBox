@@ -4,10 +4,12 @@ import "time"
 
 // Recent basic-metric ring.
 //
-// A power report normally samples once a minute. When a memory anomaly or a key action happens,
-// the surrounding worker flush can therefore be missing the seconds immediately before it. This
-// ring keeps the last diagnosticRingCapacity basic readings taken by the existing sampling path
-// as a fixed array of scalars: no maps, strings or per-sample heap objects.
+// A power report normally samples once a minute, while the OOM timer polls its scalar facts much
+// more often. When a memory anomaly or a key action happens, the surrounding worker flush could
+// otherwise be missing the seconds immediately before it. This ring keeps the last
+// diagnosticRingCapacity basic readings from the existing sampling path and the scalar poll
+// observations reported through RecordPollObservation as a fixed array of scalars: no maps,
+// strings or per-sample heap objects.
 //
 // # Retention and budget
 //
@@ -27,20 +29,23 @@ import "time"
 //
 // # Loss and key events
 //
-// The ring holds ordinary basic samples only. Key events go through appendEventLocked exactly as
-// before, and an urgent/key event only makes a snapshot copy of the ring; ring eviction can
-// therefore never displace or drop an event. Overwriting a sample that has not been captured in
-// any snapshot increments the additive loss account (count, monotonic time bounds, report sample
-// sequence bounds, ring-local sequence bounds and the arithmetic sequence gap inside those
-// bounds). It does not increment samplingStats.recordsDropped, which remains the timeline/event
-// stream's own loss account. A snapshot evicted from the bounded pending queue or discarded by a
-// failed rollback is accounted in the same ring loss account.
+// The ring holds ordinary basic samples and scalar OOM poll observations; key events go through
+// appendEventLocked exactly as before, and an urgent/key event only makes a snapshot copy of the
+// ring. Ring eviction can therefore never displace or drop an event. The two sample domains share
+// the contiguous ring-local RingSeq but keep their report-wide sequences separate: ordinary
+// samples carry the report SampleSeq and leave ObservationSeq zero, while poll observations leave
+// SampleSeq zero and carry the original OOM observation sequence in ObservationSeq. Overwriting a
+// sample that has not been captured in any snapshot increments the additive loss account (count,
+// monotonic time bounds, per-domain sequence bounds and gaps, and ring-local sequence bounds). It
+// does not increment samplingStats.recordsDropped, which remains the timeline/event stream's own
+// loss account. A snapshot evicted from the bounded pending queue or discarded by a failed
+// rollback is accounted in the same ring loss account.
 
 const (
-	diagnosticRingVersion      = 1
+	diagnosticRingVersion      = 2
 	diagnosticRingFileName     = "diagnostics-recent.jsonl"
 	diagnosticRingCapacity     = 64
-	diagnosticRingSlotBudget   = 128
+	diagnosticRingSlotBudget   = 136
 	diagnosticRingPendingLimit = 2
 	diagnosticRingRetentionMS  = 60_000
 
@@ -64,18 +69,22 @@ const (
 	recentSampleGCMSTimeValid
 )
 
-// recentBasicSample is deliberately an all-scalar 128-byte value. It is copied by value into the
+// recentBasicSample is deliberately an all-scalar 136-byte value. It is copied by value into the
 // preallocated ring and into a snapshot; no per-sample map, string, pointer or heap object exists.
 //
 // RingSeq is local to this recorder's ring and increases by exactly one for every recorded basic
-// sample (unlike SampleSeq, which is shared with checkpoints/observations and therefore has
-// gaps). MonoMS/EpochMS are the sample's existing monotonic report time and wall-clock time.
-// Availability is a bitmask of recentSample*Valid flags.
+// entry (sample or poll observation). SampleSeq is the report-wide sample sequence (non-zero for
+// ordinary samples, zero for poll observations); ObservationSeq is the original OOM observation
+// sequence (zero for ordinary samples, omitempty for poll observations that did not supply one).
+// The report and observation sequences are independent domains and must never be compared with or
+// subtracted from each other. MonoMS/EpochMS are the entry's original monotonic report-relative
+// time and wall-clock time. Availability is a bitmask of recentSample*Valid flags.
 type recentBasicSample struct {
 	MonoMS            int64  `json:"monoMS"`
 	EpochMS           int64  `json:"epochMS"`
 	SampleSeq         uint64 `json:"sampleSeq"`
 	RingSeq           uint64 `json:"ringSeq"`
+	ObservationSeq    uint64 `json:"observationSeq,omitempty"`
 	FootprintBytes    uint64 `json:"footprintBytes,omitempty"`
 	GoTotalBytes      uint64 `json:"goTotalBytes,omitempty"`
 	GoHeapLiveBytes   uint64 `json:"goHeapLiveBytes,omitempty"`
@@ -89,6 +98,12 @@ type recentBasicSample struct {
 	CPUSystemMS       int64  `json:"cpuSystemMS,omitempty"`
 	Availability      uint32 `json:"availability,omitempty"`
 	_                 uint32
+}
+
+// isPollObservation reports which independent sequence domain owns this entry. Every real report
+// sample is assigned a non-zero SampleSeq; poll observations never consume that sequence.
+func (sample recentBasicSample) isPollObservation() bool {
+	return sample.SampleSeq == 0
 }
 
 // recentSampleRing is one inline fixed array plus bounded counters. dropped includes both ring
@@ -109,26 +124,31 @@ type recentSampleRing struct {
 	dropped        diagnosticRingLoss
 }
 
-// diagnosticRingLoss is the additive detail for samples that never reached a snapshot. Bounds
-// are inclusive over records actually lost. SampleSeq is the report-wide snapshot sequence;
-// RingSeq is the contiguous ring-local sequence. SampleSeqGap is arithmetic (max-min+1-count)
-// and may include report-wide sequence numbers that were never basic-ring samples (checkpoints,
-// observations, etc.); it is not an extra loss count.
+// diagnosticRingLoss is the additive detail for samples that never reached a snapshot. Count,
+// MonoMS* and RingSeq* bounds cover all lost records; RingSeq is the contiguous ring-local domain.
+// SampleSeq* covers only ordinary report samples (their count is Count-ObservationCount).
+// ObservationCount and ObservationSeq* cover only poll observations. Each *SeqGap is arithmetic
+// (max-min+1-count) inside its own domain and may include sequence numbers from that domain that
+// were never in this ring; it is not an extra loss count. A domain with no losses has zero bounds
+// and a zero gap.
 type diagnosticRingLoss struct {
-	Count        uint64 `json:"count"`
-	MonoMSMin    int64  `json:"monoMSMin"`
-	MonoMSMax    int64  `json:"monoMSMax"`
-	SampleSeqMin uint64 `json:"sampleSeqMin"`
-	SampleSeqMax uint64 `json:"sampleSeqMax"`
-	RingSeqMin   uint64 `json:"ringSeqMin"`
-	RingSeqMax   uint64 `json:"ringSeqMax"`
-	SampleSeqGap uint64 `json:"sampleSeqGap,omitempty"`
+	Count             uint64 `json:"count"`
+	MonoMSMin         int64  `json:"monoMSMin"`
+	MonoMSMax         int64  `json:"monoMSMax"`
+	SampleSeqMin      uint64 `json:"sampleSeqMin"`
+	SampleSeqMax      uint64 `json:"sampleSeqMax"`
+	RingSeqMin        uint64 `json:"ringSeqMin"`
+	RingSeqMax        uint64 `json:"ringSeqMax"`
+	SampleSeqGap      uint64 `json:"sampleSeqGap,omitempty"`
+	ObservationSeqMin uint64 `json:"observationSeqMin,omitempty"`
+	ObservationSeqMax uint64 `json:"observationSeqMax,omitempty"`
+	ObservationSeqGap uint64 `json:"observationSeqGap,omitempty"`
+	ObservationCount  uint64 `json:"observationCount,omitempty"`
 }
 
 func (l *diagnosticRingLoss) account(sample recentBasicSample) {
 	if l.Count == 0 {
 		l.MonoMSMin, l.MonoMSMax = sample.MonoMS, sample.MonoMS
-		l.SampleSeqMin, l.SampleSeqMax = sample.SampleSeq, sample.SampleSeq
 		l.RingSeqMin, l.RingSeqMax = sample.RingSeq, sample.RingSeq
 	} else {
 		if sample.MonoMS < l.MonoMSMin {
@@ -137,12 +157,6 @@ func (l *diagnosticRingLoss) account(sample recentBasicSample) {
 		if sample.MonoMS > l.MonoMSMax {
 			l.MonoMSMax = sample.MonoMS
 		}
-		if sample.SampleSeq < l.SampleSeqMin {
-			l.SampleSeqMin = sample.SampleSeq
-		}
-		if sample.SampleSeq > l.SampleSeqMax {
-			l.SampleSeqMax = sample.SampleSeq
-		}
 		if sample.RingSeq < l.RingSeqMin {
 			l.RingSeqMin = sample.RingSeq
 		}
@@ -150,16 +164,41 @@ func (l *diagnosticRingLoss) account(sample recentBasicSample) {
 			l.RingSeqMax = sample.RingSeq
 		}
 	}
-	l.Count++
-	var span uint64
-	if l.SampleSeqMax >= l.SampleSeqMin {
-		span = l.SampleSeqMax - l.SampleSeqMin + 1
-	}
-	if span > l.Count {
-		l.SampleSeqGap = span - l.Count
+	if sample.isPollObservation() {
+		if l.ObservationCount == 0 {
+			l.ObservationSeqMin, l.ObservationSeqMax = sample.ObservationSeq, sample.ObservationSeq
+		} else {
+			if sample.ObservationSeq < l.ObservationSeqMin {
+				l.ObservationSeqMin = sample.ObservationSeq
+			}
+			if sample.ObservationSeq > l.ObservationSeqMax {
+				l.ObservationSeqMax = sample.ObservationSeq
+			}
+		}
+		l.ObservationCount++
 	} else {
-		l.SampleSeqGap = 0
+		// No report sample has been accounted yet when every prior entry was a poll observation.
+		if l.Count == l.ObservationCount {
+			l.SampleSeqMin, l.SampleSeqMax = sample.SampleSeq, sample.SampleSeq
+		} else {
+			if sample.SampleSeq < l.SampleSeqMin {
+				l.SampleSeqMin = sample.SampleSeq
+			}
+			if sample.SampleSeq > l.SampleSeqMax {
+				l.SampleSeqMax = sample.SampleSeq
+			}
+		}
 	}
+	l.Count++
+	l.SampleSeqGap = diagnosticRingSequenceGap(l.SampleSeqMin, l.SampleSeqMax, l.Count-l.ObservationCount)
+	l.ObservationSeqGap = diagnosticRingSequenceGap(l.ObservationSeqMin, l.ObservationSeqMax, l.ObservationCount)
+}
+
+func diagnosticRingSequenceGap(minimum, maximum, count uint64) uint64 {
+	if count == 0 || maximum < minimum || maximum-minimum < count {
+		return 0
+	}
+	return maximum - minimum - count + 1
 }
 
 // add records one sample in O(1) without allocating. Caller holds Recorder.access.
@@ -429,4 +468,45 @@ func (r *Recorder) recordRecentBasicSampleLocked(now time.Time, snapshot *memory
 		sample.Availability |= recentSampleCPUTimeValid
 	}
 	r.recentRing.add(sample)
+}
+
+// RecordPollObservation appends one OOM timer poll's already-measured scalar facts to the fixed
+// recent ring. It is called on the poll goroutine, outside the OOM lock, after that poll read its
+// facts. It takes only Recorder.access: it does not sample, request or capture an auxiliary
+// snapshot, start a CPU profile, read a clock, create a goroutine or timer, or notify the worker.
+// The existing recording cadence and wake set are unchanged.
+//
+// observedAt is the original poll time, not this call's time. Its monotonic and wall-clock readings
+// are kept relative to this recorder's baseTime. footprintBytes is stored only when footprintValid
+// is true, and connectionsActive only when connectionsValid is true; an invalid measurement leaves
+// its value zero and contributes no validity bit. goroutines is a runtime measurement and always
+// carries recentSampleGoroutinesValid. observationSeq is preserved in ObservationSeq without
+// consuming or replacing the report-wide SampleSeq. It returns false without writing when the
+// recorder is not live or observedAt is zero.
+func (r *Recorder) RecordPollObservation(observationSeq uint64, observedAt time.Time, footprintBytes uint64, footprintValid bool, goroutines uint64, connectionsActive int64, connectionsValid bool) bool {
+	if observedAt.IsZero() {
+		return false
+	}
+	r.access.Lock()
+	defer r.access.Unlock()
+	if !r.started || r.closed {
+		return false
+	}
+	sample := recentBasicSample{
+		MonoMS:         int64(observedAt.Sub(r.baseTime).Milliseconds()),
+		EpochMS:        observedAt.UnixMilli(),
+		ObservationSeq: observationSeq,
+		Goroutines:     goroutines,
+		Availability:   recentSampleGoroutinesValid,
+	}
+	if footprintValid {
+		sample.FootprintBytes = footprintBytes
+		sample.Availability |= recentSampleFootprintValid
+	}
+	if connectionsValid {
+		sample.ConnectionsActive = connectionsActive
+		sample.Availability |= recentSampleConnectionsValid
+	}
+	r.recentRing.add(sample)
+	return true
 }

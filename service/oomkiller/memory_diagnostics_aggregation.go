@@ -329,6 +329,9 @@ func (o *MemoryDiagnosticObserver) queueMemoryDiagnosticPendingLocked(event Memo
 	if len(o.pending) >= memoryDiagnosticPendingSize {
 		o.droppedPending += memoryDiagnosticEventRawCount(event)
 		o.droppedPendingRecords++
+		// Keep the source sequence/time span and key class of the dropped record (including a
+		// sealed aggregate's whole raw-observation range) in the bounded out-of-band loss ledger.
+		o.accountLossLocked(memoryDiagnosticLossPendingFull, event)
 		if event.Aggregation != nil {
 			event.Aggregation.DeliveryDropped = true
 		}

@@ -1,6 +1,7 @@
 package daemon
 
 import (
+	"github.com/sagernet/sing-box/service/oomkiller"
 	"github.com/sagernet/sing-box/service/powerreport"
 	singtun "github.com/sagernet/sing-tun"
 )
@@ -40,6 +41,13 @@ func (i *Instance) installPowerReportPressureHooksLocked() {
 		func() {
 			// Non-blocking coalesced request; it never waits for the optional provider.
 			manager.RequestResourceSnapshot("before-reclaim")
+		},
+		func(sample oomkiller.PowerReportPollObservation) {
+			// Existing OOM poll scalar facts only: add to the bounded recent ring without
+			// sampling a full snapshot, starting a profile or notifying another wake.
+			manager.RecordPollObservation(sample.ObservationSeq, sample.ObservedAt,
+				sample.FootprintBytes, sample.FootprintValid,
+				uint64(sample.Goroutines), int64(sample.Connections), sample.ConnectionsValid)
 		},
 	)
 }

@@ -351,11 +351,21 @@ func (t *adaptiveTimer) memoryDirectorFlowReturnTerminalBoundaryLocked(sampleSeq
 
 // memoryDirectorRefreshFlowReturnsLocked advances every tracked return from the poll clock. It is
 // cheap when there is no outstanding return and is also called before Next so the timeout/return
-// decision belongs to the same observation.
-func (t *adaptiveTimer) memoryDirectorRefreshFlowReturnsLocked(now time.Time, sampleSequence uint64) {
+// decision belongs to the same observation. It reports whether any return became terminal in this
+// call; poll uses that to arm the same urgent post-completion recheck as any other action result.
+func (t *adaptiveTimer) memoryDirectorRefreshFlowReturnsLocked(now time.Time, sampleSequence uint64) bool {
+	becameTerminal := false
 	for _, record := range t.memoryDirectorFlowReturns {
+		if record == nil {
+			continue
+		}
+		wasTerminal := record.CompletedAt != nil || record.TimedOutAt != nil
 		t.memoryDirectorUpdateFlowReturnLockedAtSequence(record, now, sampleSequence)
+		if !wasTerminal && (record.CompletedAt != nil || record.TimedOutAt != nil) {
+			becameTerminal = true
+		}
 	}
+	return becameTerminal
 }
 
 // memoryDirectorPendingFlowReturnLocked returns the one unresolved return that must keep the
@@ -451,16 +461,25 @@ func (t *adaptiveTimer) memoryDirectorWatchFlowReturn(actionID string) {
 		}
 		hadCopyOwnersDone := record.CopyOwnersDone
 		hadDisposalDone := record.DisposalDone
+		wasTerminal := record.CompletedAt != nil || record.TimedOutAt != nil
 		// The watcher has no poll sample of its own. The highest already-issued observation
 		// sequence is the conservative boundary: every poll that started before this terminal
 		// detection is not automatically a post-terminal sample. A later poll passes its own
 		// sequence explicitly to the poll path below.
 		t.memoryDirectorUpdateFlowReturnLockedAtSequence(record, t.clockNow(), t.observationSeq.Load())
 		stop := record.CompletedAt != nil || record.LateCompletedAt != nil
+		becameTerminal := !wasTerminal && (record.CompletedAt != nil || record.TimedOutAt != nil)
 		progressed := (!hadCopyOwnersDone && record.CopyOwnersDone) ||
 			(!hadDisposalDone && record.DisposalDone)
 		if stop {
 			record.watcherActive = false
+		}
+		// The watcher is the completion notification for the copy-owner/disposal handles and has
+		// no poll of its own. Arm the event-driven urgent observation when it first sees the
+		// return terminal; the observation-seq watermark makes that wake effective only for a
+		// sample taken after the terminal boundary (never for an already-issued poll sample).
+		if becameTerminal && t.timer != nil && !t.reclaimStopped {
+			t.resetPollAfterEvent()
 		}
 		t.access.Unlock()
 		if stop {
