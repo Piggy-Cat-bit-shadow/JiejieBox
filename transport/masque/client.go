@@ -778,7 +778,7 @@ func (c *Client) Ready() bool {
 // private), and a suspended, restarting or closed client is not a bring-up
 // refusal. This deliberately does not guess which recorded errors are transient.
 func (c *Client) RefusalError() error {
-	if c == nil {
+	if c == nil || c.ctx == nil {
 		return E.New("endpoint is not ready yet")
 	}
 	c.access.Lock()

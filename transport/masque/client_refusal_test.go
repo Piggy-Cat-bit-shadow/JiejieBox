@@ -71,4 +71,10 @@ func TestRefusalErrorOnlyTypesFreshBringUp(t *testing.T) {
 		require.Error(t, err)
 		require.False(t, adapter.IsEndpointNotReady(err))
 	})
+	t.Run("zero-value non-nil client keeps generic refusal", func(t *testing.T) {
+		var client Client
+		err := client.RefusalError()
+		require.EqualError(t, err, "endpoint is not ready yet")
+		require.False(t, adapter.IsEndpointNotReady(err))
+	})
 }
