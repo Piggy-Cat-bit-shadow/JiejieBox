@@ -344,3 +344,5 @@ replace github.com/sagernet/sing-vmess => github.com/Piggy-Cat-bit-shadow/sing-v
 replace github.com/sagernet/sing-shadowsocks => github.com/Piggy-Cat-bit-shadow/sing-shadowsocks v0.2.9-0.20261227094313-ad597980a2ee
 
 replace github.com/sagernet/sing-shadowsocks2 => github.com/Piggy-Cat-bit-shadow/sing-shadowsocks2 v0.0.0-20261227082918-217b1c9f4048
+
+replace github.com/sagernet/sing-mux => github.com/Piggy-Cat-bit-shadow/sing-mux v0.3.10-0.20261227104543-52f77ecdaf9a

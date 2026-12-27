@@ -82,6 +82,8 @@ github.com/Piggy-Cat-bit-shadow/sing v0.9.7-0.20261227021825-bd59cfc31ca3 h1:FoF
 github.com/Piggy-Cat-bit-shadow/sing v0.9.7-0.20261227021825-bd59cfc31ca3/go.mod h1:K3Owt3xPhHugvlnlPPxZJ/exXdaJfEPOTNorGk4AXjo=
 github.com/Piggy-Cat-bit-shadow/sing-anytls v0.0.0-20261226183345-73917437d02b h1:9mL0tnDirz4aBRhTeLqyWIJbtF/t11NpJ9o5p9xxAWQ=
 github.com/Piggy-Cat-bit-shadow/sing-anytls v0.0.0-20261226183345-73917437d02b/go.mod h1:ZjH8X9awKp6xdfgbJJZXH76Q0RNbDxxV/fgkXvt083o=
+github.com/Piggy-Cat-bit-shadow/sing-mux v0.3.10-0.20261227104543-52f77ecdaf9a h1:FgrJVGKHxSnoo9lGioZjzq619wVOlJAZp2LaDdFC4Es=
+github.com/Piggy-Cat-bit-shadow/sing-mux v0.3.10-0.20261227104543-52f77ecdaf9a/go.mod h1:jricpwCOndDsTEM1TM3piJvhL/2Mm7OhLkm+JadJJ1Q=
 github.com/Piggy-Cat-bit-shadow/sing-quic v0.7.2-0.20261227080029-b01512f14452 h1:FKv54yYNkySCb7x0WiRLVSwOpxKqyfyDytaD8jV8zUs=
 github.com/Piggy-Cat-bit-shadow/sing-quic v0.7.2-0.20261227080029-b01512f14452/go.mod h1:+qiU6WcGt0ay08T1yAedt/VRoPXJJZMMi8sNS17DUiE=
 github.com/Piggy-Cat-bit-shadow/sing-shadowsocks v0.2.9-0.20261227094313-ad597980a2ee h1:bl/tDtvNgh4fn+E3s/QrfQ2iPF+NHXO/A0tzEW+I1NU=
@@ -343,8 +345,6 @@ github.com/sagernet/sing-ffi v0.1.0-beta.5 h1:ABJ/4LeTaIZgRBvHessRF35imp05gacsw8
 github.com/sagernet/sing-ffi v0.1.0-beta.5/go.mod h1:fhBiLCGSXW7ikVYjLVF1q7PaSdN4NSkoReh8dlwyYEY=
 github.com/sagernet/sing-ikev2 v0.0.0-20261217042009-10b5bf01520b h1:/JEUAi8zNvrwNOB6/cnQotKfrmk8t/Uj63TK9dyp4KQ=
 github.com/sagernet/sing-ikev2 v0.0.0-20261217042009-10b5bf01520b/go.mod h1:kHl0bBqg0L/IWwA8eNZPFfsz0pc9jB9i8tdecH53aYE=
-github.com/sagernet/sing-mux v0.3.10-0.20261130041448-9cdc0254e52b h1:vRpvCumeLvtiKIWRFHjq3PG+cHuCAtzgHwFwo3nf9jY=
-github.com/sagernet/sing-mux v0.3.10-0.20261130041448-9cdc0254e52b/go.mod h1:jricpwCOndDsTEM1TM3piJvhL/2Mm7OhLkm+JadJJ1Q=
 github.com/sagernet/sing-openconnect v0.1.1-0.20261217090410-af1e0fb9e9c7 h1:piBWcg8N1D2DnXG0AqRcJfvSiy3TqNCphFxr0Lm0Fk8=
 github.com/sagernet/sing-openconnect v0.1.1-0.20261217090410-af1e0fb9e9c7/go.mod h1:ReTIMbOo8OZs50vtemGpY/nh0K/77YAoHJVqHWC9Fbc=
 github.com/sagernet/sing-openvpn v0.1.1-0.20261217042010-ab47cee6201b h1:S6yhat9RqbOV7oWQyq22BpRbmlLMc4WyeMu1fKwK+Eo=
