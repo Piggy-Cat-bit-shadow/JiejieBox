@@ -156,8 +156,8 @@ func (h *httpHandler) serveConnectUDP(ctx context.Context, writer http.ResponseW
 	// carrying ErrCodeNoError is not recognised on its own.
 	gate := newConnectUDPWriteGate()
 	rawConn := v2rayhttp.NewHTTP2Wrapper(&v2rayhttp.ServerHTTPConn{
-		HTTP2Conn: v2rayhttp.NewHTTPConn(request.Body, writer),
-		Flusher:   writer.(http.Flusher),
+		HTTP2Conn:  v2rayhttp.NewHTTPConn(request.Body, writer),
+		Controller: http.NewResponseController(writer),
 	})
 	conn := &normalizingConn{inner: rawConn}
 	gatedConn := &connectUDPGatedConn{Conn: conn, gate: gate}

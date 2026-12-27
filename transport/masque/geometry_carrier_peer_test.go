@@ -87,8 +87,8 @@ func (r *geometryTunnelRequest) Accept() (io.ReadWriteCloser, error) {
 		return stream, nil
 	}
 	return v2rayhttp.NewHTTP2Wrapper(&v2rayhttp.ServerHTTPConn{
-		HTTP2Conn: v2rayhttp.NewHTTPConn(r.request.Body, r.writer),
-		Flusher:   r.writer.(http.Flusher),
+		HTTP2Conn:  v2rayhttp.NewHTTPConn(r.request.Body, r.writer),
+		Controller: http.NewResponseController(r.writer),
 	}), nil
 }
 
