@@ -23,6 +23,10 @@ import tempfile
 HERE = os.path.dirname(os.path.abspath(__file__))
 PYTHON = sys.executable or "python3"
 TOOLS = ("upstream-retirement-batch2.py", "check-upstream-retirement.py")
+CANDIDATES = "KNOWLEDGE/reports/0.1.71-upstream-fusion/registers/retirement-candidates.tsv"
+CANDIDATE_HEADER = ("retirement_id\tkind\tfork_commit\tupstream_commit\tpatch_id\taudit_equal\t"
+                    "audit_rewrite\taudit_reachability\taudit_spec\taudit_trigger_or_detail\t"
+                    "decision\towner\tcandidate\tstatus\tnext_action")
 
 PASSED = 0
 FAILED = 0
@@ -523,6 +527,20 @@ def case_hand_edited_page_fails():
         fixture.cleanup()
 
 
+def case_stale_candidates_register_fails():
+    fixture = Fixture()
+    try:
+        fixture.generate()
+        # A register that exists but was not derived from the current batch2 rows must fail:
+        # this is the stale-snapshot case (rows once matched, source has since changed).
+        fixture.write(CANDIDATES, CANDIDATE_HEADER + "\n")
+        result = fixture.gate(expect=1)
+        check("candidates: a stale/empty register fails",
+              "spec rows do not match batch2" in result.stdout, result.stdout[-500:])
+    finally:
+        fixture.cleanup()
+
+
 def case_missing_ledger_is_an_input_error():
     fixture = Fixture()
     try:
@@ -555,6 +573,7 @@ def main():
         case_unmarked_row_outside_the_branch_fails,
         case_page_number_drift_fails,
         case_hand_edited_page_fails,
+        case_stale_candidates_register_fails,
         case_missing_ledger_is_an_input_error,
     ]
     for case in cases:

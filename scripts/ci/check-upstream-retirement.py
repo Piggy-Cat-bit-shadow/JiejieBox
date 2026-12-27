@@ -42,6 +42,7 @@ UNMARKED_PAGE = "docs/fork/upstream-retirement-unmarked.md"
 GENERATOR = "scripts/ci/upstream-retirement-batch2.py"
 PAIRS = "docs/fork/upstream-retirement-batch1.tsv"
 PAIRS_META = "docs/fork/upstream-retirement-batch1.meta.json"
+CANDIDATES = "KNOWLEDGE/reports/0.1.71-upstream-fusion/registers/retirement-candidates.tsv"
 UPSTREAM_REF = "refs/remotes/upstream/testing"
 
 HEADER = ["spec", "commit_shas", "patch_ids", "first_date", "last_date", "trigger_marker",
@@ -49,6 +50,10 @@ HEADER = ["spec", "commit_shas", "patch_ids", "first_date", "last_date", "trigge
           "upstream_commit", "retirement_condition", "retirement_verify", "disposition"]
 UNMARKED_HEADER = ["group", "commit", "date", "subject", "trigger", "regression_tests",
                    "consumer_files", "disposition"]
+CANDIDATE_HEADER = ["retirement_id", "kind", "fork_commit", "upstream_commit", "patch_id",
+                    "audit_equal", "audit_rewrite", "audit_reachability", "audit_spec",
+                    "audit_trigger_or_detail", "decision", "owner", "candidate", "status",
+                    "next_action"]
 
 STATUSES = ("absorbed", "duplicate-of-upstream", "fork-only", "not-comparable")
 DISPOSITIONS = ("HOLD", "ANALYSIS", "RETIRE_READY")
@@ -188,6 +193,91 @@ def upstream_tip(repo):
     return result.stdout.strip() if result.returncode == 0 else ""
 
 
+def check_candidates(repo, batch2_rows, pairs):
+    """The triage register is DERIVED from the two measured ledgers, never a third measurement.
+
+    Its spec rows must equal the current batch2 row they name (commits, patch-ids, status, trigger)
+    and its pair rows must equal batch1's recorded map; a stale copy is how false retirement
+    candidates are born. The row count is not a patch count: one stable patch-id can legitimately
+    appear in several pair/spec rows, so the accounting reports distinct patch-ids and only rejects
+    a retirement-id/row-identity repeated inside the register or a patch-id repeated in ONE row.
+    """
+    problems = []
+    path = os.path.join(repo, CANDIDATES)
+    if not os.path.exists(path):
+        return problems, {}
+    with open(path, "r", encoding="utf-8") as handle:
+        reader = csv.DictReader(handle, delimiter="\t")
+        if reader.fieldnames != CANDIDATE_HEADER:
+            problems.append("%s: header is %r, expected %r"
+                            % (CANDIDATES, reader.fieldnames, CANDIDATE_HEADER))
+            return problems, {}
+        candidates = list(reader)
+    retirement_ids = set()
+    pair_rows = {}
+    spec_rows = {}
+    distinct_patch_ids = set()
+    for row in candidates:
+        where = "%s %s" % (CANDIDATES, row["retirement_id"])
+        if not row["retirement_id"] or row["retirement_id"] in retirement_ids:
+            problems.append("%s: duplicate or empty retirement_id" % where)
+        retirement_ids.add(row["retirement_id"])
+        kind = row["kind"]
+        if kind == "pair":
+            forks = row["fork_commit"].split()
+            if len(forks) != 1:
+                problems.append("%s: a pair row must name one fork commit" % where)
+            elif forks[0] in pair_rows:
+                problems.append("%s: fork commit %s appears in two pair rows"
+                                % (where, forks[0][:12]))
+            else:
+                pair_rows[forks[0]] = row["upstream_commit"]
+                if pairs.get(forks[0]) != row["upstream_commit"]:
+                    problems.append("%s: pair (%s -> %s) is not the recorded batch1 pair %r"
+                                    % (where, forks[0][:12], row["upstream_commit"][:12],
+                                       (pairs.get(forks[0]) or "")[:12]))
+        elif kind == "spec":
+            spec = row["audit_spec"]
+            if spec in spec_rows:
+                problems.append("%s: spec %s appears in two spec rows" % (where, spec))
+            spec_rows[spec] = row
+        else:
+            problems.append("%s: unknown kind %r" % (where, kind))
+        patches = row["patch_id"].split()
+        if len(set(patches)) != len(patches):
+            problems.append("%s: the same patch-id is listed twice in one row" % where)
+        distinct_patch_ids.update(patches)
+    if set(pair_rows) != set(pairs):
+        problems.append("%s: pair rows do not match batch1 (%d rows vs %d pairs; missing=%d extra=%d)"
+                        % (CANDIDATES, len(pair_rows), len(pairs),
+                           len(set(pairs) - set(pair_rows)), len(set(pair_rows) - set(pairs))))
+    by_spec = {row["spec"]: row for row in batch2_rows}
+    if set(spec_rows) != set(by_spec):
+        problems.append("%s: spec rows do not match batch2 (missing=%s extra=%s)"
+                        % (CANDIDATES, sorted(set(by_spec) - set(spec_rows)),
+                           sorted(set(spec_rows) - set(by_spec))))
+    for spec, row in spec_rows.items():
+        current = by_spec.get(spec)
+        if current is None:
+            continue
+        for field, source in (("fork_commit", "commit_shas"), ("patch_id", "patch_ids"),
+                              ("audit_reachability", "upstream_status")):
+            if row[field] != current[source]:
+                problems.append("%s spec %s: %s is stale against batch2 %s"
+                                % (CANDIDATES, spec, field, source))
+        # batch2 keeps the source line verbatim, including a tab before its own TSV delimiter;
+        # the register trims that whitespace so a changed row is not a trailing-whitespace diff.
+        if row["audit_trigger_or_detail"].rstrip() != current["trigger_marker"].rstrip():
+            problems.append("%s spec %s: audit_trigger_or_detail is stale against batch2 trigger_marker"
+                            % (CANDIDATES, spec))
+    return problems, {
+        "candidate_rows": len(candidates),
+        "candidate_pair_rows": len(pair_rows),
+        "candidate_spec_rows": len(spec_rows),
+        "candidate_distinct_patch_ids": len(distinct_patch_ids),
+    }
+
+
 def evaluate(repo):
     problems = []
     notes = []
@@ -206,6 +296,8 @@ def evaluate(repo):
     tracked = tree_paths(repo)
     pairs, pairs_meta, pair_problems = load_pairs(repo)
     problems.extend(pair_problems)
+    candidate_problems, candidate_summary = check_candidates(repo, rows, pairs)
+    problems.extend(candidate_problems)
     population = pairs_meta.get("population_commit") or ""
     ref_tip = upstream_tip(repo)
     specs = set()
@@ -370,6 +462,7 @@ def evaluate(repo):
             problems.append("%s: no retirement verification command" % where)
 
     summary = {"patches": len(rows), "problems": len(problems)}
+    summary.update(candidate_summary)
 
     # -- the unmarked index is still the one its page describes -------------------------------
     unmarked_rows = []
@@ -438,6 +531,10 @@ def main(argv):
         say("  patches: %d" % summary["patches"])
     if "unmarked" in summary:
         say("  history: %d unmarked rows" % summary["unmarked"])
+    if "candidate_rows" in summary:
+        say("  candidates: %d rows, %d distinct patch-ids (%d pair rows, %d spec rows)"
+            % (summary["candidate_rows"], summary["candidate_distinct_patch_ids"],
+               summary["candidate_pair_rows"], summary["candidate_spec_rows"]))
     if args.json:
         path = os.path.join(repo, args.json)
         parent = os.path.dirname(path)
