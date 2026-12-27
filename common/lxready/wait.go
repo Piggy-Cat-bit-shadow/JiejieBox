@@ -44,6 +44,10 @@ type Window struct {
 	// again since; the path of a ready endpoint only loads it.
 	down   atomic.Bool
 	access sync.Mutex
+	// generation identifies the current not-ready period. It changes only
+	// when a window opens, so a late waiter can tell its own window from a
+	// newer one and cannot clear or reset the newer window.
+	generation uint64
 	// end is when the window of the current not-ready period ends; it is in
 	// the past once the window is over or closed.
 	end time.Time
@@ -76,6 +80,17 @@ func (w *Window) Ready() {
 	w.access.Unlock()
 }
 
+// ready completes a successful wait that observed generation: only a success
+// for the current window clears down. A late success of an older waiter cannot
+// clear a newer not-ready period.
+func (w *Window) ready(generation uint64) {
+	w.access.Lock()
+	if w.generation == generation {
+		w.down.Store(false)
+	}
+	w.access.Unlock()
+}
+
 // Wait takes a dial that found the endpoint not ready. The first one of a
 // not-ready period opens the window; a dial inside it waits until the endpoint
 // accepts dials or the window ends, a dial after it does not wait.
@@ -85,14 +100,22 @@ func (w *Window) Ready() {
 // ctx. A terminal error of the client, such as rejected credentials, or a
 // closed client closes the window.
 func (w *Window) Wait(ctx context.Context, endpoint adapter.EndpointReadyWaiter) error {
+	if err := ctx.Err(); err != nil {
+		return err
+	}
 	now := time.Now()
 	w.access.Lock()
 	if !w.down.Load() {
+		w.generation++
 		w.down.Store(true)
 		w.end = now.Add(Timeout)
 	}
+	generation := w.generation
 	end := w.end
 	w.access.Unlock()
+	if err := ctx.Err(); err != nil {
+		return err
+	}
 	if !now.Before(end) {
 		return nil
 	}
@@ -100,17 +123,18 @@ func (w *Window) Wait(ctx context.Context, endpoint adapter.EndpointReadyWaiter)
 	err := endpoint.WaitEndpointReady(waitCtx)
 	ended := waitCtx.Err() != nil
 	cancel()
+	if err := ctx.Err(); err != nil {
+		return err
+	}
 	switch {
 	case err == nil:
-		w.Ready()
+		w.ready(generation)
 		return nil
-	case ctx.Err() != nil:
-		return ctx.Err()
 	case ended:
 		return nil
 	default:
 		w.access.Lock()
-		if w.down.Load() && w.end.Equal(end) {
+		if w.down.Load() && w.generation == generation && w.end.Equal(end) {
 			w.end = time.Time{}
 		}
 		w.access.Unlock()
