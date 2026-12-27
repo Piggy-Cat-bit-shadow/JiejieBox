@@ -1762,11 +1762,8 @@ func (s *StartedService) URLTest(ctx context.Context, request *URLTestRequest) (
 			measurement, err := urltest.Measure(boxService.ctx, urltest.MeasureOptions{}, outbound)
 			completedAt := time.Now()
 			if err == nil {
-				historyStorage.StoreDisplayHistoryOwned(outboundTag, scope, &adapter.URLTestHistory{
-					Time:  completedAt,
-					Delay: measurement.Delay,
-				}, ownership)
-				historyStorage.StoreDisplayResult(outboundTag, scope, measurement.Delay, probeStart, completedAt, &ownership)
+				recordNativeManualDisplay(historyStorage, outboundTag, scope, measurement.Delay,
+					measurement.ProbeStarted, probeStart, completedAt, ownership, true)
 				return
 			}
 			if !isGenuineProbeFailure(err) {
@@ -1774,7 +1771,8 @@ func (s *StartedService) URLTest(ctx context.Context, request *URLTestRequest) (
 				return
 			}
 			boxService.logFactory.Logger().Debug("urltest: node ", outboundTag, " failed: ", err)
-			historyStorage.StoreDisplayResult(outboundTag, scope, 0, probeStart, completedAt, &ownership)
+			recordNativeManualDisplay(historyStorage, outboundTag, scope, 0,
+				measurement.ProbeStarted, probeStart, completedAt, ownership, false)
 		}()
 	}
 	return &emptypb.Empty{}, nil
