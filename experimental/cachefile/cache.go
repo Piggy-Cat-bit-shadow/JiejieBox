@@ -155,7 +155,11 @@ func (c *CacheFile) Start(stage adapter.StartStage, scope *adapter.Scope) error 
 			return err
 		}
 		scope.Add(func() error {
-			return c.database().Close()
+			db := c.database()
+			if db == nil {
+				return nil
+			}
+			return db.Close()
 		})
 		scope.Add(func() error {
 			c.flushTimer.Stop()
@@ -300,6 +304,9 @@ func (c *CacheFile) database() *bbolt.DB {
 
 func (c *CacheFile) view(fn func(tx *bbolt.Tx) error) (err error) {
 	db := c.database()
+	if db == nil {
+		return bboltErrors.ErrDatabaseNotOpen
+	}
 	defer func() {
 		r := recover()
 		if r != nil {
@@ -312,6 +319,9 @@ func (c *CacheFile) view(fn func(tx *bbolt.Tx) error) (err error) {
 
 func (c *CacheFile) batch(fn func(tx *bbolt.Tx) error) (err error) {
 	db := c.database()
+	if db == nil {
+		return bboltErrors.ErrDatabaseNotOpen
+	}
 	defer func() {
 		r := recover()
 		if r != nil {
@@ -329,6 +339,9 @@ func (c *CacheFile) batch(fn func(tx *bbolt.Tx) error) (err error) {
 
 func (c *CacheFile) update(fn func(tx *bbolt.Tx) error) (err error) {
 	db := c.database()
+	if db == nil {
+		return bboltErrors.ErrDatabaseNotOpen
+	}
 	defer func() {
 		r := recover()
 		if r != nil {

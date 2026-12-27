@@ -7,6 +7,7 @@ import (
 	"time"
 
 	"github.com/sagernet/bbolt"
+	bboltErrors "github.com/sagernet/bbolt/errors"
 	"github.com/sagernet/sing-box/adapter"
 	"github.com/sagernet/sing/common/buf"
 )
@@ -113,6 +114,16 @@ func (c *CacheFile) loopFlush(ctx context.Context) {
 func (c *CacheFile) flush() error {
 	c.flushAccess.Lock()
 	defer c.flushAccess.Unlock()
+	if c.database() == nil {
+		// resetDB could not reopen the file: this instance has permanently lost its
+		// database. Retaining the batch would queue writes for a retry that can never
+		// happen. A failed write to a database that is still open is handled below.
+		c.pendingAccess.Lock()
+		c.pending = newPendingWrites()
+		c.writing = nil
+		c.pendingAccess.Unlock()
+		return bboltErrors.ErrDatabaseNotOpen
+	}
 	c.pendingAccess.Lock()
 	if c.pending.count == 0 {
 		c.pendingAccess.Unlock()
@@ -127,6 +138,14 @@ func (c *CacheFile) flush() error {
 	})
 	c.pendingAccess.Lock()
 	if err != nil {
+		if c.database() == nil {
+			// This flush itself lost the database and resetDB could not reopen it.
+			// Drop the detached batch and anything queued meanwhile: this is terminal.
+			c.pending = newPendingWrites()
+			c.writing = nil
+			c.pendingAccess.Unlock()
+			return err
+		}
 		// The batch is RETAINED, not dropped. A flush that failed because the file was momentarily unwritable used to
 		// discard everything it had staged - the allocation was already handed to an application, so losing the
 		// mapping means the next process cannot recover that address (upstream made the same change in 936a7bcd2).
