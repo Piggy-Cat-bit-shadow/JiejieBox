@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"net/netip"
+	"sync"
 	"testing"
 	"time"
 
@@ -164,4 +165,68 @@ func TestRefusalErrorOnlyTypesFreshBringUp(t *testing.T) {
 		require.EqualError(t, err, "endpoint is not ready yet")
 		require.False(t, adapter.IsEndpointNotReady(err))
 	})
+}
+
+func TestRefusalErrorReadyWinsOverStaleRecordedFailure(t *testing.T) {
+	client := newRefusalErrorClient()
+	client.current = &clientSession{}
+	client.current.state.Store(&sessionState{ready: true})
+	client.lastError = errors.New("stale authentication failure for secret-user")
+
+	require.True(t, client.Ready())
+	require.NoError(t, client.RefusalError(),
+		"a live ready carrier must not be refused because an older attempt left lastError")
+	require.True(t, client.Ready())
+}
+
+func TestRefusalErrorConcurrentReadyAndStaleLastError(t *testing.T) {
+	client := newRefusalErrorClient()
+	client.current = &clientSession{}
+	client.current.state.Store(&sessionState{ready: true})
+
+	stopWriter := make(chan struct{})
+	writerDone := make(chan struct{})
+	go func() {
+		defer close(writerDone)
+		stale := []error{
+			errors.New("stale authentication failure for secret-user-a"),
+			errors.New("stale authentication failure for secret-user-b"),
+		}
+		for iteration := 0; ; iteration++ {
+			select {
+			case <-stopWriter:
+				return
+			default:
+			}
+			client.access.Lock()
+			client.lastError = stale[iteration%len(stale)]
+			client.access.Unlock()
+		}
+	}()
+
+	var readers sync.WaitGroup
+	failures := make(chan error, 8)
+	for reader := 0; reader < 8; reader++ {
+		readers.Add(1)
+		go func() {
+			defer readers.Done()
+			for iteration := 0; iteration < 2000; iteration++ {
+				if !client.Ready() {
+					failures <- errors.New("Ready returned false for a live ready session")
+					return
+				}
+				if err := client.RefusalError(); err != nil {
+					failures <- errors.New("RefusalError returned an error for a live ready session")
+					return
+				}
+			}
+		}()
+	}
+	readers.Wait()
+	close(stopWriter)
+	<-writerDone
+	close(failures)
+	for failure := range failures {
+		t.Error(failure)
+	}
 }
