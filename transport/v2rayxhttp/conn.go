@@ -577,6 +577,27 @@ func (d *readDeadline) stop() {
 
 // lx:end 050 deadline-support
 
+// lateBoundClose is the termination intent shared by the three streamed conn
+// types (stream-one, stream-up, packet-up).
+//
+// A download body can be bound after the caller closed the conn (or after a
+// read deadline fired). Teardown marks this intent BEFORE it looks at
+// `created`; binding closes `created` BEFORE it checks the intent. Those
+// opposite orders leave no gap: either teardown sees the bound body, or the
+// binding sees the intent and closes the body it just stored. The owner's
+// closeBoundReader is sync.Once-guarded, so the body is closed exactly once.
+type lateBoundClose struct {
+	marked atomic.Bool
+}
+
+func (l *lateBoundClose) mark() {
+	l.marked.Store(true)
+}
+
+func (l *lateBoundClose) isMarked() bool {
+	return l.marked.Load()
+}
+
 // lx: SPEC 076 — per-conn breaker bookkeeping shared by the three conn kinds.
 //
 // localClosed marks teardown WE initiated (Close, expired read deadline): our
@@ -635,7 +656,9 @@ type streamConn struct {
 	// xmux releases this stream's pooled connection when the conn closes.
 	xmux *xmuxRelease
 	// breaker classifies read results and local teardown (lx: SPEC 076).
-	breaker     connBreaker
+	breaker connBreaker
+	// teardown is the termination intent a late-bound response body must see.
+	teardown    lateBoundClose
 	writer      *io.PipeWriter
 	reader      io.ReadCloser
 	created     chan struct{}
@@ -670,6 +693,12 @@ func (c *streamConn) setupReader(reader io.ReadCloser, err error) {
 	c.reader = reader
 	c.readerErr = hideTransportError(err) // lx: SPEC 082, 104
 	close(c.created)
+	// Ordinary Close may have happened while there was no body to close yet.
+	// It set the intent before looking at `created`; binding closed `created`
+	// before checking the intent, so at least one side always finds the other.
+	if c.teardown.isMarked() {
+		c.closeBoundReader()
+	}
 	// A response body that arrives after the read deadline was declared expired
 	// still belongs to this conn. Close it (and reclaim the pooled slot) at the
 	// binding edge; otherwise Read keeps returning the timeout while the body
@@ -716,6 +745,7 @@ func (c *streamConn) expireReadDeadline() {
 // here too, because the error path has no guaranteed Close: sing-vmess early
 // dials return the conn together with the write error and callers drop it.
 func (c *streamConn) fail(err error) {
+	c.teardown.mark()
 	c.setupReader(nil, err)
 	c.writeDeadline.reader.CloseWithError(err)
 	if c.cancel != nil {
@@ -766,6 +796,7 @@ func (c *streamConn) CloseWrite() error {
 
 func (c *streamConn) Close() error {
 	c.closeOnce.Do(func() {
+		c.teardown.mark()
 		c.breaker.localClosed.Store(true) // lx: SPEC 076 — before closing the reader
 		// lx: 050 — drop armed timers first so neither can fire on a closed conn.
 		c.writeDeadline.stop()
@@ -812,7 +843,9 @@ type splitConn struct {
 	// xmux releases this stream's pooled connection when the conn closes.
 	xmux *xmuxRelease
 	// breaker classifies read results and local teardown (lx: SPEC 076).
-	breaker     connBreaker
+	breaker connBreaker
+	// teardown is the termination intent a late-bound response body must see.
+	teardown    lateBoundClose
 	reader      io.ReadCloser
 	created     chan struct{}
 	readerErr   error
@@ -851,7 +884,7 @@ func (c *splitConn) setupReader(reader io.ReadCloser, err error) {
 	c.reader = reader
 	c.readerErr = hideTransportError(err) // lx: SPEC 082, 104
 	close(c.created)
-	if c.uploadRefusalErr() != nil {
+	if c.uploadRefusalErr() != nil || c.teardown.isMarked() {
 		c.closeBoundReader()
 	}
 	if c.readDeadline != nil && c.readDeadline.isExpired() {
@@ -893,6 +926,7 @@ func (c *splitConn) rejectUpload(err error) {
 	if err == nil {
 		return
 	}
+	c.teardown.mark()
 	c.uploadRefusal.CompareAndSwap(nil, &err)
 	c.breaker.localClosed.Store(true)
 	c.uploadFailed(err)
@@ -907,6 +941,7 @@ func (c *splitConn) rejectUpload(err error) {
 // download side kills the conn as a whole — VLESS can never read a response —
 // so the upload pipe is broken too, freeing any writer parked on it.
 func (c *splitConn) fail(err error) {
+	c.teardown.mark()
 	c.setupReader(nil, err)
 	c.writeDeadline.reader.CloseWithError(err)
 	if c.cancel != nil {
@@ -920,6 +955,7 @@ func (c *splitConn) fail(err error) {
 // the writer a bare ErrClosedPipe (io.Pipe's writeCloseError prefers rerr and
 // suppresses werr; see the writeDeadline note). lx: SPEC 072.
 func (c *splitConn) uploadFailed(err error) {
+	c.teardown.mark()
 	c.writeDeadline.reader.CloseWithError(err)
 }
 
@@ -968,6 +1004,7 @@ func (c *splitConn) CloseWrite() error {
 
 func (c *splitConn) Close() error {
 	c.closeOnce.Do(func() {
+		c.teardown.mark()
 		c.breaker.localClosed.Store(true) // lx: SPEC 076 — before closing the reader
 		// lx: 050 — drop armed timers before closing, as in streamConn.
 		c.writeDeadline.stop()
@@ -1017,14 +1054,14 @@ type packetConn struct {
 	// released when the conn closes.
 	xmux *xmuxRelease
 	// breaker classifies read results and local teardown (lx: SPEC 076).
-	breaker        connBreaker
+	breaker connBreaker
+	// teardown is the termination intent a late-bound response body must see.
+	teardown       lateBoundClose
 	sessionID      string
 	reader         io.ReadCloser
 	created        chan struct{}
 	readerErr      error
 	serverAddr     M.Socksaddr
-	access         sync.Mutex
-	closed         bool
 	closeOnce      sync.Once
 	readerClose    sync.Once
 	readerCloseErr error
@@ -1064,6 +1101,9 @@ func (c *packetConn) setupReader(reader io.ReadCloser, err error) {
 	c.reader = reader
 	c.readerErr = hideTransportError(err) // lx: SPEC 082, 104
 	close(c.created)
+	if c.teardown.isMarked() {
+		_ = c.closeBoundReader()
+	}
 	if c.readDeadline != nil && c.readDeadline.isExpired() {
 		_ = c.closeBoundReader()
 		c.expireReadDeadline()
@@ -1085,10 +1125,8 @@ func (c *packetConn) closeBoundReader() error {
 }
 
 func (c *packetConn) expireReadDeadline() {
+	c.teardown.mark()
 	c.breaker.localClosed.Store(true) // our teardown, not a remote failure
-	c.access.Lock()
-	c.closed = true
-	c.access.Unlock()
 	if c.uplink != nil {
 		// A read timeout is terminal here. Do not spend the normal Close drain
 		// budget on an upload whose download side can no longer deliver.
@@ -1103,6 +1141,7 @@ func (c *packetConn) expireReadDeadline() {
 // full queue has to be released, and cancel makes any in-flight post fail now,
 // so a dead session cannot keep posting into the void.
 func (c *packetConn) fail(err error) {
+	c.teardown.mark()
 	c.setupReader(nil, err)
 	// lx: XHTTP_OUTPERFORM — the session is dead: release writers parked on a full
 	// queue instead of leaving them to the post timeout, then cancel so anything
@@ -2080,9 +2119,7 @@ func (u *packetUplink) abandonPendingLocked() {
 }
 
 func (c *packetConn) Close() error {
-	c.access.Lock()
-	c.closed = true
-	c.access.Unlock()
+	c.teardown.mark()
 	// lx: XHTTP_OUTPERFORM — deliver the buffered tail before tearing the session
 	// down. A relay writes the last bytes of a request and closes immediately,
 	// and a transport that accepted those bytes must not drop them. The wait is
