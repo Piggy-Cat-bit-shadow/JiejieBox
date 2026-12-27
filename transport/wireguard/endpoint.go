@@ -1047,7 +1047,23 @@ func (e *Endpoint) acquireBuildAdmission(ctx context.Context, wait *buildAdmissi
 		stopWait = context.AfterFunc(wait.ctx, cancel)
 	}
 	release, err := e.buildAdmission(admissionCtx)
-	if err == nil && admissionCtx.Err() != nil {
+	// context.AfterFunc propagates idle/Close cancellation asynchronously. At the synchronous
+	// grant handoff check the cancellation SOURCES directly, not only the derived admissionCtx:
+	// a pressure-callback interrupt on another goroutine (or a single processor) can cancel the
+	// wait just before the Manager inventories/grants while the derived ctx is still alive.
+	handoffErr := func() error {
+		if buildStopCtx.Err() != nil {
+			return os.ErrClosed
+		}
+		if wait != nil && wait.ctx.Err() != nil {
+			return wait.ctx.Err()
+		}
+		if err := ctx.Err(); err != nil {
+			return err
+		}
+		return admissionCtx.Err()
+	}()
+	if err == nil && handoffErr != nil {
 		// The grant and the cancellation raced. The Manager may already have counted the
 		// reservation; return it before this caller can touch the lifecycle/build gates. No
 		// caller receives a release handle for a request that has already been cancelled.
@@ -1055,7 +1071,7 @@ func (e *Endpoint) acquireBuildAdmission(ctx context.Context, wait *buildAdmissi
 			release()
 		}
 		release = nil
-		err = admissionCtx.Err()
+		err = handoffErr
 	}
 	stopWait()
 	stopClose()
