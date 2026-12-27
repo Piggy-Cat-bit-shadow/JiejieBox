@@ -112,3 +112,129 @@ func startSettingsSwitchH3Server(t *testing.T) (string, *atomic.Int32) {
 	}()
 	return packetConn.LocalAddr().String(), accepted
 }
+
+// TestH3TunnelWindowExpiryRetiredConnectionClosesWithoutIdleTimeout is the lifetime half: the
+// non-GOAWAY retired connection must not wait for an idle timeout that QUIC keepalive can suppress
+// forever. With keepalive far shorter than the idle timeout it closes as soon as its stream ends,
+// and the retired bookkeeping goes with it.
+func TestH3TunnelWindowExpiryRetiredConnectionClosesWithoutIdleTimeout(t *testing.T) {
+	address, accepted := startSettingsSwitchH3Server(t)
+	tcp := &recordingDialer{err: E.New("tcp fallback reached")}
+	client := newNoExtendedConnectClient(t, address, tcp)
+	t.Cleanup(func() { _ = client.Close() })
+	h3 := client.http3.(*http3ClientImpl)
+	h3.quicConfig.KeepAlivePeriod = 100 * time.Millisecond
+	h3.quicConfig.MaxIdleTimeout = 500 * time.Millisecond
+	previous := http3TunnelEstablishTimeout
+	http3TunnelEstablishTimeout = 150 * time.Millisecond
+	t.Cleanup(func() { http3TunnelEstablishTimeout = previous })
+
+	_, _, _, err := client.openTunnel(context.Background(), tunnelRequestForTest())
+	require.Error(t, err)
+	require.Equal(t, int32(1), accepted.Load())
+	h3.access.Lock()
+	var cc *http3.ClientConn
+	for conn := range h3.retiredConns {
+		cc = conn
+		break
+	}
+	h3.access.Unlock()
+	if cc != nil {
+		require.Eventually(t, func() bool { return cc.Context().Err() != nil }, 2*time.Second, 10*time.Millisecond,
+			"a window-retired connection must close once its streams end, not wait for keepalive/idle expiry")
+	}
+	require.Eventually(t, func() bool {
+		h3.access.Lock()
+		defer h3.access.Unlock()
+		return len(h3.retiredConns) == 0
+	}, 2*time.Second, 10*time.Millisecond, "the retired entry must be cleared")
+}
+
+// TestH3TunnelWindowRetirementKeepsActiveSharedStreamUntilItEnds is the shared-stream half:
+// a healthy tunnel stream already on the connection must survive another attempt's window expiry,
+// and the retired connection must close promptly when that last stream is closed.
+func TestH3TunnelWindowRetirementKeepsActiveSharedStreamUntilItEnds(t *testing.T) {
+	address := startB43FirstTunnelThenStallServer(t)
+	client := newTunnelTransportClient(t, address)
+	t.Cleanup(func() { _ = client.Close() })
+	h3 := client.http3.(*http3ClientImpl)
+	h3.quicConfig.KeepAlivePeriod = 100 * time.Millisecond
+	h3.quicConfig.MaxIdleTimeout = 500 * time.Millisecond
+	previous := http3TunnelEstablishTimeout
+	http3TunnelEstablishTimeout = 150 * time.Millisecond
+	t.Cleanup(func() { http3TunnelEstablishTimeout = previous })
+
+	_, shared, transport, err := client.openTunnel(context.Background(), tunnelRequestForTest())
+	require.NoError(t, err)
+	require.Equal(t, TunnelTransportHTTP3, transport)
+	require.NotNil(t, shared)
+	h3.access.Lock()
+	cc := h3.conn
+	h3.access.Unlock()
+	require.NotNil(t, cc)
+
+	_, _, _, err = client.openTunnel(context.Background(), tunnelRequestForTest())
+	require.Error(t, err, "the second CONNECT is stalled past the window")
+	h3.access.Lock()
+	_, retired := h3.retiredConns[cc]
+	h3.access.Unlock()
+	require.True(t, retired)
+	require.NoError(t, cc.Context().Err(), "retiring the connection must not kill the shared tunnel stream")
+	deadliner, ok := shared.(interface{ SetWriteDeadline(time.Time) error })
+	require.True(t, ok)
+	require.NoError(t, deadliner.SetWriteDeadline(time.Now().Add(time.Second)))
+	_, err = shared.Write([]byte("still alive"))
+	require.NoError(t, err, "the shared stream must still be writable after the second attempt retired the connection")
+
+	require.NoError(t, shared.Close())
+	require.Eventually(t, func() bool { return cc.Context().Err() != nil }, 2*time.Second, 10*time.Millisecond,
+		"closing the last shared stream must close the window-retired connection")
+	require.Eventually(t, func() bool {
+		h3.access.Lock()
+		defer h3.access.Unlock()
+		_, stillRetired := h3.retiredConns[cc]
+		return !stillRetired
+	}, 2*time.Second, 10*time.Millisecond, "the retired entry must be cleared")
+}
+
+// startB43FirstTunnelThenStallServer answers the first CONNECT-IP with 200 and keeps that stream
+// open; every later CONNECT waits for its own cancellation, so the client's tunnel window expires
+// while the first stream is still active on the connection.
+func startB43FirstTunnelThenStallServer(t *testing.T) string {
+	t.Helper()
+	tlsConfig := testServerTLSConfig(t)
+	tlsConfig.NextProtos = []string{http3.NextProtoH3}
+	packetConn, err := net.ListenUDP("udp", &net.UDPAddr{IP: net.IPv4(127, 0, 0, 1)})
+	require.NoError(t, err)
+	var requests atomic.Int32
+	server := &http3.Server{
+		TLSConfig:       tlsConfig,
+		EnableDatagrams: true,
+		QUICConfig: &quic.Config{
+			HandshakeIdleTimeout: 5 * time.Second,
+			MaxIdleTimeout:       60 * time.Second,
+			EnableDatagrams:      true,
+		},
+		Handler: http.HandlerFunc(func(writer http.ResponseWriter, request *http.Request) {
+			if requests.Add(1) > 1 {
+				select {
+				case <-time.After(time.Second):
+				case <-request.Context().Done():
+				}
+				return
+			}
+			writer.Header().Set("Capsule-Protocol", "?1")
+			writer.WriteHeader(http.StatusOK)
+			if flusher, ok := writer.(http.Flusher); ok {
+				flusher.Flush()
+			}
+			<-request.Context().Done()
+		}),
+	}
+	go func() { _ = server.Serve(packetConn) }()
+	t.Cleanup(func() {
+		_ = server.Close()
+		_ = packetConn.Close()
+	})
+	return packetConn.LocalAddr().String()
+}

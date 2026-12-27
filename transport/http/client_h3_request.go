@@ -5,10 +5,12 @@ package http
 import (
 	"context"
 	"errors"
+	"io"
 	"net"
 	"net/http"
 	"net/netip"
 	"strings"
+	"sync"
 
 	"github.com/sagernet/quic-go"
 	"github.com/sagernet/quic-go/http3"
@@ -285,11 +287,13 @@ func (c *http3ClientImpl) RoundTripExistingHTTP3(ctx context.Context, request *h
 	if !live {
 		return nil, E.Cause1(ErrHTTP3Unavailable, E.New("no live HTTP/3 connection to reuse"))
 	}
+	c.reserveStream(clientConn)
 	// The request is cloned so RoundTrip can attach its own bookkeeping without disturbing a
 	// caller-owned value.
 	requestCopy := request.Clone(ctx)
 	response, err := clientConn.RoundTrip(requestCopy)
 	if err != nil {
+		c.releaseStream(clientConn)
 		if errors.Is(err, http3.ErrNoMoreStreams) {
 			// This API must never dial, so it cannot retry; it can still make sure
 			// the GOAWAY connection leaves the new-request pool for the next
@@ -298,7 +302,37 @@ func (c *http3ClientImpl) RoundTripExistingHTTP3(ctx context.Context, request *h
 		}
 		return nil, E.Cause(err, "HTTP/3 request on the existing connection")
 	}
+	if response.Body == nil {
+		c.releaseStream(clientConn)
+		return response, nil
+	}
+	response.Body = &http3ReservedBody{
+		ReadCloser: response.Body,
+		release:    sync.OnceFunc(func() { c.releaseStream(clientConn) }),
+	}
 	return response, nil
+}
+
+// http3ReservedBody ends the connection-stream reservation of an existing-connection request
+// when its response body is finished (EOF or Close). The reservation was taken before RoundTrip
+// so a concurrent window retirement cannot close the connection while this request is starting.
+type http3ReservedBody struct {
+	io.ReadCloser
+	release func()
+}
+
+func (b *http3ReservedBody) Read(p []byte) (int, error) {
+	n, err := b.ReadCloser.Read(p)
+	if err != nil {
+		b.release()
+	}
+	return n, err
+}
+
+func (b *http3ReservedBody) Close() error {
+	err := b.ReadCloser.Close()
+	b.release()
+	return err
 }
 
 // openConnectStream opens a CONNECT stream and returns it LIVE, which is what makes it a tunnel.
@@ -409,8 +443,10 @@ func (c *http3ClientImpl) openConnectStreamAttempt(ctx context.Context, request 
 		}
 		return nil, nil, err
 	}
+	c.reserveStream(clientConn)
 	stream, err := clientConn.OpenRequestStream(ctx)
 	if err != nil {
+		c.releaseStream(clientConn)
 		if errors.Is(err, http3.ErrNoMoreStreams) {
 			// The peer sent GOAWAY: RFC 9114 §5.2 forbids new request streams on
 			// this connection, and the sentinel is raised BEFORE any byte of the
@@ -428,7 +464,7 @@ func (c *http3ClientImpl) openConnectStreamAttempt(ctx context.Context, request 
 				// This call's own window ended while it waited on this connection (stream credit).
 				// Retire it so the next HTTP/3 attempt does not wait on the same connection again:
 				// existing streams keep running, only new ones leave the pool.
-				c.retireConn(ctx, clientConn)
+				c.retireConnOnWindow(ctx, clientConn)
 			}
 			return nil, nil, E.Cause(errHTTP3PreSend, ctx.Err())
 		}
@@ -443,6 +479,7 @@ func (c *http3ClientImpl) openConnectStreamAttempt(ctx context.Context, request 
 		stream.CancelRead(quic.StreamErrorCode(h3StreamErrorCodeRequestCanceled))
 		stream.CancelWrite(quic.StreamErrorCode(h3StreamErrorCodeRequestCanceled))
 	})
+	release := sync.OnceFunc(func() { c.releaseStream(clientConn) })
 	// From here on the stream must be released on every failure path.
 	//
 	// headerSent is the safety boundary this function reports to its caller: before the request
@@ -452,6 +489,7 @@ func (c *http3ClientImpl) openConnectStreamAttempt(ctx context.Context, request 
 		stopSetupCancel()
 		stream.CancelRead(quic.StreamErrorCode(h3StreamErrorCodeRequestCanceled))
 		_ = stream.Close()
+		defer release()
 		// Our own Close is not a statement about the peer, and it is not a statement about HTTP/3
 		// either. Reporting it as a transport failure made a shutdown dial TCP and write a health
 		// verdict; reporting it as "not sent" invited a fallback for a request nobody cancelled.
@@ -488,7 +526,7 @@ func (c *http3ClientImpl) openConnectStreamAttempt(ctx context.Context, request 
 				// The tunnel window expired while this connection was still being waited on.
 				// Retire it (without closing its existing streams) so the next setup does not
 				// spend the same window on it again.
-				c.retireConn(ctx, clientConn)
+				c.retireConnOnWindow(ctx, clientConn)
 			}
 			if headerSent {
 				return nil, nil, newHTTP3ResponsePendingError(ctx.Err())
@@ -524,7 +562,7 @@ func (c *http3ClientImpl) openConnectStreamAttempt(ctx context.Context, request 
 		if context.Cause(ctx) == errHTTP3TunnelWindowExpired {
 			// SETTINGS never arrived before this tunnel's own window: the connection is not a
 			// usable carrier for the next attempt either. Nothing was written; retire it.
-			c.retireConn(ctx, clientConn)
+			c.retireConnOnWindow(ctx, clientConn)
 		}
 		return fail(ctx.Err(), false)
 	}
@@ -569,10 +607,11 @@ func (c *http3ClientImpl) openConnectStreamAttempt(ctx context.Context, request 
 		// tunnel nobody is waiting for. The connection did come up, so this is the pending case,
 		// not a transport verdict.
 		if context.Cause(ctx) == errHTTP3TunnelWindowExpired {
-			c.retireConn(ctx, clientConn)
+			c.retireConnOnWindow(ctx, clientConn)
 		}
 		stream.CancelRead(quic.StreamErrorCode(h3StreamErrorCodeRequestCanceled))
 		_ = stream.Close()
+		release()
 		return nil, nil, newHTTP3ResponsePendingError(ctx.Err())
 	}
 	// LIVE. The write side is open and stays open.

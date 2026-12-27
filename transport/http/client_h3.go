@@ -61,6 +61,16 @@ type http3ClientImpl struct {
 	// closeRetiredWhenDone), and Close/ResetConnection tear down any that are left.
 	// Guarded by access.
 	retiredConns map[*http3.ClientConn]net.Conn
+	// activeStreams counts the request streams this client has reserved on each connection:
+	// from just before OpenRequestStream (or an existing-connection RoundTrip) until that
+	// stream's owner is finished with it (Close of the returned stream, or the response body
+	// of RoundTripExistingHTTP3). A connection retired by its own tunnel window is closed as
+	// soon as this count reaches zero; QUIC keepalive must not pin it forever. Guarded by access.
+	activeStreams map[*http3.ClientConn]int
+	// retiredCloseOnEmpty marks a connection retired by its tunnel window that still has an
+	// active stream when it leaves the pool. releaseStream closes it when the last stream ends.
+	// GOAWAY retirement is NOT in this map: it keeps its existing idle-only trim. Guarded by access.
+	retiredCloseOnEmpty map[*http3.ClientConn]bool
 	// dialGateAccess protects dialGate, the per-generation single flight that serialises dials
 	// without holding access; see acquire.
 	dialGateAccess sync.Mutex
@@ -467,6 +477,78 @@ func (c *http3ClientImpl) retireConn(ctx context.Context, clientConn *http3.Clie
 	return true
 }
 
+// reserveStream records that a request stream is about to be opened on clientConn. The count is
+// what lets a connection retired by its tunnel window wait for the streams that were already
+// accepted on it instead of closing them, while still closing promptly when the last one ends.
+func (c *http3ClientImpl) reserveStream(clientConn *http3.ClientConn) {
+	c.access.Lock()
+	if c.activeStreams == nil {
+		c.activeStreams = make(map[*http3.ClientConn]int)
+	}
+	c.activeStreams[clientConn]++
+	c.access.Unlock()
+}
+
+// releaseStream ends one reservation. If this was the last active stream on a connection retired
+// by its own tunnel window, the connection is closed now: a non-GOAWAY retired HTTP/3 connection
+// has no close-at-streams-empty of its own, and with QUIC keepalive it would otherwise outlive
+// its idle timeout and pin its UDP socket and goroutines until ResetConnection or Close.
+func (c *http3ClientImpl) releaseStream(clientConn *http3.ClientConn) {
+	closeNow := false
+	c.access.Lock()
+	if active := c.activeStreams[clientConn]; active > 1 {
+		c.activeStreams[clientConn] = active - 1
+	} else {
+		delete(c.activeStreams, clientConn)
+		if c.retiredCloseOnEmpty[clientConn] {
+			delete(c.retiredCloseOnEmpty, clientConn)
+			closeNow = true
+		}
+	}
+	c.access.Unlock()
+	if closeNow {
+		_ = clientConn.CloseWithError(quic.ApplicationErrorCode(http3.ErrCodeNoError), "")
+	}
+}
+
+// retireConnOnWindow removes from the new-request pool a connection whose tunnel attempt window
+// has just expired. Unlike a GOAWAY retirement (retireConn), this connection was not refused by
+// the peer: quic-go will not close it merely because its streams end. If streams already exist on
+// it they keep running; the last releaseStream closes the connection, and closeRetiredWhenDone
+// then clears the tracking and the UDP socket. With no active stream the close is immediate.
+func (c *http3ClientImpl) retireConnOnWindow(ctx context.Context, clientConn *http3.ClientConn) bool {
+	if clientConn == nil {
+		return false
+	}
+	c.access.Lock()
+	if c.conn != clientConn {
+		c.access.Unlock()
+		return false
+	}
+	rawConn := c.rawConn
+	c.conn = nil
+	c.rawConn = nil
+	if c.retiredConns == nil {
+		c.retiredConns = make(map[*http3.ClientConn]net.Conn)
+	}
+	c.retiredConns[clientConn] = rawConn
+	closeNow := c.activeStreams[clientConn] == 0
+	if !closeNow {
+		if c.retiredCloseOnEmpty == nil {
+			c.retiredCloseOnEmpty = make(map[*http3.ClientConn]bool)
+		}
+		c.retiredCloseOnEmpty[clientConn] = true
+	}
+	generation := c.generation.Load()
+	c.access.Unlock()
+	c.traceLifecycle(ctx, "http3 connection retired after its tunnel window expired", generation, 0, clientConn)
+	go c.closeRetiredWhenDone(clientConn)
+	if closeNow {
+		_ = clientConn.CloseWithError(quic.ApplicationErrorCode(http3.ErrCodeNoError), "")
+	}
+	return true
+}
+
 // closeRetiredWhenDone waits for a retired connection to end and releases the UDP
 // socket quic-go does not own.
 func (c *http3ClientImpl) closeRetiredWhenDone(clientConn *http3.ClientConn) {
@@ -474,6 +556,7 @@ func (c *http3ClientImpl) closeRetiredWhenDone(clientConn *http3.ClientConn) {
 	c.access.Lock()
 	rawConn, loaded := c.retiredConns[clientConn]
 	delete(c.retiredConns, clientConn)
+	delete(c.retiredCloseOnEmpty, clientConn)
 	c.access.Unlock()
 	if loaded && rawConn != nil {
 		_ = rawConn.Close()
@@ -490,6 +573,10 @@ func (c *http3ClientImpl) closeRetiredLocked() {
 		}
 		delete(c.retiredConns, clientConn)
 	}
+	// ResetConnection and Close have closed every connection this client held, current and
+	// retired, so no stream reservation can end on a live connection any more.
+	clear(c.retiredCloseOnEmpty)
+	clear(c.activeStreams)
 }
 
 // http3DialGate is the per-generation single flight that serialises HTTP/3 dials.
@@ -690,7 +777,7 @@ func (c *http3ClientImpl) openStream(ctx context.Context, request *http.Request)
 }
 
 func (c *http3ClientImpl) DialContext(ctx context.Context, destination M.Socksaddr) (net.Conn, error) {
-	stream, _, err := c.openStream(ctx, &http.Request{
+	stream, clientConn, err := c.openStream(ctx, &http.Request{
 		Method: http.MethodConnect,
 		URL:    &url.URL{Host: destination.String()},
 		Host:   destination.String(),
@@ -699,7 +786,11 @@ func (c *http3ClientImpl) DialContext(ctx context.Context, destination M.Socksad
 	if err != nil {
 		return nil, err
 	}
-	return &http3StreamConn{stream: stream, remoteAddr: destination}, nil
+	return &http3StreamConn{
+		stream:     stream,
+		remoteAddr: destination,
+		release:    func() { c.releaseStream(clientConn) },
+	}, nil
 }
 
 func (c *http3ClientImpl) OpenTunnel(ctx context.Context, request tunnelRequest) (DatagramStream, error) {
@@ -722,6 +813,7 @@ func (c *http3ClientImpl) OpenTunnel(ctx context.Context, request tunnelRequest)
 		stream:                 stream,
 		datagramsEnabled:       clientConn.Settings().EnableDatagrams,
 		reportDataPlaneFailure: func() { c.reportTunnelGeometryFailure(clientConn) },
+		release:                func() { c.releaseStream(clientConn) },
 	}, nil
 }
 
@@ -806,6 +898,7 @@ type http3StreamConn struct {
 	remoteAddr  net.Addr
 	writeAccess sync.Mutex
 	closed      atomic.Bool
+	release     func()
 }
 
 func (c *http3StreamConn) Read(p []byte) (int, error) {
@@ -865,7 +958,11 @@ func (c *http3StreamConn) Close() error {
 	c.writeAccess.Lock()
 	defer c.writeAccess.Unlock()
 	c.stream.CancelRead(0)
-	return c.stream.Close()
+	err := c.stream.Close()
+	if c.release != nil {
+		c.release()
+	}
+	return err
 }
 
 func (c *http3StreamConn) LocalAddr() net.Addr {
@@ -918,6 +1015,7 @@ type http3RequestDatagramStream struct {
 	// then wait for it. Taking the lock before the deadline would wait for a write
 	// that cannot finish until the connection's idle timeout.
 	writeAccess sync.Mutex
+	release     func()
 }
 
 func (s *http3RequestDatagramStream) Read(p []byte) (int, error) {
@@ -946,7 +1044,11 @@ func (s *http3RequestDatagramStream) Close() error {
 	s.writeAccess.Lock()
 	defer s.writeAccess.Unlock()
 	s.stream.CancelRead(0)
-	return s.stream.Close()
+	err := s.stream.Close()
+	if s.release != nil {
+		s.release()
+	}
+	return err
 }
 
 // DatagramsEnabled reports whether the peer negotiated HTTP Datagrams.
