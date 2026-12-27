@@ -474,6 +474,17 @@ func TestPauseBeforeFirstPacketAppliesTheStateAtPublish(t *testing.T) {
 	endpoint := newPauseEndpoint(t, manager)
 
 	require.NoError(t, endpoint.Start(false))
+	// The lazyEligible fixture starts cold; the paused network state is still recorded at Start and
+	// must be applied when the first real demand builds/publishes the device.
+	endpoint.stateAccess.Lock()
+	coldDevice := endpoint.device.Load()
+	pausedWhileCold := endpoint.networkPaused
+	endpoint.stateAccess.Unlock()
+	require.Nil(t, coldDevice, "the cold Start must not publish a heavy Device")
+	require.True(t, pausedWhileCold)
+	buildRelease, buildErr := endpoint.beginUse(context.Background())
+	require.NoError(t, buildErr)
+	buildRelease()
 	endpoint.stateAccess.Lock()
 	pausedAfterStart := endpoint.networkPaused
 	device := endpoint.device.Load()

@@ -127,6 +127,12 @@ func newRecoverySingleOwnerFixture(t *testing.T, listenPort uint16, peers []Peer
 		configure(endpoint)
 	}
 	require.NoError(t, endpoint.Start(false))
+	// An ephemeral (listen_port 0) endpoint with IP peers is lazyEligible and starts cold; the
+	// fixture describes a published Device, so make the first demand explicitly. A pinned-listening
+	// or otherwise ineligible shape is already built and this only takes/releases a use.
+	buildRelease, buildErr := endpoint.beginUse(context.Background())
+	require.NoError(t, buildErr, "the recovery fixture must own a published Device")
+	buildRelease()
 	wgDevice := endpoint.device.Load()
 	require.NotNil(t, wgDevice)
 	require.IsType(t, &conn.StdNetBind{}, wgDevice.Bind(),

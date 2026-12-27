@@ -159,6 +159,12 @@ func TestDynamicListenPortReportsTheRealPort(t *testing.T) {
 	require.NoError(t, endpoint.Initialize(nil))
 	require.NoError(t, endpoint.Start(false))
 	t.Cleanup(func() { _ = endpoint.Close() })
+	// No listen_port is configured, so this is the lazyEligible shape: the first Start is cold and
+	// the first real demand builds the bind/Device that allocates the dynamic port.
+	require.False(t, endpoint.HeavyChainState().Published)
+	buildRelease, buildErr := endpoint.beginUse(context.Background())
+	require.NoError(t, buildErr)
+	buildRelease()
 
 	wgDevice := endpoint.device.Load()
 	require.NotNil(t, wgDevice)
@@ -271,6 +277,12 @@ func TestNoListenPortWithANonListeningDialerStarts(t *testing.T) {
 	require.NoError(t, endpoint.Start(false),
 		"a detour-shaped endpoint without listen_port must keep working exactly as before")
 	t.Cleanup(func() { _ = endpoint.Close() })
+	// A non-listening ClientBind shape with an endpoint peer is lazyEligible: Start is cold and the
+	// first demand must still build the standard client bind and publish the Device.
+	require.False(t, endpoint.HeavyChainState().Published)
+	buildRelease, buildErr := endpoint.beginUse(context.Background())
+	require.NoError(t, buildErr)
+	buildRelease()
 	require.NotNil(t, endpoint.device.Load())
 }
 

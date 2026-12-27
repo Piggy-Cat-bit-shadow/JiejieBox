@@ -1,6 +1,7 @@
 package wireguard
 
 import (
+	"context"
 	"net/netip"
 	"syscall"
 	"testing"
@@ -135,6 +136,12 @@ func TestACompleteEgressPoolStillStarts(t *testing.T) {
 	t.Cleanup(func() { _ = endpoint.Close() })
 	require.NoError(t, endpoint.Initialize(nil))
 	require.NoError(t, endpoint.Start(false))
+	// The eligible shape now starts cold: the complete options are accepted at Start, and the bind,
+	// egress pool and port are built by the first real demand (beginUse) instead of by Start.
+	require.False(t, endpoint.HeavyChainState().Published, "no Device is published by the cold Start")
+	buildRelease, buildErr := endpoint.beginUse(context.Background())
+	require.NoError(t, buildErr, "the complete egress pool must not be refused on the first demand")
+	buildRelease()
 
 	port := endpoint.currentListenPort(endpoint.device.Load())
 	require.NotZero(t, port, "the endpoint with a complete egress pool must still own a real port")

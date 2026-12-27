@@ -132,7 +132,13 @@ func TestAFailedIpcSetDoesNotLeakThePrivateKey(t *testing.T) {
 	// A nil error here would mean IpcSet accepted an unparsable `allowed_ip` entry, i.e. the failure
 	// path this detector exists for was never reached. That is an anomaly, not a platform property:
 	// the zero netip.Prefix renders as "invalid Prefix", which the IPC parser rejects everywhere.
-	startErr := endpoint.Start(false)
+	// This fixture is lazyEligible, so Start is cold (no IpcSet yet); the first real demand builds
+	// the Device and reaches the same IpcSet parse failure the leak detector asserts about.
+	require.NoError(t, endpoint.Start(false))
+	buildRelease, startErr := endpoint.beginUse(context.Background())
+	if startErr == nil {
+		buildRelease()
+	}
 	require.Error(t, startErr,
 		"IpcSet must reject the corrupt allowed-ip prefix; a nil here would mean the S0 detector "+
 			"never exercised the failure path it asserts about")
@@ -194,7 +200,15 @@ func TestNoWireGuardErrorCarriesAKeyLikeString(t *testing.T) {
 				if initErr := endpoint.Initialize(nil); initErr != nil {
 					return initErr
 				}
-				return endpoint.Start(false)
+				if startErr := endpoint.Start(false); startErr != nil {
+					return startErr
+				}
+				buildRelease, buildErr := endpoint.beginUse(context.Background())
+				if buildErr != nil {
+					return buildErr
+				}
+				buildRelease()
+				return nil
 			},
 		},
 		{

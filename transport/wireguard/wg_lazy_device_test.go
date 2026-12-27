@@ -815,10 +815,12 @@ func TestWGSelectiveLazyResourceLedger(t *testing.T) {
 		require.True(t, released)
 	}
 	lazyEmit(n, "idle_suspended", idle, 0, 0)
-	require.Less(t, idle.goroutines, startSample.goroutines,
+	// Phase A cold Start publishes no Device, so the meaningful worker-count comparison is against
+	// the first-use (built) sample, not the device-free cold start sample.
+	require.Less(t, idle.goroutines, firstUse.goroutines,
 		"the release must return the Device's workers, not only its buffers")
-	if idle.heap >= startSample.heap {
-		t.Logf("ledger warning: idle heap %d did not fall below start heap %d", idle.heap, startSample.heap)
+	if idle.heap >= firstUse.heap {
+		t.Logf("ledger warning: idle heap %d did not fall below first-use heap %d", idle.heap, firstUse.heap)
 	}
 
 	for _, endpoint := range endpoints {

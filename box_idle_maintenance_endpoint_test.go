@@ -17,6 +17,7 @@ import (
 	"github.com/sagernet/sing-box/include"
 	"github.com/sagernet/sing-box/option"
 	singjson "github.com/sagernet/sing/common/json"
+	M "github.com/sagernet/sing/common/metadata"
 	"github.com/stretchr/testify/require"
 )
 
@@ -69,6 +70,15 @@ func TestRealBoxAutomaticIdleMaintenanceEvictsHeavyWireGuardEndpoint(t *testing.
 	require.True(t, found, "the production with_wireguard registry must publish the configured endpoint")
 	expansion, isExpansion := endpoint.(outbound.DeferredExpansion)
 	require.True(t, isExpansion, "the real WireGuard endpoint must implement DeferredExpansion, got %T", endpoint)
+	// R2-03 Phase A: a lazyEligible WireGuard endpoint now starts cold (no Device, Expanded=false).
+	// The realistic first demand is what builds the heavy Device this idle-maintenance test evicts.
+	buildContext, cancelBuild := context.WithTimeout(context.Background(), 150*time.Millisecond)
+	buildConn, buildErr := endpoint.DialContext(buildContext, "tcp", M.ParseSocksaddr("10.0.0.9:80"))
+	cancelBuild()
+	if buildConn != nil {
+		_ = buildConn.Close()
+	}
+	_ = buildErr // no peer answers: only the demand/build is under test here
 	require.Eventually(t, func() bool {
 		observation := expansion.ExpansionObservation()
 		// The device is built asynchronously: ExportExpanded can become true while its initial

@@ -86,7 +86,8 @@ type Endpoint struct {
 	// addressingReady gates Lookup: before the first publish the previous implementation had no
 	// address table at all, and a query answered nil.
 	addressingReady bool
-	// deferred records that the heavy chain was released by suspend and must be rebuilt on demand.
+	// deferred records that the heavy chain is absent and must be rebuilt on demand: either it was
+	// released by suspend, or this lazy-eligible endpoint started cold (Phase A lazy first build).
 	deferred bool
 	// udpAssociations counts the UDP associations that are still open through this endpoint.
 	//
@@ -309,16 +310,39 @@ func (e *Endpoint) Start(postStart bool) error {
 	// stateAccess everywhere.
 	e.buildAccess.Lock()
 	defer e.buildAccess.Unlock()
-	bind, err := e.newBind()
-	if err != nil {
-		return err
+	// Phase A cold start for the lazyEligible shape: the first Start starts the (cheap) stack but
+	// does not take a bind or build/publish the heavy wireguard-go Device. The endpoint enters the
+	// same deferred state a released chain uses; the existing beginUse single-flight (buildAccess)
+	// constructs the Device on the first real demand, and every later rebuild/release path is
+	// unchanged. listen_port/keepalive/system/domain/passive shapes are not lazyEligible and keep
+	// the original eager Start below. The shape verdict is fixed at construction; the state is
+	// re-read under stateAccess and Close still wins at the publish check below.
+	e.stateAccess.Lock()
+	coldLazy := e.lazyEligible && e.device.Load() == nil && !e.everPublished && !e.deferred && !e.closing
+	e.stateAccess.Unlock()
+	var bind conn.Bind
+	var err error
+	if coldLazy {
+		if err = e.validateEgressPoolOptions(); err != nil {
+			return err
+		}
+	}
+	if !coldLazy {
+		bind, err = e.newBind()
+		if err != nil {
+			return err
+		}
 	}
 	if err = e.startStack(); err != nil {
 		return err
 	}
-	wgDevice, wgPeers, err := e.buildDevice(bind)
-	if err != nil {
-		return err
+	var wgDevice *device.Device
+	var wgPeers []*device.Peer
+	if !coldLazy {
+		wgDevice, wgPeers, err = e.buildDevice(bind)
+		if err != nil {
+			return err
+		}
 	}
 	// Register the pause callbacks BEFORE taking the lock.
 	//
@@ -398,10 +422,21 @@ func (e *Endpoint) Start(postStart bool) error {
 			pauseManager.UnregisterCallback(registeredPause)
 			pauseManager.UnregisterCallback(registeredWake)
 		}
-		wgDevice.Close()
+		if wgDevice != nil {
+			wgDevice.Close()
+		}
 		return os.ErrClosed
 	}
-	e.publishLocked(wgDevice, wgPeers)
+	if coldLazy {
+		// Same observable "absent, rebuilt on demand" state as a released chain, plus the config-only
+		// address table the routing queries already rely on across a release. No Device is published,
+		// so the residency budget still reports Expanded=false (nothing to evict yet).
+		e.deferred = true
+		e.addressingReady = true
+		e.suspended.Store(true)
+	} else {
+		e.publishLocked(wgDevice, wgPeers)
+	}
 	e.pause = pauseManager
 	if registered {
 		// Published under the lock, in the same critical section as the `closing` check above: that
@@ -415,7 +450,9 @@ func (e *Endpoint) Start(postStart bool) error {
 	// not leave a live socket on a paused network.
 	if pauseManager != nil && pauseManager.IsNetworkPaused() {
 		e.networkPaused = true
-		wgDevice.Down()
+		if wgDevice != nil {
+			wgDevice.Down()
+		}
 	}
 	e.stateAccess.Unlock()
 
@@ -441,13 +478,48 @@ func (e *Endpoint) startStack() error {
 	return nil
 }
 
+// validateEgressPoolOptions refuses an enabled UDP egress pool whose three mandatory callbacks are
+// unset. It is pure field validation with no bind, pool allocation or Device: a cold-lazy Start has
+// no bind to build yet, but the configuration error must still be reported at Start rather than
+// surfacing from wireguard-go's own goroutine on the first dial.
+func (e *Endpoint) validateEgressPoolOptions() error {
+	udpListener, isUDPListener := common.Cast[dialer.UDPListener](e.options.Dialer)
+	if !isUDPListener {
+		return nil
+	}
+	_, egressEnabled := udpListener.UDPListenerControl()
+	if !egressEnabled {
+		return nil
+	}
+	egressPoolOptions := e.options.EgressPoolOptions
+	if egressPoolOptions.InterfaceMonitor == nil {
+		return E.New("missing InterfaceMonitor in EgressPoolOptions for wireguard endpoint ",
+			e.options.Tag, ": the UDP egress pool dereferences it when it takes a port (sing-tun ",
+			"udp_egress.go:119) and the failure would be a nil pointer dereference on ",
+			"wireguard-go's own goroutine rather than an error here")
+	}
+	if egressPoolOptions.InterfaceFinder == nil {
+		return E.New("missing InterfaceFinder in EgressPoolOptions for wireguard endpoint ",
+			e.options.Tag, ": the UDP egress pool registers an interface callback with it ",
+			"(sing-tun udp_egress.go:125) and the failure would be a nil pointer dereference on ",
+			"wireguard-go's own goroutine rather than an error here")
+	}
+	if egressPoolOptions.Logger == nil {
+		return E.New("missing Logger in EgressPoolOptions for wireguard endpoint ",
+			e.options.Tag, ": the UDP egress pool logs a per-member listen failure through it ",
+			"(sing-tun udp_egress.go:218), and a failure that has nothing to report it with is a ",
+			"nil pointer dereference instead of the warning it was meant to be")
+	}
+	return nil
+}
+
 // newBind builds one bind. It is called once per heavy chain: at Start and again on every rebuild,
 // because closing the Device closes the bind with it.
 //
 // The egress pool is NOT rebuilt: it is owned by the endpoint and only attached to the bind. The
 // bind's Close only calls SetEgressPort(0) on it, so a release/reopen pair does not churn the
-// interface registration. The pool's three mandatory callbacks are still validated here, before a
-// device exists, exactly as they were when this code lived in Start.
+// interface registration. The pool's three mandatory callbacks are validated before a device
+// exists, both at a cold-lazy Start and here, before the pool is allocated.
 func (e *Endpoint) newBind() (conn.Bind, error) {
 	var bind conn.Bind
 	udpListener, isUDPListener := common.Cast[dialer.UDPListener](e.options.Dialer)
@@ -475,25 +547,10 @@ func (e *Endpoint) newBind() (conn.Bind, error) {
 			// exactly the configuration that would have crashed later, and refuses it as the
 			// configuration error it is, BEFORE a device exists. A check here rather than in sing-tun
 			// because the missing guard is in the pinned fork, which this repository does not write to.
+			if err := e.validateEgressPoolOptions(); err != nil {
+				return nil, err
+			}
 			egressPoolOptions := e.options.EgressPoolOptions
-			if egressPoolOptions.InterfaceMonitor == nil {
-				return nil, E.New("missing InterfaceMonitor in EgressPoolOptions for wireguard endpoint ",
-					e.options.Tag, ": the UDP egress pool dereferences it when it takes a port (sing-tun ",
-					"udp_egress.go:119) and the failure would be a nil pointer dereference on ",
-					"wireguard-go's own goroutine rather than an error here")
-			}
-			if egressPoolOptions.InterfaceFinder == nil {
-				return nil, E.New("missing InterfaceFinder in EgressPoolOptions for wireguard endpoint ",
-					e.options.Tag, ": the UDP egress pool registers an interface callback with it ",
-					"(sing-tun udp_egress.go:125) and the failure would be a nil pointer dereference on ",
-					"wireguard-go's own goroutine rather than an error here")
-			}
-			if egressPoolOptions.Logger == nil {
-				return nil, E.New("missing Logger in EgressPoolOptions for wireguard endpoint ",
-					e.options.Tag, ": the UDP egress pool logs a per-member listen failure through it ",
-					"(sing-tun udp_egress.go:218), and a failure that has nothing to report it with is a ",
-					"nil pointer dereference instead of the warning it was meant to be")
-			}
 			if e.egressPool == nil {
 				egressPoolOptions.Control = listenerControl
 				e.egressPool = tun.NewUDPEgressPool(egressPoolOptions)
@@ -902,7 +959,7 @@ func (e *Endpoint) beginUse(ctx context.Context) (func(), error) {
 		return e.releaseUse, nil
 	}
 	everPublished, deferred := e.everPublished, e.deferred
-	if !everPublished {
+	if !everPublished && !deferred {
 		// Never started: the stack is not running either, so keep the endpoint's previous error
 		// surface (the dial fails from the stack, exactly as it did before this mechanism).
 		e.activeUses++
@@ -910,9 +967,15 @@ func (e *Endpoint) beginUse(ctx context.Context) (func(), error) {
 		return e.releaseUse, nil
 	}
 	if deferred && adapter.IsBackgroundProbe(ctx) {
-		// A released chain is a suspended resource: the probe must not be what rebuilds it.
+		// A released or cold-lazy chain is a suspended resource: the probe must not be what builds it.
 		e.stateAccess.Unlock()
 		return nil, adapter.ErrResourceSuspended
+	}
+	if err := ctx.Err(); err != nil {
+		// A demand that is already cancelled must not start the heavy build. The deferred state is
+		// left intact, so the next live demand still builds exactly once.
+		e.stateAccess.Unlock()
+		return nil, err
 	}
 	// Demand: a caller that is not a background probe resumes the endpoint and pays the rebuild.
 	e.suspended.Store(false)
@@ -1295,7 +1358,8 @@ type HeavyChainState struct {
 	Eligible bool
 	// Published reports a wireguard-go device is resident right now.
 	Published bool
-	// Released reports the last suspend released the device (it is rebuilt on demand).
+	// Released reports the heavy chain is in the deferred state, absent and rebuilt on demand:
+	// released by a suspend, or never built after a cold-lazy first Start.
 	Released bool
 	// ActiveUses is how many flow-creation calls are inside the stack; a release is refused while
 	// it is non-zero.
@@ -1480,15 +1544,21 @@ func (e *Endpoint) onPauseUpdated(event int) {
 	e.stateAccess.Lock()
 	defer e.stateAccess.Unlock()
 	wgDevice := e.device.Load()
-	if wgDevice == nil {
-		return
-	}
+	// The network-paused flag is endpoint state even while no Device exists: a cold-lazy endpoint
+	// (or a released one) may be paused before its first build and woken again before its first
+	// dial. Recording both events here keeps the first build from inheriting a stale paused value;
+	// only an existing Device can be taken Down / brought Up.
 	switch event {
 	case pause.EventNetworkPause:
 		e.networkPaused = true
-		wgDevice.Down()
+		if wgDevice != nil {
+			wgDevice.Down()
+		}
 	case pause.EventNetworkWake:
 		e.networkPaused = false
+		if wgDevice == nil {
+			return
+		}
 		// A failed resume keeps the old suspended state (failure does not clear state); it is a
 		// retry target, not a deliberate idle. An explicit SetIdle(true) already cleared resumeErr.
 		if !e.suspended.Load() || e.resumeErr != nil {
