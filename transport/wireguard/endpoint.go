@@ -105,8 +105,9 @@ type Endpoint struct {
 	activeUses int
 	// buildAccess serialises builds against releases. A build and a release can both touch the bind's
 	// egress provider (the bind's Close calls SetEgressPort(0)), so they must never overlap. Lock
-	// order is always buildAccess -> stateAccess.
-	buildAccess sync.Mutex
+	// order is always buildAccess -> stateAccess. Demand callers use LockContext so cancelling a
+	// second waiter does not have to wait for the singleflight owner's admission/build to finish.
+	buildAccess buildGate
 	// buildAdmission, when set by the owning adapter, admits one heavy build against the SAME
 	// residency budget that governs published expansions. Nil keeps the pre-budget behaviour for
 	// standalone transport users and tests. It is installed once before Start.
@@ -1064,7 +1065,9 @@ func (e *Endpoint) reportBuildAdmissionFailure(err error) error {
 // anything, so it can never observe "no device and no use" in the window between a rebuild
 // publishing a device and the dial starting to use it.
 func (e *Endpoint) beginUse(ctx context.Context) (func(), error) {
-	e.buildAccess.Lock()
+	if err := e.buildAccess.LockContext(ctx); err != nil {
+		return nil, err
+	}
 	defer e.buildAccess.Unlock()
 
 	e.stateAccess.Lock()
@@ -1395,7 +1398,13 @@ func (e *Endpoint) resumeUpLocked(wgDevice *device.Device) error {
 // that cannot leave the machine anyway. It also does not hold the packet that triggered it: the
 // packet is dropped by the caller and the flow's retransmission is the one that arrives.
 func (e *Endpoint) rebuildOnTrafficDemand() {
-	e.buildAccess.Lock()
+	stopCtx := e.buildStopCtx
+	if stopCtx == nil {
+		stopCtx = context.Background()
+	}
+	if err := e.buildAccess.LockContext(stopCtx); err != nil {
+		return
+	}
 	defer e.buildAccess.Unlock()
 
 	e.stateAccess.Lock()
