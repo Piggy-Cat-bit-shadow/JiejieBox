@@ -1,6 +1,6 @@
 # JiejieBox v0.1.71 全仓库债务清理与选择性上游融合 — 唯一实时执行台账
 
-> **唯一任务 ID：** `JJB-0.1.71-FUSION-20261226`　**更新时间：** 2026-12-27T11:42:28+08:00　**唯一写入者：** DSH 主窗口 `lead`（`session-2823d6aa-0249-4710-afbb-4343cb7bdc1b`）
+> **唯一任务 ID：** `JJB-0.1.71-FUSION-20261226`　**更新时间：** 2026-12-27T11:46:47+08:00　**唯一写入者：** DSH 主窗口 `lead`（`session-2823d6aa-0249-4710-afbb-4343cb7bdc1b`）
 > 配套任务书：`C:\Deepseek\.codex-collab\JiejieBox-0.1.71-全仓库债务清理与选择性上游融合施工计划书.md` 及配套 Debug 计划书（同目录）。本台账是两份计划共享的唯一状态账；**子代理只写自己的证据目录，不写本台账**。
 
 ## 1. 任务身份、绑定与 Goal 回显
@@ -10,7 +10,7 @@
 | 统一任务 ID | `JJB-0.1.71-FUSION-20261226` |
 | 目标版本 | `v0.1.71`（当前基线 `release/JIEJIE_VERSION=0.1.70`，尚未升版） |
 | 主执行窗口 | DSH 主窗口 `session-2823d6aa-0249-4710-afbb-4343cb7bdc1b` |
-| 唯一任务级 Goal | `goal-72c37449-cd94-48f1-821b-59f06dfe7f12`；revision `6`；phase `active`；roundsStarted `40`；maxGoalRounds `256`（2026-12-27T11:42:28+08:00 读回） |
+| 唯一任务级 Goal | `goal-72c37449-cd94-48f1-821b-59f06dfe7f12`；revision `6`；phase `active`；roundsStarted `40`；maxGoalRounds `256`（2026-12-27T11:46:47+08:00 读回） |
 | Codex 技术领航/独立审核绑定 | 桥接 `C:/Deepseek/.tools/dsh-codex-relay/codex-bridge.py`；本会话已核对并登记 -> `01a2b25c-26c8-73f1-94fc-8478b91a2518`（由本轮审计线程核实，绑定备份 bindings.json.bak-before-jjb-0.1.71）。已接受请求：无。 |
 | 正式施工基线 | 开工冻结源码基线 `1e91214a8190e060f733dd72f92796438f132351`（审计提交）；live `origin/testing@23c24b1ab886e6a415a5f8f5976a53dbb4c3b2a8`（截至读回，仅新增 docs 台账/清理/M-07 证据提交，源码与 source-lock 树未变）。集成工作树 `C:/Deepseek/.worktrees/v171-integration` 本地分支 `v171/integration` 现含 M-07（a928）+ M-03（ccd7）代码候选，**未推 testing**，等源码签收；未 force push。 |
 | 唯一状态账 | 本文件（工作树 `KNOWLEDGE/reports/0.1.71-upstream-fusion/EXECUTION-LEDGER.md`，由主窗口提交/推送） |
@@ -354,6 +354,9 @@
 
 
 - 2026-12-27T11:42:28+08:00 **Round40补记：UP-01单事件 c29237bd4d55 TLS冲突校验候选 fixed-window PASS并推 testing23c24（full UP-01仍OPEN，不改写register批量状态）：** 候选23c24b1ab886e6a415a5f8f5976a53dbb4c3b2a8（parent/testing旧66449，分支origin/v171/up-c29237-tls-conflicts），3files+265/-0：std_server.go+9在Enabled返回后拒绝Certificate+CertificatePath、Key+KeyPath、ClientCertificate+ClientCertificatePath同时设置（直接E.New，nil config）；ech.go+3在parseECHServerConfig开头拒绝ECH.Key+KeyPath；新增inbound_tls_conflict_test.go+253（5 tests/12subtests：4个冲突精确错误+9个inline-only/path-only/nil/empty正控）。是deliberate strictness change：原先both时inline静默优先并接受，现在配置失败；Disabled TLS仍early return；client ECH独立parser。上游对象c29237bd不在shared object DB且public URL404，手移植按E/up/triage-r40-slice.md记的4 guards/12行语义，evidence logs+candidate.patch在E/up/c29237-tls-r40/。隔离验证：Windows Go1.27.5 go test ./common/tls -count1 -v PASS9.684s/124top/50sub/0FAIL；WSL Ubuntu Go1.27.5 -race PASS4.746s/61top/24sub/0FAIL；gofmt与diff--check clean；仅common/tls不全仓。固定窗口FRESH-R40-TLS-REVIEW（thread01a2b479…，169.8s rc0）**Technical PASS/Publication PASS** for exact23c24：核对both remote tips/direct parent/3-file diff/format，4guards匹配；Windows/WSLrace pass，parent四冲突断言全FAIL；独立probe证实both-form有效配置原先接受现在在provider/ACME前失败；授权仅normal FF testing66449→23c24。pre-read testing66449+candidatebranch23c24、ancestry rc0、push rc0；post-read testing=candidatebranch23c24。新push自动触发6 workflows（Android Core/Mobile contract/Android libbox/iOS resource guard/Upstream merge guard/Verify）初始均queued，尚不能称CI通过。当前testing23c24；full UP-01/HD/PT仍OPEN；无force/tag/Release/manual Actions。
+
+
+- 2026-12-27T11:46:47+08:00 **Round40再补记：UP-01单事件6edadaf6abaa sing-tun Darwin端口候选 fixed-window Technical PASS（kernel pin尚未改，UP-01仍OPEN）：** fork candidate b3394b8d06f4f82a21a2365471fa99490bb849df，parent a04f7d0064642bbd1b6edb6e3ddf82d2698f065c（fork v171/win01-readicmp tip/current kernel pin），已推fork候选ref origin/v171/up-719969-darwin；源upstream719969ddd74a5118ac1f8a6ed2fd129db1c5dae2，两者merge base72d5a0b1f096（histories diverge）cherry-pick -x干净。fork diff 2files+15/-4：stack_go_io_darwin.go+14写完整whole datagram仅当len>stack.mtu&&!netif&&destination==stack inet4/6Address，否则原writeDeviceDatagram；XNU frag6 Z_NOWAIT丢片段解释；test+1/-4把memoryLink移入Linux-only使Darwin只留default1500MTU IPv6 16385B case。Upstream3files+16/-5，省略的仅diagnostics test调整（fork pin无该文件）；两适用文件19+19行完全一致。Worker Go1.25.5 Windows darwin CGO_ENABLED=0：baseline a04f与b339各darwin/amd64+arm64 build/test-c/vet exit0；patched Windows build/test-c exit0；gofmt/show--check clean；Mach-O test binaries只编译不能在本机运行。证据E/up/singtun-719969-r40/REPORT.md,candidate.patch,candidate-commit.txt。固定窗口FRESH-R40-SINGTUN-REVIEW（thread01a2b479…128.3s rc0）**Technical PASS** exactb339 scoped Darwin port、Publication confirmed on existing fork candidate branch；独立核对both remote refs/direct parent/diff/19行匹配upstream、独立Go1.27.5 Darwin amd64+arm64 test build PASS；Darwin runtime仍unverified；授权仅确认候选分支，不授权ref movement/Actions。Kernel root/test仍pin a04f7d未改；下一步单独kernel pin候选（pseudo-version/sums+测试+固定窗口）；full UP-01 OPEN。testing仍23c24（6新workflow自动触发进行中）；无force/tag/Release/manual Actions。
 ## 6. 当前批次、在途、下一步
 
 - **当前批次 todo：** `origin/testing=66449e5381ae3d3c6b85ddae7668ceeeb843b879`（M16 retention mitigation(a)）；**自动触发的4个workflows全部completed success**：Verify(race checks + verify including build matrix) success11:24:35+08，Android Core ARM64 success，Android libbox binding success，Upstream merge guard success。前c8b903 7success+Verify cancelled已被66449完整运行覆盖。最新ledger receipt branch origin/v171/m16-idle-clear=685349e6b3+R39 receipt（ledger only ahead testing）。
