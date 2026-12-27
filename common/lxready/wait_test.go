@@ -59,11 +59,12 @@ func (f *fakeTunnel) WaitEndpointReady(ctx context.Context) error {
 // dial is what an endpoint does with a dial: the window first, then its own
 // judgement.
 func (f *fakeTunnel) dial(ctx context.Context, window *Window) error {
+	generation := window.Generation()
 	f.access.Lock()
 	ready := f.ready
 	f.access.Unlock()
 	if ready {
-		window.Ready()
+		window.ReadySince(generation)
 		return nil
 	}
 	if err := window.Wait(ctx, f); err != nil {

@@ -20,8 +20,9 @@ func (c *ClientEndpoint) waitUp(ctx context.Context) error {
 		return nil
 	}
 	window := lxready.WindowOf(c)
+	generation := window.Generation()
 	if c.client.Ready() {
-		window.Ready()
+		window.ReadySince(generation)
 		return nil
 	}
 	if !lxready.Held(ctx) {

@@ -69,8 +69,11 @@ func WindowOf[T any](endpoint *T) *Window {
 	return window.(*Window)
 }
 
-// Ready takes a dial that found the endpoint ready: the next time it is seen
-// not ready, a new window opens.
+// Ready takes a dial that found the endpoint ready without a preceding
+// readiness check to suspend at: the next time it is seen not ready, a new
+// window opens. A caller that checks readiness first must capture Generation
+// before that check and use ReadySince, so a check from an older window cannot
+// clear a newer one.
 func (w *Window) Ready() {
 	if !w.down.Load() {
 		return
@@ -80,10 +83,19 @@ func (w *Window) Ready() {
 	w.access.Unlock()
 }
 
-// ready completes a successful wait that observed generation: only a success
-// for the current window clears down. A late success of an older waiter cannot
-// clear a newer not-ready period.
-func (w *Window) ready(generation uint64) {
+// Generation returns the current bring-up-window generation. A dial captures
+// it before checking the endpoint and passes it to ReadySince, so the
+// readiness it observed is tied to that window.
+func (w *Window) Generation() uint64 {
+	w.access.Lock()
+	defer w.access.Unlock()
+	return w.generation
+}
+
+// ReadySince takes a readiness observation that began at generation: only a
+// success for the current window clears down. A late success of an older check
+// or waiter cannot clear a newer not-ready period.
+func (w *Window) ReadySince(generation uint64) {
 	w.access.Lock()
 	if w.generation == generation {
 		w.down.Store(false)
@@ -128,7 +140,7 @@ func (w *Window) Wait(ctx context.Context, endpoint adapter.EndpointReadyWaiter)
 	}
 	switch {
 	case err == nil:
-		w.ready(generation)
+		w.ReadySince(generation)
 		return nil
 	case ended:
 		return nil

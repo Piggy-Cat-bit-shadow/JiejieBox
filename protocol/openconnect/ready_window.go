@@ -19,8 +19,9 @@ func (e *Endpoint) waitUp(ctx context.Context) error {
 		return nil
 	}
 	window := lxready.WindowOf(e)
+	generation := window.Generation()
 	if e.ready() && e.client.Ready() {
-		window.Ready()
+		window.ReadySince(generation)
 		return nil
 	}
 	if !e.state.Load().started || !lxready.Held(ctx) {
