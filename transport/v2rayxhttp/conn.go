@@ -156,7 +156,15 @@ func raiseOutcome(uploadRefused <-chan error, created <-chan struct{}, raiseErr 
 // released. Every step is idempotent — on a failed raise, fail() has already
 // run them — and `created` is deliberately not touched: the RoundTrip
 // goroutine is its only owner.
-func abortRaise(upload *io.PipeReader, cancel context.CancelFunc, release *xmuxRelease, err error) {
+//
+// teardown records the conn's late-bound close intent and closes a download
+// body that is already bound. After the dial has failed nobody owns the conn,
+// yet the in-flight RoundTrip can still deliver a 200 body; without the mark
+// setupReader would bind it to a conn no caller can ever Close (R2-08 F3).
+func abortRaise(upload *io.PipeReader, cancel context.CancelFunc, release *xmuxRelease, err error, teardown func()) {
+	if teardown != nil {
+		teardown()
+	}
 	upload.CloseWithError(err)
 	cancel()
 	release.release()
@@ -220,7 +228,10 @@ func (c *Client) dialStreamOne(ctx context.Context, sessionID string, xmuxClient
 	}()
 	// lx: SPEC 077 — the conn leaves the dial raised or not at all.
 	if err := awaitRaise(ctx, body.adopted, conn.created, nil, nil, func() error { return conn.readerErr }); err != nil {
-		abortRaise(pipeReader, connCancel, release, err)
+		abortRaise(pipeReader, connCancel, release, err, func() {
+			conn.teardown.mark()
+			conn.closeBoundReader()
+		})
 		return nil, err
 	}
 	return conn, nil
@@ -330,7 +341,10 @@ func (c *Client) dialStreamUp(ctx context.Context, sessionID string, xmuxClient 
 	// download response. The download GET is not awaited for packet-up; for
 	// stream-up an explicit upload refusal observed at any of those edges wins.
 	if err := awaitRaise(ctx, body.adopted, conn.created, uploadFailed, uploadRefused, func() error { return conn.readerErr }); err != nil {
-		abortRaise(pipeReader, connCancel, release, err)
+		abortRaise(pipeReader, connCancel, release, err, func() {
+			conn.teardown.mark()
+			conn.closeBoundReader()
+		})
 		return nil, err
 	}
 	return conn, nil
@@ -2119,11 +2133,15 @@ func (u *packetUplink) abandonPendingLocked() {
 }
 
 func (c *packetConn) Close() error {
-	c.teardown.mark()
 	// lx: XHTTP_OUTPERFORM — deliver the buffered tail before tearing the session
 	// down. A relay writes the last bytes of a request and closes immediately,
 	// and a transport that accepted those bytes must not drop them. The wait is
 	// bounded (see packetUpDrainTimeout): Close cannot sit out a post timeout.
+	// The teardown intent is marked in finishClose, AFTER this drain: a download
+	// body that binds while the accepted upload tail is in flight still belongs
+	// to a live session (it stays readable), and only the end of the drain
+	// closes it, once. Marking here would close it at binding time and charge
+	// that local close as a remote failure of the pooled connection.
 	c.uplink.close(packetUpDrainTimeout)
 	// The reader is late-bound: a conn closed before the download response
 	// arrived has nothing to close — the conn-context cancel below aborts the
@@ -2135,6 +2153,7 @@ func (c *packetConn) Close() error {
 
 func (c *packetConn) finishClose() error {
 	c.closeOnce.Do(func() {
+		c.teardown.mark()
 		c.breaker.localClosed.Store(true) // lx: SPEC 076 — before closing the reader
 		c.readDeadline.stop()
 		c.closeErr = c.closeBoundReader()
@@ -2142,7 +2161,8 @@ func (c *packetConn) finishClose() error {
 			c.cancel()
 		}
 		// lx: 059 — release the pooled connection last, once nothing reads it and
-		// no further upload POST can be issued (c.closed is already set above).
+		// no further upload POST can be issued (teardown is marked above and the
+		// uplink drain has completed before this once body runs on the Close path).
 		c.xmux.release()
 	})
 	return c.closeErr

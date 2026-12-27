@@ -1,0 +1,294 @@
+package v2rayxhttp
+
+// R3-B01 rework regressions after the independent FAIL on 98057d12.
+//
+// F1/F2: packet-up Close drains accepted uploads before it tears the session
+// down; a download body bound while the tail POST is still in flight must stay
+// readable, be closed exactly once at finishClose, and a local close must not
+// be charged to the breaker.
+// F3: when stream-one/stream-up DialContext aborts before the raise and later
+// returns the dial error, a 200 response body arriving afterwards has no conn
+// owner; the abort must record the same late-body intent and close it once.
+
+import (
+	"context"
+	"errors"
+	"io"
+	"net/http"
+	"strings"
+	"sync"
+	"testing"
+	"time"
+)
+
+// r3MidDrainTransport withholds the download GET response and keeps the first
+// upload POST in flight until the test releases it.
+type r3MidDrainTransport struct {
+	getEntered  chan struct{}
+	getRespond  chan struct{}
+	postStarted chan struct{}
+	postRelease chan struct{}
+	body        *r3CountingBody
+	getOnce     sync.Once
+	postOnce    sync.Once
+}
+
+func newR3MidDrainTransport() *r3MidDrainTransport {
+	return &r3MidDrainTransport{
+		getEntered:  make(chan struct{}),
+		getRespond:  make(chan struct{}),
+		postStarted: make(chan struct{}),
+		postRelease: make(chan struct{}),
+		body:        newR3CountingBody("during-drain"),
+	}
+}
+
+func (t *r3MidDrainTransport) RoundTrip(request *http.Request) (*http.Response, error) {
+	if request.Method == http.MethodPost {
+		_, _ = io.ReadAll(request.Body)
+		t.postOnce.Do(func() { close(t.postStarted) })
+		<-t.postRelease
+		return r3OK(io.NopCloser(strings.NewReader(""))), nil
+	}
+	t.getOnce.Do(func() { close(t.getEntered) })
+	<-t.getRespond
+	return r3OK(t.body), nil
+}
+
+// TestR3PacketUpDrainKeepsDownloadReadableUntilFinishClose extends the
+// verifier's F1/F2 probes: the body bound mid-drain must actually deliver its
+// bytes to a pending Read while the accepted tail POST is still in flight,
+// then be closed exactly once by finishClose with no breaker failure counted.
+func TestR3PacketUpDrainKeepsDownloadReadableUntilFinishClose(t *testing.T) {
+	transport := newR3MidDrainTransport()
+	client := r3ClientForMode(t, modePacketUp, transport)
+	conn, err := client.DialContext(context.Background())
+	if err != nil {
+		t.Fatalf("DialContext: %v", err)
+	}
+	pc := conn.(*packetConn)
+	select {
+	case <-transport.getEntered:
+	case <-time.After(2 * time.Second):
+		t.Fatal("download RoundTrip never entered")
+	}
+	if _, err := conn.Write([]byte("tail")); err != nil {
+		t.Fatalf("Write: %v", err)
+	}
+	select {
+	case <-transport.postStarted:
+	case <-time.After(2 * time.Second):
+		t.Fatal("tail upload POST never started")
+	}
+
+	closeReturned := make(chan error, 1)
+	go func() { closeReturned <- conn.Close() }()
+	deadline := time.Now().Add(2 * time.Second)
+	draining := false
+	for time.Now().Before(deadline) {
+		pc.uplink.access.Lock()
+		draining = pc.uplink.closed
+		pc.uplink.access.Unlock()
+		if draining {
+			break
+		}
+		time.Sleep(time.Millisecond)
+	}
+	if !draining {
+		t.Fatal("Close never put the packet-up uplink into its drain state")
+	}
+
+	// Bind the GET response while the accepted POST is still blocked in the
+	// drain. setupReader closes `created`; the body must remain readable.
+	close(transport.getRespond)
+	select {
+	case <-pc.created:
+	case <-time.After(2 * time.Second):
+		t.Fatal("download body did not bind during the drain")
+	}
+	buffer := make([]byte, 64)
+	n, readErr := conn.Read(buffer)
+	if readErr != nil || string(buffer[:n]) != "during-drain" {
+		t.Fatalf("Read during accepted-upload drain = (%d, %q, %v), want the body bytes with nil error", n, buffer[:n], readErr)
+	}
+	if got := transport.body.closes.Load(); got != 0 {
+		t.Fatalf("download body closed %d time(s) while Close was still draining the accepted upload, want 0", got)
+	}
+
+	close(transport.postRelease)
+	select {
+	case err := <-closeReturned:
+		if err != nil {
+			t.Fatalf("Close: %v", err)
+		}
+	case <-time.After(3 * time.Second):
+		t.Fatal("Close did not return after the drain was released")
+	}
+	if got := transport.body.closes.Load(); got != 1 {
+		t.Fatalf("download body Close count after the drain = %d, want exactly 1", got)
+	}
+	if got := r3PoolUsage(client.xmux); got != 0 {
+		t.Fatalf("openUsage after Close = %d, want 0", got)
+	}
+	if got := r3PoolFails(client.xmux); got != 0 {
+		t.Fatalf("local Close during the drain was charged as remote failure: consecFails=%d", got)
+	}
+	// Repeated Close stays idempotent and does not count a failure either.
+	_ = conn.Close()
+	if got := transport.body.closes.Load(); got != 1 {
+		t.Fatalf("repeated Close changed the body Close count to %d, want 1", got)
+	}
+	if got := r3PoolFails(client.xmux); got != 0 {
+		t.Fatalf("repeated Close charged remote failure: consecFails=%d", got)
+	}
+	_ = client.Close()
+}
+
+func r3PoolFails(manager *xmuxManager) int32 {
+	manager.access.Lock()
+	defer manager.access.Unlock()
+	total := int32(0)
+	for _, client := range manager.clients {
+		total += client.consecFails.Load()
+	}
+	for _, client := range manager.detached {
+		total += client.consecFails.Load()
+	}
+	return total
+}
+
+// TestR3DialAbortLateBodyClosedOnce is the deterministic F3 probe: the dial
+// context aborts while the download RoundTrip is still in flight; the later
+// 200 body must be closed exactly once without any conn ever being returned.
+func TestR3DialAbortLateBodyClosedOnce(t *testing.T) {
+	for _, mode := range []string{modeStreamOne, modeStreamUp} {
+		t.Run(mode, func(t *testing.T) {
+			transport := &verifyAbortTransport{
+				entered: make(chan struct{}),
+				respond: make(chan struct{}),
+				body:    newVerifyCountingBody("after-dial-abort"),
+			}
+			if mode == modeStreamUp {
+				transport.otherBody = io.NopCloser(strings.NewReader(""))
+			}
+			client := verifyClient(t, mode, transport)
+			ctx, cancel := context.WithCancel(context.Background())
+			result := make(chan error, 1)
+			go func() {
+				conn, err := client.DialContext(ctx)
+				if err != nil {
+					result <- err
+					return
+				}
+				_ = conn.Close()
+				result <- nil
+			}()
+			select {
+			case <-transport.entered:
+			case <-time.After(2 * time.Second):
+				t.Fatal("download RoundTrip never entered")
+			}
+			cancel()
+			select {
+			case err := <-result:
+				if err == nil {
+					t.Fatal("dial unexpectedly succeeded after cancellation before any response")
+				}
+				if !errors.Is(err, context.Canceled) {
+					t.Fatalf("dial error = %v, want context.Canceled", err)
+				}
+			case <-time.After(2 * time.Second):
+				t.Fatal("dial did not return the context error")
+			}
+			close(transport.respond)
+			select {
+			case <-transport.body.closed:
+			case <-time.After(2 * time.Second):
+				t.Fatalf("aborted dial leaked the late response body: Close=%d openUsage=%d", transport.body.closes.Load(), r3PoolUsage(client.xmux))
+			}
+			if got := transport.body.closes.Load(); got != 1 {
+				t.Fatalf("late body after dial abort Close=%d, want exactly 1", got)
+			}
+			if got := r3PoolUsage(client.xmux); got != 0 {
+				t.Fatalf("openUsage after aborted dial late body = %d, want 0", got)
+			}
+			if got := r3PoolFails(client.xmux); got != 0 {
+				t.Fatalf("aborted dial counted a remote failure: consecFails=%d", got)
+			}
+			_ = client.Close()
+		})
+	}
+}
+
+// r3UploadAbortTransport fails the stream-up upload POST (transport error or
+// non-200 refusal) before the download GET answers; the download body is then
+// released after DialContext has already returned its error.
+type r3UploadAbortTransport struct {
+	uploadStatus int
+	uploadErr    error
+	getEntered   chan struct{}
+	getRespond   chan struct{}
+	body         *r3CountingBody
+	getOnce      sync.Once
+}
+
+func (t *r3UploadAbortTransport) RoundTrip(request *http.Request) (*http.Response, error) {
+	if request.Method == http.MethodPost {
+		if t.uploadErr != nil {
+			return nil, t.uploadErr
+		}
+		return &http.Response{
+			StatusCode: t.uploadStatus,
+			Status:     http.StatusText(t.uploadStatus),
+			Header:     make(http.Header),
+			Body:       io.NopCloser(strings.NewReader("")),
+		}, nil
+	}
+	t.getOnce.Do(func() { close(t.getEntered) })
+	<-t.getRespond
+	return r3OK(t.body), nil
+}
+
+// TestR3DialAbortLateBodyAfterUploadFailureOrRefusal covers the other two
+// stream-up abortRaise triggers: the upload POST fails or is refused before
+// the raise, then the download GET still returns a 200 body afterwards.
+func TestR3DialAbortLateBodyAfterUploadFailureOrRefusal(t *testing.T) {
+	for _, test := range []struct {
+		name         string
+		uploadErr    error
+		uploadStatus int
+	}{
+		{name: "upload-transport-error", uploadErr: errors.New("upload POST failed")},
+		{name: "upload-status-refused", uploadStatus: http.StatusForbidden},
+	} {
+		t.Run(test.name, func(t *testing.T) {
+			transport := &r3UploadAbortTransport{
+				uploadErr:    test.uploadErr,
+				uploadStatus: test.uploadStatus,
+				getEntered:   make(chan struct{}),
+				getRespond:   make(chan struct{}),
+				body:         newR3CountingBody("after-upload-abort"),
+			}
+			client := r3ClientForMode(t, modeStreamUp, transport)
+			if _, err := client.DialContext(context.Background()); err == nil {
+				t.Fatal("DialContext unexpectedly succeeded after the upload POST failed")
+			}
+			select {
+			case <-transport.getEntered:
+			case <-time.After(2 * time.Second):
+				t.Fatal("download RoundTrip never entered")
+			}
+			close(transport.getRespond)
+			if !transport.body.waitClosed(2 * time.Second) {
+				t.Fatalf("late download body after upload abort was not closed: Close=%d openUsage=%d", transport.body.closes.Load(), r3PoolUsage(client.xmux))
+			}
+			if got := transport.body.closes.Load(); got != 1 {
+				t.Fatalf("late download body after upload abort Close=%d, want exactly 1", got)
+			}
+			if got := r3PoolUsage(client.xmux); got != 0 {
+				t.Fatalf("openUsage after upload abort late body = %d, want 0", got)
+			}
+			_ = client.Close()
+		})
+	}
+}
