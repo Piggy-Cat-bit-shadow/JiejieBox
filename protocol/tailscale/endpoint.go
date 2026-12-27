@@ -324,6 +324,10 @@ func (t *Endpoint) Start(stage adapter.StartStage, scope *adapter.Scope) error {
 			}
 		}
 		t.server.PeerDNSQueryHandler = (*peerDNSQueryHandler)(t)
+		err := setAsideCorruptTailscaleState(t.server.Dir, time.Now(), t.logger.Warn)
+		if err != nil {
+			return E.Cause(err, "recover tailscale state")
+		}
 	case adapter.StartStateStart:
 		return t.start(scope)
 	case adapter.StartStatePostStart:
