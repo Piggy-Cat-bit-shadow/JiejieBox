@@ -1,6 +1,6 @@
 # JiejieBox v0.1.71 全仓库债务清理与选择性上游融合 — 唯一实时执行台账
 
-> **唯一任务 ID：** `JJB-0.1.71-FUSION-20261226`　**更新时间：** 2026-12-27T15:47:37+08:00　**唯一写入者：** DSH 主窗口 `lead`（`session-2823d6aa-0249-4710-afbb-4343cb7bdc1b`）
+> **唯一任务 ID：** `JJB-0.1.71-FUSION-20261226`　**更新时间：** 2026-12-27T16:00:36+08:00　**唯一写入者：** DSH 主窗口 `lead`（`session-2823d6aa-0249-4710-afbb-4343cb7bdc1b`）
 > 配套任务书：`C:\Deepseek\.codex-collab\JiejieBox-0.1.71-全仓库债务清理与选择性上游融合施工计划书.md` 及配套 Debug 计划书（同目录）。本台账是两份计划共享的唯一状态账；**子代理只写自己的证据目录，不写本台账**。
 
 ## 1. 任务身份、绑定与 Goal 回显
@@ -10,9 +10,9 @@
 | 统一任务 ID | `JJB-0.1.71-FUSION-20261226` |
 | 目标版本 | `v0.1.71`（当前基线 `release/JIEJIE_VERSION=0.1.70`，尚未升版） |
 | 主执行窗口 | DSH 主窗口 `session-2823d6aa-0249-4710-afbb-4343cb7bdc1b` |
-| 唯一任务级 Goal | `goal-72c37449-cd94-48f1-821b-59f06dfe7f12`；revision `6`；phase `active`；roundsStarted `47`；maxGoalRounds `256`（2026-12-27T15:47:37+08:00 读回） |
+| 唯一任务级 Goal | `goal-72c37449-cd94-48f1-821b-59f06dfe7f12`；revision `6`；phase `active`；roundsStarted `47`；maxGoalRounds `256`（2026-12-27T16:00:36+08:00 读回） |
 | Codex 技术领航/独立审核绑定 | 桥接 `C:/Deepseek/.tools/dsh-codex-relay/codex-bridge.py`；本会话已核对并登记 -> `01a2b25c-26c8-73f1-94fc-8478b91a2518`（由本轮审计线程核实，绑定备份 bindings.json.bak-before-jjb-0.1.71）。已接受请求：无。 |
-| 正式施工基线 | 开工冻结源码基线 `1e91214a8190e060f733dd72f92796438f132351`（审计提交）；live `origin/testing@4494a373dfe871021382adb994e34cb04b7a98d7`（截至读回，仅新增 docs 台账/清理/M-07 证据提交，源码与 source-lock 树未变）。集成工作树 `C:/Deepseek/.worktrees/v171-integration` 本地分支 `v171/integration` 现含 M-07（a928）+ M-03（ccd7）代码候选，**未推 testing**，等源码签收；未 force push。 |
+| 正式施工基线 | 开工冻结源码基线 `1e91214a8190e060f733dd72f92796438f132351`（审计提交）；live `origin/testing@b761dfac64aaa6f3259abd674beed2bb4e081137`（截至读回，仅新增 docs 台账/清理/M-07 证据提交，源码与 source-lock 树未变）。集成工作树 `C:/Deepseek/.worktrees/v171-integration` 本地分支 `v171/integration` 现含 M-07（a928）+ M-03（ccd7）代码候选，**未推 testing**，等源码签收；未 force push。 |
 | 唯一状态账 | 本文件（工作树 `KNOWLEDGE/reports/0.1.71-upstream-fusion/EXECUTION-LEDGER.md`，由主窗口提交/推送） |
 | 本地证据根 | `C:\Deepseek\.codex-collab\0.1.71-upstream-fusion-evidence\`（脚本、快照、日志、派工单、回传） |
 | 原始审计材料（只读） | 提交 `1e91214a8190e060f733dd72f92796438f132351` 的 `KNOWLEDGE/reports/JiejieBox-全仓库债务清理与选择性上游融合审计报告.md` 与 `full-audit-2026-12-26-evidence/`（本地只读克隆 `C:\Deepseek\.tmp\jjb-audit\kernel\`）；已读 census/cross-verification/source-lock/host-test 与报告核心条款。 |
@@ -24,7 +24,7 @@
 
 ## 2. 开工现场：实时 refs、工作树与消费（不是历史结论）
 
-**快照：** 开工 `snapshots/live-refs-20261226-220643.json`；清理最新 `snapshots/live-refs-20261226-224017.json`、`snapshots/worktree-audit.json`、`snapshots/branch-classification.json`（实时 own-origin `ls-remote` 与本地 `for-each-ref`/`worktree list`/`status`）。自有远端 21 仓，实时 **27 个 heads**；JiejieBox `testing` 由审计时 `ba52d037600a` 前进到 `1e91214a8190e060f733dd72f92796438f132351`（审计 docs 提交）再到本窗口 docs 台账 `4494a373dfe871021382adb994e34cb04b7a98d7`，源码树/锁未变。其余 20 个自有远端 head 与审计冻结一致，未发现新增/删除/移动 own-origin 分支。全部 21 仓实时 heads 已落盘，外部 23 仓无自有 origin 分支（沿用审计冻结上游坐标，仅作消费/上游复核，不做分支删除对象）。下表为**清理后**的本地主克隆/分支数/注册 worktree 现状。
+**快照：** 开工 `snapshots/live-refs-20261226-220643.json`；清理最新 `snapshots/live-refs-20261226-224017.json`、`snapshots/worktree-audit.json`、`snapshots/branch-classification.json`（实时 own-origin `ls-remote` 与本地 `for-each-ref`/`worktree list`/`status`）。自有远端 21 仓，实时 **27 个 heads**；JiejieBox `testing` 由审计时 `ba52d037600a` 前进到 `1e91214a8190e060f733dd72f92796438f132351`（审计 docs 提交）再到本窗口 docs 台账 `b761dfac64aaa6f3259abd674beed2bb4e081137`，源码树/锁未变。其余 20 个自有远端 head 与审计冻结一致，未发现新增/删除/移动 own-origin 分支。全部 21 仓实时 heads 已落盘，外部 23 仓无自有 origin 分支（沿用审计冻结上游坐标，仅作消费/上游复核，不做分支删除对象）。下表为**清理后**的本地主克隆/分支数/注册 worktree 现状。
 
 | 自有仓 | 实时 origin heads（前 12 位） | 本地主克隆 HEAD（branch） | 本地分支数 | 注册 worktree | 主克隆 dirty 行 |
 | --- | --- | --- | --- | --- | --- |
