@@ -261,9 +261,9 @@ replace github.com/sagernet/sing => github.com/Piggy-Cat-bit-shadow/sing v0.9.7-
 // release/cronet-provenance.txt are the same ones 362e63b carried. `all` resolves to the
 // same publish commit, which regenerates the aggregate module and the lib requires. The
 // fork's `go` branch is the publish line these pins name.
-replace github.com/sagernet/cronet-go => github.com/Piggy-Cat-bit-shadow/cronet-go v0.0.1-143.0.7499.109-2.0.20261224173351-2b465c6aa954
+replace github.com/sagernet/cronet-go => github.com/Piggy-Cat-bit-shadow/cronet-go v0.0.1-143.0.7499.109-2.0.20261226232802-c04c832660c6
 
-replace github.com/sagernet/cronet-go/all => github.com/Piggy-Cat-bit-shadow/cronet-go/all v0.0.0-20261224173351-2b465c6aa954
+replace github.com/sagernet/cronet-go/all => github.com/Piggy-Cat-bit-shadow/cronet-go/all v0.0.0-20261226232802-c04c832660c6
 
 replace github.com/sagernet/cronet-go/lib/android_386 => github.com/Piggy-Cat-bit-shadow/cronet-go/lib/android_386 v0.0.0-20261202054604-956013155a1e
 

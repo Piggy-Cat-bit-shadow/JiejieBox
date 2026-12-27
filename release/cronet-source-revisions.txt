@@ -36,7 +36,9 @@
 # (formal Build run 51599105339, main f3c5f2cf4e65; build/lib 5cb02380d61d for android_arm64,
 # android_amd64, windows_amd64, darwin_arm64, ios_arm64; the other 24 libs remain 956013155a1e),
 # followed by its H2 Go-only generation (run 51627494918, main 1551d3948e79, build commit
-# e01869dd56bf, go head 2b465c6aa954; native libs unchanged). The final replace pins are five
+# e01869dd56bf, go head 2b465c6aa954; native libs unchanged). 2026-12-27 M-10 Go-only fix
+# commit c04c832660c645a7a8a4d66275af29b4339d628d is a child of2b465c6aa954; go head c04c832660c6
+# keeps all native libs and the naiveproxy gitlink unchanged. The final replace pins are five
 # 5cb02380d61d and 24 956013155a1e; the 24 libs' require version stays 05d39c3f300a. See
 # release/source-lock.json cronet_native.shas / module_shas; the naiveproxy gitlink is unchanged.
 

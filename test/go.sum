@@ -10,10 +10,10 @@ github.com/Azure/go-ansiterm v0.0.0-20210617225240-d185dfc1b5a1/go.mod h1:xomTg6
 github.com/BurntSushi/toml v0.3.1/go.mod h1:xHWCNGjB5oqiDr8zfno3MHue2Ht5sIBksp03qcyfWMU=
 github.com/Microsoft/go-winio v0.6.1 h1:9/kr64B9VUZrLm5YYwbGtUJnMgqWVOdUAXu6Migciow=
 github.com/Microsoft/go-winio v0.6.1/go.mod h1:LRdKpFKfdobln8UmuiYcKPot9D2v6svN5+sAH+4kjUM=
-github.com/Piggy-Cat-bit-shadow/cronet-go v0.0.1-143.0.7499.109-2.0.20261224173351-2b465c6aa954 h1:1J+hPcr83PdB15oukQljPg1+4mbZZvSx1trZatS/JpE=
-github.com/Piggy-Cat-bit-shadow/cronet-go v0.0.1-143.0.7499.109-2.0.20261224173351-2b465c6aa954/go.mod h1:AvxQMXY0QF4aJPiDbR7LR7NMGi4xiPWSZEgnWYIwJHU=
-github.com/Piggy-Cat-bit-shadow/cronet-go/all v0.0.0-20261224173351-2b465c6aa954 h1:w/2CHSMMHeRDFHjd1B1/DBq+LAJFZW01jOd4ruotSe4=
-github.com/Piggy-Cat-bit-shadow/cronet-go/all v0.0.0-20261224173351-2b465c6aa954/go.mod h1:BBcf3ZsbDJf50CDDkjzTCvshAvWYYuiNvCt9NhZPqBs=
+github.com/Piggy-Cat-bit-shadow/cronet-go v0.0.1-143.0.7499.109-2.0.20261226232802-c04c832660c6 h1:pekESzoPvzWwZwvT3SZyosV/L9vYAvYCUFAvXWayr9Y=
+github.com/Piggy-Cat-bit-shadow/cronet-go v0.0.1-143.0.7499.109-2.0.20261226232802-c04c832660c6/go.mod h1:AvxQMXY0QF4aJPiDbR7LR7NMGi4xiPWSZEgnWYIwJHU=
+github.com/Piggy-Cat-bit-shadow/cronet-go/all v0.0.0-20261226232802-c04c832660c6 h1:kiJF2640ETyaAI3xEHWn146zYJ+aPR1SDGXnT2cKrZk=
+github.com/Piggy-Cat-bit-shadow/cronet-go/all v0.0.0-20261226232802-c04c832660c6/go.mod h1:BBcf3ZsbDJf50CDDkjzTCvshAvWYYuiNvCt9NhZPqBs=
 github.com/Piggy-Cat-bit-shadow/cronet-go/lib/android_386 v0.0.0-20261202054604-956013155a1e h1:3Cyr2otnDIZvVcurhjq5mXzWWfbL4UdBUKpxf2M/tis=
 github.com/Piggy-Cat-bit-shadow/cronet-go/lib/android_386 v0.0.0-20261202054604-956013155a1e/go.mod h1:cJfWZwBQQ8Cj4zqgUzPZjVrbmacvo7mI845OtxD/y3M=
 github.com/Piggy-Cat-bit-shadow/cronet-go/lib/android_amd64 v0.0.0-20261224152329-5cb02380d61d h1:gkmEE4JvfUkbpV2z/1t0u1R5WzChn7wOHCeAGLPzwiE=

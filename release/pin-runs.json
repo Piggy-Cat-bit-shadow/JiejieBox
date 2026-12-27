@@ -3403,12 +3403,12 @@
     {
       "repo": "Piggy-Cat-bit-shadow/cronet-go",
       "branch": "go",
-      "tip": "2b465c6aa9540afea5046d1d70bbb02bf38d11e3",
-      "pin": "2b465c6aa954",
+      "tip": "c04c832660c645a7a8a4d66275af29b4339d628d",
+      "pin": "c04c832660c6",
       "relation": "identical",
       "policy": "controlled",
-      "observed_at": "2026-12-25",
-      "note": "2026-12-24 E07 controlled native generation published successfully (Build run 51599105339 attempt1, main f3c5f2cf4e65, go 7ea82bd9ec8c): five rebuilt native lib modules moved to 5cb02380d61d, other 24 replace pins remained 956013155a1e. H2 controlled Go-only publication succeeded (run 51627494918 attempt1 at main 1551d3948e79, publish-go-only success): go tip/pin 2b465c6aa9540afea5046d1d70bbb02bf38d11e3, root/all replace canonical v0.0.1-143.0.7499.109-2.0.20261224173351-2b465c6aa954 / v0.0.0-20261224173351-2b465c6aa954; root require e01869dd56bf; five libs keep require+replace 5cb02380d61d; other24 require 05d39c3f300a, replace 956013155a1e. Observations only: no actual Verify parent run exists yet at this new local lock; strict completion coverage must come from post-push exact-SHA evidence, not backfill."
+      "observed_at": "2026-12-27",
+      "note": "2026-12-27 M-10 Go-only production fix published to fork go branch: c04c832660c645a7a8a4d66275af29b4339d628d (parent 2b465c6aa9540afea5046d1d70bbb02bf38d11e3, no force-push). Independent technical+publication reviews passed (Windows85/WSLrace86/kernel idlelease16); naive_conn.go readerReplaceable adds paddingRemaining==0 plus new test. Kernel root/all replace canonical v0.0.1-143.0.7499.109-2.0.20261226232802-c04c832660c6 / v0.0.0-20261226232802-c04c832660c6; root require e01869dd56bf; all module at c04c832 has the same tree as generated2b. All 29 native lib pins/bytes unchanged (five5cb02380d61d,24 956013155a1e), no native rebuild. Observed remote go tip=pin identical; no archive tag for previous/new tip observed, archived_ref remains existing older tag; strict completion needs post-push exact-SHA evidence."
     },
     {
       "repo": "Piggy-Cat-bit-shadow/sing-box-for-apple",
