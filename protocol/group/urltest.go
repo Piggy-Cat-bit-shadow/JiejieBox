@@ -2231,6 +2231,15 @@ func (b *urlTestBatch) measure(ctx context.Context, link string, detour adapter.
 	}, detour)
 }
 
+// probeAdmissionBackpressure reports whether a probe failed because this process's
+// creation gate refused or delayed it before the far side was tried. These are the
+// same three gate outcomes route's setup-failure path withholds from health; the
+// wider resourceguard.IsLocalRejection also covers a deadline, which is a real
+// timeout and must still remove health.
+func probeAdmissionBackpressure(err error) bool {
+	return E.IsMulti(err, resourceguard.ErrQueueFull, resourceguard.ErrWaitTimeout, resourceguard.ErrRateLimited)
+}
+
 // publish records one member's publication verdict, and the delay when it is a published success.
 //
 // The result map and the verdict map are written under the same lock, so a reader can never see a
@@ -2438,6 +2447,13 @@ func (b *urlTestBatch) test(outbounds []adapter.Outbound, link string, interval 
 				return member
 			})), link, interval, force)
 		default:
+			if networks := detour.Network(); len(networks) > 0 && !common.Contains(networks, N.NetworkTCP) {
+				// The health probe is an HTTP(S) request carried over TCP. A member that declares no TCP
+				// cannot serve that probe; judging it by the unsupported TCP dial would erase valid health
+				// based on a capability the member never had.
+				b.checked[tag] = true
+				continue
+			}
 			// The freshness check is scoped: a result against a DIFFERENT target says nothing
 			// about this one, so it must not cause this test to be skipped.
 			history := b.history.LoadURLTestHistoryFor(tag, b.scope)
@@ -2506,6 +2522,12 @@ func (b *urlTestBatch) test(outbounds []adapter.Outbound, link string, interval 
 						// "not measured" predicate because the failover retry has to be able to
 						// tell them apart later; see adapter.IsCallerCancellation.
 						b.logger.Debug("outbound ", tag, " not measured: ", testErr)
+						return nil, nil
+					}
+					if probeAdmissionBackpressure(testErr) {
+						// The creation gate refused or delayed the work before the far side was tried.
+						// Record nothing: this is this process's backpressure, not a measurement.
+						b.logger.Debug("outbound ", tag, " not measured: local admission backpressure: ", testErr)
 						return nil, nil
 					}
 					// A GENUINE probe failure is a display terminal state. A client has to be able to
