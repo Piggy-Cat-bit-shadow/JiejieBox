@@ -190,6 +190,8 @@ func withMeasurementTimeout(ctx context.Context, timeout time.Duration) (context
 }
 
 func Measure(ctx context.Context, options MeasureOptions, detour N.Dialer) (Measurement, error) {
+	// R2-62: an endpoint's bring-up window must not hold a delay measurement.
+	ctx = WithMeasureContext(ctx)
 	// P02B: equivalent HEALTH measurements share one probe. The caller supplies the key because
 	// only it knows the node, path and epoch; without a key this engine cannot tell two
 	// questions apart, so it measures.

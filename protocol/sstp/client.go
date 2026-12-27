@@ -199,6 +199,9 @@ func (c *ClientEndpoint) SetKeepIdleConnections(keep bool) {
 }
 
 func (c *ClientEndpoint) waitForTunnel(ctx context.Context) error {
+	if err := c.waitUp(ctx); err != nil {
+		return err
+	}
 	if c.client.Ready() {
 		return nil
 	}

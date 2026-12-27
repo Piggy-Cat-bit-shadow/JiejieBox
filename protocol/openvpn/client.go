@@ -719,6 +719,9 @@ func (c *ClientEndpoint) SetKeepIdleConnections(keep bool) {
 }
 
 func (c *ClientEndpoint) waitReady(ctx context.Context) error {
+	if err := c.waitUp(ctx); err != nil {
+		return err
+	}
 	if !c.onDemand {
 		if !c.ready() || !c.client.Ready() {
 			return E.New("endpoint is not ready yet")
