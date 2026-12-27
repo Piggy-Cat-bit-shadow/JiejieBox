@@ -321,11 +321,6 @@ type Path struct {
 	// Unknowns names what could not be resolved, each with the reason. A hop that cannot be
 	// determined is reported here and never invented.
 	Unknowns []Unknown
-	// controls is the control nodes captured by the walk that produced this Path, in the same
-	// order as ControlPath. SnapshotStatus consumes them instead of re-reading the live groups, so
-	// a concurrent group switch after the walk cannot rewrite a Decision while Hops stays on the
-	// path the walk actually reported.
-	controls []ControlNode
 }
 
 // Unknown is one thing the read-only walk could not determine, and why.
@@ -492,13 +487,22 @@ type TagOrOutbound struct {
 // is worse than one that reports it, and this is the same containment
 // group.ResolveURLTestLeaf applies for the same reason. A partially built Path is discarded: either
 // a path is answered or the caller is told it could not be.
-func Build(resolver *Resolver, root TagOrOutbound, options Options) (path Path, err error) {
+func Build(resolver *Resolver, root TagOrOutbound, options Options) (Path, error) {
+	path, _, err := buildPathWithControls(resolver, root, options)
+	return path, err
+}
+
+// buildPathWithControls is Build with the per-walk ControlNode captures the status view consumes.
+// The captures stay on the call stack beside the walkScope; Path keeps its pre-existing exported
+// shape, so this fix adds no field an external composite literal could trip over.
+func buildPathWithControls(resolver *Resolver, root TagOrOutbound, options Options) (path Path, controls []ControlNode, err error) {
 	if resolver == nil {
-		return Path{}, E.New("physicalpath: a resolver is required")
+		return Path{}, nil, E.New("physicalpath: a resolver is required")
 	}
 	defer func() {
 		if recovered := recover(); recovered != nil {
 			path = Path{}
+			controls = nil
 			err = E.New("physical path walk panicked: ", recovered)
 		}
 	}()
@@ -517,7 +521,7 @@ func Build(resolver *Resolver, root TagOrOutbound, options Options) (path Path, 
 	entry := root.Outbound
 	if entry == nil {
 		if root.Tag == "" {
-			return Path{}, E.New("physicalpath: a root tag or outbound is required")
+			return Path{}, nil, E.New("physicalpath: a root tag or outbound is required")
 		}
 		var loaded bool
 		entry, loaded = resolver.Lookup(root.Tag)
@@ -527,11 +531,11 @@ func Build(resolver *Resolver, root TagOrOutbound, options Options) (path Path, 
 				Position: -1,
 				Reason:   "the root tag does not exist in the registry",
 			})
-			return path, nil
+			return path, scope.controls, nil
 		}
 	}
 	if err = scope.walk(&path, entry, nil, ""); err != nil {
-		return Path{}, err
+		return Path{}, nil, err
 	}
 	// The walk descends the dependency graph, so it records hops ROOT FIRST - which is the order they
 	// are CONFIGURED in, not the order the device reaches them. Packet order is the reverse.
@@ -558,7 +562,7 @@ func Build(resolver *Resolver, root TagOrOutbound, options Options) (path Path, 
 	// carries traffic for a server other than the one its dependency names, and it cannot see a route
 	// the configuration did not declare.
 	reversePacketOrder(&path)
-	return path, nil
+	return path, scope.controls, nil
 }
 
 // reversePacketOrder turns the walk's root-first descent into device-first packet order, and keeps
@@ -626,6 +630,9 @@ type walkScope struct {
 	resolver  *Resolver
 	network   string
 	decisions walkDecisions
+	// controls is the ControlNode captured for each group the walk enters, in ControlPath order.
+	// It is per call like decisions, never part of the exported Path.
+	controls []ControlNode
 }
 
 // newWalkScope opens the state of one walk. The network named by the walk wins over the pinned one;
@@ -711,7 +718,7 @@ func (s *walkScope) walk(path *Path, node adapter.Outbound, chain []adapter.Outb
 		// physical hop, because it never carries a byte.
 		path.ControlPath = append(path.ControlPath, node.Tag())
 		selected, reason := s.resolveSelection(group, node.Tag())
-		path.controls = append(path.controls, walkedControlNode(group, node.Tag(), selected, reason))
+		s.controls = append(s.controls, walkedControlNode(group, node.Tag(), s.selectedNetwork(), selected, reason))
 		if selected == nil {
 			path.Unknowns = append(path.Unknowns, Unknown{
 				Node:     node.Tag(),
@@ -833,10 +840,7 @@ func (s *walkScope) resolveSelection(group adapter.OutboundGroup, tag string) (a
 		}
 		return outbound, ""
 	}
-	network := s.network
-	if network == "" {
-		network = NetworkTCP
-	}
+	network := s.selectedNetwork()
 	selected := group.Selected(network)
 	if selected == nil {
 		s.decisions.record(group, "")
@@ -844,6 +848,15 @@ func (s *walkScope) resolveSelection(group adapter.OutboundGroup, tag string) (a
 	}
 	s.decisions.record(group, selected.Tag())
 	return selected, ""
+}
+
+// selectedNetwork is the network this walk answers for: Options.Network or the resolver pin,
+// falling back to TCP exactly as resolveSelection's preview call always has.
+func (s *walkScope) selectedNetwork() string {
+	if s.network != "" {
+		return s.network
+	}
+	return NetworkTCP
 }
 
 // containsNode reports whether the node is already in the descent.

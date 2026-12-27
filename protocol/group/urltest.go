@@ -569,6 +569,24 @@ func (s *URLTest) Selected(network string) adapter.Outbound {
 	return outbound
 }
 
+// SelectedCommitted returns the member this group has COMMITTED for network. Selected can fall
+// back to a preview when the slot for that network is empty (TCP and UDP are chosen separately);
+// a diagnostic that reported that preview as a committed decision would lie. Never calls Select.
+func (s *URLTest) SelectedCommitted(network string) adapter.Outbound {
+	current := s.currentGroup()
+	if current == nil || current.isClosed() {
+		return nil
+	}
+	state := current.selected.Load()
+	if state == nil {
+		return nil
+	}
+	if network == N.NetworkUDP {
+		return state.udp
+	}
+	return state.tcp
+}
+
 func (s *URLTest) AttachConnection(closer io.Closer) func() {
 	current := s.currentGroup()
 	if current == nil {

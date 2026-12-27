@@ -460,6 +460,13 @@ func (s *Selector) Selected(network string) adapter.Outbound {
 	return s.selected.Load()
 }
 
+// SelectedCommitted is the typed committed answer the physical-path diagnostic uses to keep
+// ControlNode.Committed truthful. A selector's choice is not per network: the committed slot is
+// the same for both. It is Selected's answer, read as a committed selection.
+func (s *Selector) SelectedCommitted(network string) adapter.Outbound {
+	return s.selected.Load()
+}
+
 func (s *Selector) AttachConnection(closer io.Closer) func() {
 	return s.interruptGroup.Add(closer, true)
 }

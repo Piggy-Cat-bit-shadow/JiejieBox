@@ -619,7 +619,7 @@ func (v *StatusView) SnapshotStatus(resolver *Resolver, root TagOrOutbound, opti
 		return disconnectedStatus(root, options)
 	}
 
-	path, err := Build(resolver, root, options)
+	path, controls, err := buildPathWithControls(resolver, root, options)
 	if err != nil {
 		return PathStatus{
 			Root:    root.Tag,
@@ -638,8 +638,8 @@ func (v *StatusView) SnapshotStatus(resolver *Resolver, root TagOrOutbound, opti
 		ControlPath: append([]string(nil), path.ControlPath...),
 		Unknowns:    append([]Unknown(nil), path.Unknowns...),
 	}
-	if len(path.controls) == len(path.ControlPath) {
-		status.Controls = append(status.Controls, path.controls...)
+	if len(controls) == len(path.ControlPath) {
+		status.Controls = append(status.Controls, controls...)
 	} else {
 		for _, tag := range path.ControlPath {
 			status.Controls = append(status.Controls, controlNode(resolver, tag))
@@ -689,10 +689,18 @@ func controlNode(resolver *Resolver, tag string) ControlNode {
 // same-tag replacement in the registry cannot substitute another object's decision, and the
 // selected member is the one the Hops beside the control node were built from. A References call
 // that panics is contained here exactly as it was in controlNode.
-func walkedControlNode(group adapter.OutboundGroup, tag string, selected adapter.Outbound, selectionReason string) ControlNode {
+// committedSelectionProvider is the OPTIONAL typed answer a group may give about what it has
+// COMMITTED for one network. Selected(network) can be a preview or fallback (URLTest answers the
+// fastest measured member, or the first capable member, when its slot for that network is empty);
+// this answer never is. It is a structural interface here because physicalpath imports only adapter.
+type committedSelectionProvider interface {
+	SelectedCommitted(network string) adapter.Outbound
+}
+
+func walkedControlNode(group adapter.OutboundGroup, tag string, network string, selected adapter.Outbound, selectionReason string) ControlNode {
 	var node ControlNode
 	if panicked, didPanic := recoverValue(func() {
-		node = readWalkedControlNode(group, tag, selected, selectionReason)
+		node = readWalkedControlNode(group, tag, network, selected, selectionReason)
 	}); didPanic {
 		return ControlNode{
 			Tag: tag,
@@ -703,12 +711,25 @@ func walkedControlNode(group adapter.OutboundGroup, tag string, selected adapter
 	return node
 }
 
-func readWalkedControlNode(group adapter.OutboundGroup, tag string, selected adapter.Outbound, selectionReason string) ControlNode {
+func readWalkedControlNode(group adapter.OutboundGroup, tag string, network string, selected adapter.Outbound, selectionReason string) ControlNode {
 	node := ControlNode{Tag: tag}
 	if selected == nil {
 		if selectionReason != "" {
 			node.Reason = selectionReason
 		}
+		return node
+	}
+	if provider, typed := group.(committedSelectionProvider); typed {
+		committed := provider.SelectedCommitted(network)
+		if committed == nil || committed.Tag() != selected.Tag() {
+			// Selected(network) may answer a preview/fallback and this group has not committed that
+			// member for this network (URLTest keeps independent TCP and UDP slots). A walked
+			// preview is a real hop, but it is not the group's committed decision.
+			node.Reason = "the group has no committed selection for " + network + " matching the walked member; the selected member is only a preview or was superseded"
+			return node
+		}
+		node.Decision = committed.Tag()
+		node.Committed = true
 		return node
 	}
 	referrer, isReferrer := group.(adapter.Referrer)
