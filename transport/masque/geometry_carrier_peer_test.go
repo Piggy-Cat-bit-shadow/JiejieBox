@@ -332,13 +332,20 @@ func startGeometryClient(t *testing.T, address string, quicOptions option.QUICOp
 //  4. no second H3 session is opened in place of that fallback.
 func TestH3DatagramMTUFailureFeedsBackToTheCarrierAndTheNextSessionCarriesFullPackets(t *testing.T) {
 	if !geometryH2ExtendedConnectTestable {
-		// Only the http2legacy profile (the shipped/CI tags) carries an HTTP/2 client able to
-		// send the `:protocol` pseudo-header. Without it the client rejects the header before
-		// a frame exists (or transport/http's extended_connect_disabled.go removes the HTTP/2
-		// tunnel path on Go 1.27 without badlinkname), so asserting an HTTP/2 replacement here
-		// tests a carrier this build cannot use. The verify.yml with_quic step runs with the
-		// profile tags that include http2legacy and executes this assertion.
-		t.Skip("HTTP/2 extended CONNECT is not testable in this build profile (http2legacy is not set); run with the shipped profile tags, e.g. -tags with_quic,http2legacy")
+		// This build profile cannot carry HTTP/2 extended CONNECT: Go 1.27 without badlinkname
+		// compiles transport/http's extended_connect_disabled.go, and a badlinkname-only build
+		// without http2legacy rejects the `:protocol` pseudo-header before any frame exists.
+		// Asserting an HTTP/2 replacement here tests a carrier this build does not have. The
+		// with_quic step in verify.yml runs the shipped profile tags (which include
+		// http2legacy) and executes this assertion.
+		t.Skip("HTTP/2 extended CONNECT is unavailable in this build profile (Go 1.27 without http2legacy or the http2stdlibwrap opt-in); run with the shipped profile tags, e.g. -tags with_quic,http2legacy")
+	}
+	if !geometryH2ExtendedConnectReady() {
+		// The http2stdlibwrap opt-in is compiled in, but Go 1.27's stdlib net/http server only
+		// advertises extended CONNECT when the http2xconnect GODEBUG is enabled at process
+		// start. Without it the production client correctly falls back to HTTP/1.1 and this
+		// HTTP/2 assertion is inapplicable.
+		t.Skip("this http2stdlibwrap opt-in build needs GODEBUG=http2xconnect=1 for the test's net/http server to enable extended CONNECT")
 	}
 	server := startGeometryDualServer(t, true)
 	client, handler, httpClient := startGeometryClient(t, server.address, option.QUICOptions{
