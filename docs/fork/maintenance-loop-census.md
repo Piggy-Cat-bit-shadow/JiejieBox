@@ -24,18 +24,18 @@ longer owns a timer.
 | # | Site | Owner | Wakes because | Cadence | Exit | Decision |
 |---|---|---|---|---|---|---|
 | 1 | `adapter/provider/adapter.go:217` | provider adapter | provider health/expiry check | `interval` from provider options (default 10 min, floor 1 min) | `Close` stops the ticker and its goroutine | keep: provider state is its owner's fact, not a global cadence |
-| 2 | `common/networkquality/networkquality.go:439` | network-quality prober | one probe per direction | `probeInterval()` (configured probe cadence) | runner context cancellation | keep: it is the only producer of the quality samples |
-| 3 | `common/networkquality/networkquality.go:987` | network-quality sampler | sample window | `sampleInterval` | measurement context done | keep: different quantity from #2 (sampling vs probing) |
-| 4 | `common/networkquality/networkquality.go:989` | network-quality stability | stability window | `stabilityInterval` | measurement context done | keep: stability is a moving-window summary, not a probe |
-| 5 | `common/networkquality/networkquality.go:991` | network-quality progress | progress reporting | `progressInterval` | measurement context done | keep: request-scoped reporting |
+| 2 | `common/networkquality/networkquality.go:441` | network-quality prober | one probe per direction | `probeInterval()` (configured probe cadence) | runner context cancellation | keep: it is the only producer of the quality samples |
+| 3 | `common/networkquality/networkquality.go:971` | network-quality sampler | sample window | `sampleInterval` | measurement context done | keep: different quantity from #2 (sampling vs probing) |
+| 4 | `common/networkquality/networkquality.go:973` | network-quality stability | stability window | `stabilityInterval` | measurement context done | keep: stability is a moving-window summary, not a probe |
+| 5 | `common/networkquality/networkquality.go:975` | network-quality progress | progress reporting | `progressInterval` | measurement context done | keep: request-scoped reporting |
 | 6 | `common/suspendwatch/watcher.go:95` | suspend watcher | wall-clock gap detection after wake | `w.interval` | stop channel and `done` | keep: it is the mechanism that detects a suspend gap |
-| 7 | `daemon/started_service.go:1399` | daemon status stream | gRPC subscriber asked for updates | subscriber `Interval` (default 1 s) | stream end (`defer ticker.Stop`) | keep, request-scoped: it exists only while a client streams |
-| 8 | `daemon/started_service.go:1950` | daemon connections stream | gRPC subscriber asked for connections | subscriber `Interval` (default 1 s) | stream end | keep, request-scoped |
+| 7 | `daemon/started_service.go:1398` | daemon status stream | gRPC subscriber asked for updates | subscriber `Interval` (default 1 s) | stream end (`defer ticker.Stop`) | keep, request-scoped: it exists only while a client streams |
+| 8 | `daemon/started_service.go:1931` | daemon connections stream | gRPC subscriber asked for connections | subscriber `Interval` (default 1 s) | stream end | keep, request-scoped |
 | 9 | `daemon/started_service_tailscale_ssh.go:265` | Tailscale SSH pump | session output polling | 30 s | SSH session context | keep: Tailscale's API is poll-only here |
 | 10 | `experimental/cachefile/dns_cache.go:99` | DNS cache file | cleanup sweep | configured cleanup `interval` | context cancellation | keep: cache expiry is storage-owned |
 | 11 | `experimental/clashapi/api_meta.go:78` | Clash API meta stream | one streaming HTTP response | 1 s | request end | keep, request-scoped |
 | 12 | `experimental/clashapi/connections.go:256` | Clash API connections stream | one streaming HTTP response | request `interval` | request end | keep, request-scoped |
-| 13 | `experimental/clashapi/server.go:254` | Clash API traffic stream | one streaming HTTP response | 1 s | request end | keep, request-scoped |
+| 13 | `experimental/clashapi/server.go:270` | Clash API traffic stream | one streaming HTTP response | 1 s | request end | keep, request-scoped |
 | 14 | `internal/memmetrics/sampler.go:94` | memory sampler | continuous diagnostic sampling | `s.interval` | `Close`/done | keep: the OOM report's only continuous source |
 | 15 | `protocol/group/urltest.go:1206` | URL-test group | group check schedule; may register with the pause gate | group `interval` | group close; pause registration stops the ticker | keep: pause-aware by construction; no second scheduler needed |
 | 16 | `protocol/tailscale/ping.go:24` | Tailscale ping | one ping operation | 1 s while the operation runs | operation context | keep, operation-scoped |
