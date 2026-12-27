@@ -167,6 +167,8 @@ jobs:
         # message parsing and need no root, device or IP_TRANSPARENT socket.
         # `./common/networkquality` drives the probe and measurement paths through injected
         # RoundTrippers: no socket is opened and the tests need no device, privilege or network.
+        # `./common/stun` binds UDP loopback sockets on ephemeral ports only: the RTO budget probes
+        # need no device, privilege or external network.
         run: |
           set -euo pipefail
           go test -count=1 \
@@ -174,7 +176,7 @@ jobs:
             ./common/buildgate ./common/certificate ./common/configtx \
             ./common/convertor/adguard ./common/geosite ./common/interrupt ./common/ipset \
             ./common/networkquality ./common/quicpolicy ./common/receivebudget ./common/redir \
-            ./common/runtimecoord ./common/sniff ./common/srs ./common/tlsfragment \
+            ./common/runtimecoord ./common/sniff ./common/srs ./common/stun ./common/tlsfragment \
             ./common/trafficcontrol ./common/urltest \
             ./experimental/cachefile ./experimental/clashapi ./experimental/deprecated ./experimental/locale \
             ./internal/memmetrics ./internal/testport ./internal/w8measure ./log \
