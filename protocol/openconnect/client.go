@@ -543,6 +543,12 @@ func (e *Endpoint) waitReady(ctx context.Context) error {
 	}
 	if !e.onDemand {
 		if !e.ready() || !e.client.Ready() {
+			e.statusAccess.Lock()
+			terminalError := e.terminalError
+			e.statusAccess.Unlock()
+			if terminalError != "" {
+				return E.New(terminalError)
+			}
 			return adapter.ErrEndpointNotReady
 		}
 		return nil

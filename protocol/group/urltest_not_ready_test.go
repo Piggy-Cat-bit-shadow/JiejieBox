@@ -65,6 +65,7 @@ func TestURLTestNotReadyTypedRefusalIsNotMeasured(t *testing.T) {
 		{"typed not-ready", false, adapter.ErrEndpointNotReady, true},
 		{"wrapped typed not-ready", false, E.Cause(adapter.ErrEndpointNotReady, "via upstream"), true},
 		{"untyped same text is a failure", true, errors.New("endpoint is not ready yet"), false},
+		{"endpoint terminal error is a failure", true, errors.New("authentication rejected"), false},
 		{"terminal proxy failure ignores not-ready state", true, adapter.WrapFailure(errors.New("remote authentication rejected"), adapter.FailureFacts{Stage: adapter.FailureStageHandshake, Origin: adapter.FailureOriginProxy}), false},
 		{"deadline with marker is a failure", true, errors.Join(adapter.ErrEndpointNotReady, context.DeadlineExceeded), false},
 	} {
