@@ -57,7 +57,23 @@ func (m *Manager) Start(stage adapter.StartStage, scope *adapter.Scope) error {
 }
 
 func (m *Manager) StartEndpoint(endpoint adapter.Endpoint) error {
-	return m.scope.Start("endpoint/"+endpoint.Type()+"["+endpoint.Tag()+"]", endpoint, adapter.StartStateStart)
+	return m.StartEndpointStage(endpoint, adapter.StartStateStart)
+}
+
+// StartEndpointStage runs one lifecycle stage of one endpoint in the endpoint manager's own
+// per-endpoint Scope - the Scope Initialize and StartEndpoint gave that endpoint. This is the
+// only safe way to run a late stage (the `tools` commands' post-start/finish-start) for a single
+// endpoint: the Box root Scope keys children by component too, but at a different parent, so
+// s.scope.Start(endpoint) would create a SECOND Scope for the endpoint and split its cleanups,
+// cancellation and owner boundary across two parents instead of extending the one it already has.
+func (m *Manager) StartEndpointStage(endpoint adapter.Endpoint, stage adapter.StartStage) error {
+	m.access.Lock()
+	scope := m.scope
+	m.access.Unlock()
+	if scope == nil {
+		return E.New("endpoint manager is not initialized")
+	}
+	return scope.Start("endpoint/"+endpoint.Type()+"["+endpoint.Tag()+"]", endpoint, stage)
 }
 
 func (m *Manager) Endpoints() []adapter.Endpoint {

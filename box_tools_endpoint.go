@@ -37,21 +37,28 @@ func (s *Box) startToolsEndpoint(tag string) error {
 		return nil
 	}
 	endpoints := s.toolsEndpointChain(tag)
-	err := startToolsEndpointStages(s.scope, endpoints)
+	err := startToolsEndpointStages(s.endpoint, endpoints)
 	if err != nil {
 		return err
 	}
 	return waitToolsEndpointReady(s.scope.Context(), C.TCPTimeout, endpoints)
 }
 
+// toolsEndpointStageRunner is the endpoint manager's single-stage entry (StartEndpointStage). The
+// stage must run through the manager's own per-endpoint Scope, never directly through the Box
+// root Scope: only the manager's Scope is the one Initialize and StartEndpoint gave the endpoint.
+type toolsEndpointStageRunner interface {
+	StartEndpointStage(endpoint adapter.Endpoint, stage adapter.StartStage) error
+}
+
 // startToolsEndpointStages runs the stages a full Start would run after the start stage for the
-// given endpoints, dependencies first, through the endpoint's own child Scope (Scope.Start keys
-// that per component, so this is the same scope the endpoint was initialized in and its cleanups
-// stay owned by the Box Scope and are released by Close).
-func startToolsEndpointStages(scope *adapter.Scope, endpoints []adapter.Endpoint) error {
+// given endpoints, dependencies first, each in the same manager-owned endpoint Scope its
+// Initialize and Start stages used (so Close cancels every stage and runs the cleanups in the
+// correct reverse order, exactly once).
+func startToolsEndpointStages(runner toolsEndpointStageRunner, endpoints []adapter.Endpoint) error {
 	for _, stage := range []adapter.StartStage{adapter.StartStatePostStart, adapter.StartStateStarted} {
 		for _, endpoint := range endpoints {
-			err := scope.Start("endpoint/"+endpoint.Type()+"["+endpoint.Tag()+"]", endpoint, stage)
+			err := runner.StartEndpointStage(endpoint, stage)
 			if err != nil {
 				return err
 			}
