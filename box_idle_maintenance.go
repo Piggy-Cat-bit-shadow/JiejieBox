@@ -340,6 +340,14 @@ func (m *idleMaintenance) stop() {
 	// reach are closed, so letting it finish is safe and prevents a late callback from reaching a
 	// half-torn-down owner.
 	m.running.Wait()
+	// Wait has joined every callback that could still read box or ctx, and closed prevents a new
+	// one from being claimed. Drop both references so m cannot keep the Box graph reachable after
+	// stop. This matters even though stop already clears its own timer: a stopped runtime timer may
+	// stay on the timer heap as a zombie and keep m alive until the heap removes it.
+	m.access.Lock()
+	m.box = nil
+	m.ctx = nil
+	m.access.Unlock()
 }
 
 // IdleMaintenanceStats returns a snapshot of the generic idle-maintenance trigger's counters.

@@ -1,8 +1,11 @@
 package box
 
 import (
+	"context"
+	"runtime"
 	"testing"
 	"time"
+	"weak"
 
 	"github.com/stretchr/testify/require"
 )
@@ -52,4 +55,33 @@ func TestIdleMaintenanceLowYieldCooldownSchedule(t *testing.T) {
 		require.Equal(t, want, maintenance.lowYieldCooldown(uint64(index+1)),
 			"zero-yield attempt %d", index+1)
 	}
+}
+
+// newStoppedTestIdleMaintenance returns only a weak handle to its Box so the test can tell whether
+// stop actually dropped the maintenance's own reference. noinline keeps the temporary Box pointer
+// in this frame from looking live to the GC after the function returns.
+//
+//go:noinline
+func newStoppedTestIdleMaintenance() (*idleMaintenance, weak.Pointer[Box]) {
+	instance := &Box{}
+	return &idleMaintenance{box: instance, ctx: context.Background()}, weak.Make(instance)
+}
+
+// stop must not leave the Box graph reachable through idleMaintenance. A stopped timer can remain
+// on the runtime timer heap until its original due time, so keeping m.box would keep the whole Box
+// alive for that window even though no callback can run again.
+func TestIdleMaintenanceStopDropsBoxReferences(t *testing.T) {
+	maintenance, weakBox := newStoppedTestIdleMaintenance()
+	require.NotNil(t, weakBox.Value())
+	maintenance.stop()
+	require.Nil(t, maintenance.box)
+	require.Nil(t, maintenance.ctx)
+	for attempt := 0; attempt < 20 && weakBox.Value() != nil; attempt++ {
+		runtime.GC()
+		runtime.Gosched()
+	}
+	require.Nil(t, weakBox.Value(), "a stopped idleMaintenance must not retain its Box")
+	maintenance.stop()
+	require.Nil(t, maintenance.box)
+	require.Nil(t, maintenance.ctx)
 }
