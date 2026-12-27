@@ -127,6 +127,10 @@ func NewOutbound(ctx context.Context, router adapter.Router, logger log.ContextL
 	if err != nil {
 		return nil, err
 	}
+	networks, err := outboundNetworks(version, options)
+	if err != nil {
+		return nil, err
+	}
 	outboundDialer, err := dialer.New(ctx, options.DialerOptions, options.ServerIsDomain())
 	if err != nil {
 		return nil, err
@@ -157,7 +161,7 @@ func NewOutbound(ctx context.Context, router adapter.Router, logger log.ContextL
 	// the pinned sing fork (SetHandshakeTimeout, SPEC 161); the wiring was missing here.
 	socksClient.SetHandshakeTimeout(C.TCPTimeout)
 	outbound := &Outbound{
-		Adapter:                 outbound.NewAdapterWithDialerOptions(C.TypeSOCKS, tag, options.Network.Build(), options.DialerOptions, options.ServerIsDomain()),
+		Adapter:                 outbound.NewAdapterWithDialerOptions(C.TypeSOCKS, tag, networks, options.DialerOptions, options.ServerIsDomain()),
 		dnsRouter:               service.FromContext[adapter.DNSRouter](ctx),
 		logger:                  logger,
 		client:                  socksClient,
