@@ -79,6 +79,15 @@ func resettingDestination(t *testing.T) (net.Addr, func()) {
 		if acceptErr != nil {
 			return
 		}
+		defer conn.Close()
+		// Wait for the initiator to use the established stream before resetting it.
+		// Closing in the accept path can send RST before the SOCKS outbound dial has
+		// reported success, turning this teardown test into a race on connect.
+		_ = conn.SetReadDeadline(time.Now().Add(10 * time.Second))
+		var first [1]byte
+		if _, readErr := conn.Read(first[:]); readErr != nil {
+			return
+		}
 		if tcpConn, ok := conn.(*net.TCPConn); ok {
 			_ = tcpConn.SetLinger(0)
 		}
