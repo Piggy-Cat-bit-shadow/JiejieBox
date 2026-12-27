@@ -156,7 +156,7 @@ func openVPNClientRemoteIsDomain(options option.OpenVPNClientEndpointOptions) bo
 // joinInlineMaterial joins inline text material lines with "\n" and normalizes CRLF and bare
 // CR line endings to LF. Lines split from a CRLF document keep their trailing "\r";
 // encoding/pem only drops a "\r" in front of a "\n", so the END line would not be found
-// (SPEC 185). Input without "\r" is returned unchanged.
+// (SPEC-185). Input without "\r" is returned unchanged.
 func joinInlineMaterial(inlineValues []string) []byte {
 	joined := strings.Join(inlineValues, "\n")
 	if !strings.ContainsRune(joined, '\r') {
