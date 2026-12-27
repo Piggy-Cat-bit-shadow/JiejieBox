@@ -1,6 +1,6 @@
 # JiejieBox v0.1.71 全仓库债务清理与选择性上游融合 — 唯一实时执行台账
 
-> **唯一任务 ID：** `JJB-0.1.71-FUSION-20261226`　**更新时间：** 2026-12-27T07:53:10+08:00　**唯一写入者：** DSH 主窗口 `lead`（`session-2823d6aa-0249-4710-afbb-4343cb7bdc1b`）
+> **唯一任务 ID：** `JJB-0.1.71-FUSION-20261226`　**更新时间：** 2026-12-27T08:05:02+08:00　**唯一写入者：** DSH 主窗口 `lead`（`session-2823d6aa-0249-4710-afbb-4343cb7bdc1b`）
 > 配套任务书：`C:\Deepseek\.codex-collab\JiejieBox-0.1.71-全仓库债务清理与选择性上游融合施工计划书.md` 及配套 Debug 计划书（同目录）。本台账是两份计划共享的唯一状态账；**子代理只写自己的证据目录，不写本台账**。
 
 ## 1. 任务身份、绑定与 Goal 回显
@@ -10,7 +10,7 @@
 | 统一任务 ID | `JJB-0.1.71-FUSION-20261226` |
 | 目标版本 | `v0.1.71`（当前基线 `release/JIEJIE_VERSION=0.1.70`，尚未升版） |
 | 主执行窗口 | DSH 主窗口 `session-2823d6aa-0249-4710-afbb-4343cb7bdc1b` |
-| 唯一任务级 Goal | `goal-72c37449-cd94-48f1-821b-59f06dfe7f12`；revision `6`；phase `active`；roundsStarted `28`；maxGoalRounds `256`（2026-12-27T07:53:10+08:00 读回） |
+| 唯一任务级 Goal | `goal-72c37449-cd94-48f1-821b-59f06dfe7f12`；revision `6`；phase `active`；roundsStarted `29`；maxGoalRounds `256`（2026-12-27T08:05:02+08:00 读回） |
 | Codex 技术领航/独立审核绑定 | 桥接 `C:/Deepseek/.tools/dsh-codex-relay/codex-bridge.py`；本会话已核对并登记 -> `01a2b25c-26c8-73f1-94fc-8478b91a2518`（由本轮审计线程核实，绑定备份 bindings.json.bak-before-jjb-0.1.71）。已接受请求：无。 |
 | 正式施工基线 | 开工冻结源码基线 `1e91214a8190e060f733dd72f92796438f132351`（审计提交）；live `origin/testing@5c8f8dca32120250eeda637f8b6434c664392bce`（截至读回，仅新增 docs 台账/清理/M-07 证据提交，源码与 source-lock 树未变）。集成工作树 `C:/Deepseek/.worktrees/v171-integration` 本地分支 `v171/integration` 现含 M-07（a928）+ M-03（ccd7）代码候选，**未推 testing**，等源码签收；未 force push。 |
 | 唯一状态账 | 本文件（工作树 `KNOWLEDGE/reports/0.1.71-upstream-fusion/EXECUTION-LEDGER.md`，由主窗口提交/推送） |
@@ -105,7 +105,7 @@
 | DBG-11 | M-06 | Mieru 当前覆盖和 Stop/Dial 负控 | INDEPENDENT_PASS__COVERED | 待主验收键证据 |
 | DBG-12 | M-08 | Go 1.27.5、overlay、ABI、fingerprint、heap/footprint 区分 | OPEN__GO1.27.5_CANDIDATE_PREPARED__NOT_SIGNED | candidate4b28fc6 TLS-preserving go1.27.5 pin+negative controls; review interrupted usage limit no verdict; allocation/physical footprint/Apple device remain OPEN. |
 | DBG-13 | M-09 | IPSet invalid addr、mmap、reload、cold/warm | LOCAL_REVERIFY_PASS__INDEPENDENT_REVIEW_BLOCKED__NOT_SIGNED | 待主验收键证据 |
-| DBG-14 | M-10 | Cronet Go/native、五平台、29 module provenance | GO_ONLY_FIX_PUBLISHED__KERNEL_PIN_PENDING__FULL_OPEN | cronet-go fork go=c04c832 technical+publication PASS and published normal FF2b465c6->c04c832; kernel pin consumption separate; native/provenance unverified. |
+| DBG-14 | M-10 | Cronet Go/native、五平台、29 module provenance | GO_ONLY_FIX_PUBLISHED__KERNEL_PIN_PENDING__FULL_OPEN | cronet-go fork go=c04c832 technical+publication PASS and published normal FF2b465c6->c04c832; kernel pin consumption separate; native/provenance unverified. | Round29: kernel pin candidate f06c6bee11 prepared for c04c832; local contract/new padding tests PASS; review pending quota. |
 | DBG-15 | M-11 | AnyTLS deadline、sibling、Idle/Retire | SOURCE_SIGNED_FOR_TESTING_PUSHED | 待主验收键证据 |
 | DBG-16 | M-12 | TUN poller、memory permits、GSO、flow owner | PASS_LOCAL_SCOPED__FULL_M12_OPEN | Formal scoped PASS_LOCAL_SCOPED after fixed-thread resume; full OS pages/perf/soak remain OPEN. |
 | DBG-17 | M-13 | DNS sniff、非 DNS、分片、buffer Release | SOURCE_SIGNED_FOR_TESTING_PUSHED | Local DNS missing-additional RR fix/regressions and alloc/p99/Close evidence; independent thread ran tests then quota interrupted, no verdict. Not signed; TLS out-of-order X deferred. |
@@ -312,11 +312,14 @@
 
 - 2026-12-27T07:52:57+08:00 **Round28 retirement语义checker完成PASS并完成清理：** 在a4c98a6f6b（与ed107仅差台账receipts）实跑 `python -X utf8 scripts/ci/check-upstream-retirement.py --json ...\cleanup\R28-upstream-retirement-check.json` exit0，输出 `upstream retirement ledger; patches:30; history:3789 unmarked rows`、`PASS: every row's commits, patch-ids, trigger lines, consumers, precise regressions, upstream status and disposition hold against the tree.`。此前Windows --write exit0 30patches/234markers且git clean；本轮Maintenance红门禁本地已闭。临时worktree/冗余temp copies清理完成并回读worktree list无Round28 .tmp条目；M02/M08活跃工作台与E证据保留。审核仍NO_VERDICT待额度恢复同一固定窗口；testing5c8未动，无Release/tag。
 
+
+- 2026-12-27T08:05:02+08:00 **Round29 M10 kernel pin消费候选（本地验证PASS，待固定窗口审）：** Go解析fork c04c832660c645a7a8a4d66275af29b4339d628d为root `v0.0.1-143.0.7499.109-2.0.20261226232802-c04c832660c6`、all `v0.0.0-20261226232802-c04c832660c6`（直连GitHub获取，zip/go.mod hashes已写go.sum；本地sumdb/proxy查询曾EOF，使用GOSUMDB=off仅做离线缓存）。隔离候选分支`v171/m10-kernel-pin`代码提交`f06c6bee11d63f967ff294210f6a3ac8b68af0a3`（parent de78）更新root/test go.mod root+all replace、go.sum/test、source-lock pinned/version、pin-runs tip/pin/note/observed、dependencies root/all notes、cronet-source-revisions `go head c04c832660c6` comment、KNOWLEDGE/BASELINE当前两行；共9files +27/-25。所有29 native lib pins/bytes保持不动（five5cb02380d61d，24 956013155a1e），无native rebuild。实跑Go1.27.4 root/test `go mod tidy -diff` exit0、`go mod verify` both pass、readonly `go list -m` root/all正确、`release-freeze.py verify` PASS-PARTIAL(仅未checkout desktop dashboard)、`check-pin-runs-record` PASS、`check-knowledge-facts` PASS；Windows shipped tags `./protocol/naive` contract5 PASS（此前source-revisions缺go head c04c832660c6失败，已补 provenance account 后真过）；通过kernel module graph跑新cronet-go padding tests2 PASS；WSL Go1.27.4同组contract5+padding2 PASS。未跑full protocol/naive或原生/设备；无Codex verdict（额度耗尽），testing仍5c8，v171/m07仍de78，此receipt commit加在同一M10候选分支。
+
 ## 6. 当前批次、在途、下一步
 
-- **当前批次 todo：** `origin/testing=5c8f8dca32120250eeda637f8b6434c664392bce`（Verify等四绿，Maintenance唯一红于retirement drift）；最新候选`origin/v171/m07`含窄排除新审计报告+Round28 receipts。Lead本地 `upstream-retirement-batch2.py --write` exit0 30patches/234markers且git clean；`check-upstream-retirement.py` exit0全语义PASS（30patches/3789unmarked rows）；knowledge-facts PASS。待额度恢复后**固定单窗**01a2b479...审 exact最新候选，PASS才可normal FF testing并读自动CI。
-- **在途/并行候选：** M10 Go-only c04c832 tech+pub PASS推cronet-go fork go；kernel pin未消费/full OPEN。M08 fork v171/m08-toolchain-1275=4b28fc6（go1.27.5保旧ClientHello+负控/tests）待审；M02 sing fork v171/m02-windows-afunix-limit=ffd9484（Windows限制routing/fixture/tests/docs）待审；M14 host-Go PASS_LOCAL_SCOPED/full OPEN。额度已耗尽，审核中断均no-verdict；之后不再并行审核窗口，固定单窗恢复。
-- **下一步：** ① 固定窗审 latest SHA；通过后FF testing并读新自动CI（Maintenance须completed success）。② 审M08/M02候选；M10 kernel aggregate/pin另审；M14可选合同测试与device/ABI；M12/M16 full、M05/M09生产测量、寄存器triage、发布面。③ 正常依赖图并行只读子代理允许，但共享文件/refs/唯一台账由lead串行。Goal active完整51键未满足，无Release/tag。
+- **当前批次 todo：** `origin/testing=5c8f8dca32120250eeda637f8b6434c664392bce`；`origin/v171/m07=de78a6a3ecc4aed0cce5c7247ffa482321aeb5fa`（retirement生成器排除+Round28 receipts，本地semantic checker PASS，未获review授权）。`origin/v171/m10-kernel-pin`当前为代码commit f06c6bee11+本轮ledger receipt，M10 kernel pin消费候选本地all验证PASS，仍待审。
+- **在途/待审候选：** M10 cronet-go fork go=c04c832660c645a7a8a4d66275af29b4339d628d已tech+pub PASS并实推；kernel pin候选v171/m10-kernel-pin待固定窗口审。M08 fork v171/m08-toolchain-1275=4b28fc601a保旧TLS指纹go1.27.5候选待审；M02 sing fork v171/m02-windows-afunix-limit=ffd9484待审；M14 host-Go PASS_LOCAL_SCOPED/full OPEN。**无Codex reviewer在跑（额度耗尽，之后仅固定单窗01a2b479...）**，不并行审核。
+- **下一步：** ① 额度恢复后固定窗口先审de78 retirement candidate（Technical+Publication PASS才可normal FF testing），再审M10 kernel pin候选；PASS后实推/只读自动CI。② 审M08保指纹候选、M02 ffd9484；M14可选合同回归测试与Apple/Android设备缺口。③ 继续M12/M16 full性能/OS页/soak、M05/M09生产级测量、寄存器triage与发布面；正常依赖图并行只读子代理允许，共享文件/refs/唯一台账由lead串行。Goal active完整51键未满足，无Release/tag。
 
 ## 7. 未验证/环境差额（初始）
 
