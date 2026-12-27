@@ -229,6 +229,7 @@ func (c *Client) dialStreamOne(ctx context.Context, sessionID string, xmuxClient
 	// lx: SPEC 077 — the conn leaves the dial raised or not at all.
 	if err := awaitRaise(ctx, body.adopted, conn.created, nil, nil, func() error { return conn.readerErr }); err != nil {
 		abortRaise(pipeReader, connCancel, release, err, func() {
+			conn.breaker.localClosed.Store(true)
 			conn.teardown.mark()
 			conn.closeBoundReader()
 		})
@@ -342,6 +343,7 @@ func (c *Client) dialStreamUp(ctx context.Context, sessionID string, xmuxClient 
 	// stream-up an explicit upload refusal observed at any of those edges wins.
 	if err := awaitRaise(ctx, body.adopted, conn.created, uploadFailed, uploadRefused, func() error { return conn.readerErr }); err != nil {
 		abortRaise(pipeReader, connCancel, release, err, func() {
+			conn.breaker.localClosed.Store(true)
 			conn.teardown.mark()
 			conn.closeBoundReader()
 		})
@@ -759,6 +761,7 @@ func (c *streamConn) expireReadDeadline() {
 // here too, because the error path has no guaranteed Close: sing-vmess early
 // dials return the conn together with the write error and callers drop it.
 func (c *streamConn) fail(err error) {
+	c.breaker.localClosed.Store(true)
 	c.teardown.mark()
 	c.setupReader(nil, err)
 	c.writeDeadline.reader.CloseWithError(err)
@@ -810,8 +813,8 @@ func (c *streamConn) CloseWrite() error {
 
 func (c *streamConn) Close() error {
 	c.closeOnce.Do(func() {
-		c.teardown.mark()
 		c.breaker.localClosed.Store(true) // lx: SPEC 076 — before closing the reader
+		c.teardown.mark()
 		// lx: 050 — drop armed timers first so neither can fire on a closed conn.
 		c.writeDeadline.stop()
 		c.readDeadline.stop()
@@ -940,9 +943,9 @@ func (c *splitConn) rejectUpload(err error) {
 	if err == nil {
 		return
 	}
-	c.teardown.mark()
-	c.uploadRefusal.CompareAndSwap(nil, &err)
 	c.breaker.localClosed.Store(true)
+	c.uploadRefusal.CompareAndSwap(nil, &err)
+	c.teardown.mark()
 	c.uploadFailed(err)
 	c.closeBoundReader()
 	if c.cancel != nil {
@@ -955,6 +958,7 @@ func (c *splitConn) rejectUpload(err error) {
 // download side kills the conn as a whole — VLESS can never read a response —
 // so the upload pipe is broken too, freeing any writer parked on it.
 func (c *splitConn) fail(err error) {
+	c.breaker.localClosed.Store(true)
 	c.teardown.mark()
 	c.setupReader(nil, err)
 	c.writeDeadline.reader.CloseWithError(err)
@@ -969,6 +973,7 @@ func (c *splitConn) fail(err error) {
 // the writer a bare ErrClosedPipe (io.Pipe's writeCloseError prefers rerr and
 // suppresses werr; see the writeDeadline note). lx: SPEC 072.
 func (c *splitConn) uploadFailed(err error) {
+	c.breaker.localClosed.Store(true)
 	c.teardown.mark()
 	c.writeDeadline.reader.CloseWithError(err)
 }
@@ -1018,8 +1023,8 @@ func (c *splitConn) CloseWrite() error {
 
 func (c *splitConn) Close() error {
 	c.closeOnce.Do(func() {
-		c.teardown.mark()
 		c.breaker.localClosed.Store(true) // lx: SPEC 076 — before closing the reader
+		c.teardown.mark()
 		// lx: 050 — drop armed timers before closing, as in streamConn.
 		c.writeDeadline.stop()
 		c.readDeadline.stop()
@@ -1139,8 +1144,8 @@ func (c *packetConn) closeBoundReader() error {
 }
 
 func (c *packetConn) expireReadDeadline() {
-	c.teardown.mark()
 	c.breaker.localClosed.Store(true) // our teardown, not a remote failure
+	c.teardown.mark()
 	if c.uplink != nil {
 		// A read timeout is terminal here. Do not spend the normal Close drain
 		// budget on an upload whose download side can no longer deliver.
@@ -1155,6 +1160,7 @@ func (c *packetConn) expireReadDeadline() {
 // full queue has to be released, and cancel makes any in-flight post fail now,
 // so a dead session cannot keep posting into the void.
 func (c *packetConn) fail(err error) {
+	c.breaker.localClosed.Store(true)
 	c.teardown.mark()
 	c.setupReader(nil, err)
 	// lx: XHTTP_OUTPERFORM — the session is dead: release writers parked on a full
@@ -2153,8 +2159,8 @@ func (c *packetConn) Close() error {
 
 func (c *packetConn) finishClose() error {
 	c.closeOnce.Do(func() {
-		c.teardown.mark()
 		c.breaker.localClosed.Store(true) // lx: SPEC 076 — before closing the reader
+		c.teardown.mark()
 		c.readDeadline.stop()
 		c.closeErr = c.closeBoundReader()
 		if c.cancel != nil {

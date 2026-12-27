@@ -14,6 +14,7 @@ import (
 	"context"
 	"errors"
 	"io"
+	"net"
 	"net/http"
 	"strings"
 	"sync"
@@ -291,4 +292,79 @@ func TestR3DialAbortLateBodyAfterUploadFailureOrRefusal(t *testing.T) {
 			_ = client.Close()
 		})
 	}
+}
+
+// TestR3StreamUpUploadFailureLateBodyBreakerCount is the deterministic F4
+// regression: the stream-up dial succeeds on upload-body adoption, then the
+// upload POST fails with a transport error (the one genuine failure), and a
+// Read is already blocked when the download body binds late. uploadFailed must
+// record localClosed BEFORE the teardown mark: closing the late body must not
+// add a second breaker failure, and the Read error must map to net.ErrClosed.
+func TestR3StreamUpUploadFailureLateBodyBreakerCount(t *testing.T) {
+	transport := &verifyPostFailTransport{
+		getEntered: make(chan struct{}),
+		getRespond: make(chan struct{}),
+		uploadFail: make(chan struct{}),
+		body:       newVerifyCountingBody("late-after-upload-error"),
+	}
+	client := verifyClient(t, modeStreamUp, transport)
+	conn, err := client.DialContext(context.Background())
+	if err != nil {
+		t.Fatalf("DialContext: %v", err)
+	}
+	select {
+	case <-transport.getEntered:
+	case <-time.After(2 * time.Second):
+		t.Fatal("download RoundTrip never entered")
+	}
+	type readResult struct {
+		n   int
+		err error
+	}
+	reads := make(chan readResult, 1)
+	go func() {
+		buffer := make([]byte, 64)
+		n, err := conn.Read(buffer)
+		reads <- readResult{n: n, err: err}
+	}()
+
+	close(transport.uploadFail)
+	deadline := time.Now().Add(2 * time.Second)
+	failsBeforeBody := int32(0)
+	for time.Now().Before(deadline) {
+		failsBeforeBody = r3PoolFails(client.xmux)
+		if failsBeforeBody > 0 {
+			break
+		}
+		time.Sleep(time.Millisecond)
+	}
+	if failsBeforeBody != 1 {
+		t.Fatalf("after upload transport error: pooled consecFails=%d, want exactly 1 from the failed POST", failsBeforeBody)
+	}
+
+	close(transport.getRespond)
+	var result readResult
+	select {
+	case result = <-reads:
+	case <-time.After(2 * time.Second):
+		t.Fatal("blocked Read did not wake after the late download body bound")
+	}
+	failsAfter := r3PoolFails(client.xmux)
+	closes := transport.body.closes.Load()
+	if failsAfter != 1 {
+		t.Fatalf("late-body close after uploadFailed charged another failure: consecFails=%d (before=%d), Read=(%d,%v), want 1", failsAfter, failsBeforeBody, result.n, result.err)
+	}
+	if closes != 1 {
+		t.Fatalf("late download body Close count after uploadFailed = %d, want exactly 1", closes)
+	}
+	if !errors.Is(result.err, net.ErrClosed) {
+		t.Fatalf("Read after local upload-failure teardown = (%d, %v), want net.ErrClosed", result.n, result.err)
+	}
+	if err := conn.Close(); err != nil {
+		t.Fatalf("Close after upload failure: %v", err)
+	}
+	if usage := r3PoolUsage(client.xmux); usage != 0 {
+		t.Fatalf("openUsage after Close following upload failure = %d, want 0", usage)
+	}
+	_ = client.Close()
 }
