@@ -41,6 +41,15 @@ const (
 	defaultRTO    = 500 * time.Millisecond
 	minRTO        = 250 * time.Millisecond
 	maxRetransmit = 2
+
+	// maxRTO bounds the retransmission timeout of the NAT type detection.
+	// The timeout is derived from one latency sample, and a cold proxy
+	// handshake can make that sample arbitrarily large. A silent step waits up
+	// to 7x the timeout, so without this bound the expected silence of a
+	// restricted NAT can delay the diagnostic without limit. Two default
+	// retransmission intervals keep a silent step within 7s and the two
+	// expected-silent filtering steps within 14s.
+	maxRTO = 2 * defaultRTO
 )
 
 type Phase int32
@@ -333,6 +342,10 @@ func parseMappedAddress(data []byte) (netip.AddrPort, error) {
 	}
 }
 
+func responseTimeout(latency time.Duration) time.Duration {
+	return min(maxRTO, max(minRTO, 3*latency))
+}
+
 func roundTrip(conn net.PacketConn, addr net.Addr, txID TransactionID, attrs []stunAttribute, rto time.Duration) (*parsedResponse, time.Duration, error) {
 	request := buildBindingRequest(txID, attrs...)
 	currentRTO := rto
@@ -454,7 +467,7 @@ func Run(options Options) (*Result, error) {
 		return nil, E.Cause(err, "binding request")
 	}
 
-	rto = max(minRTO, 3*latency)
+	rto = responseTimeout(latency)
 
 	externalAddr, ok := resp.externalAddr()
 	if !ok {
@@ -497,9 +510,13 @@ func Run(options Options) (*Result, error) {
 		LatencyMs:    result.LatencyMs,
 	})
 
+	// The mapping requests run on the already established path: the filtering
+	// tests use the warm latency instead of the cold first sample.
+	warmLatency := latency
 	result.NATMapping = detectNATMapping(
-		packetConn, serverSocksaddr.Port, externalAddr, otherAddr, rto,
+		packetConn, serverSocksaddr.Port, externalAddr, otherAddr, rto, &warmLatency,
 	)
+	rto = responseTimeout(warmLatency)
 
 	reportProgress(Progress{
 		Phase:        PhaseNATMapping,
@@ -541,16 +558,18 @@ func detectNATMapping(
 	externalAddr netip.AddrPort,
 	otherAddr netip.AddrPort,
 	rto time.Duration,
+	warmLatency *time.Duration,
 ) NATMapping {
 	// Mapping Test II: Send to other_ip:server_port
 	testIIAddr := net.UDPAddrFromAddrPort(
 		netip.AddrPortFrom(otherAddr.Addr(), serverPort),
 	)
 	txID2 := newTransactionID()
-	resp2, _, err := roundTrip(conn, testIIAddr, txID2, nil, rto)
+	resp2, latency2, err := roundTrip(conn, testIIAddr, txID2, nil, rto)
 	if err != nil {
 		return NATMappingUnknown
 	}
+	*warmLatency = min(*warmLatency, latency2)
 
 	externalAddr2, ok := resp2.externalAddr()
 	if !ok {
@@ -564,10 +583,11 @@ func detectNATMapping(
 	// Mapping Test III: Send to other_ip:other_port
 	testIIIAddr := net.UDPAddrFromAddrPort(otherAddr)
 	txID3 := newTransactionID()
-	resp3, _, err := roundTrip(conn, testIIIAddr, txID3, nil, rto)
+	resp3, latency3, err := roundTrip(conn, testIIIAddr, txID3, nil, rto)
 	if err != nil {
 		return NATMappingUnknown
 	}
+	*warmLatency = min(*warmLatency, latency3)
 
 	externalAddr3, ok := resp3.externalAddr()
 	if !ok {
