@@ -138,8 +138,8 @@ func TestR3B39UnreadableStateIsLeftForTheBackendError(t *testing.T) {
 func TestR3B39OnlyLatestCorruptCopyIsKept(t *testing.T) {
 	dir := t.TempDir()
 	statePath := filepath.Join(dir, "tailscaled.state")
-	require.NoError(t, os.WriteFile(statePath+".corrupt-100", []byte("older-1"), 0o600))
-	require.NoError(t, os.WriteFile(statePath+".corrupt-200", []byte("older-2"), 0o600))
+	require.NoError(t, os.WriteFile(statePath+".corrupt-1700000000", []byte("older-1"), 0o600))
+	require.NoError(t, os.WriteFile(statePath+".corrupt-1700000001-2", []byte("older-2"), 0o600))
 	require.NoError(t, os.WriteFile(statePath+".corrupt", []byte("not-a-copy"), 0o600))
 	require.NoError(t, os.WriteFile(statePath+".backup", []byte("backup"), 0o600))
 	require.NoError(t, os.Mkdir(statePath+".corrupt-keep-dir", 0o700))
@@ -152,7 +152,7 @@ func TestR3B39OnlyLatestCorruptCopyIsKept(t *testing.T) {
 	got, err := os.ReadFile(copies[0])
 	require.NoError(t, err)
 	require.Equal(t, []byte("broken-now"), got)
-	for _, gone := range []string{statePath + ".corrupt-100", statePath + ".corrupt-200"} {
+	for _, gone := range []string{statePath + ".corrupt-1700000000", statePath + ".corrupt-1700000001-2"} {
 		_, statErr := os.Stat(gone)
 		require.ErrorIs(t, statErr, fs.ErrNotExist, "an earlier corrupt copy must be pruned")
 	}
@@ -160,6 +160,61 @@ func TestR3B39OnlyLatestCorruptCopyIsKept(t *testing.T) {
 		_, statErr := os.Stat(kept)
 		require.NoError(t, statErr, "unrelated entries must be untouched")
 	}
+}
+
+func TestR3B39ManualCorruptPrefixBackupsSurvivePruning(t *testing.T) {
+	dir := t.TempDir()
+	statePath := filepath.Join(dir, "tailscaled.state")
+	unrelated := map[string]string{
+		statePath + ".corrupt-manual-raw":     "manual-raw",
+		statePath + ".corrupt-100":            "short-number",
+		statePath + ".corrupt-20261227":       "manual-date",
+		statePath + ".corrupt-1700000000-1":   "attempt-one",
+		statePath + ".corrupt-1700000000-100": "attempt-hundred",
+		statePath + ".corrupt-1700000000-raw": "epoch-with-text",
+		statePath + ".corrupt-17000000000":    "eleven-digit",
+		statePath + ".corrupt-":               "empty-suffix",
+		statePath + ".corrupt":                "no-hyphen",
+		statePath + ".backup":                 "backup",
+	}
+	for name, content := range unrelated {
+		require.NoError(t, os.WriteFile(name, []byte(content), 0o600))
+	}
+	require.NoError(t, os.Mkdir(statePath+".corrupt-keep-dir", 0o700))
+	for _, old := range []string{
+		statePath + ".corrupt-1700000000",
+		statePath + ".corrupt-1700000001-2",
+		statePath + ".corrupt-1700000002-42",
+	} {
+		require.NoError(t, os.WriteFile(old, []byte("generated-old"), 0o600))
+	}
+	require.NoError(t, os.WriteFile(statePath, []byte("broken-now"), 0o600))
+
+	initializeR232(t, newR232TestEndpoint(dir))
+
+	for name, content := range unrelated {
+		got, err := os.ReadFile(name)
+		require.NoError(t, err, "unrelated prefix entry must not be deleted: ", filepath.Base(name))
+		require.Equal(t, content, string(got), "unrelated prefix entry content must be intact: ", filepath.Base(name))
+	}
+	_, statErr := os.Stat(statePath + ".corrupt-keep-dir")
+	require.NoError(t, statErr, "a directory with the prefix must not be deleted")
+	for _, old := range []string{
+		statePath + ".corrupt-1700000000",
+		statePath + ".corrupt-1700000001-2",
+		statePath + ".corrupt-1700000002-42",
+	} {
+		_, statErr = os.Stat(old)
+		require.ErrorIs(t, statErr, fs.ErrNotExist, "an old generated timestamp copy must be pruned")
+	}
+	// Exactly the newly generated copy carries the current broken state.
+	newest := 0
+	for _, name := range corruptStateCopies(t, statePath) {
+		if content, readErr := os.ReadFile(name); readErr == nil && string(content) == "broken-now" {
+			newest++
+		}
+	}
+	require.Equal(t, 1, newest, "the newest generated copy must be kept")
 }
 
 func TestR3B39RepeatedInitializeKeepsTheNewestCorruptState(t *testing.T) {

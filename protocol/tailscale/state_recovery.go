@@ -22,6 +22,7 @@ import (
 	"io/fs"
 	"os"
 	"path/filepath"
+	"regexp"
 	"strconv"
 	"strings"
 	"time"
@@ -63,8 +64,11 @@ func setAsideCorruptTailscaleState(dir string, now time.Time, warn func(args ...
 }
 
 // removeOlderCorruptTailscaleStates keeps only the copy just set aside: the
-// earlier copies hold keys of a registration that is gone. A copy that cannot
-// be removed is reported and left; it does not fail the start.
+// earlier copies hold keys of a registration that is gone. Only names the
+// create path can produce are candidates: a manual backup with the same prefix
+// (for example tailscaled.state.corrupt-manual-raw) is unrelated user data and
+// is never removed. A generated copy that cannot be removed is reported and
+// left; it does not fail the start.
 func removeOlderCorruptTailscaleStates(statePath string, keep string, warn func(args ...any)) {
 	directory := filepath.Dir(statePath)
 	entries, err := os.ReadDir(directory)
@@ -74,7 +78,10 @@ func removeOlderCorruptTailscaleStates(statePath string, keep string, warn func(
 	prefix := filepath.Base(statePath) + ".corrupt-"
 	for _, entry := range entries {
 		name := entry.Name()
-		if !strings.HasPrefix(name, prefix) || name == filepath.Base(keep) || !entry.Type().IsRegular() {
+		if !entry.Type().IsRegular() || name == filepath.Base(keep) || !strings.HasPrefix(name, prefix) {
+			continue
+		}
+		if !generatedCorruptStateSuffix.MatchString(strings.TrimPrefix(name, prefix)) {
 			continue
 		}
 		err = os.Remove(filepath.Join(directory, name))
@@ -83,6 +90,13 @@ func removeOlderCorruptTailscaleStates(statePath string, keep string, warn func(
 		}
 	}
 }
+
+// generatedCorruptStateSuffix matches exactly what corruptTailscaleStatePath
+// appends in current times: the base-10 Unix-seconds stamp (ten digits since
+// 2001; time.Now only) and, for a same-second collision, "-2" up to "-99".
+// A manual suffix (words, a date such as 20261227, an epoch with extra text, a
+// suffix outside 2..99) does not match and is not a pruning candidate.
+var generatedCorruptStateSuffix = regexp.MustCompile(`^[1-9][0-9]{9}(?:-(?:[2-9]|[1-9][0-9]))?$`)
 
 // tailscaleStateParseError mirrors what the pinned ipn/store accepts: the
 // JSON must be an object whose values decode as []byte (base64 strings), it
