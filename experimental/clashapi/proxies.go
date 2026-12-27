@@ -524,6 +524,19 @@ func getProxyDelay(server *Server) func(w http.ResponseWriter, r *http.Request) 
 			return
 		}
 
+		// Capture the measurement's provenance BEFORE the lease and the dial.
+		//
+		// The history is keyed by tag, so a replacement that keeps the tag is indistinguishable
+		// from the retired object. The evidence-drop stamps are the generation this request was
+		// started in. Capturing them before the probe means a result that completes after the
+		// node's evidence was dropped (removed, reloaded, or republished under the same tag) is
+		// refused by the owned store below instead of overwriting the replacement's display
+		// history. The group path has always passed this ownership; this handler did not.
+		realTag := proxy.Tag()
+		probeScope, _ := urltest.NewMeasurementScope(url, expected)
+		tagEpoch, scopeEpoch := server.urlTestHistory.EvidenceStamp(realTag, probeScope)
+		ownership := urltest.EvidenceOwnership{TagEpoch: tagEpoch, ScopeEpoch: scopeEpoch}
+
 		// Pin the leaf for the whole measurement.
 		//
 		// Measure dials the object directly, so it does not pass through the group's own
@@ -573,8 +586,6 @@ func getProxyDelay(server *Server) func(w http.ResponseWriter, r *http.Request) 
 		// was never about its target. A group maintains its own selection from its own periodic
 		// checks, and when this probe happens to use the same target, the scoped result is simply
 		// available to the group's next check.
-		// The leaf was resolved before the measurement, so its tag is the node that was measured.
-		realTag := proxy.Tag()
 		if measureErr == nil {
 			// DISPLAY ONLY.
 			//
@@ -585,10 +596,16 @@ func getProxyDelay(server *Server) func(w http.ResponseWriter, r *http.Request) 
 			//
 			// A failure records nothing at all. Failing this URL does not disprove a previous
 			// success against another one, and the request already reports the failure.
-			server.urlTestHistory.StoreDisplayHistory(realTag, measurement.Scope, &adapter.URLTestHistory{
-				Time:  time.Now(),
+			//
+			// The write is authorised by the stamps captured before the probe, so an older
+			// generation's late result cannot recreate or overwrite display history. The stored
+			// time is the PROBE's start, the evidence-ordering identity: a probe that started
+			// before a newer one cannot describe the node afterwards merely because it finished
+			// last.
+			server.urlTestHistory.StoreDisplayHistoryOwned(realTag, measurement.Scope, &adapter.URLTestHistory{
+				Time:  measurement.ProbeStarted,
 				Delay: measurement.Delay,
-			})
+			}, ownership)
 		}
 		delay, err := measurement.Delay, measureErr
 
