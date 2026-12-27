@@ -197,7 +197,7 @@ func TestRound26PacketUpStopsSpendingAnExhaustedPooledClient(t *testing.T) {
 		xmux:       manager,
 	}
 	defer client.Close()
-	first, _ := manager.get()
+	first, _ := manager.getUnreserved()
 	if !first.acquireUsage() {
 		t.Fatal("first pooled client was already retired")
 	}
@@ -288,7 +288,7 @@ func TestRound26PacketUpRotatesAnExpiredUploadClient(t *testing.T) {
 		xmux:       manager,
 	}
 	defer client.Close()
-	first, _ := manager.get()
+	first, _ := manager.getUnreserved()
 	if !first.acquireUsage() {
 		t.Fatal("first pooled client was already retired")
 	}

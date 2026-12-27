@@ -11,9 +11,9 @@ import (
 // constructed answers "unknown" rather than a precise zero.
 func TestResidencyLedgerMapsTheXMUXInventory(t *testing.T) {
 	manager, _ := poolOf(t, xmuxConfig{maxConnections: intRange{2, 2}})
-	busy, _ := manager.get()
+	busy, _ := manager.getUnreserved()
 	busy.addOpenUsage(1)
-	idle, _ := manager.get()
+	idle, _ := manager.getUnreserved()
 	require.NotSame(t, busy, idle)
 
 	client := &Client{xmux: manager}

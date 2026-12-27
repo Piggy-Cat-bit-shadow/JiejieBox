@@ -212,11 +212,12 @@ func TestR3XMUXHandoutSurvivesEvictionUntilRelease(t *testing.T) {
 		if got := len(conns()); got != 2 {
 			t.Fatalf("opened %d connections across the boundary, want 2", got)
 		}
+		firstRelease := newXmuxRelease(first)
+		firstRelease.release()
 		if got := conns()[0].closes(); got != 1 {
 			t.Fatalf("drained connection closed %d times after its stream released, want exactly 1", got)
 		}
-
-		newXmuxRelease(first).release()
+		firstRelease.release()
 		if got := conns()[0].closes(); got != 1 {
 			t.Fatalf("repeated release changed drained close count to %d, want 1", got)
 		}

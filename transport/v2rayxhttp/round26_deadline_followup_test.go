@@ -134,7 +134,7 @@ func round26DeadlineFixture(t *testing.T) (*xmuxManager, *xmuxClient, *xmuxRelea
 	manager := newXmuxManager(xmuxConfig{}, func() xmuxConn {
 		return &fixedXmuxConn{transport: &countingTransport{}}
 	})
-	xc, _ := manager.get()
+	xc, _ := manager.getUnreserved()
 	if xc == nil || !xc.acquireUsage() {
 		t.Fatal("could not acquire the fixture pooled client")
 	}

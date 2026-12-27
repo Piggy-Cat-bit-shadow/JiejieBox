@@ -33,9 +33,9 @@ func requireXmuxInventoryInvariant(t *testing.T, stats xmuxPoolStats) {
 // the reuse boundary and asserts each state at its own state point.
 func TestXMUXInventorySeparatesPooledDrainingAndReleased(t *testing.T) {
 	manager, conns := poolOf(t, xmuxConfig{maxConnections: intRange{2, 2}})
-	busy, _ := manager.get()
+	busy, _ := manager.getUnreserved()
 	busy.addOpenUsage(1)
-	idle, _ := manager.get()
+	idle, _ := manager.getUnreserved()
 	require.NotSame(t, busy, idle)
 
 	stats := manager.stats()
@@ -71,7 +71,7 @@ func TestXMUXInventorySeparatesPooledDrainingAndReleased(t *testing.T) {
 
 	// A connection opened after the boundary belongs to the current generation and cannot be counted
 	// as old-generation draining.
-	fresh, _ := manager.get()
+	fresh, _ := manager.getUnreserved()
 	require.NotNil(t, fresh)
 	stats = manager.stats()
 	require.Equal(t, uint64(1), stats.Generation, "opening a connection must not advance the generation")
@@ -87,9 +87,9 @@ func TestXMUXInventorySeparatesPooledDrainingAndReleased(t *testing.T) {
 // removed nor released, which is the "active references are not closed early" requirement.
 func TestXMUXTrimConfirmsOnlyTheRealRelease(t *testing.T) {
 	manager, conns := poolOf(t, xmuxConfig{maxConnections: intRange{2, 2}})
-	busy, _ := manager.get()
+	busy, _ := manager.getUnreserved()
 	busy.addOpenUsage(1)
-	idle, _ := manager.get()
+	idle, _ := manager.getUnreserved()
 	require.NotSame(t, busy, idle)
 
 	manager.CloseIdleConnections()
@@ -109,11 +109,11 @@ func TestXMUXTrimConfirmsOnlyTheRealRelease(t *testing.T) {
 // be counted the same way rather than lost from the inventory.
 func TestXMUXBusyEvictionDrainsUntilItsStreamEnds(t *testing.T) {
 	manager, conns := poolOf(t, xmuxConfig{hMaxRequestTimes: intRange{1, 1}})
-	busy, _ := manager.get()
+	busy, _ := manager.getUnreserved()
 	busy.addOpenUsage(1)
 	busy.takeRequest() // the connection has now used its one allowed request
 
-	next, _ := manager.get() // evicts busy, opens a replacement
+	next, _ := manager.getUnreserved() // evicts busy, opens a replacement
 	require.NotNil(t, next)
 
 	stats := manager.stats()
@@ -139,9 +139,9 @@ func TestXMUXBusyEvictionDrainsUntilItsStreamEnds(t *testing.T) {
 // count only reaches Opened after the last stream leaves.
 func TestXMUXCloseWaitsForEveryBusyStream(t *testing.T) {
 	manager, conns := poolOf(t, xmuxConfig{maxConnections: intRange{2, 2}})
-	busy, _ := manager.get()
+	busy, _ := manager.getUnreserved()
 	busy.addOpenUsage(1)
-	manager.get()
+	manager.getUnreserved()
 
 	manager.Close()
 

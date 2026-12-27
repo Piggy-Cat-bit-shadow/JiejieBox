@@ -48,7 +48,7 @@ type xmuxConn interface {
 type xmuxClient struct {
 	conn         xmuxConn
 	manager      *xmuxManager // breaker trips report here; never nil for pooled clients
-	openUsage    int          // streams currently alive on this connection
+	openUsage    int          // streams currently alive on this connection, counted from the handout
 	leftUsage    int          // handouts left before retirement; -1 = unlimited
 	leftRequests int32        // HTTP requests left before retirement (atomic)
 	unreusableAt time.Time
@@ -144,14 +144,11 @@ func (c *xmuxClient) getOpenUsage() int {
 
 // acquireUsage reserves one live-stream slot atomically with the retired check.
 //
-// # Why this is separate from addOpenUsage
-//
-// The pool selects a client under its own lock and returns it; the caller then used to increment the
-// usage outside that lock. A network change or trim could retire and RELEASE the connection between
-// the two steps, and the later Add(1) then revived a client whose transport was already closed -
-// dispatch on it could create a new HTTP/2 connection that no Close/trim could reach. Reserving under
-// the client's lock makes the retired check and the increment one step: a retired client refuses the
-// reservation, so the caller selects another one instead of resurrecting this object.
+// The pool's hand-out (get/getContext) already takes this reservation while it
+// holds the pool lock (R2-09). This method remains for the pool's legacy,
+// explicitly-counted fixtures: production never selects without reserving.
+// Reserving under the client's lock makes the retired check and the increment
+// one step, so a retired client can never be revived by a late caller.
 func (c *xmuxClient) acquireUsage() bool {
 	c.access.Lock()
 	defer c.access.Unlock()
@@ -741,7 +738,8 @@ func (c *xmuxClient) evictCause() string {
 // new-transport backoff window when opening one is required (lx: SPEC 076). A
 // pooled connection is returned without waiting; only the open-a-transport
 // path is throttled, so the dial storm the breaker exists for is damped while
-// healthy reuse stays untouched.
+// healthy reuse stays untouched. The returned client already owns one
+// live-stream slot (R2-09); give it back through newXmuxRelease.
 func (m *xmuxManager) getContext(ctx context.Context) (*xmuxClient, error) {
 	for {
 		client, wait := m.get()
@@ -764,29 +762,54 @@ func (m *xmuxManager) getContext(ctx context.Context) (*xmuxClient, error) {
 	}
 }
 
-// discardRetired removes a client whose reservation was refused because it was retired between the
-// pool's selection and the reservation. The close paths detach their clients first, but a close that
-// left the object in the list must not make DialContext select the same dead client forever.
-func (m *xmuxManager) discardRetired(client *xmuxClient) {
-	m.access.Lock()
-	for index, current := range m.clients {
-		if current == client {
-			m.clients = append(m.clients[:index], m.clients[index+1:]...)
-			break
-		}
-	}
-	m.access.Unlock()
-}
-
 // get returns a connection for a new stream, opening one when the pool cannot
 // serve it — unless the pool is empty inside the breaker's backoff window, in
 // which case it returns (nil, remaining wait) and the caller must wait and
-// retry (lx: SPEC 076; getContext does exactly that). The caller must reserve the returned client's
-// usage with acquireUsage (production DialContext does so before dialling) and release that slot
-// exactly once through the release handle.
+// retry (lx: SPEC 076; getContext does exactly that).
+//
+// R2-09: the stream is counted on the returned client (openUsage) in the same
+// pool critical section that selected it. A parallel dial therefore sees the
+// slot as taken (and opens a fresh connection at max_concurrency), and a retire
+// or eviction that runs after the handout sees a busy connection and drains it
+// instead of closing it as idle. The caller must give the slot back exactly
+// once through newXmuxRelease.
 func (m *xmuxManager) get() (*xmuxClient, time.Duration) {
 	m.access.Lock()
+	for {
+		client, wait := m.getUnreservedLocked()
+		if client == nil {
+			m.access.Unlock()
+			return nil, wait
+		}
+		if client.acquireUsage() {
+			m.access.Unlock()
+			return client, wait
+		}
+		// Defensive: every close path removes a connection from m.clients under
+		// m.access before closing it, so a listed client is never closed here.
+		// If one ever is, drop it and select again instead of reviving it.
+		for index, current := range m.clients {
+			if current == client {
+				m.clients = append(m.clients[:index], m.clients[index+1:]...)
+				break
+			}
+		}
+	}
+}
+
+// getUnreserved is the selection half of get without the stream reservation.
+// It exists for the pool's legacy fixtures, which add their own usage counters
+// explicitly; production and new tests use get/getContext.
+func (m *xmuxManager) getUnreserved() (*xmuxClient, time.Duration) {
+	m.access.Lock()
 	defer m.access.Unlock()
+	return m.getUnreservedLocked()
+}
+
+// getUnreservedLocked is the selection body of get. Caller must hold m.access.
+// It must not be called by production code directly: a selection without the
+// reservation in the same critical section is the R2-09 defect.
+func (m *xmuxManager) getUnreservedLocked() (*xmuxClient, time.Duration) {
 
 	// A closed pool opens nothing. getContext turns the empty result into an error, so a dial that
 	// lost the race with Close fails instead of creating a connection nobody owns.

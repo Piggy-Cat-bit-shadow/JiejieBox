@@ -25,7 +25,7 @@ func TestWakeRetireHandsTheNextStreamAFreshConnection(t *testing.T) {
 	t.Parallel()
 	manager, conns := poolOf(t, xmuxConfig{maxConcurrency: intRange{4, 4}})
 
-	first, _ := manager.get()
+	first, _ := manager.getUnreserved()
 	first.addOpenUsage(1)
 	first.addOpenUsage(-1) // the stream ended: the connection is pooled and idle
 	if got := len(conns()); got != 1 {
@@ -39,7 +39,7 @@ func TestWakeRetireHandsTheNextStreamAFreshConnection(t *testing.T) {
 		t.Fatalf("the pooled connection survived the boundary (closes=%d)", got)
 	}
 
-	second, _ := manager.get()
+	second, _ := manager.getUnreserved()
 	if second == first {
 		t.Fatal("the stream after the boundary was handed the connection the boundary retired")
 	}
@@ -66,7 +66,7 @@ func TestWakeRetireWithNoDemandOpensNothing(t *testing.T) {
 	}
 
 	// A pool with one idle connection and no demand: retiring it must still open nothing.
-	client, _ := manager.get()
+	client, _ := manager.getUnreserved()
 	client.addOpenUsage(1)
 	client.addOpenUsage(-1)
 	if got := len(conns()); got != 1 {
@@ -91,7 +91,7 @@ func TestWakeRetireWithNoDemandOpensNothing(t *testing.T) {
 func TestWakeRetireKeepsALiveStreamAndItsConnection(t *testing.T) {
 	t.Parallel()
 	manager, conns := poolOf(t, xmuxConfig{maxConcurrency: intRange{4, 4}})
-	busy, _ := manager.get()
+	busy, _ := manager.getUnreserved()
 	busy.addOpenUsage(1)
 
 	manager.CloseIdleConnections()
@@ -132,12 +132,12 @@ func TestWakeRetireKeepsALiveStreamAndItsConnection(t *testing.T) {
 func TestASessionWithALiveStreamStillAcceptsNewStreams_KnownLimitation(t *testing.T) {
 	t.Parallel()
 	manager, conns := poolOf(t, xmuxConfig{maxConcurrency: intRange{4, 4}})
-	busy, _ := manager.get()
+	busy, _ := manager.getUnreserved()
 	busy.addOpenUsage(1)
 
 	manager.CloseIdleConnections()
 
-	next, _ := manager.get()
+	next, _ := manager.getUnreserved()
 	if next != busy {
 		t.Fatal("the pool opened a second connection: this test documents the reuse of a live one")
 	}
@@ -157,7 +157,7 @@ func TestASessionWithALiveStreamStillAcceptsNewStreams_KnownLimitation(t *testin
 func TestWakeRetireIsIdempotentAndCheapForRepeatedBoundaries(t *testing.T) {
 	t.Parallel()
 	manager, conns := poolOf(t, xmuxConfig{maxConcurrency: intRange{4, 4}})
-	first, _ := manager.get()
+	first, _ := manager.getUnreserved()
 	first.addOpenUsage(1)
 	first.addOpenUsage(-1)
 
@@ -167,7 +167,7 @@ func TestWakeRetireIsIdempotentAndCheapForRepeatedBoundaries(t *testing.T) {
 		t.Fatalf("the connection was closed %d times, want 1", got)
 	}
 
-	second, _ := manager.get()
+	second, _ := manager.getUnreserved()
 	second.addOpenUsage(1)
 	if got := len(conns()); got != 2 {
 		t.Fatalf("opened %d connections, want 2", got)

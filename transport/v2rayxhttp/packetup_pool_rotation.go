@@ -89,30 +89,27 @@ func (u *packetUplink) acquireUploadClientLocked(ctx context.Context) (*packetUp
 	// stale. confirmUploadGeneration records it only after that POST receives
 	// an HTTP response, and compares against this token so a moved epoch fails.
 	startGeneration := client.prepareGeneration()
-	for {
-		selected, err := client.xmux.getContext(ctx)
-		if err != nil {
-			return nil, err
-		}
-		if selected.acquireUsage() {
-			release := newXmuxRelease(selected)
-			if err = ctx.Err(); err != nil {
-				// The wait ended at the same edge as cancellation. Return the
-				// usage slot before surfacing the context error: a canceled
-				// rotation must not leave a lease behind or start a POST.
-				release.release()
-				return nil, err
-			}
-			state := &packetUploadClient{
-				release:           release,
-				generationStart:   startGeneration,
-				generationPending: true,
-			}
-			u.uploadClients[state] = struct{}{}
-			return state, nil
-		}
-		client.xmux.discardRetired(selected)
+	// R2-09: getContext returns the connection with one live-stream slot already
+	// reserved in the same pool critical section that selected it.
+	selected, err := client.xmux.getContext(ctx)
+	if err != nil {
+		return nil, err
 	}
+	release := newXmuxRelease(selected)
+	if err = ctx.Err(); err != nil {
+		// The wait ended at the same edge as cancellation. Return the
+		// usage slot before surfacing the context error: a canceled
+		// rotation must not leave a lease behind or start a POST.
+		release.release()
+		return nil, err
+	}
+	state := &packetUploadClient{
+		release:           release,
+		generationStart:   startGeneration,
+		generationPending: true,
+	}
+	u.uploadClients[state] = struct{}{}
+	return state, nil
 }
 
 // confirmUploadGeneration acknowledges the epoch a replacement client was

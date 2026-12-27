@@ -117,7 +117,7 @@ func TestRedialTriggersAndXmuxBlindness(t *testing.T) {
 			server := newCountingH2CServer(t)
 			client := redialTestClient(t, server, xmuxConfig{})
 
-			pooled, _ := client.xmux.get()
+			pooled, _ := client.xmux.getUnreserved()
 			if err := tryPost(client, pooled); err != nil {
 				t.Fatalf("first request: %v", err)
 			}
@@ -130,7 +130,7 @@ func TestRedialTriggersAndXmuxBlindness(t *testing.T) {
 			// transport dial again.
 			deadline := time.Now().Add(writeFreeBudget)
 			for server.listener.count() < testCase.wantAccepts && time.Now().Before(deadline) {
-				next, _ := client.xmux.get()
+				next, _ := client.xmux.getUnreserved()
 				_ = tryPost(client, next)
 				if server.listener.count() >= testCase.wantAccepts {
 					break
@@ -155,7 +155,7 @@ func TestRequestBudgetSurvivesARedial(t *testing.T) {
 	server := newCountingH2CServer(t)
 	client := redialTestClient(t, server, xmuxConfig{hMaxRequestTimes: intRange{3, 3}})
 
-	pooled, _ := client.xmux.get()
+	pooled, _ := client.xmux.getUnreserved()
 	if err := tryPost(client, pooled); err != nil {
 		t.Fatalf("first request: %v", err)
 	}
@@ -201,7 +201,7 @@ func TestRetireSuspectAfterARedialDoesNotResurrectTheOldPath(t *testing.T) {
 	server := newCountingH2CServer(t)
 	client := redialTestClient(t, server, xmuxConfig{})
 
-	pooled, _ := client.xmux.get()
+	pooled, _ := client.xmux.getUnreserved()
 	if err := tryPost(client, pooled); err != nil {
 		t.Fatalf("first request: %v", err)
 	}
@@ -221,7 +221,7 @@ func TestRetireSuspectAfterARedialDoesNotResurrectTheOldPath(t *testing.T) {
 
 	client.xmux.RetireSuspect()
 
-	replacement, _ := client.xmux.get()
+	replacement, _ := client.xmux.getUnreserved()
 	if replacement == pooled {
 		t.Fatal("RetireSuspect handed the retired pooled connection to a new stream")
 	}
@@ -254,7 +254,7 @@ func TestRedialCostsOneHandshake(t *testing.T) {
 	server := newCountingH2CServer(t)
 	client := redialTestClient(t, server, xmuxConfig{})
 
-	pooled, _ := client.xmux.get()
+	pooled, _ := client.xmux.getUnreserved()
 	if err := tryPost(client, pooled); err != nil {
 		t.Fatalf("first request: %v", err)
 	}
@@ -269,7 +269,7 @@ func TestRedialCostsOneHandshake(t *testing.T) {
 	// Retire the pooled connection and time the first request on its replacement:
 	// that is one dial plus one handshake, the same work a redial does.
 	client.xmux.RetireSuspect()
-	replacement, _ := client.xmux.get()
+	replacement, _ := client.xmux.getUnreserved()
 	if replacement == pooled {
 		t.Fatal("RetireSuspect handed the retired pooled connection back")
 	}

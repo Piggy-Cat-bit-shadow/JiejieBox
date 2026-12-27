@@ -64,7 +64,7 @@ func testRequest(t *testing.T) *http.Request {
 // and tears the failed one down.
 func TestBreakerTripsAndEvicts(t *testing.T) {
 	manager, conns := poolOf(t, xmuxConfig{maxConcurrency: intRange{4, 4}})
-	client, _ := manager.get()
+	client, _ := manager.getUnreserved()
 	for i := int32(0); i < xmuxBreakerThreshold; i++ {
 		if cause := client.evictCause(); cause != "" {
 			t.Fatalf("evictCause before threshold = %q", cause)
@@ -75,7 +75,7 @@ func TestBreakerTripsAndEvicts(t *testing.T) {
 		t.Fatalf("evictCause after threshold = %q, want failing", cause)
 	}
 	manager.resetBackoff() // isolate eviction from the backoff gate
-	replacement, _ := manager.get()
+	replacement, _ := manager.getUnreserved()
 	if replacement == client {
 		t.Fatal("get() returned the failing connection")
 	}
@@ -88,7 +88,7 @@ func TestBreakerTripsAndEvicts(t *testing.T) {
 // between starts the count over.
 func TestBreakerSuccessResetsStreak(t *testing.T) {
 	manager, _ := poolOf(t, xmuxConfig{})
-	client, _ := manager.get()
+	client, _ := manager.getUnreserved()
 	client.noteFailure()
 	client.noteFailure()
 	client.noteSuccess()
@@ -138,19 +138,19 @@ func TestBackoffGatesOnlyEmptyPool(t *testing.T) {
 
 	manager, _ := poolOf(t, xmuxConfig{maxConcurrency: intRange{4, 4}})
 	manager.noteBreakerTrip()
-	client, wait := manager.get()
+	client, wait := manager.getUnreserved()
 	if client != nil || wait <= 0 {
 		t.Fatalf("empty pool in window: got (%v, %s), want (nil, >0)", client, wait)
 	}
 	// The window elapses: opening is allowed again.
 	timeNow = func() time.Time { return base.Add(xmuxBackoffInitial + time.Millisecond) }
-	client, _ = manager.get()
+	client, _ = manager.getUnreserved()
 	if client == nil {
 		t.Fatal("get() still blocked after the window elapsed")
 	}
 	// A live pooled connection is handed out even inside a fresh window.
 	manager.noteBreakerTrip()
-	pooled, wait := manager.get()
+	pooled, wait := manager.getUnreserved()
 	if pooled != client || wait != 0 {
 		t.Fatalf("live connection not handed out inside window: (%v, %s)", pooled, wait)
 	}
@@ -169,6 +169,8 @@ func TestGetContextWaitsOutWindow(t *testing.T) {
 	if err != nil || client == nil {
 		t.Fatalf("getContext = (%v, %v), want client", client, err)
 	}
+	// getContext counts the stream on the returned client (R2-09).
+	newXmuxRelease(client).release()
 
 	manager2, _ := poolOf(t, xmuxConfig{})
 	manager2.noteBreakerTrip()
@@ -187,7 +189,7 @@ func TestRoundTripFeedsBreaker(t *testing.T) {
 		statuses: []int{0, http.StatusBadGateway, http.StatusOK},
 	}
 	manager := singleTransportXmux(rt)
-	client, _ := manager.get()
+	client, _ := manager.getUnreserved()
 
 	client.roundTrip(testRequest(t)) // transport error
 	if got := client.consecFails.Load(); got != 1 {
@@ -209,7 +211,7 @@ func TestRoundTripFeedsBreaker(t *testing.T) {
 // success, remote error = failure, EOF and locally-initiated teardown = neutral.
 func TestNoteReadClassification(t *testing.T) {
 	manager, _ := poolOf(t, xmuxConfig{})
-	client, _ := manager.get()
+	client, _ := manager.getUnreserved()
 	client.noteFailure()
 	breaker := connBreaker{xmux: newXmuxRelease(client)}
 
@@ -278,7 +280,7 @@ func TestRoundTripLocalCancelIsNeutral(t *testing.T) {
 				errs[i] = test.err
 			}
 			manager := singleTransportXmux(&failingRT{errs: errs})
-			client, _ := manager.get()
+			client, _ := manager.getUnreserved()
 			for i := int32(0); i < test.calls; i++ {
 				if _, err := client.roundTrip(testRequest(t)); !errors.Is(err, test.err) {
 					t.Fatalf("roundTrip err = %v, want %v", err, test.err)

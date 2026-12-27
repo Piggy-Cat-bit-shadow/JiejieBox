@@ -68,7 +68,7 @@ func TestPacketUpDialPreCancelledContextFailsDial(t *testing.T) {
 	// Warm the pool so the dial takes the already-reusable branch, where
 	// getContext has nothing to wait on and therefore cannot observe the cancel
 	// by itself.
-	warm, _ := client.xmux.get()
+	warm, _ := client.xmux.getUnreserved()
 	warm.addOpenUsage(1)
 	warm.addOpenUsage(-1)
 

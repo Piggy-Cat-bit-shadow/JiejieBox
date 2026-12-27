@@ -187,7 +187,7 @@ func TestHideQUICError(t *testing.T) {
 func TestHTTP3BreakerClassification(t *testing.T) {
 	transport := &failingRT{errs: []error{context.Canceled, &http3.Error{Remote: true, ErrorCode: http3.ErrCodeInternalError}}}
 	manager := singleTransportXmux(transport)
-	client, _ := manager.get()
+	client, _ := manager.getUnreserved()
 	client.roundTrip(testRequest(t))
 	if fails := client.consecFails.Load(); fails != 0 {
 		t.Fatalf("context.Canceled counted: consecFails = %d", fails)

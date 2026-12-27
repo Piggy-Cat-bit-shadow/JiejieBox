@@ -132,7 +132,7 @@ func round26DialPacketWithSetup(t *testing.T, config xmuxConfig, factory *round2
 	if setup != nil {
 		setup(client)
 	}
-	first, _ := manager.get()
+	first, _ := manager.getUnreserved()
 	if first == nil || !first.acquireUsage() {
 		t.Fatal("could not acquire the initial pooled client")
 	}

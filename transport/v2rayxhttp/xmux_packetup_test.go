@@ -82,7 +82,7 @@ func TestPacketUpUploadsCountAgainstRequestLimit(t *testing.T) {
 	// Four requests allowed: the download GET plus three upload POSTs.
 	client.xmux.config.hMaxRequestTimes = intRange{4, 4}
 
-	xmuxClient, _ := client.xmux.get()
+	xmuxClient, _ := client.xmux.getUnreserved()
 	xmuxClient.addOpenUsage(1)
 	conn, err := client.dialPacketUp(context.Background(), "session", xmuxClient, newXmuxRelease(xmuxClient))
 	if err != nil {

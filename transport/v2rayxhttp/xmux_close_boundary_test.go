@@ -18,7 +18,7 @@ func TestXmuxDoesNotOpenAConnectionAfterClose(t *testing.T) {
 	manager, opened := poolOf(t, xmuxConfig{maxConcurrency: intRange{4, 4}})
 	manager.Close()
 
-	client, wait := manager.get()
+	client, wait := manager.getUnreserved()
 	if client != nil || wait != 0 {
 		t.Fatalf("get after Close returned client=%v wait=%v, want the closed-pool signal", client, wait)
 	}
@@ -38,7 +38,7 @@ func TestXmuxCloseRacingDialsLeavesNoConnectionUnclosed(t *testing.T) {
 		go func() {
 			defer wg.Done()
 			for attempt := 0; attempt < 32; attempt++ {
-				manager.get()
+				manager.getUnreserved()
 			}
 		}()
 	}
@@ -52,7 +52,7 @@ func TestXmuxCloseRacingDialsLeavesNoConnectionUnclosed(t *testing.T) {
 		}
 	}
 	// And after everything settled, the pool stays closed.
-	if client, _ := manager.get(); client != nil {
+	if client, _ := manager.getUnreserved(); client != nil {
 		t.Fatal("the pool re-opened after Close settled")
 	}
 }

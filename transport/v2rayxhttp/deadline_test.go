@@ -129,7 +129,7 @@ type dialResult struct {
 // dial parks until the raise, so a test that drives the raise itself must not
 // call it inline.
 func dialStreamOneAsync(ctx context.Context, client *Client) (<-chan dialResult, *xmuxClient) {
-	xc, _ := client.xmux.get()
+	xc, _ := client.xmux.getUnreserved()
 	xc.addOpenUsage(1)
 	done := make(chan dialResult, 1)
 	go func() {
@@ -147,7 +147,7 @@ func TestStreamOneWriteDeadlineUnblocksWrite(t *testing.T) {
 	defer transport.Close()
 	client := streamOneClient(t, transport)
 
-	xc, _ := client.xmux.get()
+	xc, _ := client.xmux.getUnreserved()
 	conn, err := client.dialStreamOne(context.Background(), "", xc, newXmuxRelease(xc))
 	if err != nil {
 		t.Fatalf("dialStreamOne: %v", err)
@@ -235,7 +235,7 @@ func TestStreamOneCancelAfterStreamUpKeepsConnAlive(t *testing.T) {
 	client := streamOneClient(t, &liveTransport{body: bodyReader})
 
 	ctx, cancel := context.WithCancel(context.Background())
-	xc, _ := client.xmux.get()
+	xc, _ := client.xmux.getUnreserved()
 	conn, err := client.dialStreamOne(ctx, "", xc, newXmuxRelease(xc))
 	if err != nil {
 		t.Fatalf("dialStreamOne: %v", err)

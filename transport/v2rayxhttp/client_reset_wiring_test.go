@@ -28,9 +28,9 @@ func TestClientResetIsTheNetworkChangeAction(t *testing.T) {
 	manager, conns := poolOf(t, xmuxConfig{maxConcurrency: intRange{1, 1}})
 	client := &Client{xmux: manager}
 
-	busy, _ := manager.get()
+	busy, _ := manager.getUnreserved()
 	busy.addOpenUsage(1)
-	idle, _ := manager.get()
+	idle, _ := manager.getUnreserved()
 	require.NotSame(t, busy, idle, "the fixture needs two connections: one busy, one idle")
 	require.Len(t, conns(), 2)
 	generationBefore := manager.generation
@@ -46,7 +46,7 @@ func TestClientResetIsTheNetworkChangeAction(t *testing.T) {
 	// The pool starts a new generation: a new stream dials a fresh connection instead of the one that
 	// carried the old network.
 	require.Greater(t, manager.generation, generationBefore, "the reset did not start a new pool generation")
-	next, _ := manager.get()
+	next, _ := manager.getUnreserved()
 	require.NotSame(t, busy, next, "the reset handed a pre-change connection to a new stream")
 	require.Len(t, conns(), 3, "the post-change stream did not dial a fresh connection")
 

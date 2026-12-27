@@ -78,7 +78,7 @@ func poolOf(t *testing.T, config xmuxConfig) (*xmuxManager, func() []*fakeXmuxCo
 // count raised on an already-released transport; DialContext then selects another client.
 func TestXmuxRetiredConnectionCannotBeRevived(t *testing.T) {
 	manager, conns := poolOf(t, xmuxConfig{maxConcurrency: intRange{4, 4}})
-	client, _ := manager.get()
+	client, _ := manager.getUnreserved()
 	if !client.acquireUsage() {
 		t.Fatal("a live connection must accept a usage reservation")
 	}
@@ -106,9 +106,9 @@ func TestXmuxRetiredConnectionCannotBeRevived(t *testing.T) {
 // the whole feature is a no-op.
 func TestXmuxReusesConnection(t *testing.T) {
 	manager, conns := poolOf(t, xmuxConfig{maxConcurrency: intRange{4, 4}})
-	first, _ := manager.get()
+	first, _ := manager.getUnreserved()
 	first.addOpenUsage(1)
-	second, _ := manager.get()
+	second, _ := manager.getUnreserved()
 	if first != second {
 		t.Fatal("second stream opened a new connection while the first had concurrency to spare")
 	}
@@ -121,9 +121,9 @@ func TestXmuxReusesConnection(t *testing.T) {
 // the next stream needs a new connection.
 func TestXmuxConcurrencyLimit(t *testing.T) {
 	manager, conns := poolOf(t, xmuxConfig{maxConcurrency: intRange{1, 1}})
-	first, _ := manager.get()
+	first, _ := manager.getUnreserved()
 	first.addOpenUsage(1)
-	second, _ := manager.get()
+	second, _ := manager.getUnreserved()
 	if first == second {
 		t.Fatal("a second stream joined a connection already at max_concurrency=1")
 	}
@@ -136,12 +136,12 @@ func TestXmuxConcurrencyLimit(t *testing.T) {
 // opens a new connection; past that it reuses.
 func TestXmuxMaxConnections(t *testing.T) {
 	manager, conns := poolOf(t, xmuxConfig{maxConnections: intRange{2, 2}})
-	manager.get()
-	manager.get()
+	manager.getUnreserved()
+	manager.getUnreserved()
 	if got := len(conns()); got != 2 {
 		t.Fatalf("opened %d connections while below max_connections, want 2", got)
 	}
-	manager.get()
+	manager.getUnreserved()
 	if got := len(conns()); got != 2 {
 		t.Fatalf("opened %d connections, want the pool to stop at max_connections=2", got)
 	}
@@ -153,9 +153,9 @@ func TestXmuxMaxConnections(t *testing.T) {
 func TestXmuxEviction(t *testing.T) {
 	t.Run("closed", func(t *testing.T) {
 		manager, conns := poolOf(t, xmuxConfig{maxConcurrency: intRange{4, 4}})
-		first, _ := manager.get()
+		first, _ := manager.getUnreserved()
 		conns()[0].kill()
-		if second, _ := manager.get(); first == second {
+		if second, _ := manager.getUnreserved(); first == second {
 			t.Fatal("a dead connection was handed out again")
 		}
 	})
@@ -165,8 +165,8 @@ func TestXmuxEviction(t *testing.T) {
 			maxConcurrency: intRange{4, 4},
 			cMaxReuseTimes: intRange{1, 1},
 		})
-		first, _ := manager.get()
-		if second, _ := manager.get(); first == second {
+		first, _ := manager.getUnreserved()
+		if second, _ := manager.getUnreserved(); first == second {
 			t.Fatal("connection was handed out past c_max_reuse_times")
 		}
 	})
@@ -175,10 +175,10 @@ func TestXmuxEviction(t *testing.T) {
 			maxConcurrency:   intRange{4, 4},
 			hMaxRequestTimes: intRange{2, 2},
 		})
-		first, _ := manager.get()
+		first, _ := manager.getUnreserved()
 		first.takeRequest()
 		first.takeRequest()
-		if second, _ := manager.get(); first == second {
+		if second, _ := manager.getUnreserved(); first == second {
 			t.Fatal("connection was handed out past h_max_request_times")
 		}
 	})
@@ -187,10 +187,10 @@ func TestXmuxEviction(t *testing.T) {
 			maxConcurrency:   intRange{4, 4},
 			hMaxReusableSecs: intRange{1, 1},
 		})
-		first, _ := manager.get()
+		first, _ := manager.getUnreserved()
 		restore := freezeTime(t, time.Now().Add(2*time.Second))
 		defer restore()
-		if second, _ := manager.get(); first == second {
+		if second, _ := manager.getUnreserved(); first == second {
 			t.Fatal("connection was handed out past h_max_reusable_secs")
 		}
 	})
@@ -201,7 +201,7 @@ func TestXmuxEviction(t *testing.T) {
 // owed to the last stream that leaves.
 func TestXmuxDeferredClose(t *testing.T) {
 	manager, conns := poolOf(t, xmuxConfig{maxConcurrency: intRange{4, 4}})
-	client, _ := manager.get()
+	client, _ := manager.getUnreserved()
 	client.addOpenUsage(1)
 
 	client.close()
@@ -220,7 +220,7 @@ func TestXmuxDeferredClose(t *testing.T) {
 // would drive openUsage negative and the connection would never be torn down.
 func TestXmuxReleaseIsIdempotent(t *testing.T) {
 	manager, conns := poolOf(t, xmuxConfig{maxConcurrency: intRange{4, 4}})
-	client, _ := manager.get()
+	client, _ := manager.getUnreserved()
 	client.addOpenUsage(1)
 	release := newXmuxRelease(client)
 
@@ -249,7 +249,7 @@ func TestXmuxReleaseNilIsSafe(t *testing.T) {
 // streams that are still running, for the same reason eviction must not.
 func TestXmuxManagerCloseKeepsLiveStreams(t *testing.T) {
 	manager, conns := poolOf(t, xmuxConfig{maxConcurrency: intRange{4, 4}})
-	client, _ := manager.get()
+	client, _ := manager.getUnreserved()
 	client.addOpenUsage(1)
 
 	manager.Close()
@@ -273,9 +273,9 @@ func TestXmuxEventLog(t *testing.T) {
 	manager.onEvent = func(format string, args ...any) {
 		events = append(events, format)
 	}
-	manager.get()
+	manager.getUnreserved()
 	conns()[0].kill()
-	manager.get()
+	manager.getUnreserved()
 
 	var opened, evicted int
 	for _, event := range events {

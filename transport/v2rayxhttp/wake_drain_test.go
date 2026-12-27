@@ -27,7 +27,7 @@ import (
 func TestRetireSuspectDrainsABusyConnectionAndKeepsItsStream(t *testing.T) {
 	t.Parallel()
 	manager, conns := poolOf(t, xmuxConfig{maxConcurrency: intRange{4, 4}})
-	busy, _ := manager.get()
+	busy, _ := manager.getUnreserved()
 	busy.addOpenUsage(1)
 
 	manager.RetireSuspect()
@@ -40,7 +40,7 @@ func TestRetireSuspectDrainsABusyConnectionAndKeepsItsStream(t *testing.T) {
 
 	// And the next stream does NOT get it. This is the reported failure: a new flow multiplexed onto a
 	// session whose path the sleep may have killed.
-	next, _ := manager.get()
+	next, _ := manager.getUnreserved()
 	require.NotSame(t, busy, next, "the pool handed a pre-boundary connection to a stream after the boundary")
 	require.Len(t, conns(), 2, "the post-boundary stream did not dial a fresh connection")
 	require.Zero(t, conns()[1].closes(), "the fresh connection was closed before it carried anything")
@@ -58,7 +58,7 @@ func TestRetireSuspectDrainsABusyConnectionAndKeepsItsStream(t *testing.T) {
 func TestRetireSuspectClosesIdleConnectionsImmediately(t *testing.T) {
 	t.Parallel()
 	manager, conns := poolOf(t, xmuxConfig{maxConcurrency: intRange{4, 4}})
-	idle, _ := manager.get()
+	idle, _ := manager.getUnreserved()
 	idle.addOpenUsage(1)
 	idle.addOpenUsage(-1) // the stream ended: the connection is pooled and idle
 
@@ -78,7 +78,7 @@ func TestRetireSuspectWithNoDemandOpensNothing(t *testing.T) {
 	manager.RetireSuspect()
 	require.Empty(t, conns(), "a boundary opened connections on an empty pool")
 
-	busy, _ := manager.get()
+	busy, _ := manager.getUnreserved()
 	busy.addOpenUsage(1)
 	manager.RetireSuspect()
 	require.Len(t, conns(), 1, "the boundary opened a connection with no demand behind it")
@@ -123,13 +123,13 @@ func TestRetireSuspectIsIdempotentAndCheapForRepeatedBoundaries(t *testing.T) {
 func TestRetireSuspectNodesNotPoisonThePostBoundaryPool(t *testing.T) {
 	t.Parallel()
 	manager, conns := poolOf(t, xmuxConfig{maxConcurrency: intRange{4, 4}})
-	busy, _ := manager.get()
+	busy, _ := manager.getUnreserved()
 	busy.addOpenUsage(1)
 
 	manager.RetireSuspect()
 
 	// The first stream after the boundary dials a fresh connection, as it must.
-	next, _ := manager.get()
+	next, _ := manager.getUnreserved()
 	require.NotSame(t, busy, next, "the pool handed a pre-boundary connection to a stream after the boundary")
 	require.Len(t, conns(), 2)
 	next.addOpenUsage(1)
@@ -139,7 +139,7 @@ func TestRetireSuspectNodesNotPoisonThePostBoundaryPool(t *testing.T) {
 	next.addOpenUsage(-1)
 	require.Zero(t, conns()[1].closes(),
 		"a post-boundary connection was torn down instead of returning to the pool")
-	reused, _ := manager.get()
+	reused, _ := manager.getUnreserved()
 	require.Same(t, next, reused, "the post-boundary connection was not returned to the pool")
 
 	// Meanwhile the drained connection is retired exactly once, when its own last stream leaves.
@@ -154,7 +154,7 @@ func TestRetireSuspectNodesNotPoisonThePostBoundaryPool(t *testing.T) {
 func TestRetireSuspectDoesNotPoisonTheBreaker(t *testing.T) {
 	t.Parallel()
 	manager, _ := poolOf(t, xmuxConfig{maxConcurrency: intRange{4, 4}})
-	busy, _ := manager.get()
+	busy, _ := manager.getUnreserved()
 	busy.addOpenUsage(1)
 
 	manager.RetireSuspect()
@@ -175,19 +175,19 @@ func TestRetireSuspectDoesNotPoisonTheBreaker(t *testing.T) {
 func TestATrimStillLeavesABusyConnectionPooled(t *testing.T) {
 	t.Parallel()
 	manager, conns := poolOf(t, xmuxConfig{maxConcurrency: intRange{4, 4}})
-	busy, _ := manager.get()
+	busy, _ := manager.getUnreserved()
 	busy.addOpenUsage(1)
 
 	manager.CloseIdleConnections()
 
 	require.False(t, busy.draining.Load(), "a trim marked a connection as refusing new work")
-	next, _ := manager.get()
+	next, _ := manager.getUnreserved()
 	require.Same(t, busy, next, "a trim made the next stream dial: the trim became a reconnect trigger")
 	require.Len(t, conns(), 1)
 
 	// And the boundary, on the same pool and the same connection, refuses it.
 	manager.RetireSuspect()
-	after, _ := manager.get()
+	after, _ := manager.getUnreserved()
 	require.NotSame(t, busy, after, "the boundary did not refuse the pre-boundary connection")
 	require.Len(t, conns(), 2)
 }
@@ -209,12 +209,12 @@ func TestTheAdapterCapabilitiesReachThePool(t *testing.T) {
 		"the transport does not expose the reuse-boundary capability the walk looks for")
 	require.Implements(t, (*adapter.IdleConnectionKeeper)(nil), client)
 
-	busy, _ := manager.get()
+	busy, _ := manager.getUnreserved()
 	busy.addOpenUsage(1)
 
 	client.RetireSuspect()
 
-	next, _ := manager.get()
+	next, _ := manager.getUnreserved()
 	require.NotSame(t, busy, next,
 		"Client.RetireSuspect did not reach the pool: a pre-boundary connection was handed out again")
 	require.Len(t, conns(), 2)
@@ -225,7 +225,7 @@ func TestTheAdapterCapabilitiesReachThePool(t *testing.T) {
 
 	// And the trim entry point still does what the trim must: it releases idle connections without
 	// refusing new work on a busy one.
-	trimmed, _ := manager.get()
+	trimmed, _ := manager.getUnreserved()
 	trimmed.addOpenUsage(1)
 	client.CloseIdleConnections()
 	require.False(t, trimmed.draining.Load(), "Client.CloseIdleConnections refused new work: it is the trim")
