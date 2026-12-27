@@ -157,7 +157,6 @@ func TestR246LateManualResultCannotOverwriteReplacementDisplay(t *testing.T) {
 	release := make(chan struct{})
 	var releaseOnce sync.Once
 	releaseProbe := func() { releaseOnce.Do(func() { close(release) }) }
-	defer releaseProbe()
 
 	target := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		select {
@@ -168,6 +167,9 @@ func TestR246LateManualResultCannotOverwriteReplacementDisplay(t *testing.T) {
 		w.WriteHeader(http.StatusNoContent)
 	}))
 	defer target.Close()
+	// Registered after target.Close so it runs first (defers are LIFO): an early assertion
+	// failure must unblock the handler before httptest.Server.Close waits for it.
+	defer releaseProbe()
 
 	server, storage := r246NewServer()
 	request := r246DelayRequest(t, target.URL+"/generate_204")
@@ -214,7 +216,6 @@ func TestR246OlderManualProbeCannotOverwriteNewerDisplay(t *testing.T) {
 	release := make(chan struct{})
 	var releaseOnce sync.Once
 	releaseProbe := func() { releaseOnce.Do(func() { close(release) }) }
-	defer releaseProbe()
 
 	slow := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		select {
@@ -225,6 +226,9 @@ func TestR246OlderManualProbeCannotOverwriteNewerDisplay(t *testing.T) {
 		w.WriteHeader(http.StatusNoContent)
 	}))
 	defer slow.Close()
+	// Registered after slow.Close so it runs first (defers are LIFO): an early assertion
+	// failure must unblock the handler before httptest.Server.Close waits for it.
+	defer releaseProbe()
 
 	var newerRequests atomic.Int32
 	newer := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
