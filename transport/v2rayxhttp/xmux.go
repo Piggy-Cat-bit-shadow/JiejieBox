@@ -424,10 +424,13 @@ type xmuxManager struct {
 	// is the moment before which get() refuses to OPEN a transport (an existing
 	// pooled connection is still handed out freely). backoffArmed mirrors
 	// "delay != 0" atomically so resetBackoff on every successful read stays a
-	// single atomic load in the healthy case. All under m.access except the gate.
+	// single atomic load in the healthy case; backoffOver, made by the first trip
+	// and closed by the reset, wakes the dials waiting out a window. All under
+	// m.access except the gate.
 	backoffDelay time.Duration
 	blockedUntil time.Time
 	backoffArmed atomic.Bool
+	backoffOver  chan struct{}
 }
 
 // xmuxPoolStats is a consistent snapshot of the pool's OWN inventory: entries it created, holds, is
@@ -522,6 +525,7 @@ func (m *xmuxManager) noteBreakerTrip() {
 	m.access.Lock()
 	if m.backoffDelay == 0 {
 		m.backoffDelay = xmuxBackoffInitial
+		m.backoffOver = make(chan struct{})
 	} else if m.backoffDelay *= 2; m.backoffDelay > xmuxBackoffCap {
 		m.backoffDelay = xmuxBackoffCap
 	}
@@ -538,11 +542,46 @@ func (m *xmuxManager) resetBackoff() {
 		return
 	}
 	m.access.Lock()
+	if m.backoffDelay == 0 { // another stream's success got here first
+		m.access.Unlock()
+		return
+	}
 	m.backoffDelay = 0
 	m.blockedUntil = time.Time{}
 	m.backoffArmed.Store(false)
+	if m.backoffOver != nil {
+		close(m.backoffOver)
+	}
 	m.access.Unlock()
 	m.logf("xmux: breaker backoff reset")
+}
+
+// openLocked opens a connection unless the breaker's backoff window forbids it,
+// in which case it returns (nil, remaining wait). An opening inside an armed
+// backoff starts the next window: until a genuine success one window buys one
+// transport, however many connections the pool is short of. lx: SPEC 076.
+//
+// Caller must hold m.access.
+func (m *xmuxManager) openLocked() (*xmuxClient, time.Duration) {
+	if m.backoffDelay > 0 {
+		now := timeNow()
+		if wait := m.blockedUntil.Sub(now); wait > 0 {
+			return nil, wait
+		}
+		m.blockedUntil = now.Add(m.backoffDelay)
+	}
+	return m.newClientLocked(), 0
+}
+
+// backoffSignal returns the channel closed when the armed backoff is reset;
+// nil when it is not armed.
+func (m *xmuxManager) backoffSignal() <-chan struct{} {
+	m.access.Lock()
+	defer m.access.Unlock()
+	if m.backoffDelay == 0 {
+		return nil
+	}
+	return m.backoffOver
 }
 
 func newXmuxManager(config xmuxConfig, newConn func() xmuxConn) *xmuxManager {
@@ -738,7 +777,8 @@ func (c *xmuxClient) evictCause() string {
 // new-transport backoff window when opening one is required (lx: SPEC 076). A
 // pooled connection is returned without waiting; only the open-a-transport
 // path is throttled, so the dial storm the breaker exists for is damped while
-// healthy reuse stays untouched. The returned client already owns one
+// healthy reuse stays untouched. A genuine success on any stream ends the wait.
+// The returned client already owns one
 // live-stream slot (R2-09); give it back through newXmuxRelease.
 func (m *xmuxManager) getContext(ctx context.Context) (*xmuxClient, error) {
 	for {
@@ -752,18 +792,24 @@ func (m *xmuxManager) getContext(ctx context.Context) (*xmuxClient, error) {
 		if wait == 0 {
 			return nil, E.New("v2ray-xhttp: connection pool is closed")
 		}
+		reset := m.backoffSignal()
+		if reset == nil && !m.backoffArmed.Load() { // disarmed since get
+			continue
+		}
 		timer := time.NewTimer(wait)
 		select {
 		case <-ctx.Done():
 			timer.Stop()
 			return nil, ctx.Err()
+		case <-reset:
+			timer.Stop()
 		case <-timer.C:
 		}
 	}
 }
 
 // get returns a connection for a new stream, opening one when the pool cannot
-// serve it — unless the pool is empty inside the breaker's backoff window, in
+// serve it — unless that opening falls inside the breaker's backoff window, in
 // which case it returns (nil, remaining wait) and the caller must wait and
 // retry (lx: SPEC 076; getContext does exactly that).
 //
@@ -840,20 +886,17 @@ func (m *xmuxManager) getUnreservedLocked() (*xmuxClient, time.Duration) {
 	m.pruneDetachedLocked()
 
 	if len(m.clients) == 0 {
-		// lx: SPEC 076 — the only backoff-gated branch: an empty pool during the
-		// window means the breaker just retired everything, and opening straight
-		// away is what the dial storm is made of. The non-empty branches below
-		// stay ungated: they only run when a live connection exists, and stalling
-		// healthy dials over trailing errors would be worse than one extra conn.
-		if m.backoffArmed.Load() {
-			if wait := m.blockedUntil.Sub(timeNow()); wait > 0 {
-				return nil, wait
-			}
-		}
-		return m.newClientLocked(), 0
+		return m.openLocked()
 	}
 	if m.connections > 0 && len(m.clients) < m.connections {
-		return m.newClientLocked(), 0
+		// lx: SPEC 076 — every opening goes through openLocked, the breaker's
+		// gate: opening straight away after a trip is what the dial storm is
+		// made of. A pool merely short of max_connections does not make the dial
+		// wait — it rides a live connection until the window allows another
+		// transport.
+		if client, _ := m.openLocked(); client != nil {
+			return client, 0
+		}
 	}
 
 	candidates := m.clients
@@ -866,7 +909,7 @@ func (m *xmuxManager) getUnreservedLocked() (*xmuxClient, time.Duration) {
 		}
 	}
 	if len(candidates) == 0 {
-		return m.newClientLocked(), 0
+		return m.openLocked()
 	}
 
 	client := candidates[randIntn(len(candidates))]

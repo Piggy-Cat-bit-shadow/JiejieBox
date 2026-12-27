@@ -309,32 +309,43 @@ func TestR3XMUXReleaseIdempotentAfterHandout(t *testing.T) {
 	}
 }
 
-// TestR3XMUXFullLoadOpensFreshAndKeepsHealthyReuseUngated pins the load and
-// backoff semantics around the counted handout: at the limit the next stream
-// gets a fresh connection immediately (a non-empty pool is not behind the
-// empty-pool backoff gate), while a connection with concurrency to spare is
-// still reused without waiting inside a backoff window.
-func TestR3XMUXFullLoadOpensFreshAndKeepsHealthyReuseUngated(t *testing.T) {
+// TestR3XMUXFullLoadWaitsOutBackoffAndKeepsHealthyReuseUngated pins the load
+// and backoff semantics around the counted handout: at the limit the next
+// stream is an opening and waits out an armed backoff (a non-empty pool is
+// behind the gate too, R2-35), while a connection with concurrency to spare is
+// still reused without waiting inside a backoff window. A genuine success
+// disarms the backoff and lets the full-load opening through at once.
+func TestR3XMUXFullLoadWaitsOutBackoffAndKeepsHealthyReuseUngated(t *testing.T) {
 	manager, conns := poolOf(t, xmuxConfig{maxConcurrency: intRange{1, 1}})
 	first, _ := manager.get()
 	if first == nil || first.getOpenUsage() != 1 {
 		t.Fatalf("first handout = %v, openUsage=%d; want live reserved client", first, first.getOpenUsage())
 	}
 	manager.noteBreakerTrip()
-	// The trip arms the empty-pool backoff. The pool is NOT empty: the full
-	// connection cannot take another stream, so opening a fresh one is the
-	// non-gated branch and must not block for the window.
+	// The trip arms the backoff. The pool is NOT empty, but the full connection
+	// cannot take another stream: the next stream would be an opening, so it
+	// waits for the window instead of dialing at once.
 	started := time.Now()
 	second, wait := manager.get()
-	elapsed := time.Since(started)
+	if second != nil || wait <= 0 {
+		t.Fatalf("full-load handout = (%v, %s), want (nil, >0) while the backoff holds the opening", second, wait)
+	}
+	if elapsed := time.Since(started); elapsed >= xmuxBackoffInitial {
+		t.Fatalf("full-load backoff wait blocked for %s inside the window", elapsed)
+	}
+	if got := len(conns()); got != 1 {
+		t.Fatalf("full-load get() opened %d connections inside the backoff window, want 1", got)
+	}
+
+	// A genuine success disarms the backoff: the same full-load opening is
+	// allowed immediately and gets a fresh connection.
+	first.noteSuccess()
+	second, wait = manager.get()
 	if second == nil || wait != 0 {
-		t.Fatalf("full-load handout = (%v, %s), want a fresh client now", second, wait)
+		t.Fatalf("full-load handout after success = (%v, %s), want a fresh client now", second, wait)
 	}
 	if second == first {
 		t.Fatalf("full-load handout reused the client at max_concurrency: openUsage=%d limit=1", first.getOpenUsage())
-	}
-	if elapsed >= xmuxBackoffInitial {
-		t.Fatalf("full-load handout waited %s inside the backoff window", elapsed)
 	}
 	if got := second.getOpenUsage(); got != 1 {
 		t.Fatalf("fresh client openUsage=%d, want 1", got)
