@@ -147,7 +147,11 @@ func (t *Transport) ServerAddresses() []netip.Addr {
 }
 
 func (t *Transport) SearchDomains() []string {
-	return t.configSource.Configuration().Search
+	systemConfig := t.configSource.Configuration()
+	if t.resolved != nil && systemConfig.SystemdResolved {
+		return t.resolved.SearchDomains()
+	}
+	return systemConfig.Search
 }
 
 func (t *Transport) Environment() []string {

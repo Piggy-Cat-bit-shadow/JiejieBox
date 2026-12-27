@@ -68,6 +68,7 @@ type resolvedServerSet struct {
 	signature       []string
 	serverScope     *adapter.Scope
 	serverAddresses []netip.Addr
+	searchDomains   []string
 }
 
 // Match levels of dns_scope_good_domain() in systemd-resolved: a routing or search
@@ -102,6 +103,7 @@ type resolvedScopeSpecification struct {
 	interfaceName  string
 	dnsOverTLSMode string
 	domains        []string
+	searchDomains  []string
 	defaultRoute   bool
 	fallback       bool
 	servers        []resolvedServerSpecification
@@ -255,6 +257,14 @@ func (t *DBusResolvedResolver) ServerAddresses() []netip.Addr {
 		return nil
 	}
 	return serverSet.serverAddresses
+}
+
+func (t *DBusResolvedResolver) SearchDomains() []string {
+	serverSet := t.savedServerSet.Load()
+	if serverSet == nil {
+		return nil
+	}
+	return serverSet.searchDomains
 }
 
 func (t *DBusResolvedResolver) ExchangeAsync(ctx context.Context, message *mDNS.Msg, callback func(response *mDNS.Msg, err error)) {
@@ -520,14 +530,13 @@ func (t *DBusResolvedResolver) checkResolved(ctx context.Context) ([]resolvedSco
 		}
 	}
 	for _, domain := range managerDomains {
-		domainName := mDNS.Fqdn(domain.Domain)
 		if domain.InterfaceIndex == 0 {
-			globalScope.domains = append(globalScope.domains, domainName)
+			globalScope.addDomain(domain)
 			continue
 		}
 		scopeIndex, loaded := linkScopeIndexes[domain.InterfaceIndex]
 		if loaded && scopeIndex >= 0 {
-			linkScopes[scopeIndex].domains = append(linkScopes[scopeIndex].domains, domainName)
+			linkScopes[scopeIndex].addDomain(domain)
 		}
 	}
 	if len(globalScope.servers) == 0 && !slices.ContainsFunc(linkScopes, func(it resolvedScopeSpecification) bool {
@@ -554,32 +563,50 @@ func (t *DBusResolvedResolver) checkResolved(ctx context.Context) ([]resolvedSco
 	return scopeSpecifications, nil
 }
 
+// addDomain records a resolved domain for scope selection. Routing-only domains and the
+// root domain route queries but are not search suffixes.
+func (s *resolvedScopeSpecification) addDomain(domain resolvedManagerDomain) {
+	domainName := mDNS.Fqdn(domain.Domain)
+	s.domains = append(s.domains, domainName)
+	if !domain.RoutingOnly && domainName != "." {
+		s.searchDomains = append(s.searchDomains, domainName)
+	}
+}
+
 func (s resolvedScopeSpecification) equal(other resolvedScopeSpecification) bool {
 	return s.interfaceName == other.interfaceName &&
 		s.dnsOverTLSMode == other.dnsOverTLSMode &&
 		slices.Equal(s.domains, other.domains) &&
+		slices.Equal(s.searchDomains, other.searchDomains) &&
 		s.defaultRoute == other.defaultRoute &&
 		s.fallback == other.fallback &&
 		slices.Equal(s.servers, other.servers)
 }
 
 func (t *DBusResolvedResolver) createResolvedServerSet(scopeSpecifications []resolvedScopeSpecification) (*resolvedServerSet, error) {
+	return buildResolvedServerSet(scopeSpecifications, adapter.NewScope(t.ctx, t.logger), t.createResolvedScope)
+}
+
+func buildResolvedServerSet(scopeSpecifications []resolvedScopeSpecification, serverScope *adapter.Scope, createScope func(*adapter.Scope, resolvedScopeSpecification) (*resolvedScope, error)) (*resolvedServerSet, error) {
 	serverSet := &resolvedServerSet{
 		specifications: scopeSpecifications,
-		serverScope:    adapter.NewScope(t.ctx, t.logger),
+		serverScope:    serverScope,
 	}
 	for _, scopeSpecification := range scopeSpecifications {
-		scope, createErr := t.createResolvedScope(serverSet.serverScope, scopeSpecification)
+		scope, createErr := createScope(serverSet.serverScope, scopeSpecification)
 		if createErr != nil {
 			_ = serverSet.serverScope.Close()
 			return nil, createErr
 		}
 		serverSet.scopes = append(serverSet.scopes, scope)
+		serverSet.searchDomains = append(serverSet.searchDomains, scopeSpecification.searchDomains...)
 		for _, serverSpecification := range scopeSpecification.servers {
 			serverSet.serverAddresses = append(serverSet.serverAddresses, serverSpecification.address)
 			serverSet.signature = append(serverSet.signature, scopeSpecification.interfaceName+"/"+M.SocksaddrFrom(serverSpecification.address, serverSpecification.port).String())
 		}
 	}
+	serverSet.searchDomains = common.Uniq(serverSet.searchDomains)
+	serverSet.signature = append(serverSet.signature, serverSet.searchDomains...)
 	return serverSet, nil
 }
 
@@ -796,7 +823,7 @@ func shouldUpdateResolvedServerSet(signal *dbus.Signal) bool {
 	}
 	for propertyName := range changedProperties {
 		switch propertyName {
-		case "DNS", "DNSEx", "DNSOverTLS":
+		case "DNS", "DNSEx", "DNSOverTLS", "Domains", "FallbackDNS":
 			return true
 		}
 	}
@@ -806,7 +833,7 @@ func shouldUpdateResolvedServerSet(signal *dbus.Signal) bool {
 	}
 	for _, propertyName := range invalidatedProperties {
 		switch propertyName {
-		case "DNS", "DNSEx", "DNSOverTLS":
+		case "DNS", "DNSEx", "DNSOverTLS", "Domains", "FallbackDNS":
 			return true
 		}
 	}
