@@ -168,6 +168,13 @@ type ResidencyLedgerReporter interface {
 	ResidencyLedger() ResidencyLedger
 }
 
+// Reasons the walk itself can state for an Unknown owner without a Note of its own. They are
+// constants so the report text is not invented separately at each renderer.
+const (
+	ResidencyUnknownReasonNoReporter = "owner does not implement adapter.ResidencyLedgerReporter"
+	ResidencyUnknownReasonNoNote     = "owner answered unknown without a note"
+)
+
 // ResidencyObjectCounts is one owner KIND's aggregated object-identity record.
 //
 // Owners and Reporting are the coverage statement the audit asks for: of the owners of this kind
@@ -186,6 +193,11 @@ type ResidencyObjectCounts struct {
 	Owners    int
 	Reporting int
 	Unknown   int
+	// UnknownReasons names, once each, why the Unknown owners could not answer: the owner's own
+	// existing ResidencyLedger.Note, or the fact that it has no ResidencyLedgerReporter. It is
+	// coverage provenance, not a second ledger, and it costs no extra owner walk. Sorted for a
+	// stable rendering.
+	UnknownReasons []string
 	// Estimated counts the reporting owners whose ledger is not exact.
 	Estimated int
 	// MixedUnits is true when the reporting owners of this kind count MORE THAN ONE unit. The flat

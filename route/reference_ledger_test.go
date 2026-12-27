@@ -232,6 +232,26 @@ func TestTheObjectLedgerCountsGenerationsAcrossOwners(t *testing.T) {
 	require.Equal(t, 3, units[0].Generations)
 }
 
+// TestTheObjectLedgerCarriesExistingUnknownReasons preserves the owner's existing Note and the
+// no-reporter branch as concrete reasons instead of a bare Unknown count.
+func TestTheObjectLedgerCarriesExistingUnknownReasons(t *testing.T) {
+	const note = "the dependency owns the objects and exposes no observation interface"
+	first := &ledgerKeeper{
+		reuseTestKeeper: reuseTestKeeper{tag: "note-one"},
+		ledger:          adapter.ResidencyLedger{Answered: false, Note: note},
+	}
+	second := &ledgerKeeper{
+		reuseTestKeeper: reuseTestKeeper{tag: "note-two"},
+		ledger:          adapter.ResidencyLedger{Answered: false, Note: note},
+	}
+	silent := &reuseTestKeeper{tag: "silent"}
+	reference := newLedgerFixture(t, []adapter.Outbound{first, second, silent}, nil)
+	snapshot := reference.ObjectResidencySnapshot()
+	require.Equal(t, 3, snapshot.Outbounds.Unknown)
+	require.Equal(t, []string{adapter.ResidencyUnknownReasonNoReporter, note}, snapshot.Outbounds.UnknownReasons,
+		"each distinct reason once, sorted")
+}
+
 // ledgerDNSTransport is a DNS transport owner that answers with a ledger.
 type ledgerDNSTransport struct {
 	reuseTestDNSTransport

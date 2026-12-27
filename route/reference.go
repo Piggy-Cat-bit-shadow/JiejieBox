@@ -1338,6 +1338,7 @@ func (m *ReferenceManager) ObjectResidencySnapshot() adapter.ResidencyObjectSnap
 		reporter, isReporter := owner.(adapter.ResidencyLedgerReporter)
 		if !isReporter {
 			counts.Unknown++
+			objectResidencyAddUnknownReason(counts, adapter.ResidencyUnknownReasonNoReporter)
 			return
 		}
 		ledger := reporter.ResidencyLedger()
@@ -1345,6 +1346,7 @@ func (m *ReferenceManager) ObjectResidencySnapshot() adapter.ResidencyObjectSnap
 			// An owner that implements the interface but cannot observe its objects is still an
 			// unknown. Reading its zero values as a count is the precise-zero defect.
 			counts.Unknown++
+			objectResidencyAddUnknownReason(counts, ledger.Note)
 			return
 		}
 		counts.Reporting++
@@ -1414,6 +1416,7 @@ func objectResidencyUnitFor(counts *adapter.ResidencyObjectCounts, unit adapter.
 // objectResidencyFinalize orders the unit records and states whether the kind's flat totals span more
 // than one unit. The order is by unit name so two snapshots of the same state render identically.
 func objectResidencyFinalize(counts *adapter.ResidencyObjectCounts) {
+	sort.Strings(counts.UnknownReasons)
 	if len(counts.Units) == 0 {
 		return
 	}
@@ -1421,6 +1424,21 @@ func objectResidencyFinalize(counts *adapter.ResidencyObjectCounts) {
 		return counts.Units[left].Unit < counts.Units[right].Unit
 	})
 	counts.MixedUnits = len(counts.Units) > 1
+}
+
+// objectResidencyAddUnknownReason keeps the existing reason the owner stated. The same Note is
+// usually repeated by every owner of one protocol, so only distinct reasons are kept; the count
+// of Unknown owners is already the adjacent Unknown field.
+func objectResidencyAddUnknownReason(counts *adapter.ResidencyObjectCounts, reason string) {
+	if reason == "" {
+		reason = adapter.ResidencyUnknownReasonNoNote
+	}
+	for _, existing := range counts.UnknownReasons {
+		if existing == reason {
+			return
+		}
+	}
+	counts.UnknownReasons = append(counts.UnknownReasons, reason)
 }
 
 // objectResidencyCountsFor returns the field of the object snapshot that a kind contributes to. The

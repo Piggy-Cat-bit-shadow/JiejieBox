@@ -513,6 +513,7 @@ func objectResidencyCount(count adapter.ResidencyObjectCounts) map[string]any {
 		"owners":             count.Owners,
 		"reportingOwners":    count.Reporting,
 		"unknownOwners":      count.Unknown,
+		"unknownReasons":     append([]string(nil), count.UnknownReasons...),
 		"estimatedOwners":    count.Estimated,
 		"mixedUnits":         count.MixedUnits,
 		"units":              units,

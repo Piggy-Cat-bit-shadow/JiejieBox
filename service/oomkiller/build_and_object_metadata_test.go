@@ -30,9 +30,13 @@ func (r fakeObjectReporter) ObjectResidencySnapshot() adapter.ResidencyObjectSna
 func TestObjectResidencyMetadataReportsStatesCoverageAndTermination(t *testing.T) {
 	reporter := fakeObjectReporter{objects: adapter.ResidencyObjectSnapshot{
 		Outbounds: adapter.ResidencyObjectCounts{
-			Owners:     3,
-			Reporting:  2,
-			Unknown:    1,
+			Owners:    3,
+			Reporting: 2,
+			Unknown:   1,
+			UnknownReasons: []string{
+				adapter.ResidencyUnknownReasonNoReporter,
+				"the dependency owns the objects",
+			},
 			Estimated:  1,
 			Creating:   1,
 			Active:     4,
@@ -51,6 +55,8 @@ func TestObjectResidencyMetadataReportsStatesCoverageAndTermination(t *testing.T
 	require.Equal(t, 3, outbounds["owners"])
 	require.Equal(t, 2, outbounds["reportingOwners"])
 	require.Equal(t, 1, outbounds["unknownOwners"])
+	require.Equal(t, []string{adapter.ResidencyUnknownReasonNoReporter, "the dependency owns the objects"},
+		outbounds["unknownReasons"], "the existing owner reason must reach the report document")
 	require.Equal(t, 1, outbounds["estimatedOwners"])
 	require.Equal(t, uint64(1), outbounds["creating"])
 	require.Equal(t, uint64(4), outbounds["active"])
