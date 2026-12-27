@@ -776,6 +776,14 @@ var xmuxGetContextAfterSample func()
 // live-stream slot (R2-09); give it back through newXmuxRelease.
 func (m *xmuxManager) getContext(ctx context.Context) (*xmuxClient, error) {
 	for {
+		// A cancellation that was already pending must not be overtaken by a
+		// wake from the backoff wait: select may pick a ready reset (or an
+		// elapsed timer) even when ctx.Done is ready too. Re-check before
+		// sampling the pool again, or a canceled waiter could go on to open
+		// a fresh transport for a caller that has already given up.
+		if err := ctx.Err(); err != nil {
+			return nil, err
+		}
 		// getWithBackoffSignal samples the wait and its reset signal in ONE
 		// pool critical section. A reset followed by a shorter re-arm in a
 		// gap after get() would leave this timer sized for a superseded
@@ -801,6 +809,12 @@ func (m *xmuxManager) getContext(ctx context.Context) (*xmuxClient, error) {
 		case <-reset:
 			timer.Stop()
 		case <-timer.C:
+		}
+		// The select can take reset or the timer while ctx.Done is also ready.
+		// Cancellation wins over that wake: report it here, before the next
+		// iteration can observe a disarmed backoff and open a transport.
+		if err := ctx.Err(); err != nil {
+			return nil, err
 		}
 	}
 }

@@ -147,6 +147,85 @@ func TestR3XmuxBackoffGatesFullConcurrency(t *testing.T) {
 	}
 }
 
+// TestR3XmuxBackoffCanceledWaiterResetNeverOpens covers cancel-first then a
+// success reset: the waiter wakes with both ctx.Done and reset ready. A select
+// that takes reset must not turn into a fresh get/open after cancellation: the
+// caller gets context.Canceled and no new transport or pool entry appears.
+func TestR3XmuxBackoffCanceledWaiterResetNeverOpens(t *testing.T) {
+	const trials = 256
+	handed, opened := 0, 0
+	for i := 0; i < trials; i++ {
+		manager, conns := poolOf(t, xmuxConfig{maxConcurrency: intRange{1, 1}})
+		busy, _ := manager.get()
+		if busy == nil {
+			t.Fatal("first get() returned no connection")
+		}
+		manager.noteBreakerTrip()
+		ctx, cancel := context.WithCancel(context.Background())
+		xmuxGetContextAfterSample = func() {
+			cancel()
+			busy.noteSuccess()
+		}
+		got, err := manager.getContext(ctx)
+		xmuxGetContextAfterSample = nil
+		if got != nil {
+			newXmuxRelease(got).release()
+		}
+		if !errors.Is(err, context.Canceled) {
+			handed++
+		}
+		if n := len(conns()); n != 1 {
+			opened++
+		}
+		newXmuxRelease(busy).release()
+		manager.Close()
+		cancel()
+	}
+	if handed != 0 || opened != 0 {
+		t.Fatalf("cancel before reset: %d/%d trials handed out a client instead of context.Canceled, %d/%d opened a fresh transport", handed, trials, opened, trials)
+	}
+}
+
+// TestR3XmuxBackoffCanceledPacketUpDialResetCreatesNoPoolEntry is the caller
+// path for the same race: a packet-up DialContext whose pool waiter is canceled
+// before the success reset must return context.Canceled and leave the pool at
+// its original size (no replacement transport left behind by the rotation).
+func TestR3XmuxBackoffCanceledPacketUpDialResetCreatesNoPoolEntry(t *testing.T) {
+	const trials = 64
+	extra, badErr := 0, 0
+	for i := 0; i < trials; i++ {
+		manager, conns := poolOf(t, xmuxConfig{maxConcurrency: intRange{1, 1}})
+		client := packetUpClient(t, manager)
+		busy, _ := manager.get()
+		if busy == nil {
+			t.Fatal("first get() returned no connection")
+		}
+		manager.noteBreakerTrip()
+		ctx, cancel := context.WithCancel(context.Background())
+		xmuxGetContextAfterSample = func() {
+			cancel()
+			busy.noteSuccess()
+		}
+		conn, err := client.DialContext(ctx)
+		xmuxGetContextAfterSample = nil
+		if conn != nil {
+			conn.Close()
+		}
+		if !errors.Is(err, context.Canceled) {
+			badErr++
+		}
+		if len(conns()) != 1 {
+			extra++
+		}
+		newXmuxRelease(busy).release()
+		manager.Close()
+		cancel()
+	}
+	if extra != 0 || badErr != 0 {
+		t.Fatalf("packet-up cancel before reset: %d/%d trials created an extra pooled transport, %d/%d returned a non-cancel error", extra, trials, badErr, trials)
+	}
+}
+
 // TestR3XmuxBackoffFullConcurrencyWaitCancels: a dial parked on a full pool
 // during the window must still return on context cancellation without opening
 // a transport.
