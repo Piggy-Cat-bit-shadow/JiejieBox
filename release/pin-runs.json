@@ -3364,11 +3364,11 @@
       "repo": "Piggy-Cat-bit-shadow/sing-shadowsocks",
       "branch": "dev",
       "tip": "22b76cd757929c0d5a9e42bb5889a19acb1ec7f0",
-      "pin": "22b76cd75792",
-      "relation": "identical",
+      "pin": "ad597980a2ee",
+      "relation": "ahead",
       "policy": "update",
-      "observed_at": "2026-12-21",
-      "note": "2026-12-21 round26 new fork consume: sing-shadowsocks dev tip 22b76cd75792, pin v0.2.9-0.20261220201244-22b76cd75792 (replayFilter check-add after full header authentication to prevent salt poisoning)."
+      "observed_at": "2026-12-27",
+      "note": "2026-12-27 S69-3 sing-shadowsocks Shadowsocks-2022 padding zero-fill candidate ad597980a2ee (v0.2.9-0.20261227094313-ad597980a2ee) on fork branch v171/up-69-ss-padding, direct child of fork dev 22b76cd757929c0d5a9e42bb5889a19acb1ec7f0 (remote dev observed still 22b76cd75792 and the pin one commit ahead; relation ahead). shadowaead_2022/protocol.go three padding sites (clientConn.writeRequest, clientPacketConn.WritePacket, clientPacketConn.WriteTo) and shadowaead_2022/service.go serverPacketWriter.WritePacket now zero-fill padding via common.Must(...WriteZeroN(paddingLen)) instead of Extend, matching upstream c2a6315dad87046682d3bdf81b6b5ed64a4966f7 four hunks; adds 656-line poisoned-buffer regression tests (3 files +660/-4). Fork replay-salt fix retained. Scope is only this Shadowsocks 2022 padding zero-fill; full #69/UP-01 remains OPEN and real-peer interop was not tested. Root/test pin metadata synchronized for one combined S69-3 Fusion Package review; current testing a0634383d09dd1e614f6016cce6d20887c4fdeb9 has not consumed this pin; exact authorization pending. No release."
     },
     {
       "repo": "Piggy-Cat-bit-shadow/sing-shadowsocks2",

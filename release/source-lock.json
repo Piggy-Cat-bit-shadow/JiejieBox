@@ -97,9 +97,9 @@
     },
     {
       "module": "github.com/sagernet/sing-shadowsocks",
-      "pinned": "22b76cd75792",
+      "pinned": "ad597980a2ee",
       "target": "github.com/Piggy-Cat-bit-shadow/sing-shadowsocks",
-      "version": "v0.2.9-0.20261220201244-22b76cd75792"
+      "version": "v0.2.9-0.20261227094313-ad597980a2ee"
     },
     {
       "module": "github.com/sagernet/sing-shadowsocks2",
