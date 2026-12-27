@@ -1045,6 +1045,9 @@ type URLTestGroup struct {
 	// Touch can never start background work on a closed group.
 	closed     bool
 	lastActive common.TypedValue[time.Time]
+	// K2-K6 not-ready re-probes. Scheduling state only; classification remains
+	// on the typed error chain.
+	notReadyRetryBook notReadyRetryBook
 }
 
 func NewURLTestGroup(ctx context.Context, outboundManager adapter.OutboundManager, logger log.Logger, outbounds []adapter.Outbound, link string, interval time.Duration, tolerance uint16, idleTimeout time.Duration, interruptExternalConnections bool) (*URLTestGroup, error) {
@@ -1262,6 +1265,8 @@ func (g *URLTestGroup) Close() error {
 		g.cancelBackground = nil
 	}
 	g.access.Unlock()
+
+	g.clearNotReadyRetries()
 
 	// A closed group owns no pending dial: the callback that selected its member is gone, and the
 	// manager's publication barrier must not wait on a setup whose selection changed. Established
@@ -1625,6 +1630,14 @@ func (g *URLTestGroup) urlTest(caller context.Context, force bool) (map[string]u
 // A contained panic is an ERROR, never a silent success: the round reports no results, and the
 // caller sees a failed round rather than an empty but successful one.
 func (g *URLTestGroup) runHealthRound(ctx context.Context, force bool) (result map[string]uint16, err error) {
+	return g.runHealthRoundMode(ctx, force, nil, false)
+}
+
+// runHealthRoundMode is the one round body. restricted is non-nil only for a
+// K2-K6 recheck: it probes exactly those members, bypasses freshness and the
+// failover narrow set, but still uses the same batch, ownership, selection
+// update and panic boundary as every other health round.
+func (g *URLTestGroup) runHealthRoundMode(ctx context.Context, force bool, restricted []adapter.Outbound, recheck bool) (result map[string]uint16, err error) {
 	defer func() {
 		if recovered := recover(); recovered != nil {
 			if g.logger != nil {
@@ -1636,7 +1649,7 @@ func (g *URLTestGroup) runHealthRound(ctx context.Context, force bool) (result m
 	}()
 
 	members, nextCursorTag := g.orderHealthRoundMembers()
-	if nextCursorTag != "" {
+	if !recheck && nextCursorTag != "" {
 		g.probeCursorTag.Store(&nextCursorTag)
 	}
 	// Seed the policy's stable slot from the group's COMMITTED selection before any round, including
@@ -1650,8 +1663,14 @@ func (g *URLTestGroup) runHealthRound(ctx context.Context, force bool) (result m
 	if failover := g.failoverState(); failover != nil {
 		failover.AdoptStable(g.currentSelectedTag())
 	}
-	probeMembers := g.healthProbeMembers(members, force)
-	result, publications, evidence, roundErr := runMeasurementRound(ctx, g.outbound, g.history, g.logger, probeMembers, g.link, g.expected, g.interval, force, TestHistoryHealth)
+	var probeMembers []adapter.Outbound
+	if recheck {
+		probeMembers = restricted
+	} else {
+		probeMembers = g.healthProbeMembers(members, force)
+	}
+	var notReady []notReadyObservation
+	result, publications, evidence, roundErr := runMeasurementRoundObserved(ctx, g.outbound, g.history, g.logger, probeMembers, g.link, g.expected, g.interval, force || recheck, TestHistoryHealth, &notReady)
 	if roundErr != nil {
 		// The round never began: the Box's round budget or the caller's context refused it before
 		// any member was measured. Reporting an empty map with a nil error would tell the caller
@@ -1659,6 +1678,7 @@ func (g *URLTestGroup) runHealthRound(ctx context.Context, force bool) (result m
 		// API, the native command) serialises exactly that as a successful, empty response.
 		return make(map[string]uint16), roundErr
 	}
+	g.noteNotReadyOutcomes(publications, notReady, recheck)
 	selection, selectionEvidence := g.observeFailoverRound(members, probeMembers, result, publications, evidence)
 	g.commitFailoverSelection(selection, selectionEvidence)
 	g.performUpdateCheck()
@@ -1983,6 +2003,10 @@ type urlTestBatch struct {
 	// result that was legal when written but invalidated afterwards cannot be reported, observed by
 	// the failover policy, or committed as a selection.
 	evidence map[string]roundEvidence
+	// K2-K6 typed-not-ready observations, recorded only when the owning
+	// URLTestGroup health round asks for them.
+	collectNotReady bool
+	notReady        []notReadyObservation
 }
 
 // roundEvidence is one published result's provenance: what the write was authorized under, and the
@@ -2078,6 +2102,13 @@ func urlTestOutboundsWithTarget(ctx context.Context, outboundManager adapter.Out
 // both would be an empty map, and the Clash API serialises an empty map with a nil error as "the
 // test succeeded and every node is unreachable".
 func runMeasurementRound(ctx context.Context, outboundManager adapter.OutboundManager, history *urltest.HistoryStorage, logger log.Logger, outbounds []adapter.Outbound, link string, expected urltest.ExpectedStatus, interval time.Duration, force bool, mode TestHistoryMode) (map[string]uint16, map[string]roundPublication, map[string]roundEvidence, error) {
+	return runMeasurementRoundObserved(ctx, outboundManager, history, logger, outbounds, link, expected, interval, force, mode, nil)
+}
+
+// runMeasurementRoundObserved additionally carries out the typed not-ready
+// observations when the owning URLTestGroup asks for them. Other callers pass
+// nil and see exactly the previous round result.
+func runMeasurementRoundObserved(ctx context.Context, outboundManager adapter.OutboundManager, history *urltest.HistoryStorage, logger log.Logger, outbounds []adapter.Outbound, link string, expected urltest.ExpectedStatus, interval time.Duration, force bool, mode TestHistoryMode, notReady *[]notReadyObservation) (map[string]uint16, map[string]roundPublication, map[string]roundEvidence, error) {
 	// The Box's ROUND budget is taken before this round creates anything.
 	//
 	// # Why here
@@ -2164,19 +2195,20 @@ func runMeasurementRound(ctx context.Context, outboundManager adapter.OutboundMa
 		networkCounter, _ = manager.(adapter.NetworkResetCounter)
 	}
 	testBatch := &urlTestBatch{
-		ctx:            roundCtx,
-		outbound:       outboundManager,
-		history:        history,
-		logger:         logger,
-		scope:          scope,
-		batch:          b,
-		checked:        make(map[string]bool),
-		result:         make(map[string]uint16),
-		publications:   make(map[string]roundPublication),
-		evidence:       make(map[string]roundEvidence),
-		mode:           mode,
-		expected:       expected,
-		networkCounter: networkCounter,
+		ctx:             roundCtx,
+		outbound:        outboundManager,
+		history:         history,
+		logger:          logger,
+		scope:           scope,
+		batch:           b,
+		checked:         make(map[string]bool),
+		result:          make(map[string]uint16),
+		publications:    make(map[string]roundPublication),
+		evidence:        make(map[string]roundEvidence),
+		mode:            mode,
+		expected:        expected,
+		networkCounter:  networkCounter,
+		collectNotReady: notReady != nil,
 	}
 	testBatch.test(outbounds, target.RequestURL, interval, force)
 
@@ -2221,6 +2253,11 @@ func runMeasurementRound(ctx context.Context, outboundManager adapter.OutboundMa
 				testBatch.evidence[outboundGroup.Tag()] = evidence
 			}
 		}
+	}
+	if notReady != nil {
+		testBatch.access.Lock()
+		*notReady = append(*notReady, testBatch.notReady...)
+		testBatch.access.Unlock()
 	}
 	return testBatch.result, testBatch.publications, testBatch.evidence, nil
 }
@@ -2435,7 +2472,18 @@ func nodeIdentity(outbound adapter.Outbound) string {
 }
 
 func (b *urlTestBatch) test(outbounds []adapter.Outbound, link string, interval time.Duration, force bool) {
+	b.testMembers(outbounds, link, interval, force, nil)
+}
+
+// testMembers carries the top-level member identity through nested-group
+// expansion so a typed refusal can be attributed to the URLTest member. K2
+// scheduling deliberately skips top-level members that are themselves groups.
+func (b *urlTestBatch) testMembers(outbounds []adapter.Outbound, link string, interval time.Duration, force bool, root adapter.Outbound) {
 	for _, detour := range outbounds {
+		owner := root
+		if owner == nil {
+			owner = detour
+		}
 		tag := detour.Tag()
 		if b.checked[tag] {
 			continue
@@ -2460,10 +2508,10 @@ func (b *urlTestBatch) test(outbounds []adapter.Outbound, link string, interval 
 			// changes it.
 			b.checked[tag] = true
 			b.groups = append(b.groups, nested)
-			b.test(common.FilterNotNil(common.Map(nested.All(), func(it string) adapter.Outbound {
+			b.testMembers(common.FilterNotNil(common.Map(nested.All(), func(it string) adapter.Outbound {
 				member, _ := b.outbound.Outbound(it)
 				return member
-			})), link, interval, force)
+			})), link, interval, force, owner)
 		default:
 			if networks := detour.Network(); len(networks) > 0 && !common.Contains(networks, N.NetworkTCP) {
 				// The health probe is an HTTP(S) request carried over TCP. A member that declares no TCP
@@ -2589,6 +2637,19 @@ func (b *urlTestBatch) test(outbounds []adapter.Outbound, link string, interval 
 						}
 					}
 					if adapter.IsEndpointNotReady(testErr) {
+						if b.collectNotReady && owner != nil {
+							if _, isGroup := owner.(adapter.OutboundGroup); !isGroup {
+								b.access.Lock()
+								b.notReady = append(b.notReady, notReadyObservation{
+									member:            owner,
+									probeTag:          tag,
+									startedAt:         displayStarted,
+									networkGeneration: measurement.NetworkResetGeneration,
+									networkKnown:      b.networkCounter != nil,
+								})
+								b.access.Unlock()
+							}
+						}
 						b.logger.Debug("outbound ", tag, " not measured: endpoint is not ready: ", testErr)
 						return nil, nil
 					}
