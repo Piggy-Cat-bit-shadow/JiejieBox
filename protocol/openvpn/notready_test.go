@@ -4,8 +4,16 @@ import (
 	"context"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/sagernet/sing-box/adapter"
+	endpointpkg "github.com/sagernet/sing-box/adapter/endpoint"
+	"github.com/sagernet/sing-box/common/urltest"
+	C "github.com/sagernet/sing-box/constant"
+	"github.com/sagernet/sing-box/log"
+	"github.com/sagernet/sing-box/protocol/group"
+	ovpn "github.com/sagernet/sing-openvpn"
+	N "github.com/sagernet/sing/common/network"
 )
 
 func TestEndpointNotReadyRefusalIsTyped(t *testing.T) {
@@ -17,17 +25,48 @@ func TestEndpointNotReadyRefusalIsTyped(t *testing.T) {
 	}
 }
 
-func TestEndpointTerminalErrorIsNotTypedNotReady(t *testing.T) {
-	endpoint := &ClientEndpoint{}
-	endpoint.state.Store(&clientState{started: true})
+func newTerminalTestEndpoint() *ClientEndpoint {
+	endpoint := &ClientEndpoint{client: &ovpn.Client{}}
+	endpoint.endpointBase.Adapter = endpointpkg.NewAdapter(C.TypeOpenVPNClient, "terminal-openvpn",
+		[]string{N.NetworkTCP, N.NetworkUDP}, nil)
+	endpoint.logger = log.NewNOPFactory().NewLogger("openvpn")
+	endpoint.state.Store(&clientState{started: true, tunnelConfigured: true})
 	endpoint.statusAccess.Lock()
-	endpoint.terminalError = "authentication rejected"
+	endpoint.terminalError = "proxy returned 407 authentication required"
 	endpoint.statusAccess.Unlock()
+	return endpoint
+}
+
+func TestEndpointTerminalErrorIsNotTypedNotReady(t *testing.T) {
+	endpoint := newTerminalTestEndpoint()
 	err := endpoint.waitReady(context.Background())
 	if adapter.IsEndpointNotReady(err) {
 		t.Fatalf("terminal error was returned as the typed not-ready cause: %v", err)
 	}
-	if err == nil || !strings.Contains(err.Error(), "authentication rejected") {
+	if err == nil || !strings.Contains(err.Error(), "407 authentication required") {
 		t.Fatalf("terminal error was not surfaced, got %v", err)
+	}
+}
+
+func TestEndpointTerminalErrorInvalidatesURLTestHealth(t *testing.T) {
+	const link = "https://probe.example/generate_204"
+	endpoint := newTerminalTestEndpoint()
+	storage := urltest.NewHistoryStorage()
+	scope, err := urltest.NewMeasurementScope(link, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	storage.StoreHealthHistory(endpoint.Tag(), scope, &adapter.URLTestHistory{Time: time.Now(), Delay: 42})
+
+	results := group.URLTestOutbounds(context.Background(), nil, storage, log.NewNOPFactory().NewLogger("urltest"),
+		[]adapter.Outbound{endpoint}, link, 0, true)
+	if len(results) != 0 {
+		t.Fatalf("terminal-error probe produced a result: %v", results)
+	}
+	if storage.LoadURLTestHistoryFor(endpoint.Tag(), scope) != nil {
+		t.Fatal("terminal auth error retained stale health")
+	}
+	if _, loaded := storage.LoadDisplayResultFor(endpoint.Tag(), scope); !loaded {
+		t.Fatal("terminal auth error did not record a display failure")
 	}
 }
