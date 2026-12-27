@@ -1,6 +1,6 @@
 # JiejieBox v0.1.71 全仓库债务清理与选择性上游融合 — 唯一实时执行台账
 
-> **唯一任务 ID：** `JJB-0.1.71-FUSION-20261226`　**更新时间：** 2026-12-27T14:56:38+08:00　**唯一写入者：** DSH 主窗口 `lead`（`session-2823d6aa-0249-4710-afbb-4343cb7bdc1b`）
+> **唯一任务 ID：** `JJB-0.1.71-FUSION-20261226`　**更新时间：** 2026-12-27T15:01:13+08:00　**唯一写入者：** DSH 主窗口 `lead`（`session-2823d6aa-0249-4710-afbb-4343cb7bdc1b`）
 > 配套任务书：`C:\Deepseek\.codex-collab\JiejieBox-0.1.71-全仓库债务清理与选择性上游融合施工计划书.md` 及配套 Debug 计划书（同目录）。本台账是两份计划共享的唯一状态账；**子代理只写自己的证据目录，不写本台账**。
 
 ## 1. 任务身份、绑定与 Goal 回显
@@ -10,7 +10,7 @@
 | 统一任务 ID | `JJB-0.1.71-FUSION-20261226` |
 | 目标版本 | `v0.1.71`（当前基线 `release/JIEJIE_VERSION=0.1.70`，尚未升版） |
 | 主执行窗口 | DSH 主窗口 `session-2823d6aa-0249-4710-afbb-4343cb7bdc1b` |
-| 唯一任务级 Goal | `goal-72c37449-cd94-48f1-821b-59f06dfe7f12`；revision `6`；phase `active`；roundsStarted `45`；maxGoalRounds `256`（2026-12-27T14:56:38+08:00 读回） |
+| 唯一任务级 Goal | `goal-72c37449-cd94-48f1-821b-59f06dfe7f12`；revision `6`；phase `active`；roundsStarted `45`；maxGoalRounds `256`（2026-12-27T15:01:13+08:00 读回） |
 | Codex 技术领航/独立审核绑定 | 桥接 `C:/Deepseek/.tools/dsh-codex-relay/codex-bridge.py`；本会话已核对并登记 -> `01a2b25c-26c8-73f1-94fc-8478b91a2518`（由本轮审计线程核实，绑定备份 bindings.json.bak-before-jjb-0.1.71）。已接受请求：无。 |
 | 正式施工基线 | 开工冻结源码基线 `1e91214a8190e060f733dd72f92796438f132351`（审计提交）；live `origin/testing@7b4def0d0cdbb0670fbc51aac33f84e740b93d1d`（截至读回，仅新增 docs 台账/清理/M-07 证据提交，源码与 source-lock 树未变）。集成工作树 `C:/Deepseek/.worktrees/v171-integration` 本地分支 `v171/integration` 现含 M-07（a928）+ M-03（ccd7）代码候选，**未推 testing**，等源码签收；未 force push。 |
 | 唯一状态账 | 本文件（工作树 `KNOWLEDGE/reports/0.1.71-upstream-fusion/EXECUTION-LEDGER.md`，由主窗口提交/推送） |
@@ -375,6 +375,9 @@
 
 
 - 2026-12-27T14:56:38+08:00 **Round45：UP-01 只读 triage 处置正式回写 register（不触发 Codex，按校准政策）；第一批56条已清placeholder，testing7b4def Verify仍收尾：** 依据E/up/triage-r40/r42/r43/r43b/r44/r45/r45b-slice报告与event-outcomes-r45/r45b/r45c-proposal，lead把56条P1 A OPEN行override写入生成器并重生成唯一register/ledger。总计 decisions：COVERED40（6条已实际发布并消费于testing链：#7 6ed→sing-tun b339/e2e pin、#8 c29237→23c24 TLS guards、#9 362e→a02d sing-tun三提交pin、#13 deb301→121775 libbox reports、#16 20d5→3b4ef H3 fallback、#18 c0434a→103fe SSTP bump；34条当前源码/pin证据覆盖），NOT_APPLICABLE5（tailscale重写路径缺失），DEFERRED6（Android packetFD/TProxy-DNS、SSTP e030大幅兼容、IKEv2、tailssh shutdown、leak诊断功能、AppStore自动发布策略），PARTIAL_COVERED_WITH_DEFERRED_RESIDUAL2（#27/#38 H3 bounded timeout覆盖但tls.handshake_timeout parity仍deferred），NEEDS_REDESIGN_SHELVED1（#28 H2三候选三次FAIL均未进testing需重设计），NEEDS_CANDIDATE2（#50 systemd-resolved search domains暴露；#52 transport/v2rayhttp connection write/close ownership三callers；均尚未实现）。register总793行：generic OPEN from788→732，placeholder1e91214a81 likewise→732（清理56条）；状态明确区分covered/not-applicable/deferred/partial/redesign/candidate，不宣称全UP-01关闭。第41-48行全8 covered（bounded process scan、Android bridge post-image、TUN route clear、H2 legacy transport、AnyTLS pin739174 deadline lock、DHCP reset/bound interfaces、sing-mux min_streams、WG TCP keepalive default）；第49-56行6 covered（Tailscale suspendPending、iOS rule-set guards、DNS packet link-local、redirect close order、UDP address-change socket close、protocol validation）+2 needs candidate（#50/#52）。`docs/fork`/source/product code未变，仅生成register与ledger docs；read-only dispositions无Codex审核，符合用户校准。CI7b4def最后读回14:56:27：race checks completed success；Android libbox binding/Upstream merge guard/Maintenance ledger/Android Core ARM64 4success；Verify in_progress step22 build-tag policy/linkname gates，尚不能称全绿。当前testing7b4def，ledger候选分支origin/v171/r44-retirement-fix（ad8d93及本收据仅docs/register ahead）；无Release/tag/force/manual Actions。
+
+
+- 2026-12-27T15:01:13+08:00 **Round45补记：继续只读triage rows57-64并正式回写（OPEN724/placeholders724，累计64条已处置）：** 本批7 COVERED current source evidence（#57 per-destination backpressure refactor、#58 on-demand endpoint resume、#59 bridge forwarding+auto-redirect、#60 AnyTLS UDP frame splitting、#61 Go1.27 HTTP2 extended CONNECT、#62 Android auto-redirect routing、#63 unreferenced outbound/DNS idle close），1 NEEDS_CANDIDATE #64 U-JiejieBox-0c61bcfc0526：active sagernet/tailscale v1.106.3-sing-box-1.15-mod.1仍有lookupIPAddr HostName=="": upstream4fb5ace8补丁位于独立1.14 main线不在pin；需新Tailscale1.15 fork pin/replace回移+fake resolver测试，不指向main/缺失sing-tailscale。另#61稳定patch_id元数据经全部4个source SHA复算纠正 f71340…→1d007b76e8a5a81e6e7e2aeafdecbc08fa7590ff（仅provenance纠错）。累计64条：COVERED47（published6/current41）、NOT_APPLICABLE5、DEFERRED6、partial2、needs-redesign1、needs-candidate3（#50,#52,#64）；register OPEN732→724 placeholders同，docs/register only。新增报告E/up/triage-r45c-slice.md，proposal event-outcomes-r45d-proposal.json；所有readonly triage无Codex调用符合校准。无source/product/refs testing变更，无Release/tag/force。
 ## 6. 当前批次、在途、下一步
 
 - **当前批次 todo：** `origin/testing=66449e5381ae3d3c6b85ddae7668ceeeb843b879`（M16 retention mitigation(a)）；**自动触发的4个workflows全部completed success**：Verify(race checks + verify including build matrix) success11:24:35+08，Android Core ARM64 success，Android libbox binding success，Upstream merge guard success。前c8b903 7success+Verify cancelled已被66449完整运行覆盖。最新ledger receipt branch origin/v171/m16-idle-clear=685349e6b3+R39 receipt（ledger only ahead testing）。
