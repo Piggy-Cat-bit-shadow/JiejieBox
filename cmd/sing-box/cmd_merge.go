@@ -91,18 +91,30 @@ func mergeTLSInboundOptions(options *option.InboundTLSOptions) *option.InboundTL
 	}
 	if options.CertificatePath != "" {
 		if content, err := os.ReadFile(options.CertificatePath); err == nil {
-			options.Certificate = trimStringArray(strings.Split(string(content), "\n"))
+			inlineContent := trimStringArray(strings.Split(string(content), "\n"))
+			if len(inlineContent) > 0 {
+				options.Certificate = inlineContent
+				options.CertificatePath = ""
+			}
 		}
 	}
 	if options.KeyPath != "" {
 		if content, err := os.ReadFile(options.KeyPath); err == nil {
-			options.Key = trimStringArray(strings.Split(string(content), "\n"))
+			inlineContent := trimStringArray(strings.Split(string(content), "\n"))
+			if len(inlineContent) > 0 {
+				options.Key = inlineContent
+				options.KeyPath = ""
+			}
 		}
 	}
 	if options.ECH != nil {
 		if options.ECH.KeyPath != "" {
 			if content, err := os.ReadFile(options.ECH.KeyPath); err == nil {
-				options.ECH.Key = trimStringArray(strings.Split(string(content), "\n"))
+				inlineContent := trimStringArray(strings.Split(string(content), "\n"))
+				if len(inlineContent) > 0 {
+					options.ECH.Key = inlineContent
+					options.ECH.KeyPath = ""
+				}
 			}
 		}
 	}
