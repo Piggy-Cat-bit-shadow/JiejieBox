@@ -121,7 +121,15 @@ type Client struct {
 	access       sync.Mutex
 	current      *clientSession
 	suspended    bool
-	restarting   bool
+	// resumePending records a suspended -> resumed transition the loop has not consumed yet.
+	// A demand can resume the client after Suspend/TrySuspendOnDemandIdle cancelled the generation
+	// but before the loop reaches its interrupted check (GOMAXPROCS=1 makes that deterministic).
+	// Without this flag the loop records the cancelled generation's error and sleeps the reconnect
+	// backoff although it was the demand that woke the client: its stateUpdated notice is replaced
+	// by the loop's next notifyStateLocked and becomes invisible. Cleared when the loop starts an
+	// attempt, or when a newly published generation already consumes the wake.
+	resumePending bool
+	restarting    bool
 	// resetAccess serialises RestartSession's network-change bracket (see client_reset.go).
 	// resetDone is guarded by access: non-nil while a reset is in flight. openingCancel is the
 	// cancel func of the attempt connect() is opening, guarded by access as well.
@@ -470,6 +478,9 @@ func (c *Client) loop() {
 		c.restarting = false
 		if !suspended {
 			c.lastError = nil
+			// This attempt consumes any resume that woke the loop; a resume arriving after this
+			// point sets the flag again and is seen by the interrupted check below.
+			c.resumePending = false
 		}
 		c.access.Unlock()
 		if suspended {
@@ -485,7 +496,7 @@ func (c *Client) loop() {
 			return
 		}
 		c.access.Lock()
-		interrupted := c.suspended || c.restarting
+		interrupted := c.suspended || c.restarting || c.resumePending
 		if !interrupted {
 			c.lastError = err
 		}
@@ -562,6 +573,9 @@ func (c *Client) connect() (bool, error) {
 	current.access.Unlock()
 	c.current = current
 	c.sessionsCreated.Add(1)
+	// The new generation is the answer to any resume that arrived while this opening was in
+	// flight, so the wake belongs to it rather than to a later failure of this session.
+	c.resumePending = false
 	c.access.Unlock()
 	if setupTimer != nil {
 		defer setupTimer.Stop()
@@ -905,6 +919,7 @@ func (c *Client) resumeLocked() {
 	}
 	c.suspended = false
 	c.lastError = nil
+	c.resumePending = true
 	c.notifyStateLocked()
 }
 
