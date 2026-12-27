@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/base64"
 	"encoding/hex"
+	"errors"
 	"fmt"
 	N "github.com/sagernet/sing/common/network"
 	"net"
@@ -106,6 +107,14 @@ type Endpoint struct {
 	// egress provider (the bind's Close calls SetEgressPort(0)), so they must never overlap. Lock
 	// order is always buildAccess -> stateAccess.
 	buildAccess sync.Mutex
+	// buildAdmission, when set by the owning adapter, admits one heavy build against the SAME
+	// residency budget that governs published expansions. Nil keeps the pre-budget behaviour for
+	// standalone transport users and tests. It is installed once before Start.
+	buildAdmission func(context.Context) (func(), error)
+	// buildStopCtx is cancelled by Close so a build waiting for admission is released promptly
+	// instead of waiting for its dial context. It never cancels a build that was already admitted.
+	buildStopCtx    context.Context
+	buildStopCancel context.CancelFunc
 	// buildDeviceHook is the failure-injection seam for rebuild tests. Production never sets it.
 	buildDeviceHook func() error
 	// buildStageHook is a test-only shutdown seam. It runs while buildAccess is still held at the
@@ -234,6 +243,7 @@ func NewEndpoint(options EndpointOptions) (*Endpoint, error) {
 			lazyEligible = false
 		}
 	}
+	buildStopCtx, buildStopCancel := context.WithCancel(context.Background())
 	return &Endpoint{
 		options:          options,
 		peers:            peers,
@@ -241,6 +251,8 @@ func NewEndpoint(options EndpointOptions) (*Endpoint, error) {
 		allowedAddress:   allowedAddresses,
 		staticAllowedIPs: staticAllowedIPs,
 		lazyEligible:     lazyEligible,
+		buildStopCtx:     buildStopCtx,
+		buildStopCancel:  buildStopCancel,
 	}, nil
 }
 
@@ -990,6 +1002,61 @@ func (e *Endpoint) DialContext(ctx context.Context, network string, destination 
 	return conn, nil
 }
 
+// SetBuildAdmission installs the heavy-build admission hook owned by the adapter. It is called
+// once at construction, before Start; nil (the standalone transport default) leaves builds
+// unconstrained exactly as they were before the residency budget existed.
+func (e *Endpoint) SetBuildAdmission(acquire func(context.Context) (func(), error)) {
+	if e == nil {
+		return
+	}
+	e.buildAdmission = acquire
+}
+
+// acquireBuildAdmission waits for one heavy-build permit if an owner installed the hook. The
+// returned release is idempotent and must run on every exit of the build path. The admission
+// context is cancelled by the caller's ctx OR by Close, but the release itself does not depend on
+// that cancellation.
+func (e *Endpoint) acquireBuildAdmission(ctx context.Context) (func(), error) {
+	if e.buildAdmission == nil {
+		return func() {}, nil
+	}
+	if ctx == nil {
+		ctx = context.Background()
+	}
+	buildStopCtx := e.buildStopCtx
+	if buildStopCtx == nil {
+		buildStopCtx = context.Background()
+	}
+	if err := buildStopCtx.Err(); err != nil {
+		return nil, os.ErrClosed
+	}
+	admissionCtx, cancel := context.WithCancel(ctx)
+	stop := context.AfterFunc(buildStopCtx, cancel)
+	release, err := e.buildAdmission(admissionCtx)
+	stop()
+	cancel()
+	if err != nil {
+		if buildStopCtx.Err() != nil {
+			return nil, os.ErrClosed
+		}
+		return nil, err
+	}
+	if release == nil {
+		release = func() {}
+	}
+	return release, nil
+}
+
+func (e *Endpoint) reportBuildAdmissionFailure(err error) error {
+	e.stateAccess.Lock()
+	closing := e.closing
+	e.stateAccess.Unlock()
+	if closing || errors.Is(err, os.ErrClosed) {
+		return os.ErrClosed
+	}
+	return err
+}
+
 // beginUse is the flow-creation side of the release protocol.
 //
 // It holds buildAccess across BOTH the (possible) rebuild and the increment of activeUses. That
@@ -1042,6 +1109,19 @@ func (e *Endpoint) beginUse(ctx context.Context) (func(), error) {
 	hook := e.buildDeviceHook
 	e.stateAccess.Unlock()
 
+	admissionRelease, admissionErr := e.acquireBuildAdmission(ctx)
+	if admissionErr != nil {
+		return nil, e.reportBuildAdmissionFailure(admissionErr)
+	}
+	admissionHeld := true
+	releaseAdmission := func() {
+		if admissionHeld {
+			admissionHeld = false
+			admissionRelease()
+		}
+	}
+	defer releaseAdmission()
+
 	if hook != nil {
 		if hookErr := hook(); hookErr != nil {
 			return nil, E.Cause(hookErr, "rebuild wireguard device")
@@ -1076,6 +1156,7 @@ func (e *Endpoint) beginUse(ctx context.Context) (func(), error) {
 	e.activeUses++
 	published = true
 	e.stateAccess.Unlock()
+	releaseAdmission()
 	e.options.Logger.Debug("wireguard[", e.options.Tag, "] rebuilt the wireguard-go device on demand")
 	return e.releaseUse, nil
 }
@@ -1325,6 +1406,20 @@ func (e *Endpoint) rebuildOnTrafficDemand() {
 	hook := e.buildDeviceHook
 	e.stateAccess.Unlock()
 
+	admissionRelease, admissionErr := e.acquireBuildAdmission(context.Background())
+	if admissionErr != nil {
+		e.options.Logger.Debug("wireguard[", e.options.Tag, "] rebuild on traffic admission failed: ", admissionErr)
+		return
+	}
+	admissionHeld := true
+	releaseAdmission := func() {
+		if admissionHeld {
+			admissionHeld = false
+			admissionRelease()
+		}
+	}
+	defer releaseAdmission()
+
 	if hook != nil {
 		if hookErr := hook(); hookErr != nil {
 			e.options.Logger.Debug("wireguard[", e.options.Tag, "] rebuild on traffic failed: ", hookErr)
@@ -1361,6 +1456,7 @@ func (e *Endpoint) rebuildOnTrafficDemand() {
 	}
 	published = true
 	e.stateAccess.Unlock()
+	releaseAdmission()
 	e.options.Logger.Debug("wireguard[", e.options.Tag, "] rebuilt the release wireguard-go device for a retained flow")
 }
 
@@ -1370,6 +1466,11 @@ func (e *Endpoint) Close() error {
 	// expensive build - it re-checks `closing` under stateAccess at publish time and closes what it
 	// built instead of publishing. That check is the whole "no late publish" guarantee; a build takes
 	// nothing from the stack except its own attachment, so it cannot resurrect a closed endpoint.
+	if e.buildStopCancel != nil {
+		// Release a build queued in admission right now. Builds ALREADY admitted keep running and
+		// still re-check closing at publish, exactly as before; this cancel only shortens the wait.
+		e.buildStopCancel()
+	}
 	e.closeRecovery()
 	if e.removeRegistration != nil {
 		e.removeRegistration()

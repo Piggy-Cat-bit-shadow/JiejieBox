@@ -327,11 +327,14 @@ type ReclaimResult struct {
 	BudgetGeneration       uint64
 	BudgetGenerationActive bool
 	Expanded               int
-	Target                 int
-	EstimatedBytes         int64
-	BudgetBytes            int64
-	Evicted                int
-	ReleasedBytes          int64
+	// Building is the number of admitted-but-not-yet-published heavy builds (reservations) that
+	// counted against the same budget as Expanded in this sweep.
+	Building       int
+	Target         int
+	EstimatedBytes int64
+	BudgetBytes    int64
+	Evicted        int
+	ReleasedBytes  int64
 	// InUse is how many expanded nodes the sweep would not touch because something was using them
 	// (a lease, a dial, or an open connection).
 	InUse int
@@ -384,6 +387,17 @@ type deferredReclaimState struct {
 	// of bytes, pages or footprint) and exists so a caller can tell a real release from a sweep
 	// that found nothing to do. Read through DeferredEvictions.
 	evictedTotal atomic.Uint64
+	// buildReserved is the heavy-build admission ledger. A reservation is an expansion that has
+	// been admitted to build but whose object does not report Expanded yet; counting it with the
+	// published inventory is what keeps concurrent first builds inside the same per-unit cap.
+	// Guarded by access, like policy/enabled.
+	buildReserved map[ResidencyUnit]int
+	// buildDecision serialises an inventory snapshot with the reservation increment. It is never
+	// held while waiting for a permit: waiters observe the wake channel or the poll fallback.
+	buildDecision sync.Mutex
+	// buildWake is closed and replaced to wake admitted-build waiters when a reservation ends or
+	// a sweep releases a resident. Nil until someone waits.
+	buildWake chan struct{}
 }
 
 // SetDeferredReclaimPolicy replaces the budget. It does not sweep by itself: a policy change takes
@@ -396,6 +410,7 @@ func (m *Manager) SetDeferredReclaimPolicy(policy DeferredReclaimPolicy) {
 	state.access.Lock()
 	state.policy = policy
 	state.enabled = policy.MaxExpanded >= 0
+	state.signalBuildWaitersLocked()
 	state.access.Unlock()
 }
 
@@ -409,6 +424,7 @@ func (m *Manager) DisableDeferredReclaim() {
 	state := &m.deferredReclaim
 	state.access.Lock()
 	state.enabled = false
+	state.signalBuildWaitersLocked()
 	state.access.Unlock()
 }
 
@@ -450,6 +466,7 @@ func (m *Manager) SetDeferredReclaimPressure(pressure func(context.Context) reso
 	state := &m.deferredReclaim
 	state.access.Lock()
 	state.pressure = pressure
+	state.signalBuildWaitersLocked()
 	state.access.Unlock()
 }
 
@@ -778,7 +795,16 @@ func (m *Manager) RequestDeferredReclaim(ctx context.Context, cause ReclaimCause
 // the previous behaviour exactly.
 func (m *Manager) deferredExpansionCandidates(ctx context.Context) []any {
 	outbounds := m.Outbounds()
-	endpointManager := service.FromContext[adapter.EndpointManager](ctx)
+	var endpointManager adapter.EndpointManager
+	if ctx != nil {
+		endpointManager = service.FromContext[adapter.EndpointManager](ctx)
+	}
+	if endpointManager == nil {
+		// The manager was constructed with its endpoint namespace; a build reservation is made
+		// from the dial context, which carries no service registry. Fall back to the owner's own
+		// endpoint manager so admission sees the same namespace as a Box sweep.
+		endpointManager = m.endpoint
+	}
 	if endpointManager == nil {
 		combined := make([]any, len(outbounds))
 		for i, outbound := range outbounds {
@@ -798,6 +824,13 @@ func (m *Manager) deferredExpansionCandidates(ctx context.Context) []any {
 }
 
 func (m *Manager) ReclaimDeferredExpansions(ctx context.Context, cause ReclaimCause) ReclaimResult {
+	return m.reclaimDeferredExpansions(ctx, cause, 0)
+}
+
+// reclaimDeferredExpansions is ReclaimDeferredExpansions with an optional reservation-free demand:
+// pendingHeavy is a build that has not been granted a reservation yet. Counting it against the cap
+// lets the existing sweep free one idle published heavy resident before the build is admitted.
+func (m *Manager) reclaimDeferredExpansions(ctx context.Context, cause ReclaimCause, pendingHeavy int) ReclaimResult {
 	result := ReclaimResult{Cause: cause}
 	if m == nil {
 		return result
@@ -807,6 +840,12 @@ func (m *Manager) ReclaimDeferredExpansions(ctx context.Context, cause ReclaimCa
 	enabled := state.enabled
 	policy := state.policy
 	pressure := state.pressure
+	reservations := make(map[ResidencyUnit]int, len(state.buildReserved))
+	reservedTotal := 0
+	for unit, count := range state.buildReserved {
+		reservations[unit] = count
+		reservedTotal += count
+	}
 	state.access.Unlock()
 	if !enabled {
 		return result
@@ -819,6 +858,7 @@ func (m *Manager) ReclaimDeferredExpansions(ctx context.Context, cause ReclaimCa
 	policy = policy.pressurized(result.Level)
 	result.Target = policy.MaxExpanded
 	result.BudgetBytes = policy.MaxBytes
+	result.Building = reservedTotal
 
 	// The victim list is built from ONE snapshot of the published namespace: an object removed or
 	// replaced during the sweep is simply no longer there when its turn comes, and Evict refuses.
@@ -834,6 +874,12 @@ func (m *Manager) ReclaimDeferredExpansions(ctx context.Context, cause ReclaimCa
 	// per-unit cap is configured, because the cost is one map increment per expanded node and the
 	// alternative is a second pass over the same observation.
 	expandedPerUnit := make(map[ResidencyUnit]int, 2)
+	for unit, count := range reservations {
+		expandedPerUnit[unit] += count
+	}
+	if pendingHeavy > 0 {
+		expandedPerUnit[ResidencyUnitHeavy] += pendingHeavy
+	}
 	estimatedTotal := int64(0)
 	for sequence, object := range m.deferredExpansionCandidates(ctx) {
 		deferred, isDeferred := object.(DeferredExpansion)
@@ -875,8 +921,11 @@ func (m *Manager) ReclaimDeferredExpansions(ctx context.Context, cause ReclaimCa
 		}
 		return candidates[i].sequence < candidates[j].sequence
 	})
-	remaining := result.Expanded
+	remaining := result.Expanded + reservedTotal + pendingHeavy
 	remainingBytes := estimatedTotal
+	if policy.AssumedExpansionBytes > 0 {
+		remainingBytes += int64(reservedTotal+pendingHeavy) * policy.AssumedExpansionBytes
+	}
 	evictions := 0
 	for _, candidate := range candidates {
 		overCount := policy.MaxExpanded > 0 && remaining > policy.MaxExpanded
@@ -930,6 +979,9 @@ func (m *Manager) ReclaimDeferredExpansions(ctx context.Context, cause ReclaimCa
 	// nobody re-checks.
 	if result.Evicted > 0 {
 		m.deferredReclaim.evictedTotal.Add(uint64(result.Evicted))
+		state.access.Lock()
+		state.signalBuildWaitersLocked()
+		state.access.Unlock()
 	}
 	return result
 }

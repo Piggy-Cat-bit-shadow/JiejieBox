@@ -193,7 +193,28 @@ func NewEndpoint(ctx context.Context, router adapter.Router, logger log.ContextL
 		return nil, err
 	}
 	ep.endpoint = wgEndpoint
+	if admission, ok := service.FromContext[adapter.OutboundManager](ctx).(adapter.HeavyExpansionBuildAdmission); ok {
+		endpointCtx := ctx
+		wgEndpoint.SetBuildAdmission(func(callCtx context.Context) (func(), error) {
+			// The dial context carries cancellation; the endpoint's construction context carries
+			// the one resourceguard / endpoint namespace the owner's sweep reads. Merge only the
+			// values, keeping the caller's Done/deadline.
+			return admission.AcquireHeavyExpansionBuild(deferredBuildContext{Context: callCtx, values: endpointCtx})
+		})
+	}
 	return ep, nil
+}
+
+// deferredBuildContext lets a heavy build's admission see the endpoint's construction-time
+// services (the Box resourceguard and endpoint namespace) while retaining the build caller's
+// cancellation and deadline.
+type deferredBuildContext struct {
+	context.Context
+	values context.Context
+}
+
+func (c deferredBuildContext) Value(key any) any {
+	return c.values.Value(key)
 }
 
 func (w *Endpoint) Start(stage adapter.StartStage, scope *adapter.Scope) error {

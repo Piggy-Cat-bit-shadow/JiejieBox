@@ -191,6 +191,15 @@ type OutboundManager interface {
 	Create(ctx context.Context, router Router, logger log.ContextLogger, tag string, outboundType string, options any) error
 }
 
+// HeavyExpansionBuildAdmission is the OPTIONAL capability an outbound manager provides so a heavy
+// endpoint's first build or rebuild is admitted against the SAME per-unit residency inventory the
+// C-06 sweep enforces. It is separate from OutboundManager so existing implementations and test
+// doubles do not grow a method. The returned release is idempotent and must be called exactly once
+// when the admitted build publishes, fails, is cancelled or is closed.
+type HeavyExpansionBuildAdmission interface {
+	AcquireHeavyExpansionBuild(ctx context.Context) (release func(), err error)
+}
+
 // DynamicOutboundManager is the half of the outbound namespace a component needs to change it
 // while the Box is running.
 //
