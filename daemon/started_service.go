@@ -30,7 +30,6 @@ import (
 	"github.com/sagernet/sing-box/service/powerreport"
 	"github.com/sagernet/sing/common"
 	E "github.com/sagernet/sing/common/exceptions"
-	"github.com/sagernet/sing/common/memory"
 	N "github.com/sagernet/sing/common/network"
 	"github.com/sagernet/sing/common/observable"
 	"github.com/sagernet/sing/service"
@@ -1398,9 +1397,9 @@ func (s *StartedService) SubscribeStatus(request *SubscribeStatusRequest, server
 	}
 	ticker := time.NewTicker(interval)
 	defer ticker.Stop()
-	status := s.readStatus()
-	uploadTotal := status.UplinkTotal
-	downloadTotal := status.DownlinkTotal
+	status, instanceID := s.readStatusWithInstance()
+	var traffic statusTrafficBaseline
+	traffic.seed(instanceID, status.UplinkTotal, status.DownlinkTotal)
 	for {
 		err := server.Send(status)
 		if err != nil {
@@ -1413,32 +1412,14 @@ func (s *StartedService) SubscribeStatus(request *SubscribeStatusRequest, server
 			return server.Context().Err()
 		case <-ticker.C:
 		}
-		status = s.readStatus()
-		upload := status.UplinkTotal - uploadTotal
-		download := status.DownlinkTotal - downloadTotal
-		uploadTotal = status.UplinkTotal
-		downloadTotal = status.DownlinkTotal
-		status.Uplink = upload
-		status.Downlink = download
+		status, instanceID = s.readStatusWithInstance()
+		status.Uplink, status.Downlink = traffic.observe(instanceID, status.UplinkTotal, status.DownlinkTotal)
 	}
 }
 
 func (s *StartedService) readStatus() *Status {
-	var status Status
-	status.Memory = memory.Total()
-	status.Goroutines = int32(runtime.NumGoroutine())
-	s.serviceAccess.RLock()
-	nowService := s.instance
-	s.serviceAccess.RUnlock()
-	if nowService != nil && nowService.connectionManager != nil {
-		status.ConnectionsOut = int32(nowService.connectionManager.Count())
-	}
-	if nowService != nil && nowService.trafficManager != nil {
-		status.TrafficAvailable = true
-		status.UplinkTotal, status.DownlinkTotal = nowService.trafficManager.Total()
-		status.ConnectionsIn = int32(nowService.trafficManager.ConnectionsLen())
-	}
-	return &status
+	status, _ := s.readStatusWithInstance()
+	return status
 }
 
 func (s *StartedService) SubscribeGroups(empty *emptypb.Empty, server grpc.ServerStreamingServer[Groups]) error {
