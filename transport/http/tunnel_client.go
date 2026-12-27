@@ -188,6 +188,11 @@ func (c *Client) OpenTunnelWithInfoRequest(ctx context.Context, request *ClientT
 // verify-evidence/mieru/2026-10-19-early-facts/MIERU-MASQUE-CHANGE-LEDGER.md.
 var http3TunnelEstablishTimeout = 3 * time.Second
 
+// errHTTP3TunnelWindowExpired is the cancellation cause of a tunnel attempt's OWN HTTP/3 window.
+// It lets the HTTP/3 client tell "this window ended" from a caller cancellation (or a network
+// change): only the former means the connection the wait was spent on must not be used again.
+var errHTTP3TunnelWindowExpired = E.New("the HTTP/3 tunnel attempt window expired")
+
 // http3TunnelAmbiguousWindow is how long the next CONNECT-IP setup avoids HTTP/3 after one whose
 // request header may already have been written produced no response. It is deliberately short: it
 // exists so a server that is merely slower than the window produces one failed attempt and then a
@@ -251,7 +256,7 @@ func (c *Client) openTunnel(ctx context.Context, request tunnelRequest) (net.Con
 		// shape as DialContext's probe window, applied to the branch that actually carries MASQUE
 		// traffic; context.WithTimeout resolves to the EARLIER of the two, so a caller with less
 		// time is never delayed by it.
-		probeCtx, cancelProbe := context.WithTimeout(ctx, http3TunnelEstablishTimeout)
+		probeCtx, cancelProbe := context.WithTimeoutCause(ctx, http3TunnelEstablishTimeout, errHTTP3TunnelWindowExpired)
 		stream, err := c.http3.OpenTunnel(probeCtx, request)
 		http3AttemptErr = err
 		probeExpired := probeCtx.Err() != nil

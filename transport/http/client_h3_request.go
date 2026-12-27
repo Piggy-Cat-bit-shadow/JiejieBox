@@ -424,6 +424,12 @@ func (c *http3ClientImpl) openConnectStreamAttempt(ctx context.Context, request 
 			// The connection is already established; failing to open a request stream because the
 			// setup window expired is a delay, not evidence that the version is unavailable. The
 			// request header was NEVER written, so a second attempt on another version is safe.
+			if context.Cause(ctx) == errHTTP3TunnelWindowExpired {
+				// This call's own window ended while it waited on this connection (stream credit).
+				// Retire it so the next HTTP/3 attempt does not wait on the same connection again:
+				// existing streams keep running, only new ones leave the pool.
+				c.retireConn(ctx, clientConn)
+			}
 			return nil, nil, E.Cause(errHTTP3PreSend, ctx.Err())
 		}
 		if httpclient.IsH3IdentityFailure(err) {
@@ -478,6 +484,12 @@ func (c *http3ClientImpl) openConnectStreamAttempt(ctx context.Context, request 
 			return nil, nil, cause
 		}
 		if ctx.Err() != nil {
+			if context.Cause(ctx) == errHTTP3TunnelWindowExpired {
+				// The tunnel window expired while this connection was still being waited on.
+				// Retire it (without closing its existing streams) so the next setup does not
+				// spend the same window on it again.
+				c.retireConn(ctx, clientConn)
+			}
 			if headerSent {
 				return nil, nil, newHTTP3ResponsePendingError(ctx.Err())
 			}
@@ -509,6 +521,11 @@ func (c *http3ClientImpl) openConnectStreamAttempt(ctx context.Context, request 
 		}
 		return fail(E.Cause1(ErrHTTP3Unavailable, cause), false)
 	case <-ctx.Done():
+		if context.Cause(ctx) == errHTTP3TunnelWindowExpired {
+			// SETTINGS never arrived before this tunnel's own window: the connection is not a
+			// usable carrier for the next attempt either. Nothing was written; retire it.
+			c.retireConn(ctx, clientConn)
+		}
 		return fail(ctx.Err(), false)
 	}
 	// The peer's SETTINGS are known now, and an EXTENDED CONNECT request is only legal once the
@@ -551,6 +568,9 @@ func (c *http3ClientImpl) openConnectStreamAttempt(ctx context.Context, request 
 		// Setup "succeeded" only after the caller gave up. Returning the stream would hand over a
 		// tunnel nobody is waiting for. The connection did come up, so this is the pending case,
 		// not a transport verdict.
+		if context.Cause(ctx) == errHTTP3TunnelWindowExpired {
+			c.retireConn(ctx, clientConn)
+		}
 		stream.CancelRead(quic.StreamErrorCode(h3StreamErrorCodeRequestCanceled))
 		_ = stream.Close()
 		return nil, nil, newHTTP3ResponsePendingError(ctx.Err())
