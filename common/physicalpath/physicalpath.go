@@ -321,6 +321,11 @@ type Path struct {
 	// Unknowns names what could not be resolved, each with the reason. A hop that cannot be
 	// determined is reported here and never invented.
 	Unknowns []Unknown
+	// controls is the control nodes captured by the walk that produced this Path, in the same
+	// order as ControlPath. SnapshotStatus consumes them instead of re-reading the live groups, so
+	// a concurrent group switch after the walk cannot rewrite a Decision while Hops stays on the
+	// path the walk actually reported.
+	controls []ControlNode
 }
 
 // Unknown is one thing the read-only walk could not determine, and why.
@@ -706,6 +711,7 @@ func (s *walkScope) walk(path *Path, node adapter.Outbound, chain []adapter.Outb
 		// physical hop, because it never carries a byte.
 		path.ControlPath = append(path.ControlPath, node.Tag())
 		selected, reason := s.resolveSelection(group, node.Tag())
+		path.controls = append(path.controls, walkedControlNode(group, node.Tag(), selected, reason))
 		if selected == nil {
 			path.Unknowns = append(path.Unknowns, Unknown{
 				Node:     node.Tag(),

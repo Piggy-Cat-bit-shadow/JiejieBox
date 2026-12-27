@@ -638,8 +638,12 @@ func (v *StatusView) SnapshotStatus(resolver *Resolver, root TagOrOutbound, opti
 		ControlPath: append([]string(nil), path.ControlPath...),
 		Unknowns:    append([]Unknown(nil), path.Unknowns...),
 	}
-	for _, tag := range path.ControlPath {
-		status.Controls = append(status.Controls, controlNode(resolver, tag))
+	if len(path.controls) == len(path.ControlPath) {
+		status.Controls = append(status.Controls, path.controls...)
+	} else {
+		for _, tag := range path.ControlPath {
+			status.Controls = append(status.Controls, controlNode(resolver, tag))
+		}
 	}
 	for _, hop := range path.Hops {
 		status.Hops = append(status.Hops, resolver.hopStatus(resolver.Lookup, hop))
@@ -676,6 +680,57 @@ func controlNode(resolver *Resolver, tag string) ControlNode {
 			Reason: "reading this control node panicked, so no decision can be reported for it (" +
 				panicDetail(panicked) + ")",
 		}
+	}
+	return node
+}
+
+// walkedControlNode captures the control node from the answer the walk just received, not from a
+// later re-read through the tag. The group object is the one the walk actually entered, so a
+// same-tag replacement in the registry cannot substitute another object's decision, and the
+// selected member is the one the Hops beside the control node were built from. A References call
+// that panics is contained here exactly as it was in controlNode.
+func walkedControlNode(group adapter.OutboundGroup, tag string, selected adapter.Outbound, selectionReason string) ControlNode {
+	var node ControlNode
+	if panicked, didPanic := recoverValue(func() {
+		node = readWalkedControlNode(group, tag, selected, selectionReason)
+	}); didPanic {
+		return ControlNode{
+			Tag: tag,
+			Reason: "reading this control node panicked, so no decision can be reported for it (" +
+				panicDetail(panicked) + ")",
+		}
+	}
+	return node
+}
+
+func readWalkedControlNode(group adapter.OutboundGroup, tag string, selected adapter.Outbound, selectionReason string) ControlNode {
+	node := ControlNode{Tag: tag}
+	if selected == nil {
+		if selectionReason != "" {
+			node.Reason = selectionReason
+		}
+		return node
+	}
+	referrer, isReferrer := group.(adapter.Referrer)
+	if !isReferrer {
+		node.Reason = "this group does not publish a selection, which is what a per-flow choice looks like from here"
+		return node
+	}
+	references := referrer.References()
+	switch len(references) {
+	case 0:
+		node.Reason = "the group publishes no member, so no decision is available"
+	case 1:
+		if references[0] == selected.Tag() {
+			node.Decision = references[0]
+		} else {
+			// The group moved between the selection the walk used and its publication. Report the
+			// member the path beside this node was actually built from, never the newer publication.
+			node.Decision = selected.Tag()
+		}
+		node.Committed = true
+	default:
+		node.Reason = "the group publishes more than one member, so its choice is per flow and no single decision describes this path"
 	}
 	return node
 }

@@ -1629,9 +1629,16 @@ func (s *Box) explainSelection(node *physicalpath.ControlNode) {
 	}
 	report := reporter.SelectionStatus()
 	if report.State == boxGroup.SelectionCommitted {
-		node.Decision = report.Committed
-		node.Committed = true
+		if !node.Committed || node.Decision != report.Committed {
+			// The group moved after the walk captured this path. Keep the walk's snapshot: rewriting
+			// Decision here would make Controls disagree with the Hops returned in the same answer.
+			return
+		}
 		node.Reason = ""
+		return
+	}
+	if node.Committed {
+		// The walk saw a committed member; a later uncommitted report must not erase it.
 		return
 	}
 	// Nothing is committed. The decision field stays EMPTY - a preference is not a decision - and
