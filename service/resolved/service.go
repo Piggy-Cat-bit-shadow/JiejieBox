@@ -132,6 +132,7 @@ func (i *Service) NewConnection(ctx context.Context, conn net.Conn, metadata ada
 	metadata.Inbound = i.Tag()
 	metadata.InboundType = i.Type()
 	metadata.Destination = M.Socksaddr{}
+	conn = dnsOutbound.NewSerialWriteConn(conn)
 	for {
 		conn.SetReadDeadline(time.Now().Add(C.DNSTimeout))
 		err := dnsOutbound.HandleStreamDNSRequest(ctx, i.dnsRouter, conn, metadata)

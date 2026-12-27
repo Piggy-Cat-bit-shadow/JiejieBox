@@ -31,6 +31,7 @@ func (r *Router) hijackDNSStream(ctx context.Context, conn net.Conn, metadata ad
 	if err != nil {
 		return E.Cause(err, "report handshake success")
 	}
+	conn = dnsOutbound.NewSerialWriteConn(conn)
 	for {
 		conn.SetReadDeadline(time.Now().Add(C.DNSTimeout))
 		err = dnsOutbound.HandleStreamDNSRequest(ctx, r.dns, conn, metadata)
