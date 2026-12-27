@@ -153,10 +153,10 @@ func openVPNClientRemoteIsDomain(options option.OpenVPNClientEndpointOptions) bo
 	return false
 }
 
-// joinInlineMaterial joins inline material lines with "\n" and normalizes CRLF and bare CR
-// line endings to LF. Lines split from a CRLF document keep their trailing "\r"; encoding/pem
-// only drops a "\r" in front of a "\n", so the END line would not be found (SPEC 185).
-// Input without "\r" is returned unchanged.
+// joinInlineMaterial joins inline text material lines with "\n" and normalizes CRLF and bare
+// CR line endings to LF. Lines split from a CRLF document keep their trailing "\r";
+// encoding/pem only drops a "\r" in front of a "\n", so the END line would not be found
+// (SPEC 185). Input without "\r" is returned unchanged.
 func joinInlineMaterial(inlineValues []string) []byte {
 	joined := strings.Join(inlineValues, "\n")
 	if !strings.ContainsRune(joined, '\r') {
@@ -166,10 +166,35 @@ func joinInlineMaterial(inlineValues []string) []byte {
 	return []byte(strings.ReplaceAll(joined, "\r", "\n"))
 }
 
-func materialSource(name string, inlineValues []string, path string) (ovpn.Material, error) {
+// pemMaterialSource is materialSource for fields the pinned loader parses as PEM text:
+// X.509 certificate authorities, certificates and private keys, and a tls_crypt_v2 control
+// key. Text line endings may be normalized; the path source is never read or altered.
+func pemMaterialSource(name string, inlineValues []string, path string) (ovpn.Material, error) {
 	material := ovpn.Material{Path: path}
 	if len(inlineValues) > 0 {
 		material.Content = joinInlineMaterial(inlineValues)
+	}
+	return material, material.Validate(name)
+}
+
+func pemRequiredMaterialSource(name string, inlineValues []string, path string) (ovpn.Material, error) {
+	material, err := pemMaterialSource(name, inlineValues, path)
+	if err != nil {
+		return ovpn.Material{}, err
+	}
+	if !material.IsSet() {
+		return ovpn.Material{}, E.New("missing `", name, "` or `", name, "_path`")
+	}
+	return material, nil
+}
+
+// materialSource is for fields that may carry raw key bytes: static_key and the
+// tls_auth/tls_crypt control-wrap keys. The pinned loader accepts an inline value of exactly
+// 256 bytes verbatim, so these bytes must never be rewritten.
+func materialSource(name string, inlineValues []string, path string) (ovpn.Material, error) {
+	material := ovpn.Material{Path: path}
+	if len(inlineValues) > 0 {
+		material.Content = []byte(strings.Join(inlineValues, "\n"))
 	}
 	return material, material.Validate(name)
 }

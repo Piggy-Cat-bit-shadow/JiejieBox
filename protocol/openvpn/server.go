@@ -483,15 +483,15 @@ func buildServerTLSOptions(options option.OpenVPNInboundTLSOptions) (ovpn.Server
 	default:
 		return ovpn.ServerTLSOptions{}, 0, E.New("invalid client certificate policy ", options.VerifyClientCertificate, ", allowed values: require, optional, none")
 	}
-	certificate, err := requiredMaterialSource("tls.certificate", options.Certificate, options.CertificatePath)
+	certificate, err := pemRequiredMaterialSource("tls.certificate", options.Certificate, options.CertificatePath)
 	if err != nil {
 		return ovpn.ServerTLSOptions{}, 0, err
 	}
-	key, err := requiredMaterialSource("tls.key", options.Key, options.KeyPath)
+	key, err := pemRequiredMaterialSource("tls.key", options.Key, options.KeyPath)
 	if err != nil {
 		return ovpn.ServerTLSOptions{}, 0, err
 	}
-	certificateAuthority, err := materialSource("tls.client_certificate", options.ClientCertificate, options.ClientCertificatePath)
+	certificateAuthority, err := pemMaterialSource("tls.client_certificate", options.ClientCertificate, options.ClientCertificatePath)
 	if err != nil {
 		return ovpn.ServerTLSOptions{}, 0, err
 	}
@@ -535,7 +535,14 @@ func buildServerTLSOptions(options option.OpenVPNInboundTLSOptions) (ovpn.Server
 	keyDirection := -1
 	controlWrap := options.ControlWrap
 	if controlWrap != nil && (controlWrap.Type != "" || len(controlWrap.Key) > 0 || controlWrap.KeyPath != "" || controlWrap.Direction != "" || controlWrap.ForceCookie) {
-		wrapKey, wrapErr := requiredMaterialSource("tls.control_wrap.key", controlWrap.Key, controlWrap.KeyPath)
+		var wrapKey ovpn.Material
+		var wrapErr error
+		if controlWrap.Type == "tls_crypt_v2" {
+			// tls_crypt_v2 loads a PEM key; tls_auth and tls_crypt use the binary-capable static key format.
+			wrapKey, wrapErr = pemRequiredMaterialSource("tls.control_wrap.key", controlWrap.Key, controlWrap.KeyPath)
+		} else {
+			wrapKey, wrapErr = requiredMaterialSource("tls.control_wrap.key", controlWrap.Key, controlWrap.KeyPath)
+		}
 		if wrapErr != nil {
 			return ovpn.ServerTLSOptions{}, 0, wrapErr
 		}
