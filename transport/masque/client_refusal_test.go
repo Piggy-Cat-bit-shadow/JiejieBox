@@ -3,15 +3,23 @@ package masque
 import (
 	"context"
 	"errors"
+	"net/netip"
 	"testing"
 
 	"github.com/sagernet/sing-box/adapter"
+	"github.com/sagernet/sing/common/buf"
 	"github.com/stretchr/testify/require"
 )
 
 func newRefusalErrorClient() *Client {
 	return &Client{ctx: context.Background(), stateUpdated: make(chan struct{})}
 }
+
+type refusalReadyHandler struct{}
+
+func (refusalReadyHandler) UpdateConfiguration(Configuration) error { return nil }
+func (refusalReadyHandler) WriteInboundBuffers([]*buf.Buffer) error { return nil }
+func (refusalReadyHandler) FrontHeadroom() int                      { return 0 }
 
 func TestRefusalErrorOnlyTypesFreshBringUp(t *testing.T) {
 	t.Run("fresh bring-up is typed", func(t *testing.T) {
@@ -76,5 +84,40 @@ func TestRefusalErrorOnlyTypesFreshBringUp(t *testing.T) {
 		err := client.RefusalError()
 		require.EqualError(t, err, "endpoint is not ready yet")
 		require.False(t, adapter.IsEndpointNotReady(err))
+	})
+	t.Run("recorded failure stays untyped when retry clears lastError", func(t *testing.T) {
+		client := newRefusalErrorClient()
+		client.lastError = errors.New("authentication rejected for secret-user")
+		client.generationFailed = true // what loop() records when that attempt fails
+		client.lastError = nil         // what loop() does at the START of the retry
+		err := client.RefusalError()
+		require.EqualError(t, err, "endpoint is not ready yet")
+		require.False(t, adapter.IsEndpointNotReady(err))
+		require.NotContains(t, err.Error(), "authentication")
+		require.NotContains(t, err.Error(), "secret-user")
+	})
+	t.Run("pending WaitReady clear does not reopen typed bring-up", func(t *testing.T) {
+		client := newRefusalErrorClient()
+		client.lastError = errors.New("authentication rejected")
+		client.generationFailed = true
+		ctx, cancel := context.WithCancel(context.Background())
+		cancel()
+		require.ErrorIs(t, client.WaitReady(ctx), context.Canceled)
+		require.NoError(t, client.lastError, "WaitReady must have cleared the pending retry error")
+		err := client.RefusalError()
+		require.EqualError(t, err, "endpoint is not ready yet")
+		require.False(t, adapter.IsEndpointNotReady(err))
+	})
+	t.Run("ready generation clears sticky failure", func(t *testing.T) {
+		client := newRefusalErrorClient()
+		client.handler = refusalReadyHandler{}
+		client.generationFailed = true
+		client.current = &clientSession{client: client}
+		require.NoError(t, client.current.updateConfiguration(Configuration{
+			Address: []netip.Prefix{netip.MustParsePrefix("192.0.2.1/32")},
+		}))
+		require.True(t, client.Ready())
+		require.False(t, client.generationFailed)
+		require.NoError(t, client.RefusalError())
 	})
 }

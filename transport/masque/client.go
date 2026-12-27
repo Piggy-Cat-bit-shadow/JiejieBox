@@ -145,8 +145,14 @@ type Client struct {
 	// timestamp window; a slow dial may outlive OnDemandIdleAfter.
 	demandInFlight int
 	lastError      error
-	stateUpdated   chan struct{}
-	loopDone       chan struct{}
+	// generationFailed records that the current bring-up generation has already
+	// had a failed attempt. lastError is cleared at every retry start and by
+	// WaitReady, so it cannot answer "has this generation ever failed?"; this
+	// sticky fact survives those clears and is reset only when a new carrier
+	// session is actually created or that session becomes ready.
+	generationFailed bool
+	stateUpdated     chan struct{}
+	loopDone         chan struct{}
 	// activeLoops counts running event loops. It exists so the single-loop invariant is assertable
 	// rather than merely intended: Suspend, Resume and RestartSession must all influence the one
 	// loop, and a second Start (or a restart path that spawned a worker) must be visible as a
@@ -499,6 +505,9 @@ func (c *Client) loop() {
 		interrupted := c.suspended || c.restarting || c.resumePending
 		if !interrupted {
 			c.lastError = err
+			if err != nil {
+				c.generationFailed = true
+			}
 		}
 		c.notifyStateLocked()
 		stateUpdated = c.stateUpdated
@@ -572,6 +581,9 @@ func (c *Client) connect() (bool, error) {
 	setupTimer := current.setupTimer
 	current.access.Unlock()
 	c.current = current
+	// A successfully created carrier session is a new bring-up generation: a
+	// failure of an earlier attempt/retry must not keep this one untyped.
+	c.generationFailed = false
 	c.sessionsCreated.Add(1)
 	// The new generation is the answer to any resume that arrived while this opening was in
 	// flight, so the wake belongs to it rather than to a later failure of this session.
@@ -790,7 +802,7 @@ func (c *Client) RefusalError() error {
 	if current != nil && current.loadState().ready {
 		return nil
 	}
-	if !c.suspended && !c.restarting && c.lastError == nil {
+	if !c.suspended && !c.restarting && !c.generationFailed && c.lastError == nil {
 		return adapter.ErrEndpointNotReady
 	}
 	return E.New("endpoint is not ready yet")
@@ -1282,6 +1294,7 @@ func (s *clientSession) updateConfiguration(configuration Configuration) error {
 	s.access.Unlock()
 	s.client.access.Lock()
 	s.client.lastError = nil
+	s.client.generationFailed = false
 	s.client.notifyStateLocked()
 	s.client.access.Unlock()
 	return nil
