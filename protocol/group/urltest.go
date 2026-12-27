@@ -2570,6 +2570,10 @@ func (b *urlTestBatch) test(outbounds []adapter.Outbound, link string, interval 
 							return nil, nil
 						}
 					}
+					if endpointNotReadyForProbe(b.outbound, detour, testErr) {
+						b.logger.Debug("outbound ", tag, " not measured: endpoint is not ready: ", testErr)
+						return nil, nil
+					}
 					b.logger.Debug("outbound ", tag, " unavailable: ", testErr)
 					// The display terminal state is recorded by the branches below, using the
 					// scope/ownership/start identity declared above.
