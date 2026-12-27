@@ -108,6 +108,11 @@ type Endpoint struct {
 	buildAccess sync.Mutex
 	// buildDeviceHook is the failure-injection seam for rebuild tests. Production never sets it.
 	buildDeviceHook func() error
+	// buildStageHook is a test-only shutdown seam. It runs while buildAccess is still held at the
+	// boundary after newBind returned (the egress pool, if any, exists) and after buildDevice
+	// returned (the bind has opened and registered its pool callback) but before publication is
+	// decided. It only notifies/blocks; it cannot alter the build. Production never sets it.
+	buildStageHook func(stage string)
 	// upHook and bindUpdateHook are the failure-injection seams for resume/rebind retry tests.
 	// Production never sets them. They run at the same points the real device calls would, so a
 	// test can make Up or BindUpdate fail and succeed deterministically without a real socket.
@@ -321,6 +326,8 @@ func (e *Endpoint) Start(postStart bool) error {
 	coldLazy := e.lazyEligible && e.device.Load() == nil && !e.everPublished && !e.deferred && !e.closing
 	e.stateAccess.Unlock()
 	var bind conn.Bind
+	var egressPool *tun.UDPEgressPool
+	published := false
 	var err error
 	if coldLazy {
 		if err = e.validateEgressPoolOptions(); err != nil {
@@ -328,9 +335,13 @@ func (e *Endpoint) Start(postStart bool) error {
 		}
 	}
 	if !coldLazy {
-		bind, err = e.newBind()
+		bind, egressPool, err = e.newBind()
 		if err != nil {
 			return err
+		}
+		defer func() { e.cleanupBuildEgressPool(egressPool, published) }()
+		if e.buildStageHook != nil {
+			e.buildStageHook(buildStageAfterBind)
 		}
 	}
 	if err = e.startStack(); err != nil {
@@ -342,6 +353,9 @@ func (e *Endpoint) Start(postStart bool) error {
 		wgDevice, wgPeers, err = e.buildDevice(bind)
 		if err != nil {
 			return err
+		}
+		if e.buildStageHook != nil {
+			e.buildStageHook(buildStageAfterDevice)
 		}
 	}
 	// Register the pause callbacks BEFORE taking the lock.
@@ -436,6 +450,7 @@ func (e *Endpoint) Start(postStart bool) error {
 		e.suspended.Store(true)
 	} else {
 		e.publishLocked(wgDevice, wgPeers)
+		published = true
 	}
 	e.pause = pauseManager
 	if registered {
@@ -520,8 +535,14 @@ func (e *Endpoint) validateEgressPoolOptions() error {
 // bind's Close only calls SetEgressPort(0) on it, so a release/reopen pair does not churn the
 // interface registration. The pool's three mandatory callbacks are validated before a device
 // exists, both at a cold-lazy Start and here, before the pool is allocated.
-func (e *Endpoint) newBind() (conn.Bind, error) {
+const (
+	buildStageAfterBind   = "after_bind"
+	buildStageAfterDevice = "after_device"
+)
+
+func (e *Endpoint) newBind() (conn.Bind, *tun.UDPEgressPool, error) {
 	var bind conn.Bind
+	var egressPool *tun.UDPEgressPool
 	udpListener, isUDPListener := common.Cast[dialer.UDPListener](e.options.Dialer)
 	if isUDPListener {
 		listenerControl, egressEnabled := udpListener.UDPListenerControl()
@@ -548,14 +569,16 @@ func (e *Endpoint) newBind() (conn.Bind, error) {
 			// configuration error it is, BEFORE a device exists. A check here rather than in sing-tun
 			// because the missing guard is in the pinned fork, which this repository does not write to.
 			if err := e.validateEgressPoolOptions(); err != nil {
-				return nil, err
+				return nil, nil, err
 			}
 			egressPoolOptions := e.options.EgressPoolOptions
-			if e.egressPool == nil {
-				egressPoolOptions.Control = listenerControl
-				e.egressPool = tun.NewUDPEgressPool(egressPoolOptions)
+			egressPoolOptions.Control = listenerControl
+			pool, poolErr := e.egressPoolForBind(egressPoolOptions)
+			if poolErr != nil {
+				return nil, nil, poolErr
 			}
-			standardBind.SetEgressProvider(e.egressPool)
+			egressPool = pool
+			standardBind.SetEgressProvider(egressPool)
 		}
 		powerManager := service.FromContext[*powerreport.Manager](e.options.Context)
 		if powerManager != nil {
@@ -603,7 +626,44 @@ func (e *Endpoint) newBind() (conn.Bind, error) {
 			}
 		}
 	}
-	return bind, nil
+	return bind, egressPool, nil
+}
+
+// egressPoolForBind returns the endpoint's single UDP egress pool, creating it only while the
+// endpoint is still live. The stateAccess critical section makes the closing check and the pool
+// installation one order against Close: once Close has set closing, no build can create or install
+// a pool on the closed endpoint.
+func (e *Endpoint) egressPoolForBind(options tun.UDPEgressPoolOptions) (*tun.UDPEgressPool, error) {
+	e.stateAccess.Lock()
+	defer e.stateAccess.Unlock()
+	if e.closing {
+		return nil, os.ErrClosed
+	}
+	if e.egressPool == nil {
+		e.egressPool = tun.NewUDPEgressPool(options)
+	}
+	return e.egressPool, nil
+}
+
+// cleanupBuildEgressPool releases the pool a build used when that build will not leave it alive:
+// the build failed (published=false) or Close has won (closing=true), including a Close that
+// raced the build after it had obtained the pool. The pointer is cleared under stateAccess only if
+// it is still this endpoint's pool. Closing outside the lock and after the caller's Device.Close is
+// deliberate: a bind Up that raced Close may have re-registered the pool's interface callback, so
+// this final Close runs after the build's Device has been detached/closed and unregisters it.
+func (e *Endpoint) cleanupBuildEgressPool(pool *tun.UDPEgressPool, published bool) {
+	if pool == nil {
+		return
+	}
+	e.stateAccess.Lock()
+	closing := e.closing
+	if (!published || closing) && e.egressPool == pool {
+		e.egressPool = nil
+	}
+	e.stateAccess.Unlock()
+	if !published || closing {
+		pool.Close()
+	}
 }
 
 // newTunTarget gives one wireguard-go Device its private tun view.
@@ -987,13 +1047,21 @@ func (e *Endpoint) beginUse(ctx context.Context) (func(), error) {
 			return nil, E.Cause(hookErr, "rebuild wireguard device")
 		}
 	}
-	bind, err := e.newBind()
+	bind, egressPool, err := e.newBind()
 	if err != nil {
 		return nil, err
+	}
+	published := false
+	defer func() { e.cleanupBuildEgressPool(egressPool, published) }()
+	if e.buildStageHook != nil {
+		e.buildStageHook(buildStageAfterBind)
 	}
 	wgDevice, wgPeers, err := e.buildDevice(bind)
 	if err != nil {
 		return nil, err
+	}
+	if e.buildStageHook != nil {
+		e.buildStageHook(buildStageAfterDevice)
 	}
 	e.stateAccess.Lock()
 	if e.closing {
@@ -1006,6 +1074,7 @@ func (e *Endpoint) beginUse(ctx context.Context) (func(), error) {
 		wgDevice.Down()
 	}
 	e.activeUses++
+	published = true
 	e.stateAccess.Unlock()
 	e.options.Logger.Debug("wireguard[", e.options.Tag, "] rebuilt the wireguard-go device on demand")
 	return e.releaseUse, nil
@@ -1262,15 +1331,23 @@ func (e *Endpoint) rebuildOnTrafficDemand() {
 			return
 		}
 	}
-	bind, err := e.newBind()
+	bind, egressPool, err := e.newBind()
 	if err != nil {
 		e.options.Logger.Debug("wireguard[", e.options.Tag, "] rebuild on traffic failed: ", err)
 		return
+	}
+	published := false
+	defer func() { e.cleanupBuildEgressPool(egressPool, published) }()
+	if e.buildStageHook != nil {
+		e.buildStageHook(buildStageAfterBind)
 	}
 	wgDevice, wgPeers, err := e.buildDevice(bind)
 	if err != nil {
 		e.options.Logger.Debug("wireguard[", e.options.Tag, "] rebuild on traffic failed: ", err)
 		return
+	}
+	if e.buildStageHook != nil {
+		e.buildStageHook(buildStageAfterDevice)
 	}
 	e.stateAccess.Lock()
 	if e.closing {
@@ -1282,6 +1359,7 @@ func (e *Endpoint) rebuildOnTrafficDemand() {
 	if e.networkPaused {
 		wgDevice.Down()
 	}
+	published = true
 	e.stateAccess.Unlock()
 	e.options.Logger.Debug("wireguard[", e.options.Tag, "] rebuilt the release wireguard-go device for a retained flow")
 }
@@ -1313,10 +1391,21 @@ func (e *Endpoint) Close() error {
 	if wgDevice != nil {
 		wgDevice.Down()
 	}
+	// Take the pool out of the endpoint in the same critical section that sets closing: a build
+	// that already obtained this pool keeps its local reference and its exit cleanup will close it
+	// again after its Device is closed (see cleanupBuildEgressPool); a build that has not created
+	// one yet is refused by egressPoolForBind. A concurrent second Close sees nil and does nothing.
+	egressPool := e.egressPool
+	e.egressPool = nil
 	e.stateAccess.Unlock()
 	if wgDevice != nil {
 		// Outside the lock: Device.Close waits for every goroutine it owns.
 		wgDevice.Close()
+	}
+	if egressPool != nil {
+		// Close after the Device: its bind.Close resets the egress port; this also unregisters the
+		// interface callback that the port-open registered.
+		egressPool.Close()
 	}
 
 	// Released to the manager only now that `stateAccess` is dropped. See the registration site:
@@ -1333,10 +1422,6 @@ func (e *Endpoint) Close() error {
 		}
 	}
 
-	if e.egressPool != nil {
-		e.egressPool.Close()
-		e.egressPool = nil
-	}
 	// The stack/tun is closed exactly once, whether or not a Device was ever published. For the
 	// lazy shape the Device's Close only detached its attachment, so this is what releases the
 	// stack; for the other Device kinds their own Close already ran and their close is idempotent.
