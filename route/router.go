@@ -119,10 +119,13 @@ type Router struct {
 	// mutation to the same 1s decision TTL.
 	packetGuardRuleStampAccess sync.Mutex
 	packetGuardRuleStampCache  packetGuardRuleStampCache
-	neighborResolver           adapter.NeighborResolver
-	pauseManager               pause.Manager
-	trackers                   []adapter.ConnectionTracker
-	platformInterface          adapter.PlatformInterface
+	// udpRefusals remembers a rule-refused QUIC connection when its client repeats a ClientHello
+	// fragment. It is Router-owned, bounded and expires; see udp_refusal_state.go.
+	udpRefusals       udpRefusalMemory
+	neighborResolver  adapter.NeighborResolver
+	pauseManager      pause.Manager
+	trackers          []adapter.ConnectionTracker
+	platformInterface adapter.PlatformInterface
 
 	// trafficClassPolicies holds the per-outbound explicit traffic class from the configuration.
 	// It is set once during box setup and only read at flow setup.

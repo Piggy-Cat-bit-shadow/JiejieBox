@@ -405,6 +405,9 @@ func (r *Router) RoutePacketConnectionEx(ctx context.Context, conn N.PacketConn,
 }
 
 func (r *Router) routePacketConnection(ctx context.Context, conn N.PacketConn, metadata adapter.InboundContext, onClose N.CloseHandlerFunc) error {
+	// The refusal key is taken before the rules can rewrite the destination. The state is consulted
+	// after the inbound detour and the TUN DNS hijack, where the ordinary rule walk begins.
+	refusalKey := newUDPRefusalKey(&metadata)
 	// A packet connection that declares a FIXED destination takes the connected-UDP path.
 	//
 	// # Why this is the FIRST thing done, before anything can return early
@@ -461,10 +464,15 @@ func (r *Router) routePacketConnection(ctx context.Context, conn N.PacketConn, m
 	if metadata.InboundType == C.TypeTun && metadata.Protocol == C.ProtocolDNS {
 		return r.hijackDNSPacket(ctx, conn, nil, metadata, onClose)
 	}
+	if metadata.Network == N.NetworkUDP {
+		if refusalErr := r.repeatedUDPRefusal(ctx, refusalKey, &metadata); refusalErr != nil {
+			return refusalErr
+		}
+	}
 	if deadline.NeedAdditionalReadDeadline(conn) {
 		conn = deadline.NewPacketConn(bufio.NewNetPacketConn(conn))
 	}
-	selectedRule, _, _, packetBuffers, err := r.matchRule(ctx, &metadata, nil, conn)
+	selectedRule, selectedRuleIndex, _, packetBuffers, err := r.matchRule(ctx, &metadata, nil, conn)
 	if err != nil {
 		// The buffers a packet sniff read belong to this call and must leave with it.
 		//
@@ -504,6 +512,7 @@ func (r *Router) routePacketConnection(ctx context.Context, conn N.PacketConn, m
 			if action.Method == C.RuleActionRejectMethodReply {
 				return E.New(action.RejectionDetail(N.NetworkUDP))
 			}
+			r.rememberUDPRefusal(refusalKey, &metadata, selectedRuleIndex, action)
 			return action.Error(ctx)
 		case *R.RuleActionHijackDNS:
 			return r.hijackDNSPacket(ctx, conn, packetBuffers, metadata, onClose)
@@ -615,7 +624,16 @@ func (r *Router) PreMatch(metadata adapter.InboundContext, firstPacket []byte) a
 	ctx := log.ContextWithNewID(r.ctx)
 	metadata.PreMatch = true
 	continueResult := adapter.PreMatchResult{Action: adapter.PreMatchContinue}
+	refusalKey := newUDPRefusalKey(&metadata)
 	packetDestination := metadata.Destination
+	// A known refusal continues to the stack instead of refusing in the pre-match pass: the caller
+	// may cache a pre-match rejection for longer than this memory's 30 seconds. The full pass
+	// answers the packet with the remembered rule.
+	if metadata.Network == N.NetworkUDP {
+		if _, loaded := r.lookupUDPRefusal(refusalKey); loaded {
+			return continueResult
+		}
+	}
 	err := r.prepareMatchMetadata(ctx, &metadata)
 	if err != nil {
 		return continueResult
@@ -749,8 +767,10 @@ func (r *Router) PreMatch(metadata adapter.InboundContext, firstPacket []byte) a
 				return continueResult
 			}
 			if errors.Is(rejectErr, R.ErrDrop) {
+				r.rememberUDPRefusal(refusalKey, &metadata, currentRuleIndex, action)
 				return adapter.PreMatchResult{Action: adapter.PreMatchDrop}
 			}
+			r.rememberUDPRefusal(refusalKey, &metadata, currentRuleIndex, action)
 			return adapter.PreMatchResult{Action: adapter.PreMatchReject}
 		case *R.RuleActionHijackDNS:
 			if metadata.Network != N.NetworkUDP {
