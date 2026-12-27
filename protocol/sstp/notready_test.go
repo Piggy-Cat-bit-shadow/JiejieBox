@@ -8,10 +8,23 @@ import (
 	"unsafe"
 
 	"github.com/sagernet/sing-box/adapter"
+	"github.com/sagernet/sing-box/common/lxready"
 	extsstp "github.com/sagernet/sing-sstp"
 )
 
+func expireBringUpWindowForR2R62(t *testing.T) {
+	t.Helper()
+	// With R2-62 the ordinary path first enters the bring-up window. A
+	// zero-value sing-sstp client cannot answer WaitEndpointReady, so these
+	// refusal-cause fixtures use an already-expired window to reach the
+	// R254 refusal tail without starting a tunnel.
+	timeout := lxready.Timeout
+	lxready.Timeout = 0
+	t.Cleanup(func() { lxready.Timeout = timeout })
+}
+
 func TestEndpointNotReadyRefusalIsTyped(t *testing.T) {
+	expireBringUpWindowForR2R62(t)
 	endpoint := &ClientEndpoint{client: &extsstp.Client{}}
 	err := endpoint.waitForTunnel(context.Background())
 	if !adapter.IsEndpointNotReady(err) {
@@ -20,6 +33,7 @@ func TestEndpointNotReadyRefusalIsTyped(t *testing.T) {
 }
 
 func TestEndpointTerminalErrorIsNotTypedNotReady(t *testing.T) {
+	expireBringUpWindowForR2R62(t)
 	client := &extsstp.Client{}
 	terminalErr := errors.New("authentication rejected")
 	status := client.Status()

@@ -8,6 +8,7 @@ import (
 
 	"github.com/sagernet/sing-box/adapter"
 	endpointpkg "github.com/sagernet/sing-box/adapter/endpoint"
+	"github.com/sagernet/sing-box/common/lxready"
 	"github.com/sagernet/sing-box/common/urltest"
 	C "github.com/sagernet/sing-box/constant"
 	"github.com/sagernet/sing-box/log"
@@ -38,6 +39,12 @@ func newTerminalTestEndpoint() *ClientEndpoint {
 }
 
 func TestEndpointTerminalErrorIsNotTypedNotReady(t *testing.T) {
+	// With R2-62 the ordinary path first enters the bring-up window. Expire it
+	// here so this test observes the terminal error from the refusal tail; the
+	// zero-value sing-openvpn client is not a WaitEndpointReady fixture.
+	timeout := lxready.Timeout
+	lxready.Timeout = 0
+	t.Cleanup(func() { lxready.Timeout = timeout })
 	endpoint := newTerminalTestEndpoint()
 	err := endpoint.waitReady(context.Background())
 	if adapter.IsEndpointNotReady(err) {
