@@ -13,8 +13,9 @@ import (
 )
 
 // The race's lifetime edges beyond "one winner": the winner's response may arrive in segments long
-// after RoundTrip returned, the cancelled loser's request body must still be released, and a
-// cancellation caused by the race itself must not be remembered as a transport failure.
+// after RoundTrip returned, the cancelled loser's request body must still be released, and an H2
+// win while the H3 leg is still pending arms the verdict once - the late cancellation of the loser
+// is drained without a second charge.
 
 // TestH3RaceWinnerResponseIsReadSegmented: the 200 arrives first, the body streams in two chunks
 // with a pause; the caller reads the whole payload from the winning response.
@@ -80,9 +81,10 @@ func TestRaceLoserRequestBodiesAreClosed(t *testing.T) {
 		"the cancelled loser's request body must be released")
 }
 
-// TestRaceLoserCancellationDoesNotArmTheVerdict: the H3 leg is cancelled BY THE RACE, not by the
-// peer. That cancellation must not be remembered as "HTTP/3 is broken here".
-func TestRaceLoserCancellationDoesNotArmTheVerdict(t *testing.T) {
+// TestRaceH2WinnerArmsTheVerdictForCancelledH3Leg: when HTTP/2 wins while the HTTP/3 leg is still
+// pending, the authority is armed as HTTP/3-broken so later requests stop paying the HTTP/3-first
+// race. The late cancellation of the losing H3 leg is drained without charging the ladder again.
+func TestRaceH2WinnerArmsTheVerdictForCancelledH3Leg(t *testing.T) {
 	h3Server := startRetrySafetyH3Server(t, func(writer http.ResponseWriter, request *http.Request) {
 		// Never answer: the race will cancel this leg when HTTP/2 wins.
 		<-request.Context().Done()
@@ -98,9 +100,24 @@ func TestRaceLoserCancellationDoesNotArmTheVerdict(t *testing.T) {
 	defer response.Body.Close()
 	require.Equal(t, "HTTP/2.0", response.Proto)
 
+	authority := requestAuthority(request)
 	transport.verdictAccess.Lock()
-	broken := len(transport.broken)
+	entry, found := transport.broken[authority]
+	attempt := transport.attempt
 	transport.verdictAccess.Unlock()
-	require.Zero(t, broken,
-		"a leg cancelled by the race must not arm the HTTP/3 verdict")
+	require.True(t, found,
+		"an H2 win while the H3 leg is still pending must arm the HTTP/3 verdict")
+	require.Equal(t, attempt, entry.outcome, "the armed outcome must belong to this attempt")
+	require.Equal(t, H3BackoffInitial, entry.backoff, "the armed verdict must be on the first rung")
+	require.True(t, transport.h3Broken(authority))
+
+	// The H2 win cancelled the H3 leg. Give its late result time to be drained and check that the
+	// cancellation did not disarm, re-arm or advance the verdict that the H2 win established.
+	require.Never(t, func() bool {
+		transport.verdictAccess.Lock()
+		defer transport.verdictAccess.Unlock()
+		late, ok := transport.broken[authority]
+		return !ok || late.backoff != H3BackoffInitial || late.outcome != attempt || !late.until.Equal(entry.until)
+	}, 100*time.Millisecond, 5*time.Millisecond,
+		"draining the cancelled H3 result must not charge the verdict a second time")
 }

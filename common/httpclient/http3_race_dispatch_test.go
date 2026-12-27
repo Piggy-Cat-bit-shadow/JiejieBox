@@ -133,7 +133,8 @@ func TestRaceDispatchesBothLegsAndH3Wins(t *testing.T) {
 }
 
 // TestRaceDispatchesBothLegsAndH2Wins: the H3 leg is slow, the H2 leg wins, and the loser's body is
-// released without arming the H3 verdict.
+// released. An H2 win while the H3 leg has not reported anything must arm the H3 verdict, so later
+// requests use HTTP/2 instead of paying the H3-first race again.
 func TestRaceDispatchesBothLegsAndH2Wins(t *testing.T) {
 	h3Server := startRetrySafetyH3Server(t, func(writer http.ResponseWriter, request *http.Request) {
 		time.Sleep(150 * time.Millisecond)
@@ -176,10 +177,17 @@ func TestRaceDispatchesBothLegsAndH2Wins(t *testing.T) {
 		"the cancelled H3 leg's body must be released")
 	require.Eventually(t, func() bool { return h2Body.closes.Load() == 1 }, time.Second, time.Millisecond)
 
+	authority := requestAuthority(request)
 	transport.verdictAccess.Lock()
-	broken := len(transport.broken)
+	entry, found := transport.broken[authority]
+	attempt := transport.attempt
 	transport.verdictAccess.Unlock()
-	require.Zero(t, broken, "a race-cancelled H3 leg must not arm the verdict")
+	require.True(t, found,
+		"an H2 win while the H3 leg is still pending must arm the HTTP/3 verdict")
+	require.Equal(t, attempt, entry.outcome, "the armed outcome must belong to this attempt")
+	require.Equal(t, H3BackoffInitial, entry.backoff, "the armed verdict must be on the first rung")
+	require.True(t, transport.h3Broken(authority),
+		"the authority must route to HTTP/2 while the armed window is live")
 }
 
 // TestRaceSimultaneousCompletionsDeliverExactlyOneResponse: both legs are released together and
@@ -228,19 +236,26 @@ func TestRaceSimultaneousCompletionsDeliverExactlyOneResponse(t *testing.T) {
 
 	require.Eventually(t, func() bool { return h3Body.closes.Load() == 1 }, time.Second, time.Millisecond)
 	require.Eventually(t, func() bool { return h2Body.closes.Load() == 1 }, time.Second, time.Millisecond)
-	// The winner is whichever leg the race loop reports first (asserted above), and a WINNING HTTP/3
-	// leg calls clearH3Broken, which deliberately KEEPS the entry and only disarms its window so the
-	// ladder rung and the attempt ordering survive. An empty map is therefore not the property this
-	// test owns; "no verdict armed" is. Counting entries failed on the H3 win while saying nothing
-	// about whether the cancelled leg armed anything - the thing the test is named for.
+	// The winner is whichever leg the race loop reports first (asserted above). A WINNING HTTP/3 leg
+	// calls clearH3Broken, which deliberately KEEPS the entry and only disarms its window so the
+	// ladder rung and the attempt ordering survive. An H2 win while the H3 leg has not reported
+	// anything arms the verdict, so the state follows the winner the loop actually saw.
 	authority := requestAuthority(request)
-	require.False(t, transport.h3Broken(authority),
-		"a leg cancelled by the race must not arm the HTTP/3 verdict")
 	transport.verdictAccess.Lock()
 	entry, found := transport.broken[authority]
+	attempt := transport.attempt
 	transport.verdictAccess.Unlock()
-	if found {
+	switch raceResult.response.Proto {
+	case "HTTP/3.0":
+		require.True(t, found, "a winning HTTP/3 leg must keep the entry that records its outcome")
+		require.Equal(t, attempt, entry.outcome)
 		require.Zero(t, entry.backoff, "a disarmed entry must carry no ladder rung")
 		require.True(t, entry.until.IsZero(), "a disarmed entry must hold no open window")
+		require.False(t, transport.h3Broken(authority))
+	case "HTTP/2.0":
+		require.True(t, found, "an H2 win while the H3 leg is still pending must arm the verdict")
+		require.Equal(t, attempt, entry.outcome, "the armed outcome must belong to this attempt")
+		require.Equal(t, H3BackoffInitial, entry.backoff, "the armed verdict must be on the first rung")
+		require.True(t, transport.h3Broken(authority))
 	}
 }

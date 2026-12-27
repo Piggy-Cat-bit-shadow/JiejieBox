@@ -917,6 +917,8 @@ func (t *http3FallbackTransport) roundTripHTTP3Race(request *http.Request, autho
 				if raceResult.h3 {
 					winner = 0
 					t.clearH3Broken(authority, attempt)
+				} else if h3Err == nil {
+					t.markH3Broken(authority, attempt)
 				}
 				finish(winner)
 				// The winner's upload may still be running, and it may be blocked inside the
