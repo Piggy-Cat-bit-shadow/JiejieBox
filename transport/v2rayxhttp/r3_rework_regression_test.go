@@ -368,3 +368,61 @@ func TestR3StreamUpUploadFailureLateBodyBreakerCount(t *testing.T) {
 	}
 	_ = client.Close()
 }
+
+// TestR3StreamUpUploadFailureAfterBodyBoundClosesReaderOnce is the F5
+// regression from the Codex formal review probe: the download body binds
+// BEFORE uploadFailed, so setupReader's teardown check has already run.
+// uploadFailed itself must close the bound reader (readerClose sync.Once), and
+// the blocked Read must wake with net.ErrClosed without adding a breaker
+// failure beyond the genuine upload transport error.
+func TestR3StreamUpUploadFailureAfterBodyBoundClosesReaderOnce(t *testing.T) {
+	body := &reviewBoundBody{verifyCountingBody: newVerifyCountingBody(""), entered: make(chan struct{})}
+	transport := &reviewBoundTransport{down: body, fail: make(chan struct{}), canceled: make(chan struct{})}
+	client := verifyClient(t, modeStreamUp, transport)
+	conn, err := client.DialContext(context.Background())
+	if err != nil {
+		t.Fatalf("DialContext: %v", err)
+	}
+	reads := make(chan error, 1)
+	go func() {
+		_, err := conn.Read(make([]byte, 1))
+		reads <- err
+	}()
+	select {
+	case <-body.entered:
+	case <-time.After(2 * time.Second):
+		t.Fatal("read not started on the bound download body")
+	}
+
+	close(transport.fail)
+	select {
+	case <-transport.canceled:
+	case <-time.After(2 * time.Second):
+		t.Fatal("upload failure never canceled the request context")
+	}
+	var readErr error
+	select {
+	case readErr = <-reads:
+	case <-time.After(2 * time.Second):
+		t.Fatalf("after upload error and cancellation: blocked Read, body closes=%d, failures=%d", body.closes.Load(), r3PoolFails(client.xmux))
+	}
+	if !errors.Is(readErr, net.ErrClosed) {
+		t.Fatalf("Read after bound-body upload failure = %v, want net.ErrClosed", readErr)
+	}
+	if got := body.closes.Load(); got != 1 {
+		t.Fatalf("bound download body Close count after upload failure = %d, want exactly 1", got)
+	}
+	if got := r3PoolFails(client.xmux); got != 1 {
+		t.Fatalf("consecFails after bound-body upload failure = %d, want 1 (only the genuine upload transport failure)", got)
+	}
+	if err := conn.Close(); err != nil {
+		t.Fatalf("Close: %v", err)
+	}
+	if got := body.closes.Load(); got != 1 {
+		t.Fatalf("repeated teardown after Close changed body Close count to %d, want 1", got)
+	}
+	if got := r3PoolUsage(client.xmux); got != 0 {
+		t.Fatalf("openUsage after Close = %d, want 0", got)
+	}
+	_ = client.Close()
+}

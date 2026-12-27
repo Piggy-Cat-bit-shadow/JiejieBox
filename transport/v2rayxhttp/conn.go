@@ -975,6 +975,12 @@ func (c *splitConn) fail(err error) {
 func (c *splitConn) uploadFailed(err error) {
 	c.breaker.localClosed.Store(true)
 	c.teardown.mark()
+	// A download body may already be bound here: setupReader's mark check ran
+	// before this upload failure and will not run again. Close that bound
+	// reader now (readerClose sync.Once makes it exactly once); a body that
+	// binds later is closed by setupReader seeing the mark. Both binding orders
+	// are therefore covered by the same teardown intent.
+	c.closeBoundReader()
 	c.writeDeadline.reader.CloseWithError(err)
 }
 
