@@ -116,6 +116,9 @@ type Endpoint struct {
 	// instead of waiting for its dial context. It never cancels a build that was already admitted.
 	buildStopCtx    context.Context
 	buildStopCancel context.CancelFunc
+	// admissionWait is the current buildAccess holder's cancellable admission wait. Idle delivery
+	// cancels it so it need not queue behind unrelated residency capacity. Guarded by stateAccess.
+	admissionWait *buildAdmissionWait
 	// buildDeviceHook is the failure-injection seam for rebuild tests. Production never sets it.
 	buildDeviceHook func() error
 	// buildStageHook is a test-only shutdown seam. It runs while buildAccess is still held at the
@@ -326,7 +329,7 @@ func (e *Endpoint) Start(postStart bool) error {
 	// Builds and releases are serialised: they share the bind's egress provider, and a release must
 	// not be able to close a bind that a build is still installing. Lock order is buildAccess then
 	// stateAccess everywhere.
-	e.buildAccess.Lock()
+	e.lockBuildGateForLifecycle()
 	defer e.buildAccess.Unlock()
 	// Phase A cold start for the lazyEligible shape: the first Start starts the (cheap) stack but
 	// does not take a bind or build/publish the heavy wireguard-go Device. The endpoint enters the
@@ -1015,14 +1018,20 @@ func (e *Endpoint) SetBuildAdmission(acquire func(context.Context) (func(), erro
 
 // acquireBuildAdmission waits for one heavy-build permit if an owner installed the hook. The
 // returned release is idempotent and must run on every exit of the build path. The admission
-// context is cancelled by the caller's ctx OR by Close, but the release itself does not depend on
-// that cancellation.
-func (e *Endpoint) acquireBuildAdmission(ctx context.Context) (func(), error) {
+// context is cancelled by the caller's ctx, Close, or idle delivery's wait interrupt; the release
+// itself does not depend on that cancellation.
+func (e *Endpoint) acquireBuildAdmission(ctx context.Context, wait *buildAdmissionWait) (func(), error) {
+	if wait != nil && wait.ctx.Err() != nil {
+		return nil, wait.ctx.Err()
+	}
 	if e.buildAdmission == nil {
 		return func() {}, nil
 	}
 	if ctx == nil {
 		ctx = context.Background()
+	}
+	if err := ctx.Err(); err != nil {
+		return nil, err
 	}
 	buildStopCtx := e.buildStopCtx
 	if buildStopCtx == nil {
@@ -1032,7 +1041,11 @@ func (e *Endpoint) acquireBuildAdmission(ctx context.Context) (func(), error) {
 		return nil, os.ErrClosed
 	}
 	admissionCtx, cancel := context.WithCancel(ctx)
-	stop := context.AfterFunc(buildStopCtx, cancel)
+	stopClose := context.AfterFunc(buildStopCtx, cancel)
+	stopWait := func() bool { return false }
+	if wait != nil {
+		stopWait = context.AfterFunc(wait.ctx, cancel)
+	}
 	release, err := e.buildAdmission(admissionCtx)
 	if err == nil && admissionCtx.Err() != nil {
 		// The grant and the cancellation raced. The Manager may already have counted the
@@ -1044,11 +1057,15 @@ func (e *Endpoint) acquireBuildAdmission(ctx context.Context) (func(), error) {
 		release = nil
 		err = admissionCtx.Err()
 	}
-	stop()
+	stopWait()
+	stopClose()
 	cancel()
 	if err != nil {
 		if buildStopCtx.Err() != nil {
 			return nil, os.ErrClosed
+		}
+		if wait != nil && wait.ctx.Err() != nil {
+			return nil, wait.ctx.Err()
 		}
 		return nil, err
 	}
@@ -1079,6 +1096,8 @@ func (e *Endpoint) beginUse(ctx context.Context) (func(), error) {
 		return nil, err
 	}
 	defer e.buildAccess.Unlock()
+	wait := e.beginBuildAdmissionWait()
+	defer e.endBuildAdmissionWait(wait)
 
 	e.stateAccess.Lock()
 	if e.closing {
@@ -1122,7 +1141,7 @@ func (e *Endpoint) beginUse(ctx context.Context) (func(), error) {
 	hook := e.buildDeviceHook
 	e.stateAccess.Unlock()
 
-	admissionRelease, admissionErr := e.acquireBuildAdmission(ctx)
+	admissionRelease, admissionErr := e.acquireBuildAdmission(ctx, wait)
 	if admissionErr != nil {
 		return nil, e.reportBuildAdmissionFailure(admissionErr)
 	}
@@ -1276,7 +1295,7 @@ func (e *Endpoint) SetIdle(idle bool) {
 // stateAccess critical section, and the budget-driven caller (EvictHeavyChain) does not touch the
 // device at all when the release would not be safe.
 func (e *Endpoint) suspend() {
-	e.buildAccess.Lock()
+	e.lockBuildGateForLifecycle()
 	defer e.buildAccess.Unlock()
 	e.stateAccess.Lock()
 	// An explicit idle declaration supersedes a pending failed resume: suspended itself records
@@ -1416,6 +1435,8 @@ func (e *Endpoint) rebuildOnTrafficDemand() {
 		return
 	}
 	defer e.buildAccess.Unlock()
+	wait := e.beginBuildAdmissionWait()
+	defer e.endBuildAdmissionWait(wait)
 
 	e.stateAccess.Lock()
 	if e.closing || e.device.Load() != nil || !e.deferred || e.suspended.Load() {
@@ -1425,7 +1446,7 @@ func (e *Endpoint) rebuildOnTrafficDemand() {
 	hook := e.buildDeviceHook
 	e.stateAccess.Unlock()
 
-	admissionRelease, admissionErr := e.acquireBuildAdmission(context.Background())
+	admissionRelease, admissionErr := e.acquireBuildAdmission(context.Background(), wait)
 	if admissionErr != nil {
 		e.options.Logger.Debug("wireguard[", e.options.Tag, "] rebuild on traffic admission failed: ", admissionErr)
 		return
