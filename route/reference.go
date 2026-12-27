@@ -543,8 +543,14 @@ func (m *ReferenceManager) update() {
 		// directions. A tunnel that is carrying traffic keeps its transport, which is the behaviour
 		// common/runtimecoord/platform_events.go has promised all along and the one the audit could
 		// not find in the code (Q07, option (a)).
-		busy := referenced && devicePaused && m.activity.active(tag, now)
-		keep := referenced && (!devicePaused || busy)
+		//
+		// Losing the routing-tree reference is not proof that an established flow is gone: a selector
+		// switch with interrupt_exist_connections=false spares it while References() already names
+		// only the new member. Recent payload therefore earns the same bounded retention here; the
+		// deadline below suspends the tunnel once the flow stops moving bytes.
+		active := m.activity.active(tag, now)
+		busy := active && (devicePaused || !referenced)
+		keep := (referenced && !devicePaused) || busy
 		previousKeep, trackedKeep := m.keepIdle[endpoint]
 		m.applyKeepIdle(keepIdle, idleTarget{
 			value:        endpoint,
