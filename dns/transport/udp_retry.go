@@ -15,8 +15,10 @@ import (
 // the parent request deadline. The parent remains the single owner of the
 // query: cancellation or its deadline ends both waiting and retrying.
 //
-// These are the three retransmission waits after the initial send. Together
-// with the request budget, they bound a silent server to four datagrams.
+// These are the three waits after the initial attempt. They cap the wrapper at
+// four attempts. A quiet server normally receives at most four datagrams, but
+// the multiplexer may also resend once inside an attempt when it retires a
+// reused connection: the fixed wire bound is two sends per attempt, at most 8.
 var udpRetryWaits = [...]time.Duration{
 	time.Second,
 	2 * time.Second,
@@ -24,11 +26,14 @@ var udpRetryWaits = [...]time.Duration{
 }
 
 // exchangeUDP drives the same multiplexer as before and retains its serial and
-// reset handling. Only an unanswered attempt or one closed by Reset is resent:
-// a dial error must stay terminal for the caller. Every such attempt is
-// invalidated by the multiplexer before it reports; the next attempt therefore
-// acquires a fresh socket. A late response to an old attempt cannot be accepted
-// on the new socket, and the old attempt's completion is ignored.
+// reset handling. It resends only when the multiplexer reports a timeout or
+// net.ErrClosed; an ordinary dial error remains terminal for the caller.
+// net.ErrClosed from an already-closed pool or dialer is retried by the same
+// rule, but sends no datagram: at most three extra ExchangeAsync calls return
+// the same error. An attempt that timed out or lost its connection is retired
+// by the multiplexer, so a subsequent wire retry acquires a fresh socket. A
+// late response to an old attempt cannot be accepted on the new socket, and
+// the old attempt's completion is ignored.
 func (t *UDPTransport) exchangeUDP(ctx context.Context, message *mDNS.Msg) (*mDNS.Msg, error) {
 	done := make(chan struct{})
 	var (
