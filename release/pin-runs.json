@@ -3314,11 +3314,11 @@
       "repo": "Piggy-Cat-bit-shadow/sing-quic",
       "branch": "main",
       "tip": "e70ba9003b001ca1197575bf0d23b71cfb34af66",
-      "pin": "b01512f14452",
+      "pin": "02cde354a869",
       "relation": "ahead",
       "policy": "update",
       "observed_at": "2026-12-27",
-      "note": "2026-12-27 S69-1 sing-quic Hysteria2 TCP response padding candidate b01512f14452 (v0.7.2-0.20261227080029-b01512f14452) on fork branch v171/up-69-quic-padding, direct child of fork main e70ba9003b001ca1197575bf0d23b71cfb34af66 (remote ls-remote observed main at e70ba9003b001ca1197575bf0d23b71cfb34af66 and the pin one commit ahead; relation ahead). WriteTCPResponse now zero-fills requested padding via common.Must(buffer.WriteZeroN(paddingLen)) instead of buffer.Extend, avoiding stale bytes from pooled storage; adds 278-line poisoned-buffer regression tests. Scope is only this Hysteria2 TCP response padding zero-fill; full #69/UP-01 remains OPEN and real-peer interop was not tested. Worker validation: Windows targeted protocol tests/vet PASS, WSL race PASS, negative check reverting to buffer.Extend produced 32 failing test events (4 top-level plus 28 subtests). Root/test pin metadata synchronized for one combined S69-1 Fusion Package review; current testing b761dfac64aaa6f3259abd674beed2bb4e081137 has not consumed this pin; exact authorization pending. No release."
+      "note": "2026-12-27 R2-14 sing-quic per-session client UDP datagram order candidate 02cde354a869 (v0.7.2-0.20261227145444-02cde354a869) on fork branch v171/r3-r214-quic-order, direct child of prior S69-1 padding pin b01512f144523693a324f645062da6805c9639a0, 8 files +1132/-16: hysteria/hysteria2/tuic client_packet.go now enqueue raw datagrams to shared internal/packetdispatch.Dispatcher (per-sessionID FIFO, DefaultQueueLimit=64, one active worker per session, different sessions concurrent, Close+Wait cleanup); keeps per-flow queues/generations/fragment budgets, handleMessage and S69-1 padding unchanged; adds 4 test files. Fork main tip remains e70ba9003b001ca1197575bf0d23b71cfb34af66 from prior observation (pin ahead 2; fork remote not re-contacted by this pin worker). Candidate+independent verify evidence r3\\B31-R214-QUIC-ORDER\\RETURN.md, CANDIDATE-RETURN.md and B31-R214-QUIC-ORDER-VERIFY\\RETURN.md internal PASS scoped loopback (verifier WSL -race PASS; TUIC UDPStream loopUniStreams still per-stream goroutines per upstream; no real NIC/throughput/soak/fuzz). Root/test pin metadata synchronized for combined S review; current testing eaa025b9b8d39e6c64cdadd8cf9b6b023d9f21c5 has not consumed this pin; exact authorization pending. No release."
     },
     {
       "repo": "Piggy-Cat-bit-shadow/quic-go",

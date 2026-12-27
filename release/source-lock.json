@@ -67,9 +67,9 @@
     },
     {
       "module": "github.com/sagernet/sing-quic",
-      "pinned": "b01512f14452",
+      "pinned": "02cde354a869",
       "target": "github.com/Piggy-Cat-bit-shadow/sing-quic",
-      "version": "v0.7.2-0.20261227080029-b01512f14452"
+      "version": "v0.7.2-0.20261227145444-02cde354a869"
     },
     {
       "module": "github.com/sagernet/quic-go",
