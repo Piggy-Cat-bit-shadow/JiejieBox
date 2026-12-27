@@ -334,3 +334,19 @@ func TestProfileTagFilesCarryIKEv2(t *testing.T) {
 		}
 	}
 }
+
+// TestShippedVariantsCarrySSTP is the regression for the SSTP feature gate: the
+// three CLI profiles name with_sstp and the upstream commit that added SSTP put
+// it in the FFI list, but the mobile builders compose mobilebuildtags instead
+// of reading those files. Without this tag the same configuration works in the
+// CLI and is rejected on Android/Apple with "SSTP is not included in this build".
+func TestShippedVariantsCarrySSTP(t *testing.T) {
+	for _, variant := range []string{"android-main", "android-legacy", "apple"} {
+		t.Run(variant, func(t *testing.T) {
+			if !HasBuildTag(variant, "with_sstp") {
+				t.Fatalf("variant %s does not ship with_sstp; an SSTP configuration will be rejected on device",
+					variant)
+			}
+		})
+	}
+}

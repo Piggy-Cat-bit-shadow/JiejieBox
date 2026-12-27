@@ -87,6 +87,10 @@ var sharedTags = []string{
 	// with_ikev2; the mobile builders compose THIS set, so the same configuration that works in
 	// the CLI must not be rejected on Android or Apple with "not included in this build".
 	"with_ikev2",
+	// SSTP is a client and server endpoint and a DNS transport. The three CLI
+	// profiles carry with_sstp; the mobile builders compose THIS set, so the
+	// same configuration must not be rejected on Android or Apple.
+	"with_sstp",
 	"badlinkname",
 	"tfogo_checklinkname0",
 	"with_tailscale",

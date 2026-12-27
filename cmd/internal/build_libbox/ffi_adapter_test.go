@@ -177,7 +177,7 @@ func TestFFIJSONKeepsForkTagContract(t *testing.T) {
 	}
 	base := config.Build.Tags
 	for _, required := range []string{
-		"with_xhttp", "with_trusttunnel", "with_awg",
+		"with_xhttp", "with_trusttunnel", "with_awg", "with_sstp",
 		"with_dhcp", "grpcnotrace", "http2legacy",
 	} {
 		if !slices.Contains(base, required) {
