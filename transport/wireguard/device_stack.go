@@ -7,6 +7,7 @@ import (
 	"os"
 	"sync"
 
+	transportDevice "github.com/sagernet/sing-box/transport/device"
 	"github.com/sagernet/sing-tun"
 	E "github.com/sagernet/sing/common/exceptions"
 	M "github.com/sagernet/sing/common/metadata"
@@ -112,6 +113,8 @@ func (w *stackDevice) DialContext(ctx context.Context, network string, destinati
 	}
 	switch N.NetworkName(network) {
 	case N.NetworkTCP:
+		ctx, cancel := transportDevice.ConnectContext(ctx)
+		defer cancel()
 		var tcpConn *tun.GoConn
 		tcpConn, err = w.stack.DialTCP(ctx, bind, destination.AddrPort())
 		if err != nil {

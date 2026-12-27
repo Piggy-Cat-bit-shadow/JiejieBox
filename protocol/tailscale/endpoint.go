@@ -880,6 +880,8 @@ func (t *Endpoint) DialContext(ctx context.Context, network string, destination 
 	}
 	switch N.NetworkName(network) {
 	case N.NetworkTCP:
+		ctx, cancel := device.ConnectContext(ctx)
+		defer cancel()
 		conn, err := t.stack.DialTCP(ctx, local, destination.AddrPort())
 		if err != nil {
 			return nil, err

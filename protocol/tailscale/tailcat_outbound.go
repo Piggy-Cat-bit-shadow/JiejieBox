@@ -17,6 +17,7 @@ import (
 	"github.com/sagernet/sing-box/log"
 	"github.com/sagernet/sing-box/option"
 	"github.com/sagernet/sing-box/service/oomkiller"
+	transportDevice "github.com/sagernet/sing-box/transport/device"
 	"github.com/sagernet/sing-tun"
 	"github.com/sagernet/sing/common/buf"
 	"github.com/sagernet/sing/common/bufio"
@@ -330,6 +331,8 @@ func (d *tailcatDialer) DialContext(ctx context.Context, network string, destina
 	mapped := netip.AddrPortFrom(tailcatMapNAT64(destination.Addr), destination.Port)
 	switch N.NetworkName(network) {
 	case N.NetworkTCP:
+		ctx, cancel := transportDevice.ConnectContext(ctx)
+		defer cancel()
 		conn, err := node.stack().DialTCP(ctx, node.address, mapped)
 		if err != nil {
 			release()

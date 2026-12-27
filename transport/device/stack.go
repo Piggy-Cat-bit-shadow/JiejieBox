@@ -161,6 +161,8 @@ func (d *stackDevice) DialContext(ctx context.Context, network string, destinati
 		if err != nil {
 			return nil, err
 		}
+		ctx, cancel := ConnectContext(ctx)
+		defer cancel()
 		tcpConn, err := d.stack.DialTCP(ctx, bind, destination.AddrPort())
 		if err != nil {
 			return nil, err
