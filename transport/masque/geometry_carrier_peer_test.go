@@ -331,6 +331,15 @@ func startGeometryClient(t *testing.T, address string, quicOptions option.QUICOp
 //     exact 1280-byte packet in capsules;
 //  4. no second H3 session is opened in place of that fallback.
 func TestH3DatagramMTUFailureFeedsBackToTheCarrierAndTheNextSessionCarriesFullPackets(t *testing.T) {
+	if !geometryH2ExtendedConnectTestable {
+		// Only the http2legacy profile (the shipped/CI tags) carries an HTTP/2 client able to
+		// send the `:protocol` pseudo-header. Without it the client rejects the header before
+		// a frame exists (or transport/http's extended_connect_disabled.go removes the HTTP/2
+		// tunnel path on Go 1.27 without badlinkname), so asserting an HTTP/2 replacement here
+		// tests a carrier this build cannot use. The verify.yml with_quic step runs with the
+		// profile tags that include http2legacy and executes this assertion.
+		t.Skip("HTTP/2 extended CONNECT is not testable in this build profile (http2legacy is not set); run with the shipped profile tags, e.g. -tags with_quic,http2legacy")
+	}
 	server := startGeometryDualServer(t, true)
 	client, handler, httpClient := startGeometryClient(t, server.address, option.QUICOptions{
 		InitialPacketSize:        1200,
