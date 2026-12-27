@@ -3391,6 +3391,16 @@
       "note": "2026-12-27 S69-4 + UP-01 #73 sing-vmess candidate 6a8cac5c40b9 (v0.2.9-0.20261227094559-6a8cac5c40b9) on fork branch v171/up-69-vmess-69-73, two commits ahead of the previous pin 1cd23119eab9 (observed fork dev tip still 0fd6b4954fb2, relation ahead; policy update). Commit A 0c3680cf7f3e63b5b31b76e99ac1ea7f273b7257 is S69-4: VMess request and VLESS Vision padding now zero-fill via common.Must(...WriteZeroN(paddingLen)) instead of Extend, and AEAD writeHandshake guards encodeHeader errors before sealing/writing. Commit B 6a8cac5c40b9decfe60b757610168d6fc4863940 is UP-01 #73: reject writes to ended mux streams with net.ErrClosed, key local closes by stream pointer, and keep unknown StatusKeep from closing a stream. Base..head 7 files +1028/-41; source-only 3 files +60/-41; 4 new test files 968 lines. Root/test pin metadata synchronized for one combined S69-4+#73 Fusion Package review; current testing a0634383d09dd1e614f6016cce6d20887c4fdeb9 has not consumed this pin; exact authorization pending. No release."
     },
     {
+      "repo": "Piggy-Cat-bit-shadow/sing-mux",
+      "branch": "v171/up-69-mux-padding",
+      "tip": "52f77ecdaf9a4f2a958147e20381166a68d0ade6",
+      "pin": "52f77ecdaf9a",
+      "relation": "identical",
+      "policy": "update",
+      "observed_at": "2026-12-27",
+      "note": "2026-12-27 S69-5 sing-mux padding zero-fill candidate consumed by kernel testing a19a448cc9fc: pin 52f77ecdaf9a (v0.3.10-0.20261227104543-52f77ecdaf9a) is the fork branch v171/up-69-mux-padding tip (identical); fork main remains upstream e0956bd and dev 29cb9368 diverges (cea218a/e095/dev extras). Candidate diff vs old upstream pin 9cdc0254e52b: 3 files +345/-4 (padding.go/protocol.go zero-fill, padding_zero_test.go +341). This is the first fork replace for the previously upstream-only sing-mux; the release-freeze lock row was added after testing CI flagged the missing record. Root/test consumer tests and candidate module tests/race are verified in r3/B15P-S695-MUX-PIN; full #69/UP-01 OPEN; no release."
+    },
+    {
       "repo": "Piggy-Cat-bit-shadow/mieru",
       "branch": "main",
       "tip": "834596bf16f76534a5239c8550f8b880fcbea3c7",
