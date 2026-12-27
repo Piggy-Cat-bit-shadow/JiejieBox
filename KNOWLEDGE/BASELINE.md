@@ -10,7 +10,7 @@
 
 | 模块 | 当前 pin（非发布 tag 锁） | 当前消费说明 |
 |---|---|---|
-| `github.com/sagernet/sing` | `05b87adf9973` | `v0.9.7-0.20261226150603-05b87adf9973`，当前工作树测试消费。 |
+| `github.com/sagernet/sing` | `bd59cfc31ca3` | `v0.9.7-0.20261227021825-bd59cfc31ca3`，当前工作树测试消费；2026-12-27 M-02 fixed-window promotion（README cleanup wording修正后sing dev05b87adf→bd59cfc；half-close relay/Linux close watcher/Windows AF_UNIX limit）。 |
 | `github.com/sagernet/sing-tun` | `a04f7d006464` | `v0.9.7-0.20261226220432-a04f7d006464`，WIN-01 Windows IPv6 privileged ReadICMP 读取修复 pin；当前工作树消费。 |
 | `github.com/sagernet/quic-go` | `c3023fb469ec` | `v0.61.1-0.20261226175649-c3023fb469ec`，M-05 H3 datagram per-stream queue pin；当前工作树消费。 |
 | `github.com/sagernet/sing-anytls` | `73917437d02b` | `v0.0.0-20261226183345-73917437d02b`，M-11 deadline/retire pin；当前工作树消费。 |

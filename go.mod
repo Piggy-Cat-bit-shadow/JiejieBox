@@ -20,6 +20,7 @@ toolchain go1.27.5
 // Go 1.27.5 also changes the default curve order and key share (tlsdemote256ecc); pin that back
 // too so the shipped ClientHello stays the measured pre-1.27.5 group set.
 godebug tlssecpmlkem=0
+
 godebug tlsdemote256ecc=0
 
 require (
@@ -242,7 +243,7 @@ tool github.com/sagernet/sing-ffi/cmd/sing-ffi
 // expression per pattern through a weak-reference cache, instead of BEING the compiled
 // object. Build() returns the same shallow copy the standard library's Regexp.Copy
 // returns, so a caller's Longest cannot change another holder's matching.
-replace github.com/sagernet/sing => github.com/Piggy-Cat-bit-shadow/sing v0.9.7-0.20261226150603-05b87adf9973
+replace github.com/sagernet/sing => github.com/Piggy-Cat-bit-shadow/sing v0.9.7-0.20261227021825-bd59cfc31ca3
 
 // Adds async read/write buffer pinning (correctness: the native side retains the pointer
 // until its completion callback) and the EarlyCopyBufferGrowth capability the upload copy

@@ -3293,12 +3293,12 @@
     {
       "repo": "Piggy-Cat-bit-shadow/sing",
       "branch": "dev",
-      "tip": "05b87adf9973869eb3260a78ce39f642ab5d1426",
-      "pin": "05b87adf9973",
+      "tip": "bd59cfc31ca39c93164edf2866b80861ad785329",
+      "pin": "bd59cfc31ca3",
       "relation": "identical",
       "policy": "update",
-      "observed_at": "2026-12-26",
-      "note": "2026-12-26 v0.1.71 M-04 signed and actually pushed: remote dev and mem-reclaim/sing both fast-forwarded from c9c5041cf36b / 696f5d21c77e to 05b87adf9973 (v0.9.7-0.20261226150603-05b87adf9973); ls-remote post-read both 05b87adf9973869eb3260a78ce39f642ab5d1426. Bound connected UDP batch writer forwards zero-length datagrams and preserves delivered positions; prior UDP association and buffer observer commits retained. Codex request 31af06e4/ RECHECK M-04 signed."
+      "observed_at": "2026-12-27",
+      "note": "2026-12-26 v0.1.71 M-04 signed and actually pushed: remote dev and mem-reclaim/sing both fast-forwarded from c9c5041cf36b / 696f5d21c77e to 05b87adf9973 (v0.9.7-0.20261226150603-05b87adf9973); ls-remote post-read both 05b87adf9973869eb3260a78ce39f642ab5d1426. Bound connected UDP batch writer forwards zero-length datagrams and preserves delivered positions; prior UDP association and buffer observer commits retained. Codex request 31af06e4/ RECHECK M-04 signed. 2026-12-27 M-02 fixed-window promotion: remote dev and this pin fast-forwarded to bd59cfc31ca39c93164edf2866b80861ad785329 (v0.9.7-0.20261227021825-bd59cfc31ca3) after README cleanup wording fix; relay port + Linux watcher deadline fix + Windows AF_UNIX limitation/routing/fixtures included. Full M02 consumer matrix/BSD/otherWindows/resource convergence remains OPEN."
     },
     {
       "repo": "Piggy-Cat-bit-shadow/sing-tun",
