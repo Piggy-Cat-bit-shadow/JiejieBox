@@ -149,7 +149,7 @@ type Client struct {
 	// had a failed attempt. lastError is cleared at every retry start and by
 	// WaitReady, so it cannot answer "has this generation ever failed?"; this
 	// sticky fact survives those clears and is reset only when a new carrier
-	// session is actually created or that session becomes ready.
+	// session is actually created.
 	generationFailed bool
 	stateUpdated     chan struct{}
 	loopDone         chan struct{}
@@ -583,7 +583,7 @@ func (c *Client) connect() (bool, error) {
 	c.current = current
 	// A successfully created carrier session is a new bring-up generation: a
 	// failure of an earlier attempt/retry must not keep this one untyped.
-	c.generationFailed = false
+	c.startCarrierGenerationLocked()
 	c.sessionsCreated.Add(1)
 	// The new generation is the answer to any resume that arrived while this opening was in
 	// flight, so the wake belongs to it rather than to a later failure of this session.
@@ -806,6 +806,12 @@ func (c *Client) RefusalError() error {
 		return adapter.ErrEndpointNotReady
 	}
 	return E.New("endpoint is not ready yet")
+}
+
+// startCarrierGenerationLocked records that connect() has successfully opened
+// and published a new carrier session. The caller holds c.access.
+func (c *Client) startCarrierGenerationLocked() {
+	c.generationFailed = false
 }
 
 func (c *Client) WaitReady(ctx context.Context) error {
@@ -1293,8 +1299,12 @@ func (s *clientSession) updateConfiguration(configuration Configuration) error {
 	s.publishStateLocked()
 	s.access.Unlock()
 	s.client.access.Lock()
-	s.client.lastError = nil
-	s.client.generationFailed = false
+	// No lastError/generationFailed clear here. The session lock was released
+	// before this access critical section, so the run may already have ended
+	// and the loop may have recorded a newer failure (or a replacement session
+	// may be current). lastError is a retry-local cache; the ready fast path in
+	// RefusalError/WaitReady returns before reading it. The sticky failure is
+	// cleared only by startCarrierGenerationLocked at new-session creation.
 	s.client.notifyStateLocked()
 	s.client.access.Unlock()
 	return nil

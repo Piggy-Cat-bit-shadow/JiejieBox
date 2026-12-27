@@ -5,6 +5,7 @@ import (
 	"errors"
 	"net/netip"
 	"testing"
+	"time"
 
 	"github.com/sagernet/sing-box/adapter"
 	"github.com/sagernet/sing/common/buf"
@@ -108,7 +109,7 @@ func TestRefusalErrorOnlyTypesFreshBringUp(t *testing.T) {
 		require.EqualError(t, err, "endpoint is not ready yet")
 		require.False(t, adapter.IsEndpointNotReady(err))
 	})
-	t.Run("ready generation clears sticky failure", func(t *testing.T) {
+	t.Run("ready with sticky failure still returns nil", func(t *testing.T) {
 		client := newRefusalErrorClient()
 		client.handler = refusalReadyHandler{}
 		client.generationFailed = true
@@ -117,7 +118,43 @@ func TestRefusalErrorOnlyTypesFreshBringUp(t *testing.T) {
 			Address: []netip.Prefix{netip.MustParsePrefix("192.0.2.1/32")},
 		}))
 		require.True(t, client.Ready())
-		require.False(t, client.generationFailed)
+		require.True(t, client.generationFailed, "the late ready callback no longer clears the sticky failure")
 		require.NoError(t, client.RefusalError())
+	})
+	t.Run("new carrier generation resets sticky failure", func(t *testing.T) {
+		client := newRefusalErrorClient()
+		client.generationFailed = true
+		client.current = &clientSession{client: client}
+		client.access.Lock()
+		client.startCarrierGenerationLocked() // the same transition connect() performs
+		client.access.Unlock()
+		require.ErrorIs(t, client.RefusalError(), adapter.ErrEndpointNotReady)
+	})
+	t.Run("stale ready callback cannot clear newer failure or replacement", func(t *testing.T) {
+		client := newRefusalErrorClient()
+		client.handler = refusalReadyHandler{}
+		oldSession := &clientSession{client: client}
+		client.current = oldSession
+		client.access.Lock()
+		updateDone := make(chan error, 1)
+		go func() {
+			updateDone <- oldSession.updateConfiguration(Configuration{
+				Address: []netip.Prefix{netip.MustParsePrefix("192.0.2.1/32")},
+			})
+		}()
+		require.Eventually(t, func() bool { return oldSession.loadState().ready }, time.Second, time.Millisecond)
+		// updateConfiguration has published ready under s.access and is now
+		// waiting for c.access. Record a newer failure and replacement session
+		// before allowing its post-ready callback to continue.
+		client.lastError = errors.New("late authentication/stream failure")
+		client.generationFailed = true
+		client.current = &clientSession{client: client}
+		client.access.Unlock()
+		require.NoError(t, <-updateDone)
+		require.Error(t, client.lastError, "the stale callback must not clear the newer error")
+		require.True(t, client.generationFailed, "the stale callback must not clear the newer failure flag")
+		err := client.RefusalError()
+		require.EqualError(t, err, "endpoint is not ready yet")
+		require.False(t, adapter.IsEndpointNotReady(err))
 	})
 }
