@@ -339,7 +339,7 @@ replace github.com/sagernet/sing-anytls => github.com/Piggy-Cat-bit-shadow/sing-
 
 replace github.com/enfein/mieru/v3 => github.com/Piggy-Cat-bit-shadow/mieru/v3 v3.39.1-0.20261220203228-834596bf16f7
 
-replace github.com/sagernet/sing-vmess => github.com/Piggy-Cat-bit-shadow/sing-vmess v0.2.9-0.20261226161123-1cd23119eab9
+replace github.com/sagernet/sing-vmess => github.com/Piggy-Cat-bit-shadow/sing-vmess v0.2.9-0.20261227094559-6a8cac5c40b9
 
 replace github.com/sagernet/sing-shadowsocks => github.com/Piggy-Cat-bit-shadow/sing-shadowsocks v0.2.9-0.20261227094313-ad597980a2ee
 

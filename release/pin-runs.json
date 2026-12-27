@@ -3384,11 +3384,11 @@
       "repo": "Piggy-Cat-bit-shadow/sing-vmess",
       "branch": "dev",
       "tip": "0fd6b4954fb2e87b64b44844a6aa1cf921e0edc6",
-      "pin": "1cd23119eab9",
+      "pin": "6a8cac5c40b9",
       "relation": "ahead",
       "policy": "update",
-      "observed_at": "2026-12-26",
-      "note": "2026-12-26 v0.1.71 M-07/M-07b candidate: actual observed fork dev tip remains 0fd6b4954fb2; candidate pin 1cd23119eab9 (v0.2.9-0.20261226161123-1cd23119eab9, branch v171/m07-eof) is ahead of dev and contains 35c5091 StatusEnd close, M-07b terminal abnormal EOF/OptionError close/latch, and resumable partial-frame reads across read deadline retries. Fork dev promotion pending Codex source sign-off; do not record identical until remote dev actually advances."
+      "observed_at": "2026-12-27",
+      "note": "2026-12-27 S69-4 + UP-01 #73 sing-vmess candidate 6a8cac5c40b9 (v0.2.9-0.20261227094559-6a8cac5c40b9) on fork branch v171/up-69-vmess-69-73, two commits ahead of the previous pin 1cd23119eab9 (observed fork dev tip still 0fd6b4954fb2, relation ahead; policy update). Commit A 0c3680cf7f3e63b5b31b76e99ac1ea7f273b7257 is S69-4: VMess request and VLESS Vision padding now zero-fill via common.Must(...WriteZeroN(paddingLen)) instead of Extend, and AEAD writeHandshake guards encodeHeader errors before sealing/writing. Commit B 6a8cac5c40b9decfe60b757610168d6fc4863940 is UP-01 #73: reject writes to ended mux streams with net.ErrClosed, key local closes by stream pointer, and keep unknown StatusKeep from closing a stream. Base..head 7 files +1028/-41; source-only 3 files +60/-41; 4 new test files 968 lines. Root/test pin metadata synchronized for one combined S69-4+#73 Fusion Package review; current testing a0634383d09dd1e614f6016cce6d20887c4fdeb9 has not consumed this pin; exact authorization pending. No release."
     },
     {
       "repo": "Piggy-Cat-bit-shadow/mieru",
