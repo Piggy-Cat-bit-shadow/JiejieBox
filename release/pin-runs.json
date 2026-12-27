@@ -3304,11 +3304,11 @@
       "repo": "Piggy-Cat-bit-shadow/sing-tun",
       "branch": "dev",
       "tip": "6a832a205f7d53a3a5e870bf92565a14bfcab988",
-      "pin": "1119bfc1a2f7",
+      "pin": "b1d2453e3794",
       "relation": "ahead",
       "policy": "update",
       "observed_at": "2026-12-27",
-      "note": "2026-12-27 R43 sing-tun three-commit upstream backport candidate 1119bfc1a2f7 (v0.9.7-0.20261227054904-1119bfc1a2f7) on fork branch v171/up-362e-redirect, three commits on b3394b8d06f4: 97e9865 iptables auto-redirect reply/existing-flow/loopback guards; 4714f55 Go stream tail after receiveResult error; 1119bfc Darwin Go IPv6 large-MTU connection MSS clamp (61,924 bytes); live fork dev remains 6a832a205f7d and the pin is 14 commits ahead (relation ahead). Fixed-window Technical PASS scoped to the three-commit backport; peerMAC is structurally not applicable; Darwin runtime and real Linux netns unverified; full UP-01 OPEN. Root/test pin metadata synchronized for fresh pin review; current testing is 103fe8eaec14d74deb957b4ce6ad1b96174d5ce8 and has not consumed this pin; this pin still needs exact authorization. No release."
+      "note": "2026-12-27 R55 sing-tun Go TUN zero-window persist terminal candidate b1d2453e3794 (v0.9.7-0.20261227115923-b1d2453e3794) on fork branch v171/r3-r204-tun-persist, direct child of 1119bfc1a2f7, 6 files +289/-2: ports LX SPEC205 15-probe no-response terminal (new goPersistSilence{unanswered,probedAt}, goPersistProbeLimit=15; reset count when conn.lastActivity >= probedAt; after 15 unanswered probes sendReset + detachConn(ETIMEDOUT, goDeathImmediate)); adds Go persist LX tests and maintenance census coordinate update; live fork dev remains 6a832a205f7d (relation ahead). Candidate evidence r3\\B17-R204-TUN\\RETURN.md PASS scoped to shortened probe-limit (2/3) tests and WSL race; no kernel/real-device TUN or default wall-clock run; full-short package run timed out in heavy unrelated tests; full UP-01 OPEN. Root/test pin metadata synchronized for fresh pin review; current testing is 10ac03a8a3d9c367d3ee8e1dee908a01327af155 and has not consumed this pin; this pin still needs exact authorization. No release."
     },
     {
       "repo": "Piggy-Cat-bit-shadow/sing-quic",
