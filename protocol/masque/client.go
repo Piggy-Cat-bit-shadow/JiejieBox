@@ -759,10 +759,7 @@ func (c *ClientEndpoint) TrySuspendOnDemandIdle(snapshot any, window time.Durati
 
 func (c *ClientEndpoint) waitReady(ctx context.Context) error {
 	if !c.onDemand {
-		if !c.client.Ready() {
-			return E.New("endpoint is not ready yet")
-		}
-		return nil
+		return c.client.RefusalError()
 	}
 	c.client.Resume()
 	waitCtx, cancel := context.WithTimeout(ctx, C.TCPTimeout)

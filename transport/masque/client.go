@@ -769,6 +769,33 @@ func (c *Client) Ready() bool {
 	return current.loadState().ready
 }
 
+// RefusalError reports why a new ordinary dial is refused at this instant, without
+// waiting, resuming, retrying or changing any state. It returns nil when the current
+// carrier session is ready. A not-ready client with no recorded failed attempt is a
+// bring-up refusal and returns adapter.ErrEndpointNotReady. Every other case keeps
+// the historical untyped "endpoint is not ready yet" error: a recorded attempt
+// error may be a terminal credential/configuration failure (its details stay
+// private), and a suspended, restarting or closed client is not a bring-up
+// refusal. This deliberately does not guess which recorded errors are transient.
+func (c *Client) RefusalError() error {
+	if c == nil {
+		return E.New("endpoint is not ready yet")
+	}
+	c.access.Lock()
+	defer c.access.Unlock()
+	if c.ctx != nil && c.ctx.Err() != nil {
+		return E.New("endpoint is not ready yet")
+	}
+	current := c.carrierSessionLocked()
+	if current != nil && current.loadState().ready {
+		return nil
+	}
+	if !c.suspended && !c.restarting && c.lastError == nil {
+		return adapter.ErrEndpointNotReady
+	}
+	return E.New("endpoint is not ready yet")
+}
+
 func (c *Client) WaitReady(ctx context.Context) error {
 	for {
 		c.access.Lock()
