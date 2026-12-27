@@ -3,6 +3,7 @@ package v2rayxhttp
 import (
 	"context"
 	"errors"
+	"sync"
 	"testing"
 	"time"
 )
@@ -186,5 +187,116 @@ func TestR3XmuxBackoffFullConcurrencyWaitCancels(t *testing.T) {
 	}
 	if got := len(conns()); got != 1 {
 		t.Fatalf("a cancelled wait opened a transport: %d conns", got)
+	}
+}
+
+// TestR3XmuxBackoffWaiterResamplesAfterResetAndShorterRetrip pins the wait to
+// the backoff arm whose reset signal it selects. A waiter sized on a 200ms
+// window must not keep that timer when a genuine success resets the backoff
+// and a new, shorter 40ms trip re-arms it before the waiter starts waiting.
+// The reset closes the channel the waiter sampled, so it recomputes a fresh
+// wait for the new arm and opens after about 40ms, not at the stale 200ms
+// deadline of the superseded window.
+//
+// The scheduling seam is test-only and nil in production: getContext calls it
+// after the wait and its reset signal were sampled under ONE m.access hold,
+// before the timer is sized. Inserted at the same place in the old candidate
+// 57fdd (between get() and the separate backoffSignal() call) it exposes the
+// stale-wait bug: there the timer keeps the old 200ms wait and attaches to the
+// new 40ms arm's channel.
+func TestR3XmuxBackoffWaiterResamplesAfterResetAndShorterRetrip(t *testing.T) {
+	savedInitial, savedCap := xmuxBackoffInitial, xmuxBackoffCap
+	xmuxBackoffInitial = 40 * time.Millisecond
+	xmuxBackoffCap = 200 * time.Millisecond
+	defer func() {
+		xmuxBackoffInitial = savedInitial
+		xmuxBackoffCap = savedCap
+	}()
+
+	manager, conns := poolOf(t, xmuxConfig{
+		maxConcurrency: intRange{1, 1},
+		maxConnections: intRange{1, 1},
+	})
+	busy, _ := manager.get()
+	if busy == nil || busy.getOpenUsage() != 1 {
+		t.Fatalf("initial handout = %v, want one live reserved client", busy)
+	}
+	defer func() {
+		newXmuxRelease(busy).release()
+		manager.Close()
+	}()
+
+	// 40, 80, 160, 200ms: the waiter is sized on the 200ms window.
+	for i := 0; i < 4; i++ {
+		manager.noteBreakerTrip()
+	}
+	manager.access.Lock()
+	delay := manager.backoffDelay
+	manager.access.Unlock()
+	if delay != xmuxBackoffCap {
+		t.Fatalf("armed delay = %s, want cap %s", delay, xmuxBackoffCap)
+	}
+
+	arrived := make(chan struct{})
+	resume := make(chan struct{})
+	var once sync.Once
+	xmuxGetContextAfterSample = func() {
+		once.Do(func() {
+			close(arrived)
+			<-resume
+		})
+	}
+	defer func() { xmuxGetContextAfterSample = nil }()
+
+	type outcome struct {
+		client *xmuxClient
+		err    error
+	}
+	done := make(chan outcome, 1)
+	go func() {
+		client, err := manager.getContext(context.Background())
+		done <- outcome{client, err}
+	}()
+
+	select {
+	case <-arrived:
+	case <-time.After(2 * time.Second):
+		t.Fatal("waiter never reached the post-sample seam")
+	}
+
+	busy.noteSuccess() // genuine success: resets and closes the old arm
+	retripAt := time.Now()
+	manager.noteBreakerTrip() // shorter new window: 40ms
+	close(resume)
+
+	// The re-armed 40ms window has not elapsed: no early open may happen.
+	select {
+	case out := <-done:
+		if out.err == nil && out.client != nil {
+			newXmuxRelease(out.client).release()
+		}
+		t.Fatalf("getContext returned before the re-armed 40ms window elapsed (client=%v err=%v)", out.client != nil, out.err)
+	case <-time.After(15 * time.Millisecond):
+	}
+
+	var out outcome
+	select {
+	case out = <-done:
+	case <-time.After(writeFreeBudget):
+		t.Fatal("waiter did not return after the re-armed window")
+	}
+	if out.err != nil {
+		t.Fatalf("getContext: %v", out.err)
+	}
+	if out.client == nil || out.client == busy {
+		t.Fatalf("getContext returned %v, want a fresh pooled client", out.client)
+	}
+	newXmuxRelease(out.client).release()
+	elapsed := time.Since(retripAt)
+	if elapsed > 120*time.Millisecond {
+		t.Fatalf("stale wait: armed on a fresh 40ms window, yet the waiter slept %s after the re-trip (old 200ms timer)", elapsed)
+	}
+	if got := len(conns()); got != 2 {
+		t.Fatalf("opened %d transports, want 2", got)
 	}
 }

@@ -573,17 +573,6 @@ func (m *xmuxManager) openLocked() (*xmuxClient, time.Duration) {
 	return m.newClientLocked(), 0
 }
 
-// backoffSignal returns the channel closed when the armed backoff is reset;
-// nil when it is not armed.
-func (m *xmuxManager) backoffSignal() <-chan struct{} {
-	m.access.Lock()
-	defer m.access.Unlock()
-	if m.backoffDelay == 0 {
-		return nil
-	}
-	return m.backoffOver
-}
-
 func newXmuxManager(config xmuxConfig, newConn func() xmuxConn) *xmuxManager {
 	return &xmuxManager{
 		config:      config,
@@ -773,6 +762,11 @@ func (c *xmuxClient) evictCause() string {
 	return ""
 }
 
+// xmuxGetContextAfterSample is a test-only scheduling seam. getContext calls it
+// after the wait and its reset signal were sampled under one m.access hold and
+// before the timer is sized; it is nil in production.
+var xmuxGetContextAfterSample func()
+
 // getContext returns a connection for a new stream, waiting out the breaker's
 // new-transport backoff window when opening one is required (lx: SPEC 076). A
 // pooled connection is returned without waiting; only the open-a-transport
@@ -782,7 +776,11 @@ func (c *xmuxClient) evictCause() string {
 // live-stream slot (R2-09); give it back through newXmuxRelease.
 func (m *xmuxManager) getContext(ctx context.Context) (*xmuxClient, error) {
 	for {
-		client, wait := m.get()
+		// getWithBackoffSignal samples the wait and its reset signal in ONE
+		// pool critical section. A reset followed by a shorter re-arm in a
+		// gap after get() would leave this timer sized for a superseded
+		// window while the signal belongs to the new one.
+		client, wait, reset := m.getWithBackoffSignal()
 		if client != nil {
 			return client, nil
 		}
@@ -792,9 +790,8 @@ func (m *xmuxManager) getContext(ctx context.Context) (*xmuxClient, error) {
 		if wait == 0 {
 			return nil, E.New("v2ray-xhttp: connection pool is closed")
 		}
-		reset := m.backoffSignal()
-		if reset == nil && !m.backoffArmed.Load() { // disarmed since get
-			continue
+		if xmuxGetContextAfterSample != nil {
+			xmuxGetContextAfterSample()
 		}
 		timer := time.NewTimer(wait)
 		select {
@@ -820,16 +817,31 @@ func (m *xmuxManager) getContext(ctx context.Context) (*xmuxClient, error) {
 // instead of closing it as idle. The caller must give the slot back exactly
 // once through newXmuxRelease.
 func (m *xmuxManager) get() (*xmuxClient, time.Duration) {
+	client, wait, _ := m.getWithBackoffSignal()
+	return client, wait
+}
+
+// getWithBackoffSignal is get plus the reset signal of the very backoff arm
+// that produced wait. Both are read under the same m.access hold as the
+// selection, so a timer can only ever be armed against the window whose reset
+// channel it selects: a success reset closes that channel and wakes the waiter
+// at once, and a reset followed by a new (possibly shorter) trip is observed
+// on the next loop with a freshly computed wait instead of a stale timer.
+func (m *xmuxManager) getWithBackoffSignal() (*xmuxClient, time.Duration, <-chan struct{}) {
 	m.access.Lock()
 	for {
 		client, wait := m.getUnreservedLocked()
 		if client == nil {
+			var reset <-chan struct{}
+			if wait > 0 {
+				reset = m.backoffOver
+			}
 			m.access.Unlock()
-			return nil, wait
+			return nil, wait, reset
 		}
 		if client.acquireUsage() {
 			m.access.Unlock()
-			return client, wait
+			return client, wait, nil
 		}
 		// Defensive: every close path removes a connection from m.clients under
 		// m.access before closing it, so a listed client is never closed here.
