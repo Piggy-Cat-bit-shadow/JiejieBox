@@ -75,10 +75,15 @@ func (m *udpRefusalMemory) currentTime() time.Time {
 	return time.Now()
 }
 
-func (m *udpRefusalMemory) advanceLocked(now time.Time, epoch uint64) {
+// advanceLocked returns false when the caller carries an epoch older than the memory has already
+// installed. Such a caller must not clear, replace or roll the newer generation back.
+func (m *udpRefusalMemory) advanceLocked(now time.Time, epoch uint64) bool {
 	if m.entries == nil {
 		m.entries = make(map[udpRefusalKey]udpRefusalEntry)
 		m.cleaned = now
+	}
+	if m.generationOK && epoch < m.generation {
+		return false
 	}
 	if !m.generationOK || m.generation != epoch {
 		clear(m.entries)
@@ -87,6 +92,7 @@ func (m *udpRefusalMemory) advanceLocked(now time.Time, epoch uint64) {
 		m.generationOK = true
 		m.cleaned = now
 	}
+	return true
 }
 
 func (m *udpRefusalMemory) add(key udpRefusalKey, entry udpRefusalEntry, now time.Time, epoch uint64) {
@@ -95,7 +101,9 @@ func (m *udpRefusalMemory) add(key udpRefusalKey, entry udpRefusalEntry, now tim
 	}
 	m.access.Lock()
 	defer m.access.Unlock()
-	m.advanceLocked(now, epoch)
+	if !m.advanceLocked(now, epoch) {
+		return
+	}
 	_, loaded := m.entries[key]
 	full := !loaded && len(m.entries) >= udpRefusalLimit
 	if full || now.Sub(m.cleaned) > udpRefusalLifetime {
@@ -139,7 +147,9 @@ func (m *udpRefusalMemory) removeNearestLocked() {
 func (m *udpRefusalMemory) hit(key udpRefusalKey, now time.Time, epoch uint64) (udpRefusalEntry, bool) {
 	m.access.Lock()
 	defer m.access.Unlock()
-	m.advanceLocked(now, epoch)
+	if !m.advanceLocked(now, epoch) {
+		return udpRefusalEntry{}, false
+	}
 	entry, loaded := m.entries[key]
 	if !loaded {
 		if now.Sub(m.cleaned) > udpRefusalLifetime {
@@ -183,9 +193,14 @@ func (r *Router) refusalAction(entry udpRefusalEntry) *R.RuleActionReject {
 	return action
 }
 
-func (r *Router) rememberUDPRefusal(key udpRefusalKey, metadata *adapter.InboundContext, ruleIndex int, action *R.RuleActionReject) {
+func (r *Router) rememberUDPRefusal(key udpRefusalKey, metadata *adapter.InboundContext, ruleIndex int, action *R.RuleActionReject, epoch uint64) {
 	if metadata.Network != N.NetworkUDP || metadata.Protocol != C.ProtocolQUIC || !key.valid() || action == nil ||
 		action.Method == C.RuleActionRejectMethodReply {
+		return
+	}
+	// A decision begun before a rule-set/network publication belongs to that older generation.
+	// Never stamp it with the epoch that happens to be current when the match finally returns.
+	if r.packetGuardEpoch.Load() != epoch {
 		return
 	}
 	r.udpRefusals.add(key, udpRefusalEntry{
@@ -195,7 +210,7 @@ func (r *Router) rememberUDPRefusal(key udpRefusalKey, metadata *adapter.Inbound
 		domain:      metadata.Domain,
 		client:      metadata.Client,
 		processInfo: metadata.ProcessInfo,
-	}, r.udpRefusals.currentTime(), r.packetGuardEpoch.Load())
+	}, r.udpRefusals.currentTime(), epoch)
 }
 
 func (r *Router) lookupUDPRefusal(key udpRefusalKey) (udpRefusalEntry, bool) {

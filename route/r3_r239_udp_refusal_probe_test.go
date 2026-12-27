@@ -389,3 +389,129 @@ func TestR239ReplyRejectAndNonQUICRefusalLeaveNoEntry(t *testing.T) {
 	require.Zero(t, plainRouter.udpRefusals.size.Load(), "a refusal of non-QUIC UDP is not remembered")
 	require.Zero(t, plainOutbound.receivedCount())
 }
+
+// r239PublicationGate pauses a matching rule after Match reported true. The test can advance the
+// rule-set/network generation and resume it, making the old decision return after the publication.
+type r239PublicationGate struct {
+	adapter.Rule
+	matched  chan struct{}
+	resume   chan struct{}
+	announce sync.Once
+}
+
+func (g *r239PublicationGate) Match(metadata *adapter.InboundContext) bool {
+	ok := g.Rule.Match(metadata)
+	if ok {
+		g.announce.Do(func() { close(g.matched) })
+		<-g.resume
+	}
+	return ok
+}
+
+func TestR239PublicationDuringMatchDiscardsOldDecision(t *testing.T) {
+	for _, phase := range []string{"full", "pre"} {
+		for _, publish := range []bool{true, false} {
+			name := phase + "/publication-discarded"
+			if !publish {
+				name = phase + "/negative-control-remembered"
+			}
+			t.Run(name, func(t *testing.T) {
+				outbound := &f2Outbound{tag: "direct"}
+				router := r239RouterFor(t, outbound)
+				metadata := r239Metadata()
+				fragments := r239Fragments(t)
+				gate := &r239PublicationGate{
+					Rule:    router.rules[1],
+					matched: make(chan struct{}),
+					resume:  make(chan struct{}),
+				}
+				router.rules[1] = gate
+				done := make(chan bool, 1)
+				if phase == "full" {
+					first := newR239ScriptedPacketConn(fragments...)
+					t.Cleanup(func() { _ = first.Close() })
+					go func() {
+						done <- R.IsRejected(router.routePacketConnection(context.Background(), first, metadata, nil))
+					}()
+				} else {
+					initial := quicClientInitial(t, "www.google.com")
+					go func() {
+						done <- router.PreMatch(metadata, initial).Action == adapter.PreMatchReject
+					}()
+				}
+				select {
+				case <-gate.matched:
+				case <-time.After(2 * time.Second):
+					t.Fatal("the domain reject rule was never reached")
+				}
+				if publish {
+					router.updateRuleSetFindProcessLevel()
+				}
+				close(gate.resume)
+				select {
+				case ok := <-done:
+					require.True(t, ok, "the first decision is still a rejection")
+				case <-time.After(2 * time.Second):
+					t.Fatal("the first decision never returned")
+				}
+
+				repeat := newR239ScriptedPacketConn(fragments[0])
+				t.Cleanup(func() { _ = repeat.Close() })
+				if publish {
+					require.Zero(t, router.udpRefusals.size.Load(),
+						"a decision begun before publication must not enter the new epoch")
+					require.NoError(t, router.routePacketConnection(context.Background(), repeat, metadata, nil))
+					require.Equal(t, 1, outbound.receivedCount())
+				} else {
+					require.EqualValues(t, 1, router.udpRefusals.size.Load(),
+						"the negative control does remember the refusal when no publication interleaves")
+					require.Error(t, router.routePacketConnection(context.Background(), repeat, metadata, nil))
+					require.Zero(t, outbound.receivedCount())
+				}
+			})
+		}
+	}
+}
+
+func TestR239UDPRefusalOlderGenerationCannotRollBackNewerEntries(t *testing.T) {
+	var memory udpRefusalMemory
+	now := time.Unix(1000, 0)
+	source := netip.MustParseAddrPort("192.0.2.10:40000")
+	keyOld := udpRefusalKey{
+		inbound:     "tun-in",
+		source:      source,
+		destination: netip.MustParseAddrPort("203.0.113.20:10001"),
+	}
+	keyNew := udpRefusalKey{
+		inbound:     "tun-in",
+		source:      source,
+		destination: netip.MustParseAddrPort("203.0.113.20:10002"),
+	}
+	memory.add(keyOld, udpRefusalEntry{ruleIndex: 1}, now, 2)
+	require.EqualValues(t, 1, memory.size.Load())
+
+	// An older reader arrives after generation 2 installed its entry. It must miss, must not erase
+	// the newer entry, and must not move the memory's generation back to 1.
+	_, ok := memory.hit(keyOld, now, 1)
+	require.False(t, ok)
+	require.EqualValues(t, 1, memory.size.Load())
+	_, ok = memory.hit(keyOld, now, 2)
+	require.True(t, ok)
+
+	// An older writer arriving after generation 2 must be ignored, not clear or install its entry.
+	memory.add(keyNew, udpRefusalEntry{ruleIndex: 2}, now, 1)
+	require.EqualValues(t, 1, memory.size.Load())
+	_, ok = memory.hit(keyNew, now, 2)
+	require.False(t, ok)
+	_, ok = memory.hit(keyOld, now, 2)
+	require.True(t, ok)
+
+	// A newer generation clears the old entries; an older reader afterwards still cannot roll it back.
+	memory.add(keyNew, udpRefusalEntry{ruleIndex: 2}, now, 3)
+	require.EqualValues(t, 1, memory.size.Load())
+	_, ok = memory.hit(keyOld, now, 2)
+	require.False(t, ok)
+	require.EqualValues(t, 1, memory.size.Load())
+	_, ok = memory.hit(keyNew, now, 3)
+	require.True(t, ok)
+}
