@@ -212,7 +212,8 @@ func pruneReports(reportsDir string, keepPath string, now time.Time) {
 // the newest (and therefore also the only) power report is never removed solely because one long
 // recording exceeds the soft per-directory size budget. Fresh reports are already protected for
 // ten seconds by minAge; after that window this protects the newest archive from the size loop.
-// Other report types keep calling pruneReports with an empty keepPath and are unchanged.
+// OOM recorder archives instead pass the exact archive they just produced through
+// RecorderOptions.OnReportArchived, so an old-mtime promoted draft is protected explicitly too.
 func newestReportPath(reportsDir string) string {
 	entries, err := os.ReadDir(reportsDir)
 	if err != nil {

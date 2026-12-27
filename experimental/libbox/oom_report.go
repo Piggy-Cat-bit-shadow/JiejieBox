@@ -91,6 +91,12 @@ func OOMRecorderOptions(startedService *daemon.StartedService) oomkiller.Recorde
 		LightSnapshotCallback: func(directory string, prefix string) {
 			writeOOMSnapshot(startedService, directory, prefix, false)
 		},
+		// Every OOM archive this recorder produces is handed to the same retention policy as the
+		// promote entry points, with the exact archive as keepPath: the Start/Relocate draft
+		// promotion and the manual WriteReport copy. A just-written oversized report survives.
+		OnReportArchived: func(reportPath string) {
+			pruneReports(filepath.Dir(reportPath), reportPath, time.Now().UTC())
+		},
 	}
 }
 

@@ -121,6 +121,11 @@ type RecorderOptions struct {
 	// snapshots keep their event/runtime counters but take no profile bundle and record
 	// snapshotPayloadSkipReason instead of silently running the full callback.
 	LightSnapshotCallback func(directory string, prefix string)
+	// OnReportArchived, when non-nil, is called with the exact archive directory produced by a
+	// successful draft promotion (Start/Relocate) or a manual WriteReport copy. The embedding
+	// package applies its own report-retention policy through this hook; this package does not
+	// own archive policy. An absent hook keeps the old behaviour.
+	OnReportArchived func(reportPath string)
 }
 
 type ReportStatus struct {
@@ -213,6 +218,7 @@ type Recorder struct {
 	logCallback           func() []byte
 	snapshotCallback      func(directory string, prefix string)
 	lightSnapshotCallback func(directory string, prefix string)
+	onReportArchived      func(reportPath string)
 
 	access           sync.Mutex
 	started          bool
@@ -445,6 +451,7 @@ func NewRecorder(options RecorderOptions) *Recorder {
 		logCallback:           options.LogCallback,
 		snapshotCallback:      options.SnapshotCallback,
 		lightSnapshotCallback: options.LightSnapshotCallback,
+		onReportArchived:      options.OnReportArchived,
 		metricsSamples: []metrics.Sample{
 			{Name: "/memory/classes/total:bytes"},
 			{Name: "/gc/heap/live:bytes"},
@@ -471,7 +478,9 @@ func (r *Recorder) Start() {
 	if r.started {
 		return
 	}
-	PromoteDraft(r.basePath, r.acceptDraft)
+	if reportPath := PromoteDraft(r.basePath, r.acceptDraft); reportPath != "" && r.onReportArchived != nil {
+		r.onReportArchived(reportPath)
+	}
 	r.started = true
 	r.status.StartedAt = time.Now()
 }
@@ -527,7 +536,9 @@ func (r *Recorder) Relocate(basePath string) {
 	r.heapDumpsBytes = 0
 	r.status = ReportStatus{StartedAt: time.Now()}
 	if r.started && !r.closed {
-		PromoteDraft(basePath, r.acceptDraft)
+		if reportPath := PromoteDraft(basePath, r.acceptDraft); reportPath != "" && r.onReportArchived != nil {
+			r.onReportArchived(reportPath)
+		}
 	}
 }
 
@@ -579,6 +590,9 @@ func (r *Recorder) WriteReport() error {
 		return E.Cause(err, "copy draft to ", destPath)
 	}
 	r.chownTree(destPath)
+	if r.onReportArchived != nil {
+		r.onReportArchived(destPath)
+	}
 	return nil
 }
 

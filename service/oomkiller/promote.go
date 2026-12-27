@@ -13,31 +13,34 @@ import (
 	E "github.com/sagernet/sing/common/exceptions"
 )
 
-func PromoteDraft(basePath string, accept func(metadataContent []byte) bool) {
+// PromoteDraft moves a notable draft into ReportsDirectoryName and returns the archive path it
+// created, or "" when no archive was produced. Returning the exact path lets callers apply
+// retention to the archive this promotion produced rather than guessing it from mtimes.
+func PromoteDraft(basePath string, accept func(metadataContent []byte) bool) string {
 	draftPath := filepath.Join(basePath, DraftDirectoryName)
 	info, err := os.Stat(draftPath)
 	if err != nil || !info.IsDir() {
-		return
+		return ""
 	}
 	lockPath := filepath.Join(draftPath, lockFileName)
 	lock, err := lockDraft(lockPath)
 	if err != nil {
-		return
+		return ""
 	}
 	os.Remove(lockPath)
 	unlockDraft(lock)
 	if !draftNotable(draftPath) {
 		os.RemoveAll(draftPath)
-		return
+		return ""
 	}
 	if accept != nil {
 		metadataContent, readErr := os.ReadFile(filepath.Join(draftPath, metadataFileName))
 		if readErr != nil || !accept(metadataContent) {
 			os.RemoveAll(draftPath)
-			return
+			return ""
 		}
 	}
-	promoteDirectory(draftPath, filepath.Join(basePath, ReportsDirectoryName), info.ModTime().UTC())
+	return promoteDirectory(draftPath, filepath.Join(basePath, ReportsDirectoryName), info.ModTime().UTC())
 }
 
 func draftNotable(draftPath string) bool {
@@ -64,24 +67,26 @@ func draftNotable(draftPath string) bool {
 	return false
 }
 
-func promoteDirectory(draftPath string, reportsPath string, timestamp time.Time) {
+func promoteDirectory(draftPath string, reportsPath string, timestamp time.Time) string {
 	info, err := os.Stat(draftPath)
 	if err != nil || !info.IsDir() {
-		return
+		return ""
 	}
 	err = os.MkdirAll(reportsPath, 0o777)
 	if err != nil {
-		return
+		return ""
 	}
 	destPath, err := nextAvailableReportPath(reportsPath, timestamp)
 	if err != nil {
 		os.RemoveAll(draftPath)
-		return
+		return ""
 	}
 	err = os.Rename(draftPath, destPath)
 	if err != nil {
 		os.RemoveAll(draftPath)
+		return ""
 	}
+	return destPath
 }
 
 func nextAvailableReportPath(reportsDir string, timestamp time.Time) (string, error) {
