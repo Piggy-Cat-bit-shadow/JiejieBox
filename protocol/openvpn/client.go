@@ -724,7 +724,7 @@ func (c *ClientEndpoint) waitReady(ctx context.Context) error {
 	}
 	if !c.onDemand {
 		if !c.ready() || !c.client.Ready() {
-			return E.New("endpoint is not ready yet")
+			return adapter.ErrEndpointNotReady
 		}
 		return nil
 	}

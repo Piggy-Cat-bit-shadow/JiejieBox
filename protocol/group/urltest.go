@@ -2570,7 +2570,7 @@ func (b *urlTestBatch) test(outbounds []adapter.Outbound, link string, interval 
 							return nil, nil
 						}
 					}
-					if endpointNotReadyForProbe(b.outbound, detour, testErr) {
+					if adapter.IsEndpointNotReady(testErr) {
 						b.logger.Debug("outbound ", tag, " not measured: endpoint is not ready: ", testErr)
 						return nil, nil
 					}

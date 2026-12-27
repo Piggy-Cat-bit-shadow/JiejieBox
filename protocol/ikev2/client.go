@@ -416,9 +416,15 @@ func (c *ClientEndpoint) waitReady(ctx context.Context) error {
 		return clientStatus.TerminalError
 	}
 	if clientStatus.LastError != nil {
-		return E.Cause(clientStatus.LastError, "endpoint is not ready yet")
+		if c.onDemand {
+			return E.Cause(clientStatus.LastError, "endpoint is not ready yet")
+		}
+		return E.Cause1(adapter.ErrEndpointNotReady, clientStatus.LastError)
 	}
-	return E.New("endpoint is not ready yet")
+	if c.onDemand {
+		return E.New("endpoint is not ready yet")
+	}
+	return adapter.ErrEndpointNotReady
 }
 
 func (c *ClientEndpoint) ready() bool {

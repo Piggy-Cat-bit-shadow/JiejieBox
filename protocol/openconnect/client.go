@@ -543,7 +543,7 @@ func (e *Endpoint) waitReady(ctx context.Context) error {
 	}
 	if !e.onDemand {
 		if !e.ready() || !e.client.Ready() {
-			return E.New("endpoint is not ready yet")
+			return adapter.ErrEndpointNotReady
 		}
 		return nil
 	}

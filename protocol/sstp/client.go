@@ -216,9 +216,9 @@ func (c *ClientEndpoint) waitForTunnel(ctx context.Context) error {
 		return status.TerminalError
 	}
 	if status.LastError != nil {
-		return E.Cause(status.LastError, "endpoint is not ready yet")
+		return E.Cause1(adapter.ErrEndpointNotReady, status.LastError)
 	}
-	return E.New("endpoint is not ready yet")
+	return adapter.ErrEndpointNotReady
 }
 
 func (c *ClientEndpoint) inboundContext(source netip.Addr) adapter.InboundContext {
