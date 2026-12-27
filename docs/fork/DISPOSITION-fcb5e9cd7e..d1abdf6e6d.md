@@ -11,7 +11,7 @@ is refused mechanically instead of being trusted.
 | --- | --- |
 | Range base (F0) | `fcb5e9cd7eff1c0db45843c2e446783df2f7683e` |
 | Upstream (U0) | `d1abdf6e6d0561fc3d7f78062ae9ed26a06d3a1b` |
-| Product tip judged | `633b8efd29ba0e1ffaacabc9d4324173afcdde9d` |
+| Product tip judged | `d2b78e889c260dbe117dd2b04abb225c393ec30a` |
 | Non-merge commits in range | `168` |
 
 The guard cross-checks `--range-base` and `--upstream` against these two rows, so a
@@ -28,10 +28,10 @@ reconciled by full 40-character SHA (the 159 map accounts for every one of its r
 nine rows outside that table are the old-range shared commits named below). Seven manifest
 rows were individually checked by actual Go resolution (`go list -m` in the root and test
 modules) and their requested dependency versions were consumed at that time; they were
-recorded as `MATCHED-H`. The 2026-12-21 re-measures supersede five of those rows
-(`e792a91e36`, `46541db655`, `b46265de3f`, `6ce80d6084`, and now `e19c39fde3` resolve
-changed pins and are `DEFERRED-PIN-CHAIN`); only `7bb8b5f9de` and `abf484da11` still carry
-the exact manifest edits and remain `MATCHED-H`. Upstream `83a544a40` is recorded as `FORK-KEPT`: it was applied in
+recorded as `MATCHED-H`. The 2026-12-21 and 2026-12-27 re-measures supersede six of those rows
+(`e792a91e36`, `46541db655`, `b46265de3f`, `6ce80d6084`, `e19c39fde3` and now `7bb8b5f9de`
+resolve changed pins and are `DEFERRED-PIN-CHAIN`); only `abf484da11` still carries
+the exact manifest edits and remains `MATCHED-H`. Upstream `83a544a40` is recorded as `FORK-KEPT`: it was applied in
 `34371f4db` and reverted in `a2a62bc0e`, with the fork's existing sniff contract tests
 retained. `CONTENT-COMPLETE` stays `NO`.
 
@@ -51,15 +51,23 @@ retained. `CONTENT-COMPLETE` stays `NO`.
 > with github.com/Piggy-Cat-bit-shadow/sing-shadowsocks2 v0.0.0-20261220220941-0683bfcbab71
 > (pin consumed at `3cc2887c8a`); its tree count is added 2/6 present and removed 6/6 gone,
 > so it is DEFERRED-PIN-CHAIN rather than MATCHED-H. All other rows remain as previously measured.
+>
+> **2026-12-27 r56 re-measure at testing candidate `d2b78e889c260dbe117dd2b04abb225c393ec30a`**: MATCHED-H 23, MATCHED-R 13,
+> RE-LANDED-PARTIAL 30, FORK-KEPT 1, DEFERRED-PIN-CHAIN 27, UNVERIFIED 74;
+> **CONTENT-COMPLETE remains NO.** Only `7bb8b5f9de` changes: root and test go.mod
+> still carry the upstream sing-mux require line, but both modules now replace sing-mux
+> with the fork pin 52f77ecdaf9a (consumed at a19a448cc9) and the four upstream go.sum lines
+> are replaced by fork module sums; its tree count is added 2/6 present and removed 6/6 gone,
+> so it is DEFERRED-PIN-CHAIN rather than MATCHED-H. All other rows remain as previously measured.
 
 ## Summary
 
 | Category | Count |
 | --- | --- |
-| `MATCHED-H` | 24 |
+| `MATCHED-H` | 23 |
 | `MATCHED-R` | 13 |
 | `RE-LANDED-PARTIAL` | 30 |
-| `DEFERRED-PIN-CHAIN` | 26 |
+| `DEFERRED-PIN-CHAIN` | 27 |
 | `FORK-KEPT` | 1 |
 | `UNVERIFIED` | 74 |
 
@@ -183,7 +191,7 @@ the summary is a census of categories, and an extra row would be read as a categ
 | `579966846cdc36c52ecd1c9fd011465508f15cd8` | Multiplex platform auto-redirect JudgeFlow over a Unix socketpair | `RE-LANDED-PARTIAL` | RE-LANDED-PARTIAL: carried 87/406 lines of this commit on `experimental/libbox/platform.go`, `experimental/libbox/redirect_linux.go`, `experimental/libbox/redirect_stub.go`; landed-via=c97ae25b67e; the upstream counterpart this content came from is row 25 of the Counterparts table; 244 added lines not in the tree |
 | `5808142311db1ff2267d941a0b632d5dad839ee7` | Persist FakeIP records synchronously via batch writes and retain failed cache flushes | `RE-LANDED-PARTIAL` | RE-LANDED-PARTIAL: carried 164/545 lines of this commit on `adapter/fakeip.go`, `dns/transport/fakeip/memory.go`, `dns/transport/fakeip/store.go`; landed-via=c97ae25b67e; the upstream counterpart this content came from is row 26 of the Counterparts table; 227 added lines not in the tree |
 | `3035a24ac033450fb80c05da32bff5db75f0b00e` | Unify QUIC packet codecs, Brutal pacing and raw packet I/O | `RE-LANDED-PARTIAL` | RE-LANDED-PARTIAL: carried 14/32 lines of this commit on `common/httpclient/http3_transport.go`, `common/tls/ech_quic.go`, `dns/transport/quic/http3.go`; landed-via=c97ae25b67e; the upstream counterpart this content came from is row 27 of the Counterparts table; 16 added lines not in the tree |
-| `7bb8b5f9de90ef8b7d2f2a10e6920434093b4c2c` | Fix min_streams handling and bound h2mux server concurrency | `MATCHED-H` | REWRITTEN-EQUIVALENT: added 6/6 present, removed 6/6 gone on `go.mod`, `go.sum`, `test/go.mod` @69b8b50bed; rewrite=dbf756178b; fork=none; pid=8d950fd497dc; anchor=`go.mod`|`github.com/sagernet/sing-mux v0.3.10-0.20261130041448-9cdc0254e52b`; actual consumption verified 2026-12-15: go list -m in root and test modules resolves github.com/sagernet/sing-mux v0.3.10-0.20261130041448-9cdc0254e52b (no pending pin chain) |
+| `7bb8b5f9de90ef8b7d2f2a10e6920434093b4c2c` | Fix min_streams handling and bound h2mux server concurrency | `DEFERRED-PIN-CHAIN` | DEFERRED-PIN-CHAIN: dependency manifests `go.mod`, `go.sum`, `test/go.mod`, `test/go.sum` @d2b78e889c; added 2/6 present, removed 6/6 gone; the patch no longer reverse-applies (test/go.sum context changed); root and test go.mod still require github.com/sagernet/sing-mux v0.3.10-0.20261130041448-9cdc0254e52b, but both modules replace github.com/sagernet/sing-mux with github.com/Piggy-Cat-bit-shadow/sing-mux v0.3.10-0.20261227104543-52f77ecdaf9a (pin consumed at a19a448cc9) and the four upstream go.sum lines are gone, replaced by the fork module sums; resume by verifying the min_streams/h2mux fix at that resolved fork revision rather than restoring the old upstream hash; pid=8d950fd497dc |
 | `d1c55e4c4cbbf2f52a74abd2c869e7e63aa57afc` | Fix AnyTLS session control frame write deadline race | `DEFERRED-PIN-CHAIN` | DEFERRED-PIN-CHAIN: dependency manifests `go.mod`, `go.sum`, `test/go.mod` @69b8b50bed; the pinned revision this commit asks for is not what the tree resolves; moving the pin chain is a separate authorised round; resume when the fork's dependency forks are released at that revision |
 | `cfed9dcde812325c294ea739b00cb9516a313998` | Complete LazyConn handshakes and remove internal timeouts in ShadowTLS, Snell and VMess | `DEFERRED-PIN-CHAIN` | DEFERRED-PIN-CHAIN: dependency manifests `go.mod`, `go.sum`, `test/go.mod` @69b8b50bed; the pinned revision this commit asks for is not what the tree resolves; moving the pin chain is a separate authorised round; resume when the fork's dependency forks are released at that revision |
 | `e19c39fde3ccd9adfc36f365c8a3a07f1bc9e7c2` | Remove speculative cipher probing from Shadowsocks2 | `DEFERRED-PIN-CHAIN` | DEFERRED-PIN-CHAIN: dependency manifests `go.mod`, `go.sum`, `test/go.mod`, `test/go.sum` @633b8efd29; added 2/6 present, removed 6/6 gone; root and test go.mod still require sing-shadowsocks2 v0.2.2-0.20261130040933-46f0d2cda3d6, but both go.sum hashes are gone and both modules replace github.com/sagernet/sing-shadowsocks2 with github.com/Piggy-Cat-bit-shadow/sing-shadowsocks2 v0.0.0-20261220220941-0683bfcbab71 (pin consumed at 3cc2887c8a); resume by verifying the fix at that resolved fork revision rather than restoring the old upstream hash; pid=2e4ffe07ee39 |
