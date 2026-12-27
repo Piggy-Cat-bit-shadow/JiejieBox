@@ -16,14 +16,9 @@ const geometryH2ExtendedConnectTestable = true
 // geometryH2ExtendedConnectReady reports whether the test's net/http server has extended CONNECT
 // enabled. The Go 1.27 stdlib wrap reads the http2xconnect GODEBUG at process start; without it
 // the server does not advertise the capability and the client falls back to HTTP/1.1, so the
-// test is inapplicable until it is set (the documented opt-in command sets it).
+// test is inapplicable until it is set. Match the toolchain's own lookup exactly: it tests
+// whether the GODEBUG value CONTAINS "http2xconnect=1", not a parsed last-wins setting, so
+// "http2xconnect=1,http2xconnect=0" still enables the server and must run the test.
 func geometryH2ExtendedConnectReady() bool {
-	enabled := false
-	for _, setting := range strings.Split(os.Getenv("GODEBUG"), ",") {
-		key, value, ok := strings.Cut(strings.TrimSpace(setting), "=")
-		if ok && key == "http2xconnect" {
-			enabled = value == "1"
-		}
-	}
-	return enabled
+	return strings.Contains(os.Getenv("GODEBUG"), "http2xconnect=1")
 }
