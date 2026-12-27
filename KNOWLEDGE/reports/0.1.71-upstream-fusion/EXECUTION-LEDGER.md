@@ -1,6 +1,6 @@
 # JiejieBox v0.1.71 全仓库债务清理与选择性上游融合 — 唯一实时执行台账
 
-> **唯一任务 ID：** `JJB-0.1.71-FUSION-20261226`　**更新时间：** 2026-12-27T15:01:13+08:00　**唯一写入者：** DSH 主窗口 `lead`（`session-2823d6aa-0249-4710-afbb-4343cb7bdc1b`）
+> **唯一任务 ID：** `JJB-0.1.71-FUSION-20261226`　**更新时间：** 2026-12-27T15:04:54+08:00　**唯一写入者：** DSH 主窗口 `lead`（`session-2823d6aa-0249-4710-afbb-4343cb7bdc1b`）
 > 配套任务书：`C:\Deepseek\.codex-collab\JiejieBox-0.1.71-全仓库债务清理与选择性上游融合施工计划书.md` 及配套 Debug 计划书（同目录）。本台账是两份计划共享的唯一状态账；**子代理只写自己的证据目录，不写本台账**。
 
 ## 1. 任务身份、绑定与 Goal 回显
@@ -10,7 +10,7 @@
 | 统一任务 ID | `JJB-0.1.71-FUSION-20261226` |
 | 目标版本 | `v0.1.71`（当前基线 `release/JIEJIE_VERSION=0.1.70`，尚未升版） |
 | 主执行窗口 | DSH 主窗口 `session-2823d6aa-0249-4710-afbb-4343cb7bdc1b` |
-| 唯一任务级 Goal | `goal-72c37449-cd94-48f1-821b-59f06dfe7f12`；revision `6`；phase `active`；roundsStarted `45`；maxGoalRounds `256`（2026-12-27T15:01:13+08:00 读回） |
+| 唯一任务级 Goal | `goal-72c37449-cd94-48f1-821b-59f06dfe7f12`；revision `6`；phase `active`；roundsStarted `45`；maxGoalRounds `256`（2026-12-27T15:04:54+08:00 读回） |
 | Codex 技术领航/独立审核绑定 | 桥接 `C:/Deepseek/.tools/dsh-codex-relay/codex-bridge.py`；本会话已核对并登记 -> `01a2b25c-26c8-73f1-94fc-8478b91a2518`（由本轮审计线程核实，绑定备份 bindings.json.bak-before-jjb-0.1.71）。已接受请求：无。 |
 | 正式施工基线 | 开工冻结源码基线 `1e91214a8190e060f733dd72f92796438f132351`（审计提交）；live `origin/testing@7b4def0d0cdbb0670fbc51aac33f84e740b93d1d`（截至读回，仅新增 docs 台账/清理/M-07 证据提交，源码与 source-lock 树未变）。集成工作树 `C:/Deepseek/.worktrees/v171-integration` 本地分支 `v171/integration` 现含 M-07（a928）+ M-03（ccd7）代码候选，**未推 testing**，等源码签收；未 force push。 |
 | 唯一状态账 | 本文件（工作树 `KNOWLEDGE/reports/0.1.71-upstream-fusion/EXECUTION-LEDGER.md`，由主窗口提交/推送） |
@@ -378,6 +378,9 @@
 
 
 - 2026-12-27T15:01:13+08:00 **Round45补记：继续只读triage rows57-64并正式回写（OPEN724/placeholders724，累计64条已处置）：** 本批7 COVERED current source evidence（#57 per-destination backpressure refactor、#58 on-demand endpoint resume、#59 bridge forwarding+auto-redirect、#60 AnyTLS UDP frame splitting、#61 Go1.27 HTTP2 extended CONNECT、#62 Android auto-redirect routing、#63 unreferenced outbound/DNS idle close），1 NEEDS_CANDIDATE #64 U-JiejieBox-0c61bcfc0526：active sagernet/tailscale v1.106.3-sing-box-1.15-mod.1仍有lookupIPAddr HostName=="": upstream4fb5ace8补丁位于独立1.14 main线不在pin；需新Tailscale1.15 fork pin/replace回移+fake resolver测试，不指向main/缺失sing-tailscale。另#61稳定patch_id元数据经全部4个source SHA复算纠正 f71340…→1d007b76e8a5a81e6e7e2aeafdecbc08fa7590ff（仅provenance纠错）。累计64条：COVERED47（published6/current41）、NOT_APPLICABLE5、DEFERRED6、partial2、needs-redesign1、needs-candidate3（#50,#52,#64）；register OPEN732→724 placeholders同，docs/register only。新增报告E/up/triage-r45c-slice.md，proposal event-outcomes-r45d-proposal.json；所有readonly triage无Codex调用符合校准。无source/product/refs testing变更，无Release/tag/force。
+
+
+- 2026-12-27T15:04:54+08:00 **Round45再补记：testing7b4def自动CI全部5/5 completed success；UP-01只读处置累计64条已回写，OPEN/placeholders724/793：** Verify completed success（race checks completed success，verify最终build matrix全部完成）、Android libbox binding、Upstream merge guard、Maintenance ledger、Android Core ARM64全部success。该testing包含libbox reports121775、sing-sstp bump103fe、sing-tun kernel pin a02d、retirement生成台账7b4def；不表示full modules/发布验收。R45只读triage无Codex，登记COVERED47（published6/current41）、NOT_APPLICABLE5、DEFERRED6、partial2、needs-redesign-shelved1、needs-candidate3（#50 systemd-resolved search,#52 v2rayhttp ownership,#64 Tailscale1.15 empty DNS guard）；#61 stable_patch_id纠正1d007b…。Current record final ledger tip404de43b54 plus this receipt；no Release/tag/force/manual Actions。
 ## 6. 当前批次、在途、下一步
 
 - **当前批次 todo：** `origin/testing=66449e5381ae3d3c6b85ddae7668ceeeb843b879`（M16 retention mitigation(a)）；**自动触发的4个workflows全部completed success**：Verify(race checks + verify including build matrix) success11:24:35+08，Android Core ARM64 success，Android libbox binding success，Upstream merge guard success。前c8b903 7success+Verify cancelled已被66449完整运行覆盖。最新ledger receipt branch origin/v171/m16-idle-clear=685349e6b3+R39 receipt（ledger only ahead testing）。
