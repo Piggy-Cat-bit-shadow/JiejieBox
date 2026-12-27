@@ -41,6 +41,25 @@ const (
 	// regression: invisible, and only on long-lived connections.
 	http3QuarterStreamIDMaxLength = 8
 
+	// The outer QUIC packet budget of one native HTTP/3 DATAGRAM, stated as the protocol sum
+	// it is. quic-go's validateDatagramSize estimate subtracts only the short-header type,
+	// the 20-byte connection ID and the AEAD tag: it does NOT subtract the packet number or
+	// the DATAGRAM frame type. A payload it accepts can therefore still exceed the real
+	// 1452-byte QUIC packet, which the packer drops WITHOUT an error. These terms bound the
+	// whole packet: a 1-byte short header, the server's 20-byte connection ID, the largest
+	// packet number RFC 9000 allows (4 bytes), the 16-byte AEAD tag, the 1-byte DATAGRAM
+	// frame type (the last frame omits its length), the longest quarter-stream-ID varint
+	// HTTP/3 can prepend and the 1-byte MASQUE Context ID.
+	quicMaxUDPPayloadSize        = 1452
+	quicShortHeaderLength        = 1
+	quicConnectionIDMaxLength    = 20
+	quicPacketNumberMaxLength    = 4
+	quicAEADTagLength            = 16
+	datagramFrameTypeLength      = 1
+	h3DatagramMaxInnerPacketSize = quicMaxUDPPayloadSize - quicShortHeaderLength - quicConnectionIDMaxLength -
+		quicPacketNumberMaxLength - quicAEADTagLength - datagramFrameTypeLength -
+		http3QuarterStreamIDMaxLength - masqueContextIDMaxLength
+
 	// ownedDatagramHeadroom is what the zero-copy HTTP/3 DATAGRAM path must be able to prepend
 	// without reallocating: the MASQUE Context ID, then the HTTP/3 quarter stream ID.
 	//
@@ -616,6 +635,22 @@ func (s *session) writePackets(buffers []*buf.Buffer) error {
 			defer lease.Release()
 		}
 	}
+	// Native HTTP/3 datagrams have a hard outer packet budget that quic-go's own size check
+	// overestimates: it omits the packet number and the DATAGRAM frame type, so a payload it
+	// accepts can be dropped silently when it does not fit the 1452-byte packet (seen with a
+	// 20-byte server connection ID). Refuse such a packet before any send path can swallow it,
+	// and answer with the ICMP Packet Too Big that names the ceiling actually accounted for.
+	if s.datagrams != nil && s.handler != nil {
+		kept := buffers[:0]
+		for _, buffer := range buffers {
+			if buffer.Len() > h3DatagramMaxInnerPacketSize {
+				s.handler.handlePacketTooBig(buffer, h3DatagramMaxInnerPacketSize)
+				continue
+			}
+			kept = append(kept, buffer)
+		}
+		buffers = kept
+	}
 	// len>1 only: see the batch=1 note above.
 	if s.batchOwnedDatagrams != nil && len(buffers) > 1 {
 		consumed := s.writeBatchOwned(buffers)
@@ -665,6 +700,9 @@ func (s *session) writePackets(buffers []*buf.Buffer) error {
 			switch kind {
 			case datagramErrorTooLarge:
 				mtu := maxPayloadSize - 1
+				if mtu > h3DatagramMaxInnerPacketSize {
+					mtu = h3DatagramMaxInnerPacketSize
+				}
 				if mtu >= minimumLinkMTU {
 					datagram.Advance(1)
 					s.handler.handlePacketTooBig(datagram, mtu)
