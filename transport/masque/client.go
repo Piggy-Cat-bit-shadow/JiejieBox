@@ -122,6 +122,12 @@ type Client struct {
 	current      *clientSession
 	suspended    bool
 	restarting   bool
+	// resetAccess serialises RestartSession's network-change bracket (see client_reset.go).
+	// resetDone is guarded by access: non-nil while a reset is in flight. openingCancel is the
+	// cancel func of the attempt connect() is opening, guarded by access as well.
+	resetAccess   sync.Mutex
+	resetDone     chan struct{}
+	openingCancel context.CancelFunc
 	// lastDemand is updated under access when Resume is called for a new business demand
 	// (DialContext/ListenPacket/WritePacketBuffers). It covers the interval from demand to the
 	// first packet, while lastActivity lives per session and cannot name the not-yet-built one.
@@ -456,7 +462,9 @@ func (c *Client) loop() {
 	defer close(c.loopDone)
 	backoff := reconnectBackoffInitial
 	for {
-		c.access.Lock()
+		if !c.lockAfterReset() {
+			return
+		}
 		suspended := c.suspended
 		stateUpdated := c.stateUpdated
 		c.restarting = false
@@ -509,8 +517,20 @@ func (c *Client) loop() {
 
 func (c *Client) connect() (bool, error) {
 	dialCtx, cancelDial := context.WithTimeout(c.ctx, C.TCPTimeout)
+	// Register this opening with the owner before it can touch the network. A network change ends
+	// it before the reset, so the open whose connections the reset closes cannot publish a
+	// success or report a failure for the generation that comes after it.
+	c.access.Lock()
+	c.openingCancel = cancelDial
+	if c.restarting {
+		cancelDial()
+	}
+	c.access.Unlock()
 	stream, tunnelTransport, err := c.httpClient.OpenTunnelWithInfoRequest(dialCtx, c.request)
 	cancelDial()
+	c.access.Lock()
+	c.openingCancel = nil
+	c.access.Unlock()
 	if err != nil {
 		return false, err
 	}
@@ -914,7 +934,13 @@ func (c *Client) BeginDemand() func() {
 	})
 }
 
+// testHookRestartSessionBeforeReset, when set, runs after RestartSession has published restarting
+// and released Client.access, and before it resets the connections of the old network.
+var testHookRestartSessionBeforeReset func()
+
 func (c *Client) RestartSession() {
+	release := c.holdReconnect()
+	defer release()
 	c.access.Lock()
 	c.restarting = true
 	if c.current != nil {
@@ -923,6 +949,9 @@ func (c *Client) RestartSession() {
 	c.lastError = nil
 	c.notifyStateLocked()
 	c.access.Unlock()
+	if testHookRestartSessionBeforeReset != nil {
+		testHookRestartSessionBeforeReset()
+	}
 	c.httpClient.ResetConnections()
 }
 
