@@ -3374,11 +3374,11 @@
       "repo": "Piggy-Cat-bit-shadow/sing-shadowsocks2",
       "branch": "dev",
       "tip": "0683bfcbab713ebe537c1ddb25d931ab952e6aef",
-      "pin": "0683bfcbab71",
-      "relation": "identical",
+      "pin": "217b1c9f4048",
+      "relation": "ahead",
       "policy": "update",
-      "observed_at": "2026-12-21",
-      "note": "2026-12-21 round27 new fork consume: sing-shadowsocks2 dev tip 0683bfcbab71, pin v0.0.0-20261220220941-0683bfcbab71 (clean patch vs actual upstream 46f0d2cda3d6; old upstream dev archived as archive/upstream-dev-46f0d2; ShadowStream/shadowio lock and 2022 server-session/readResponse fixes)."
+      "observed_at": "2026-12-27",
+      "note": "2026-12-27 S69-2 sing-shadowsocks2 Shadowsocks-2022 padding zero-fill candidate 217b1c9f4048 (v0.0.0-20261227082918-217b1c9f4048) on fork branch v171/up-69-ss2-padding, direct child of fork dev 0683bfcbab713ebe537c1ddb25d931ab952e6aef (remote dev observed still 0683bfcbab71 and the pin one commit ahead; relation ahead). shadowaead_2022/method.go TCP writeRequest and UDP WritePacket now zero-fill padding via common.Must(...WriteZeroN(paddingLen)) instead of Extend, avoiding stale bytes from pooled storage; adds 449-line poisoned-buffer regression tests. Scope is only this Shadowsocks 2022 padding zero-fill; full #69/UP-01 remains OPEN and real-peer interop was not tested. Root/test pin metadata synchronized for one combined S69-2 Fusion Package review; current testing d50787f6575b3b3fb274732172000d4b7bf82b8f has not consumed this pin; exact authorization pending. No release."
     },
     {
       "repo": "Piggy-Cat-bit-shadow/sing-vmess",

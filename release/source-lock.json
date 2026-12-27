@@ -103,9 +103,9 @@
     },
     {
       "module": "github.com/sagernet/sing-shadowsocks2",
-      "pinned": "0683bfcbab71",
+      "pinned": "217b1c9f4048",
       "target": "github.com/Piggy-Cat-bit-shadow/sing-shadowsocks2",
-      "version": "v0.0.0-20261220220941-0683bfcbab71"
+      "version": "v0.0.0-20261227082918-217b1c9f4048"
     },
     {
       "module": "github.com/sagernet/sing-vmess",
