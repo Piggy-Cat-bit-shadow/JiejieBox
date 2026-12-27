@@ -1,6 +1,6 @@
 # JiejieBox v0.1.71 全仓库债务清理与选择性上游融合 — 唯一实时执行台账
 
-> **唯一任务 ID：** `JJB-0.1.71-FUSION-20261226`　**更新时间：** 2026-12-27T19:45:42+08:00　**唯一写入者：** DSH 主窗口 `lead`（`session-2823d6aa-0249-4710-afbb-4343cb7bdc1b`）
+> **唯一任务 ID：** `JJB-0.1.71-FUSION-20261226`　**更新时间：** 2026-12-27T20:17:08+08:00　**唯一写入者：** DSH 主窗口 `lead`（`session-2823d6aa-0249-4710-afbb-4343cb7bdc1b`）
 > 执行任务书：`C:\Deepseek\.codex-collab\JiejieBox-0.1.71-LX1.15架构演进与选择性融合施工计划书-R3-DSH执行版.md`；强制从属 Debug 合同：`C:\Deepseek\.codex-collab\JiejieBox-0.1.71-LX1.15融合-深度Debug与对抗性审核计划书-R3-DSH执行版.md`。R3 原件仅历史来源；本台账仍是唯一实时状态账；**子代理只写自己的证据目录，不写本台账**。
 
 ## 1. 任务身份、绑定与 Goal 回显
@@ -10,7 +10,7 @@
 | 统一任务 ID | `JJB-0.1.71-FUSION-20261226` |
 | 目标版本 | `v0.1.71`（当前基线 `release/JIEJIE_VERSION=0.1.70`，尚未升版） |
 | 主执行窗口 | DSH 主窗口 `session-2823d6aa-0249-4710-afbb-4343cb7bdc1b` |
-| 唯一任务级 Goal | `goal-72c37449-cd94-48f1-821b-59f06dfe7f12`；revision `9`；phase `active`；roundsStarted `54`；maxGoalRounds `256`（2026-12-27T19:45:42+08:00 读回） |
+| 唯一任务级 Goal | `goal-72c37449-cd94-48f1-821b-59f06dfe7f12`；revision `9`；phase `active`；roundsStarted `55`；maxGoalRounds `256`（2026-12-27T20:17:08+08:00 读回） |
 | Codex 技术领航/独立审核绑定（现行主审窗口） | 固定同一主审 thread `01a2b479-695e-7e02-9e26-b760a0c76bfa`（R3 准备时从 `state/acceptance-status.json` 与 last runner 核对；历史日志中 `01a2b25c-26c8-73f1-94fc-8478b91a2518` 等旧线程属过去轮次，不替换当前绑定）。送审前读回实际回执与当前候选。 |
 | 当前施工/集成现场（R3 正式开工读回） | 当前唯一确认的集成/发布候选线 `origin/testing@10ac03a8a3d9c367d3ee8e1dee908a01327af155`；唯一台账收据分支 `origin/v171/r44-retirement-fix@9da00e9c2e`（相对 testing 为 docs/register 收据领先，不当作产品源码基线）；R2 只读研究分支 `origin/docs/lx115-r2-survey@9c081d44`。历史审计基线 `1e91214a8190e060f733dd72f92796438f132351` 仅作原始证据坐标，**不是本轮固定施工基线**。共享 worktree `C:/Deepseek/.worktrees/v171-integration` 本地分支 `v171/r44-integration` 持台账。详见 evidence/r3/WP00-PREPARATION-20261227.md；不得提前 Release/tag/force push/手动 Actions。 |
 | 唯一状态账 | 本文件（工作树 `KNOWLEDGE/reports/0.1.71-upstream-fusion/EXECUTION-LEDGER.md`，由主窗口提交/推送） |
@@ -425,11 +425,14 @@
 
 - 2026-12-27T19:45:42+08:00 **R3 Round54：UP-01 #69/#73来源行改COVERED；S69-5 source-lock/deps/pin/BASELINE元数据补全PASS发布0f0b50c9；H3 geometry测试守卫经两次Codex退回修正后PASS发布10ac03a8：** ①生成器事件行U-JiejieBox-ba7ac658bdb7/#cddbb596e1b7改decision COVERED/status TRIAGE_COVERED__PUBLISHED_TESTING：triage原范围DNS已R23覆盖，13padding sites S69-1..5全Codex PASS发布；#73 only commitB fbec9c等价；register counts published17, needscandidate5, OPEN仍708；只事件级，不冒完整UP-01。②a19a448c自动Verify release-freeze失败：tree pin新fork sing-mux52f77但lock无行；补全candidate0f0b50c9812c3f5a7768d392f01ab6e37d3c658a parenta19a，4 metadata files+24/-0：source-lock go_modules新增第14行(module sagernet/sing-mux,target Piggy fork,pinned52f77,version v0.3.10-...52f77),dependencies/pin-runs/BASELINE当前非release行；release-freeze verify PASS14模块(PARTP only dashboard absent),pinruns/knowledge/JSON/diffcheck PASS,无产品/go.mod改动。Codex Package B Technical PASS，授权并normal FF testing a19a→0f0b已pre/post读回。③既有H3 geometry测试失败经triage为test/build-profile错误：bare with_quic无http2legacy不启用H2 extended CONNECT；初修7e guard过宽被Codex FAIL(误跳WSL http2stdlibwrap opt-in)，再修3371又被Codex FAIL(GODEBUG需strings.Contains而非last-match)，最终8f6aa8a11995a87575d7625b19318253a38cc7da parent3371 basea19a，4 test files+69/-0，helper strings.Contains(os.Getenv(GODEBUG),http2xconnect=1)，testable=http2legacy OR (go1 id badlinkname tfogo_checklinkname0 http2stdlibwrap + GODEBUG substring); WSL opt-in重复setting反例父/候选PASS，noGODEBUG/0 only显式skip；exact CI profile full masque303PASS/0FAIL/0SKIP;bare302/0/SKIP1。独立r3-r205-verify R3 PASS，Codex最终Technical PASS+Publication PASS，stack origin/v171/r3-batch6=10ac03a8a3d9c367d3ee8e1dee908a01327af155 parent0f0b;lead pre-read0f0b+stack、ancestry、push、post-read10ac通过；新CI queued不预称green；无force/Release/tag/manualActions。Overall OPEN。
 
+- 2026-12-27T20:17:08+08:00 **R3 Round55：R2-04 Go TUN zero-window 确认缺陷并构造sing-tun fork+kernel pin候选待独立复验；R2-03 gap确认仅证据无候选；R2-06当前活跃树NO_FIT/孤儿包：** ①R2-04 current pin sing-tun1119bfc expirePersist无终态，仅退避封顶无silence计数；base VanishedPeer/FinPending/tail负控30s失败/paused正控PASS。Fork sing-tun branch v171/r3-r204-tun-persist=b1d2453e3794 parent1119，6files+289/-2：新goPersistSilence、15无响应探测、活动重置、ETIMEDOUT goDeathImmediate、已有M01/尾数据保留；候选四persist tests PASS含WSLrace，9existing controls/vet/census PASS；heavy TestGoKernelTCPRecovery时长超时 unrelated noted。kernel candidate84c367002c5f5fcfd8a5120bcfa39d6ecf63fd66 parent10ac03a8，8 metadata+12/-12，canonical v0.9.7-0.20261227115923-b1d2453e3794,zip426/426,root/test verify/tidy/list,wireguard244PASS/1SKIP,tun15PASS,bridge/device/direct146PASS/1SKIP,compile-only9pkg/vet/gofmt PASS；独立r3-r204-verify running，未Codex未发布。②R2-03 gap confirmed：11 lazy-eligible firstStart→11Published heavy(9.8ms heap+2.72MB), adapter StartStateStart11Published Expanded0 only PostStart11; existing lazy release/rebuild+heavycap4 postpublish only；no candidate due cross-owner budget; PhaseA cold lazy + PhaseB single admission risks; host synthetic only.③R2-06 NO_FIT active tree：transport/http2client orphan zero imports active graph; active transport/http has epoch reservation/ownership; targeted10/10 and12/12 pass proper tags; no product fix. Overall no closure; no Release/tag/force/manualActions.
+
 ## 6. 当前批次、在途、下一步
 
-- **当前批次（R3 Round54）：** `origin/testing=10ac03a8a3d9c367d3ee8e1dee908a01327af155`（H3 geometry纯测试守卫修正后）；台账收据分支`origin/v171/r44-retirement-fix`由lead推进，最新登记事件69/#73覆盖后tip见下/本地git；Goal active rev9/round54。新CI刚queued，不预称green。
-- **已发布累计：** R2-05 MASQUE reset ordering bcc86→S69-5 sing-mux a19a→sing-mux lock metadata0f0b→H3 geometry test-profile guard10ac。UP-01 #69/#73 register COVERED（事件级），all padding slices done；full UP-01/27+24/M/Release OPEN。
-- **在途：** 无agent/job。下一步读回10ac CI；继续WP-00 source map逐项裁定/回填（R2-64/123/47草稿），继续下一步最小实验如R2-03/04/06等；R2-01/02 only初步未证。所有真实消费者/设备/最终fresh Debug/发布面未完成。共享pin/lock/refs/台账lead单写；行为闭环集中审核，发布规则不变。
+- **当前批次（R3 Round55）：** `origin/testing=10ac03a8a3d9c367d3ee8e1dee908a01327af155`；台账收据分支`origin/v171/r44-retirement-fix`由lead推进；Goal active rev9/round55；10ac CI最后一次读回AndroidCore/guard success, Verify/Mobile inprogress；不预称green。
+- **在途：** `r3-r204-verify` 独立复验R2-04 sing-tun双候选（fork b1d2453e + kernel84c36700）；无其它agent/job。若PASS需送固定Codex，之后以当前testing为parent建栈发布，不能直接覆盖如果testing已移动。
+- **已完成本轮判别：** R2-03 gap确认仅证据/设计无候选；R2-06 NO_FIT（http2client孤儿，活跃树没有真实分工差额）；R2-04候选待复验。未更新全局验收结论，无Release。
+- **下一步：** 收R2-04复验；读回10ac CI真值；继续来源映射回填与下一R2 P0/P1最小实验。27+24/M/HD/PT/REL/KB最终Debug发布尚未完成；共享pin/lock/refs/台账lead单写。
 
 ## 7. 未验证/环境差额（初始）
 
