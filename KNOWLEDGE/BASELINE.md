@@ -11,7 +11,7 @@
 | 模块 | 当前 pin（非发布 tag 锁） | 当前消费说明 |
 |---|---|---|
 | `github.com/sagernet/sing` | `bd59cfc31ca3` | `v0.9.7-0.20261227021825-bd59cfc31ca3`，当前工作树测试消费；2026-12-27 M-02 fixed-window promotion（README cleanup wording修正后sing dev05b87adf→bd59cfc；half-close relay/Linux close watcher/Windows AF_UNIX limit）。 |
-| `github.com/sagernet/sing-tun` | `b3394b8d06f4` | `v0.9.7-0.20261227033952-b3394b8d06f4`；2026-12-27 R40 sing-tun 719969d Darwin writeDatagram 修复 pin（fork 分支 v171/up-719969-darwin，直接父 a04f7d006464）。独立 fixed-window Technical PASS（仅 Darwin port；darwin/amd64、darwin/arm64 仅编译验证，无 Darwin 运行时验证）；当前工作树消费。 |
+| `github.com/sagernet/sing-tun` | `1119bfc1a2f7` | `v0.9.7-0.20261227054904-1119bfc1a2f7`；2026-12-27 R43 sing-tun 三提交 upstream backport 候选（fork 分支 v171/up-362e-redirect，基于 b3394b8d06f4 的 97e9865/4714f55/1119bfc）：iptables auto-redirect reply/existing-flow/loopback guards、Go receiveResult 错误时的流尾部保留、Darwin Go IPv6 大 MTU 连接 MSS clamp（61,924 字节）。独立 fixed-window Technical PASS 限于该三提交 backport；peerMAC 结构性不适用；Darwin 运行时和真实 Linux netns 未验证；full UP-01 OPEN。Root/test pin 元数据已同步待 fresh pin review；当前 testing 为 `103fe8eaec14`，未消费本 pin，本 pin 仍需 exact authorization。 |
 | `github.com/sagernet/quic-go` | `c3023fb469ec` | `v0.61.1-0.20261226175649-c3023fb469ec`，M-05 H3 datagram per-stream queue pin；当前工作树消费。 |
 | `github.com/sagernet/sing-anytls` | `73917437d02b` | `v0.0.0-20261226183345-73917437d02b`，M-11 deadline/retire pin；当前工作树消费。 |
 | `github.com/sagernet/sing-vmess` | `1cd23119eab9` | `v0.2.9-0.20261226161123-1cd23119eab9`，当前工作树测试消费。 |
