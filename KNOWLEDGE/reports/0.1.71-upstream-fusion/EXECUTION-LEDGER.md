@@ -1,6 +1,6 @@
 # JiejieBox v0.1.71 全仓库债务清理与选择性上游融合 — 唯一实时执行台账
 
-> **唯一任务 ID：** `JJB-0.1.71-FUSION-20261226`　**更新时间：** 2026-12-27T11:10:36+08:00　**唯一写入者：** DSH 主窗口 `lead`（`session-2823d6aa-0249-4710-afbb-4343cb7bdc1b`）
+> **唯一任务 ID：** `JJB-0.1.71-FUSION-20261226`　**更新时间：** 2026-12-27T11:24:46+08:00　**唯一写入者：** DSH 主窗口 `lead`（`session-2823d6aa-0249-4710-afbb-4343cb7bdc1b`）
 > 配套任务书：`C:\Deepseek\.codex-collab\JiejieBox-0.1.71-全仓库债务清理与选择性上游融合施工计划书.md` 及配套 Debug 计划书（同目录）。本台账是两份计划共享的唯一状态账；**子代理只写自己的证据目录，不写本台账**。
 
 ## 1. 任务身份、绑定与 Goal 回显
@@ -10,7 +10,7 @@
 | 统一任务 ID | `JJB-0.1.71-FUSION-20261226` |
 | 目标版本 | `v0.1.71`（当前基线 `release/JIEJIE_VERSION=0.1.70`，尚未升版） |
 | 主执行窗口 | DSH 主窗口 `session-2823d6aa-0249-4710-afbb-4343cb7bdc1b` |
-| 唯一任务级 Goal | `goal-72c37449-cd94-48f1-821b-59f06dfe7f12`；revision `6`；phase `active`；roundsStarted `38`；maxGoalRounds `256`（2026-12-27T11:10:36+08:00 读回） |
+| 唯一任务级 Goal | `goal-72c37449-cd94-48f1-821b-59f06dfe7f12`；revision `6`；phase `active`；roundsStarted `39`；maxGoalRounds `256`（2026-12-27T11:24:46+08:00 读回） |
 | Codex 技术领航/独立审核绑定 | 桥接 `C:/Deepseek/.tools/dsh-codex-relay/codex-bridge.py`；本会话已核对并登记 -> `01a2b25c-26c8-73f1-94fc-8478b91a2518`（由本轮审计线程核实，绑定备份 bindings.json.bak-before-jjb-0.1.71）。已接受请求：无。 |
 | 正式施工基线 | 开工冻结源码基线 `1e91214a8190e060f733dd72f92796438f132351`（审计提交）；live `origin/testing@66449e5381ae3d3c6b85ddae7668ceeeb843b879`（截至读回，仅新增 docs 台账/清理/M-07 证据提交，源码与 source-lock 树未变）。集成工作树 `C:/Deepseek/.worktrees/v171-integration` 本地分支 `v171/integration` 现含 M-07（a928）+ M-03（ccd7）代码候选，**未推 testing**，等源码签收；未 force push。 |
 | 唯一状态账 | 本文件（工作树 `KNOWLEDGE/reports/0.1.71-upstream-fusion/EXECUTION-LEDGER.md`，由主窗口提交/推送） |
@@ -345,11 +345,14 @@
 
 - 2026-12-27T11:10:36+08:00 **Round38 M16 weak-callback(b)隔离提案为NEGATIVE，不送审/不推refs（testing仍66449）：** 候选在隔离clone分支v171/m16-weak-callback commit bbe886ff4568251a69774390dd203c0b6bcc3199（base66449含a；未push），2files+115/-4：armTimerLocked在arm/onTimer rearm以weak.Make(m) closure让AfterFunc只capture weak.Pointer，Box.s.idleMaintenance仍强持m；a的box/ctx清除保留；Go1.27.5 weak.Pointer可用。3个targeted tests（armed-timer weak retention、stopped-zombie weak retention with64 filler timers、late callback no-op；两个retention在base source edit前失败）通过；Windows IdleMaintenance14top PASS/1intentional SKIP/0FAIL；WSL Go1.27.5 -race14PASS/1SKIP/0race。M16R forced300round：run1 NEGATIVE 4 delayed(r11/r71/r157/r262-after-failed-start cycles23/26/11/10)+1 hard violation r82-after-close Box weak-live after64 probe GCs Instance dead；run2 PASS 1 delayed(r26-after-close9cycles)0violations。相对base6delayed与(a)-only2delayed无clean改善（3000 candidate rows 5delayed+1hard），hard Box-only retention未解释； verdict NOT safe enough for fixed-window review, keep isolated proposal only. 报告E/m16/WEAK-CALLBACK-RESULT.md+logs+patch已归档；temp clone已清理；current testing66449(a)不变。full M16仍OPEN；weak-callback不进入testing。CI66449在11:10:25：Upstream guard/Android libbox binding success；Verify in_progress step19 nested Go module integrity；Android Core in_progress step12 build libbox；未全绿。
 
+
+- 2026-12-27T11:24:46+08:00 **Round39 66449自动CI全部completed success，R39收据：** 读取 gh run view52047589126: race checks completed success11:16:54+08（job全部），verify job completed success11:24:35+08（含step37 untagged build/step44 build matrix等后续全部）；其余Android Core ARM64、Android libbox binding、Upstream merge guard此前/同时 completed success=>66449自动触发4/4 workflows全绿。前c8b903曾7success+Verify cancelled by new push已由66449完整Verify/race覆盖。注意这仅是CI evidence for66449，不等于各模块full验收（M16 full等仍OPEN）。无新产品变更，本轮仅只读CI回读+state/ledger收据。
+
 ## 6. 当前批次、在途、下一步
 
-- **当前批次 todo：** `origin/testing=66449e5381ae3d3c6b85ddae7668ceeeb843b879`（M16 retention mitigation(a)）。latest ledger candidate branch origin/v171/m16-idle-clear=082176+R38 receipt（ledger only ahead testing）。CI66449：Upstream guard/Android libbox binding completed success；Verify in_progress (nested module integrity)，Android Core ARM64 in_progress (build libbox)，未宣称全绿。前c8b903 CI 7success+Verify cancelled by new push。
-- **Round38结果：** M16 weak-callback(b) isolated proposal bbe886ff（未push）NEGATIVE：unit tests证明weak timer closure释放root，但300-round forced run1 4delayed+1hard violation、run2 1delayed；no clean improvement vs(a)-only2，keeper as proposal only不进入testing；full M16仍OPEN。M16(a)66449已tech+pub PASS pushed testing；M02 kernel pin c8b903消费sing bd59；M08/memory budget、M14 test等均已推过并有条件various OPEN。仍需M16 residual root/observer、weak callback重设计、M08 allocation/native/device、M10 native/provenance、M12/M09/M05余测量、M02 full consumer、triage/发布面。
-- **下一步：** ① 读66449 CI completed真值（Verify/Android core）并处置任何红；② 后续仍固定单窗口审核；③ 继续本地OPEN项/M16 residual root, native/device, release面等。Goal active完整51键未满足，无Release/tag。
+- **当前批次 todo：** `origin/testing=66449e5381ae3d3c6b85ddae7668ceeeb843b879`（M16 retention mitigation(a)）；**自动触发的4个workflows全部completed success**：Verify(race checks + verify including build matrix) success11:24:35+08，Android Core ARM64 success，Android libbox binding success，Upstream merge guard success。前c8b903 7success+Verify cancelled已被66449完整运行覆盖。最新ledger receipt branch origin/v171/m16-idle-clear=685349e6b3+R39 receipt（ledger only ahead testing）。
+- **仍未完成：** M02 full consumer matrix；M08 full allocation/footprint/native/device；M10 native/provenance；M14 Apple/Kotlin/device/ABI；M16 full residual second root/observer（(a) mitigation66449现 full CI green，weak callback(b)提案已negative不推）；M12/M09/M05 local loads only余缺口；UP/HD/PT triage与发布面大量OPEN。无Release/tag。
+- **下一步：** ① 继续本地/固定窗口推进剩余OPEN（M16 residual root, M08 native/alloc, M09/M12/M05余测量, M02 full consumer, triage/发布面）；② 后续候选仍旧固定单窗口审核；③ testing66449 CI已绿可作为新基线；任何新候选须再PASS后FF并读新CI。Goal active完整51键未满足。
 
 ## 7. 未验证/环境差额（初始）
 
