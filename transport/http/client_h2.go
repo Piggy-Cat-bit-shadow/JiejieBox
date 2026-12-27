@@ -9,6 +9,7 @@ import (
 	"slices"
 	"strings"
 
+	C "github.com/sagernet/sing-box/constant"
 	E "github.com/sagernet/sing/common/exceptions"
 	M "github.com/sagernet/sing/common/metadata"
 	"github.com/sagernet/sing/common/pipe"
@@ -317,18 +318,31 @@ func (c *Client) roundTripHTTP2(ctx context.Context, clientConn *http2ClientConn
 	streamCtx, cancel := context.WithCancel(context.Background())
 	request.Body = pipeReader
 	request = request.WithContext(streamCtx)
-	stop := context.AfterFunc(ctx, cancel)
+	// The CONNECT exchange has a budget of its own, armed here - after the caller has acquired the
+	// connection - and it is spent only on opening the stream, sending the request and waiting for
+	// the response. A proxy that accepts the CONNECT and never answers must not park RoundTrip
+	// until the caller's context ends: for a caller without a deadline that is forever. H1's
+	// Client.connect arms the same C.TCPTimeout around its exchange.
+	//
+	// On success stop() disarms the timer and the stream keeps the background-derived streamCtx it
+	// already had, so an established tunnel is never bound to the setup budget.
+	exchangeCtx, cancelExchange := context.WithTimeout(ctx, C.TCPTimeout)
+	defer cancelExchange()
+	stop := context.AfterFunc(exchangeCtx, cancel)
 	response, err := clientConn.roundTrip(request)
 	stopped := stop()
 	if err == nil && !stopped {
 		response.Body.Close()
-		err = ctx.Err()
+		err = exchangeCtx.Err()
 	}
 	if err != nil {
 		cancel()
 		pipeWriter.Close()
 		if ctx.Err() != nil {
 			return nil, ctx.Err()
+		}
+		if errors.Is(exchangeCtx.Err(), context.DeadlineExceeded) {
+			return nil, E.Cause(exchangeCtx.Err(), "HTTP/2 CONNECT exchange exceeded ", C.TCPTimeout)
 		}
 		// golang.org/x/net/http2 has no exported sentinel for a peer that lacks
 		// SETTINGS_ENABLE_CONNECT_PROTOCOL; it returns errExtendedConnectNotSupported
