@@ -294,3 +294,35 @@ func TestR254RetryOverdueSeriesMergeIntoOneRun(t *testing.T) {
 		require.GreaterOrEqual(t, bRecheckAt.Load()-base.UnixNano(), int64(11*time.Second))
 	})
 }
+
+func TestR254RetryFreshRefusalAfterNetworkResetReplacesStaleSeries(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		member := &k2RetryOutbound{tag: "vpn"}
+		facts := newNetworkFacts(1, 0)
+		ctx := service.ContextWith[adapter.NetworkManager](t.Context(), facts)
+		group, _ := newK2RetryGroup(t, ctx, member)
+
+		group.CheckOutbounds(context.Background(), true) // refusal at t=0 in generation 0
+		synctest.Wait()
+		require.Equal(t, int32(1), member.calls.Load())
+		require.Equal(t, 1, group.retryDue())
+
+		time.Sleep(2 * time.Second)
+		facts.resetGeneration.Add(1)
+		group.CheckOutbounds(context.Background(), true) // fresh refusal at t=2 in generation 1
+		require.Equal(t, int32(2), member.calls.Load())
+		require.Equal(t, 1, group.retryDue(), "the fresh refusal must replace, not be dropped behind, the stale series")
+
+		time.Sleep(3 * time.Second) // t=5 is the OLD generation's due time
+		synctest.Wait()
+		require.Equal(t, int32(2), member.calls.Load(), "the old timer must not probe the new generation")
+		require.Equal(t, 1, group.retryDue(), "the old generation's timer must not delete the new generation's series")
+
+		time.Sleep(2 * time.Second) // t=7 is 5s after the fresh refusal at t=2
+		synctest.Wait()
+		require.Equal(t, int32(3), member.calls.Load(), "the new generation must be rechecked on its own 2s-origin schedule")
+		require.Equal(t, 1, group.retryDue(), "a not-ready again keeps the series while its next absolute step is ahead")
+		require.NoError(t, group.Close())
+		synctest.Wait()
+	})
+}

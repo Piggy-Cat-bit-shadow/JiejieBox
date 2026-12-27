@@ -127,11 +127,20 @@ func (g *URLTestGroup) noteNotReadyOutcomes(publications map[string]roundPublica
 			if !g.hasCurrentMember(key) {
 				continue
 			}
-			if _, exists := book.retries[key]; exists {
-				continue // one series; a later refusal neither resets nor moves it
-			}
 			if observation.networkKnown {
 				if current, known := g.currentNetworkResetGeneration(); known && current != observation.networkGeneration {
+					continue
+				}
+			}
+			if existing, exists := book.retries[key]; exists {
+				// One series per member, but a series belongs to the network
+				// generation that produced it. A refusal from the same known
+				// generation keeps the original absolute 5/15/30s schedule. A
+				// validated newer generation replaces the stale entry so the
+				// old timer cannot later discard the new refusal. Without a
+				// known incoming generation there is no proof of replacement.
+				if !observation.networkKnown ||
+					(existing.networkKnown && existing.networkGeneration == observation.networkGeneration) {
 					continue
 				}
 			}
