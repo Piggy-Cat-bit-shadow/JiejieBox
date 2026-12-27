@@ -75,6 +75,45 @@ func TestR3XMUXHandoutReservesSlotBeforeReturning(t *testing.T) {
 	}
 }
 
+// TestR3XMUXOriginalSurveyCounterexample replays the R2 survey's sequence on
+// the current base: two handouts at max_concurrency=1, then the reservation
+// the old DialContext made after each handout. The same source is the red
+// counterexample before the fix and green after it.
+func TestR3XMUXOriginalSurveyCounterexample(t *testing.T) {
+	manager, conns := poolOf(t, xmuxConfig{maxConcurrency: intRange{1, 1}})
+	first, err := manager.getContext(context.Background())
+	if err != nil {
+		t.Fatalf("first getContext: %v", err)
+	}
+	second, err := manager.getContext(context.Background())
+	if err != nil {
+		t.Fatalf("second getContext: %v", err)
+	}
+	// Base snapshot: getContext only selected (usage 0) and DialContext reserved
+	// right after with acquireUsage. Fixed contract: the handout already counted
+	// the stream, so there is nothing left to reserve here.
+	if first.getOpenUsage() == 0 {
+		if !first.acquireUsage() || !second.acquireUsage() {
+			t.Fatal("base contract: both post-handout reservations were expected to succeed")
+		}
+	}
+	if first == second {
+		t.Fatalf("selected one client twice before either reservation, openUsage=%d limit=1", first.getOpenUsage())
+	}
+	if got := first.getOpenUsage(); got != 1 {
+		t.Fatalf("first client openUsage=%d, want 1 (max_concurrency=1)", got)
+	}
+	if got := second.getOpenUsage(); got != 1 {
+		t.Fatalf("second client openUsage=%d, want 1 (max_concurrency=1)", got)
+	}
+	if got := len(conns()); got != 2 {
+		t.Fatalf("opened %d connections for two reserved handouts at the limit, want 2", got)
+	}
+	newXmuxRelease(first).release()
+	newXmuxRelease(second).release()
+	manager.Close()
+}
+
 // TestR3XMUXConcurrentHandoutsStayWithinLimit runs several concurrent handouts
 // at max_concurrency=1. Every handout outlives the call (it stands in for an
 // attached stream), so each returned client owns exactly one slot and the pool
