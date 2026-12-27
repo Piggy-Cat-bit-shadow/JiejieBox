@@ -1034,6 +1034,16 @@ func (e *Endpoint) acquireBuildAdmission(ctx context.Context) (func(), error) {
 	admissionCtx, cancel := context.WithCancel(ctx)
 	stop := context.AfterFunc(buildStopCtx, cancel)
 	release, err := e.buildAdmission(admissionCtx)
+	if err == nil && admissionCtx.Err() != nil {
+		// The grant and the cancellation raced. The Manager may already have counted the
+		// reservation; return it before this caller can touch the lifecycle/build gates. No
+		// caller receives a release handle for a request that has already been cancelled.
+		if release != nil {
+			release()
+		}
+		release = nil
+		err = admissionCtx.Err()
+	}
 	stop()
 	cancel()
 	if err != nil {
@@ -1609,7 +1619,13 @@ func (e *Endpoint) EvictHeavyChain() bool {
 	if e == nil {
 		return false
 	}
-	e.buildAccess.Lock()
+	// A sweep can observe an idle device and then race a demand that released and began rebuilding
+	// it. Waiting for that unrelated build would make admission-driven eviction non-cancellable
+	// and could deadlock progress behind another waiter. Refuse this candidate instead: nothing
+	// is touched and the caller treats false as in-use/not-evicted this pass.
+	if !e.buildAccess.TryLock() {
+		return false
+	}
 	defer e.buildAccess.Unlock()
 	e.stateAccess.Lock()
 	if e.device.Load() == nil {

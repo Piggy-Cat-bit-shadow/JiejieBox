@@ -928,6 +928,11 @@ func (m *Manager) reclaimDeferredExpansions(ctx context.Context, cause ReclaimCa
 	}
 	evictions := 0
 	for _, candidate := range candidates {
+		if pendingHeavy > 0 && ctx != nil && ctx.Err() != nil {
+			// Admission-driven reclaim belongs to a waiter that has already given up. Stop the
+			// remaining nonblocking evictions and let the caller return its cancellation.
+			break
+		}
 		overCount := policy.MaxExpanded > 0 && remaining > policy.MaxExpanded
 		// A configured per-unit cap can require an eviction even when the global count is inside its
 		// budget: the global cap may be generous precisely because the heavy unit has its own.

@@ -106,9 +106,12 @@ func expansionAdmissionBounded(policy DeferredReclaimPolicy, unit ResidencyUnit)
 // same lock, so a publish is either still represented by its reservation or already counted as a
 // published expansion. A stale inventory can only over-count (an idle resident just evicted), never
 // admit past the cap.
-func (m *Manager) tryReserveHeavyBuild(ctx context.Context, policy DeferredReclaimPolicy) (granted bool, held bool) {
+func (m *Manager) tryReserveHeavyBuild(ctx context.Context, policy DeferredReclaimPolicy) (granted bool, held bool, err error) {
+	if err := ctx.Err(); err != nil {
+		return false, false, err
+	}
 	if !expansionAdmissionBounded(policy, ResidencyUnitHeavy) {
-		return true, false
+		return true, false, nil
 	}
 	state := &m.deferredReclaim
 	state.buildDecision.Lock()
@@ -116,6 +119,12 @@ func (m *Manager) tryReserveHeavyBuild(ctx context.Context, policy DeferredRecla
 	perUnit, total, totalBytes := m.expansionInventory(ctx, policy)
 	state.access.Lock()
 	defer state.access.Unlock()
+	// The inventory snapshot can run for a while (it asks every published object). Cancellation
+	// while it was running must not turn into a reservation: recheck under the same lock that
+	// guards the increment, before any counter moves.
+	if err := ctx.Err(); err != nil {
+		return false, false, err
+	}
 	reserved := state.buildReserved
 	reservedTotal := 0
 	for _, count := range reserved {
@@ -123,11 +132,11 @@ func (m *Manager) tryReserveHeavyBuild(ctx context.Context, policy DeferredRecla
 	}
 	if cap, hasCap := policy.unitCap(ResidencyUnitHeavy); hasCap && cap >= 0 {
 		if perUnit[ResidencyUnitHeavy]+reserved[ResidencyUnitHeavy] >= cap {
-			return false, false
+			return false, false, nil
 		}
 	}
 	if policy.MaxExpanded > 0 && total+reservedTotal >= policy.MaxExpanded {
-		return false, false
+		return false, false, nil
 	}
 	if policy.MaxBytes > 0 {
 		reservedBytes := int64(reservedTotal) * policy.AssumedExpansionBytes
@@ -136,14 +145,14 @@ func (m *Manager) tryReserveHeavyBuild(ctx context.Context, policy DeferredRecla
 			buildBytes = 0
 		}
 		if totalBytes+reservedBytes+buildBytes > policy.MaxBytes {
-			return false, false
+			return false, false, nil
 		}
 	}
 	if state.buildReserved == nil {
 		state.buildReserved = make(map[ResidencyUnit]int, 2)
 	}
 	state.buildReserved[ResidencyUnitHeavy]++
-	return true, true
+	return true, true, nil
 }
 
 func (m *Manager) releaseHeavyBuildReservation() {
@@ -184,7 +193,10 @@ func (m *Manager) AcquireHeavyExpansionBuild(ctx context.Context) (func(), error
 		if !enabled {
 			return func() {}, nil
 		}
-		granted, held := m.tryReserveHeavyBuild(ctx, policy)
+		granted, held, reserveErr := m.tryReserveHeavyBuild(ctx, policy)
+		if reserveErr != nil {
+			return nil, reserveErr
+		}
 		if granted {
 			if !held {
 				return func() {}, nil

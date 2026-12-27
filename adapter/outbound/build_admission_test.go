@@ -159,3 +159,70 @@ func TestASweepCountsReservationsAgainstTheHeavyCap(t *testing.T) {
 	release()
 	require.Equal(t, 0, admissionReserved(t, fixture.manager, ResidencyUnitHeavy))
 }
+
+type admissionBlockingInventory struct {
+	*admissionHeavyEndpoint
+	once    sync.Once
+	entered chan struct{}
+	resume  chan struct{}
+}
+
+func (e *admissionBlockingInventory) ExpansionObservation() ExpansionObservation {
+	e.once.Do(func() {
+		close(e.entered)
+		<-e.resume
+	})
+	return e.admissionHeavyEndpoint.ExpansionObservation()
+}
+
+func TestAHeavyBuildAdmissionRejectsCanceledInventorySnapshot(t *testing.T) {
+	fixture := newDeferredFixture(t)
+	fixture.manager.SetDeferredReclaimPolicy(heavyCapPolicy(100, 2))
+	blocked := &admissionBlockingInventory{
+		admissionHeavyEndpoint: newAdmissionHeavyEndpoint("blocked-inventory", false),
+		entered:                make(chan struct{}),
+		resume:                 make(chan struct{}),
+	}
+	ctx, cancel := context.WithCancel(contextWithEndpoint(t, []adapter.Endpoint{blocked}))
+	defer cancel()
+	type result struct {
+		release func()
+		err     error
+	}
+	done := make(chan result, 1)
+	go func() {
+		release, acquireErr := fixture.manager.AcquireHeavyExpansionBuild(ctx)
+		done <- result{release: release, err: acquireErr}
+	}()
+	select {
+	case <-blocked.entered:
+	case <-time.After(time.Second):
+		t.Fatal("admission did not enter the blocking inventory snapshot")
+	}
+	cancel()
+	close(blocked.resume)
+	var acquired result
+	select {
+	case acquired = <-done:
+	case <-time.After(time.Second):
+		t.Fatal("cancelled Acquire blocked after inventory resumed")
+	}
+	if acquired.release != nil {
+		acquired.release()
+	}
+	require.Nil(t, acquired.release, "a cancelled request must not return a reservation lease")
+	require.ErrorIs(t, acquired.err, context.Canceled,
+		"cancelling while expansionInventory runs must not grant a reservation")
+	require.Equal(t, 0, admissionReserved(t, fixture.manager, ResidencyUnitHeavy))
+
+	// The two slots are still free: cancellation consumed no reservation.
+	freshCtx := contextWithEndpoint(t, []adapter.Endpoint{blocked})
+	releaseOne, err := fixture.manager.AcquireHeavyExpansionBuild(freshCtx)
+	require.NoError(t, err)
+	releaseTwo, err := fixture.manager.AcquireHeavyExpansionBuild(freshCtx)
+	require.NoError(t, err)
+	require.Equal(t, 2, admissionReserved(t, fixture.manager, ResidencyUnitHeavy))
+	releaseOne()
+	releaseTwo()
+	require.Equal(t, 0, admissionReserved(t, fixture.manager, ResidencyUnitHeavy))
+}

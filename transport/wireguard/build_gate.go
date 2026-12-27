@@ -30,6 +30,16 @@ func (g *buildGate) Unlock() {
 	<-g.token
 }
 
+func (g *buildGate) TryLock() bool {
+	g.initialize()
+	select {
+	case g.token <- struct{}{}:
+		return true
+	default:
+		return false
+	}
+}
+
 func (g *buildGate) LockContext(ctx context.Context) error {
 	if ctx == nil {
 		ctx = context.Background()
