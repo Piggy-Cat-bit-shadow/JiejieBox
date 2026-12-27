@@ -41,25 +41,6 @@ const (
 	// regression: invisible, and only on long-lived connections.
 	http3QuarterStreamIDMaxLength = 8
 
-	// The outer QUIC packet budget of one native HTTP/3 DATAGRAM, stated as the protocol sum
-	// it is. quic-go's validateDatagramSize estimate subtracts only the short-header type,
-	// the 20-byte connection ID and the AEAD tag: it does NOT subtract the packet number or
-	// the DATAGRAM frame type. A payload it accepts can therefore still exceed the real
-	// 1452-byte QUIC packet, which the packer drops WITHOUT an error. These terms bound the
-	// whole packet: a 1-byte short header, the server's 20-byte connection ID, the largest
-	// packet number RFC 9000 allows (4 bytes), the 16-byte AEAD tag, the 1-byte DATAGRAM
-	// frame type (the last frame omits its length), the longest quarter-stream-ID varint
-	// HTTP/3 can prepend and the 1-byte MASQUE Context ID.
-	quicMaxUDPPayloadSize        = 1452
-	quicShortHeaderLength        = 1
-	quicConnectionIDMaxLength    = 20
-	quicPacketNumberMaxLength    = 4
-	quicAEADTagLength            = 16
-	datagramFrameTypeLength      = 1
-	h3DatagramMaxInnerPacketSize = quicMaxUDPPayloadSize - quicShortHeaderLength - quicConnectionIDMaxLength -
-		quicPacketNumberMaxLength - quicAEADTagLength - datagramFrameTypeLength -
-		http3QuarterStreamIDMaxLength - masqueContextIDMaxLength
-
 	// ownedDatagramHeadroom is what the zero-copy HTTP/3 DATAGRAM path must be able to prepend
 	// without reallocating: the MASQUE Context ID, then the HTTP/3 quarter stream ID.
 	//
@@ -127,6 +108,12 @@ type session struct {
 	reader               *std_bufio.Reader
 	handler              sessionHandler
 	packetHeadroom       func() int
+	// datagramInnerCeiling is the largest inner IP packet this session's native HTTP/3
+	// DATAGRAM path may carry, accounted from the ACTUAL starting outer QUIC packet size
+	// (short header, worst-case connection ID, packet number, AEAD tag, DATAGRAM frame
+	// type, longest quarter-stream-ID and the MASQUE Context ID). Zero means the stream
+	// made no statement and the previous quic-go-error-only path is kept.
+	datagramInnerCeiling int
 	writeAccess          sync.Mutex
 	cancelCloseOnce      sync.Once
 	cancelCloseStop      func() bool
@@ -151,24 +138,34 @@ func newSession(ctx context.Context, stream io.ReadWriteCloser, handler sessionH
 	var datagrams transportHTTP.DatagramStream
 	var ownedDatagrams transportHTTP.OwnedDatagramSender
 	var batchOwnedDatagrams transportHTTP.BatchOwnedDatagramSender
+	datagramInnerCeiling := 0
 	if capable, isDatagramStream := stream.(transportHTTP.DatagramStream); isDatagramStream && capable.DatagramsEnabled() {
 		datagrams = capable
 		// Resolved once, alongside the capability that makes it meaningful. A stream that cannot
 		// take ownership simply leaves this nil and the copying path is used unchanged.
 		ownedDatagrams = transportHTTP.AsOwnedDatagramSender(capable)
 		batchOwnedDatagrams = transportHTTP.AsBatchOwnedDatagramSender(capable)
+		// The HTTP/3 stream can state the payload budget it accounted for the ACTIVE outer
+		// packet size. It is in DatagramTooLargeError.MaxPayloadSize units (Context ID +
+		// inner packet); this session owns the 1-byte Context ID, so subtract it once.
+		if reporter, isReporter := stream.(interface{ DatagramMaxPayloadSize() int }); isReporter {
+			if budget := reporter.DatagramMaxPayloadSize(); budget > masqueContextIDMaxLength {
+				datagramInnerCeiling = budget - masqueContextIDMaxLength
+			}
+		}
 	}
 	current := &session{
-		ctx:                 sessionCtx,
-		cancel:              cancel,
-		stream:              stream,
-		datagrams:           datagrams,
-		ownedDatagrams:      ownedDatagrams,
-		batchOwnedDatagrams: batchOwnedDatagrams,
-		reader:              std_bufio.NewReader(stream),
-		handler:             handler,
-		packetHeadroom:      packetHeadroom,
-		uploadBudget:        uploadbudget.FromContext(ctx),
+		ctx:                  sessionCtx,
+		cancel:               cancel,
+		stream:               stream,
+		datagrams:            datagrams,
+		ownedDatagrams:       ownedDatagrams,
+		batchOwnedDatagrams:  batchOwnedDatagrams,
+		reader:               std_bufio.NewReader(stream),
+		handler:              handler,
+		packetHeadroom:       packetHeadroom,
+		datagramInnerCeiling: datagramInnerCeiling,
+		uploadBudget:         uploadbudget.FromContext(ctx),
 	}
 	return current
 }
@@ -637,19 +634,30 @@ func (s *session) writePackets(buffers []*buf.Buffer) error {
 	}
 	// Native HTTP/3 datagrams have a hard outer packet budget that quic-go's own size check
 	// overestimates: it omits the packet number and the DATAGRAM frame type, so a payload it
-	// accepts can be dropped silently when it does not fit the 1452-byte packet (seen with a
-	// 20-byte server connection ID). Refuse such a packet before any send path can swallow it,
-	// and answer with the ICMP Packet Too Big that names the ceiling actually accounted for.
-	if s.datagrams != nil && s.handler != nil {
-		kept := buffers[:0]
-		for _, buffer := range buffers {
-			if buffer.Len() > h3DatagramMaxInnerPacketSize {
-				s.handler.handlePacketTooBig(buffer, h3DatagramMaxInnerPacketSize)
-				continue
+	// accepts can still fail to fit and be dropped silently (seen with a 20-byte server
+	// connection ID at both the default 1331-byte and the 1452-byte outer packet). Refuse such
+	// a packet against the session's accounted ceiling before any send path can swallow it.
+	if s.datagramInnerCeiling > 0 {
+		if s.datagramInnerCeiling < minimumLinkMTU {
+			// The same typed condition the quic-go error path returns below the minimum link
+			// MTU: the carrier owner can stop selecting this geometry-incapable HTTP/3 path.
+			for _, buffer := range buffers {
+				if buffer.Len() > s.datagramInnerCeiling {
+					buf.ReleaseMulti(buffers)
+					return &datagramMTUFailure{maxPayloadSize: s.datagramInnerCeiling + 1, maxInnerMTU: s.datagramInnerCeiling}
+				}
 			}
-			kept = append(kept, buffer)
+		} else {
+			kept := buffers[:0]
+			for _, buffer := range buffers {
+				if buffer.Len() > s.datagramInnerCeiling {
+					s.handler.handlePacketTooBig(buffer, s.datagramInnerCeiling)
+					continue
+				}
+				kept = append(kept, buffer)
+			}
+			buffers = kept
 		}
-		buffers = kept
 	}
 	// len>1 only: see the batch=1 note above.
 	if s.batchOwnedDatagrams != nil && len(buffers) > 1 {
@@ -700,8 +708,8 @@ func (s *session) writePackets(buffers []*buf.Buffer) error {
 			switch kind {
 			case datagramErrorTooLarge:
 				mtu := maxPayloadSize - 1
-				if mtu > h3DatagramMaxInnerPacketSize {
-					mtu = h3DatagramMaxInnerPacketSize
+				if s.datagramInnerCeiling > 0 && mtu > s.datagramInnerCeiling {
+					mtu = s.datagramInnerCeiling
 				}
 				if mtu >= minimumLinkMTU {
 					datagram.Advance(1)

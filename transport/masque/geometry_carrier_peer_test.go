@@ -454,10 +454,12 @@ func TestH3DatagramMTUFailureFeedsBackToTheCarrierAndTheNextSessionCarriesFullPa
 // TestDefaultOuterGeometryBoundarySendsPTBFor1400AndKeepsTheSession is the non-fatal boundary proof.
 //
 // With the product's default 1331-byte outer packet (inner 1280 + masque.QUICPacketOverhead 51),
-// quic-go's maximum QUIC DATAGRAM payload is 1331 - 37 = 1294 bytes. After the HTTP/3
-// quarter-stream prefix (1) and MASQUE Context ID (1), the largest inner IP packet is 1292 bytes.
-// A 1280-byte packet therefore fits, while a 1400-byte packet receives a Packet Too Big
-// advertising 1292 and the session survives unchanged.
+// the accounted ceiling is 1331 - 51 = 1280 bytes. quic-go's own estimate subtracts only the
+// 37-byte short header type, connection ID and AEAD tag: it would admit an inner 1292 bytes
+// (1331 - 37 - 1 quarter-stream-ID - 1 Context ID) which can be dropped silently when the
+// server uses a long connection ID, so the session now refuses it with the accurate ceiling.
+// A 1280-byte packet fits, while a 1400-byte packet receives a Packet Too Big advertising 1280
+// and the session survives unchanged.
 func TestDefaultOuterGeometryBoundarySendsPTBFor1400AndKeepsTheSession(t *testing.T) {
 	server := startGeometryDualServer(t, true)
 	client, handler, httpClient := startGeometryClient(t, server.address, option.QUICOptions{
@@ -484,8 +486,8 @@ func TestDefaultOuterGeometryBoundarySendsPTBFor1400AndKeepsTheSession(t *testin
 	require.Equal(t, uint8(4), ptb[0]>>4)
 	require.Equal(t, uint8(3), ptb[20], "ICMP Destination Unreachable")
 	require.Equal(t, uint8(4), ptb[21], "Fragmentation Needed (DF set)")
-	require.Equal(t, uint16(1292), uint16(ptb[26])<<8|uint16(ptb[27]),
-		"the advertised MTU is the actual remaining inner budget: 1331-37-1-1 = 1292")
+	require.Equal(t, uint16(1280), uint16(ptb[26])<<8|uint16(ptb[27]),
+		"the advertised MTU is the accounted inner ceiling: 1331-51 = 1280")
 
 	require.Len(t, server.handler.delivered(), 1, "the oversized datagram itself must not be delivered")
 	require.Len(t, handler.transportSequence(), 1,
@@ -529,7 +531,7 @@ func TestDefaultOuterGeometryIPv6PTBAnd1280Delivery(t *testing.T) {
 	require.Equal(t, uint8(6), ptb[0]>>4)
 	require.Equal(t, uint8(58), ptb[6], "ICMPv6")
 	require.Equal(t, uint8(2), ptb[40], "Packet Too Big")
-	require.Equal(t, uint32(1292), uint32(ptb[44])<<24|uint32(ptb[45])<<16|uint32(ptb[46])<<8|uint32(ptb[47]))
+	require.Equal(t, uint32(1280), uint32(ptb[44])<<24|uint32(ptb[45])<<16|uint32(ptb[46])<<8|uint32(ptb[47]))
 	require.True(t, client.Ready(), "IPv6 PTB above the minimum link MTU must keep the session alive")
 	require.Zero(t, httpClient.HTTP3Verdict().BrokenUntil)
 	require.Equal(t, []transportHTTP.TunnelTransport{transportHTTP.TunnelTransportHTTP3}, handler.transportSequence())

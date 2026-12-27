@@ -814,7 +814,52 @@ func (c *http3ClientImpl) OpenTunnel(ctx context.Context, request tunnelRequest)
 		datagramsEnabled:       clientConn.Settings().EnableDatagrams,
 		reportDataPlaneFailure: func() { c.reportTunnelGeometryFailure(clientConn) },
 		release:                func() { c.releaseStream(clientConn) },
+		maxDatagramPayload:     h3DatagramPayloadBudget(c.quicConfig),
 	}, nil
+}
+
+// h3DatagramOuterOverhead is every byte an HTTP/3 DATAGRAM can take in the outer QUIC packet
+// besides the payload Stream.SendDatagram receives: 1 short-header byte, the largest connection
+// ID a peer may choose (20), the largest packet number RFC 9000 allows (4), the 16-byte AEAD
+// tag, the DATAGRAM frame type (1; the last frame omits its length) and the largest
+// quarter-stream-ID varint HTTP/3 can prepend (8). quic-go's validateDatagramSize estimate
+// subtracts only 1 + 20 + 16: it omits the packet number and the frame type, so a payload it
+// accepts can still fail to fit and be dropped silently. This accounting closes that gap.
+const h3DatagramOuterOverhead = 1 + 20 + 4 + 16 + 1 + 8
+
+// h3DatagramPayloadBudget returns the largest payload the HTTP/3 datagram path may carry
+// (its Context ID plus the inner IP packet) for the ACTUAL outer packet size the connection
+// starts with. It mirrors quic-go's InitialPacketSize resolution: zero means quic-go's default
+// 1280, the minimum is 1200, the maximum is the 1452-byte UDP payload, and
+// InitialPacketSizeCeiling lowers it. Path MTU discovery only grows the packet from this
+// starting size, so the starting size is a ceiling valid for the whole connection.
+func h3DatagramPayloadBudget(config *quic.Config) int {
+	if config == nil {
+		return 0
+	}
+	const (
+		maxPacketBufferSize = 1452
+		defaultInitialSize  = 1280
+		minInitialSize      = 1200
+	)
+	outer := maxPacketBufferSize
+	initial := int(config.InitialPacketSize)
+	if initial == 0 {
+		initial = defaultInitialSize
+	}
+	if initial < minInitialSize {
+		initial = minInitialSize
+	}
+	if initial < outer {
+		outer = initial
+	}
+	if ceiling := int(config.InitialPacketSizeCeiling); ceiling > 0 && ceiling < outer {
+		outer = ceiling
+	}
+	if outer <= h3DatagramOuterOverhead {
+		return 0
+	}
+	return outer - h3DatagramOuterOverhead
 }
 
 // reportTunnelGeometryFailure forwards a data-plane geometry failure only while conn is still the
@@ -992,6 +1037,9 @@ func (c *http3StreamConn) NeedAdditionalReadDeadline() bool {
 type http3RequestDatagramStream struct {
 	stream           *http3.RequestStream
 	datagramsEnabled bool
+	// maxDatagramPayload is the largest payload SendDatagram may receive (Context ID plus
+	// the inner IP packet) after the whole outer QUIC packet is accounted for; 0 = unknown.
+	maxDatagramPayload int
 	// reportDataPlaneFailure, when set, feeds a post-CONNECT geometry failure of THIS stream
 	// back to the H3 carrier verdict. It is bound to the exact ClientConn the stream was opened
 	// on, so a report from an old connection cannot poison a replacement connection's verdict.
@@ -1054,6 +1102,12 @@ func (s *http3RequestDatagramStream) Close() error {
 // DatagramsEnabled reports whether the peer negotiated HTTP Datagrams.
 func (s *http3RequestDatagramStream) DatagramsEnabled() bool {
 	return s.datagramsEnabled
+}
+
+// DatagramMaxPayloadSize reports the largest payload SendDatagram may receive for the actual
+// outer packet size of this connection, in the same units as DatagramTooLargeError.MaxPayloadSize.
+func (s *http3RequestDatagramStream) DatagramMaxPayloadSize() int {
+	return s.maxDatagramPayload
 }
 
 func (s *http3RequestDatagramStream) SendDatagram(payload []byte) error {

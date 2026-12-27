@@ -153,3 +153,100 @@ func TestH3DatagramLongConnectionIDBoundaryDelivers1400(t *testing.T) {
 	require.Equal(t, packet, delivered[0])
 	t.Logf("inner 1400 at outer 1452 with 20-byte server CID: delivered=%d inbound=%d", len(delivered), len(handler.inboundPackets()))
 }
+
+func startDefaultOuterLongCIDProbe(t *testing.T) (*geometryDualServer, *Client, *geometryClientHandler) {
+	t.Helper()
+	server := startLongCIDGeometryServer(t, 20)
+	client, handler, _ := startGeometryClient(t, server.address, option.QUICOptions{
+		InitialPacketSize:        1331,
+		InitialPacketSizeCeiling: 1331,
+		DisablePathMTUDiscovery:  true,
+	})
+	return server, client, handler
+}
+
+func waitProbeDelivered(t *testing.T, server *geometryDualServer, want int) [][]byte {
+	t.Helper()
+	deadline := time.Now().Add(2 * time.Second)
+	for time.Now().Before(deadline) {
+		if delivered := server.handler.delivered(); len(delivered) >= want {
+			return delivered
+		}
+		time.Sleep(10 * time.Millisecond)
+	}
+	return server.handler.delivered()
+}
+
+// TestH3DatagramDefaultOuterBoundaryRefusesWithAccuratePTB covers the blocker at the product
+// default geometry: outer 1331 (inner MTU 1280 + 51). quic-go's estimate accepts an inner
+// 1292-byte packet (1 qsid + 1 context + 1292 = 1294 <= 1331-37) although the real packet with
+// a 20-byte server connection ID is 1334 bytes and is silently dropped. The accounted ceiling
+// is 1331-51=1280 and the refusal must name exactly that, not the omitted-header estimate.
+func TestH3DatagramDefaultOuterBoundaryRefusesWithAccuratePTB(t *testing.T) {
+	server, client, handler := startDefaultOuterLongCIDProbe(t)
+	source := netip.MustParseAddr("10.1.0.2")
+	destination := netip.MustParseAddr("192.168.77.10")
+	require.NoError(t, client.WritePacketBuffers(newBenchPacketBuffers(1, buildBenchIPv4Packet(1292, 17, source, destination)), false))
+	delivered, inbound := waitProbeOutcome(t, server, handler)
+	require.Zero(t, delivered, "the 1292-byte packet must not reach the server")
+	require.Len(t, handler.inboundPackets(), 1, "it must be answered with one ICMP PTB, not silently dropped")
+	ptb := handler.inboundPackets()[0]
+	require.Equal(t, uint8(4), ptb[0]>>4)
+	require.Equal(t, uint8(3), ptb[20])
+	require.Equal(t, uint8(4), ptb[21])
+	require.Equal(t, uint16(1280), uint16(ptb[26])<<8|uint16(ptb[27]),
+		"outer 1331 - 51 accounted overhead = 1280")
+	require.Len(t, handler.transportSequence(), 1, "a PTB-eligible refusal must not replace the session")
+	t.Logf("inner 1292 at outer 1331 with 20-byte server CID: delivered=%d inbound(PTB)=%d mtu=1280", delivered, inbound)
+}
+
+// TestH3DatagramDefaultOuterBoundaryDelivers1280 is the exact accounted boundary control.
+func TestH3DatagramDefaultOuterBoundaryDelivers1280(t *testing.T) {
+	server, client, handler := startDefaultOuterLongCIDProbe(t)
+	source := netip.MustParseAddr("10.1.0.2")
+	destination := netip.MustParseAddr("192.168.77.10")
+	packet := buildBenchIPv4Packet(1280, 17, source, destination)
+	require.NoError(t, client.WritePacketBuffers(newBenchPacketBuffers(1, packet), false))
+	delivered := waitProbeDelivered(t, server, 1)
+	require.Len(t, delivered, 1, "the accounted boundary 1280 must cross the default outer 1331 with a 20-byte CID")
+	require.Equal(t, packet, delivered[0])
+	require.Empty(t, handler.inboundPackets())
+}
+
+// TestH3DatagramDefaultOuterOversizeFirstPTBIsAccurate covers the false-first-PTB blocker:
+// inner 1402 at outer 1331 must name 1280 immediately; retrying the admitted 1280 is delivered
+// without a second PTB.
+func TestH3DatagramDefaultOuterOversizeFirstPTBIsAccurate(t *testing.T) {
+	server, client, handler := startDefaultOuterLongCIDProbe(t)
+	source := netip.MustParseAddr("10.1.0.2")
+	destination := netip.MustParseAddr("192.168.77.10")
+	require.NoError(t, client.WritePacketBuffers(newBenchPacketBuffers(1, buildBenchIPv4Packet(1402, 17, source, destination)), false))
+	delivered, inbound := waitProbeOutcome(t, server, handler)
+	require.Zero(t, delivered)
+	require.Len(t, handler.inboundPackets(), 1)
+	ptb := handler.inboundPackets()[0]
+	require.Equal(t, uint16(1280), uint16(ptb[26])<<8|uint16(ptb[27]), "first PTB must be the accounted max, never 1401")
+	require.NoError(t, client.WritePacketBuffers(newBenchPacketBuffers(1, buildBenchIPv4Packet(1280, 17, source, destination)), false))
+	deliveredPackets := waitProbeDelivered(t, server, 1)
+	require.Len(t, deliveredPackets, 1)
+	require.Len(t, handler.inboundPackets(), 1, "the admitted 1280 retry must not produce a second PTB")
+	t.Logf("inner 1402 at outer 1331: firstPTB=1280 then inner1280 delivered; inbound=%d delivered=%d", inbound, len(deliveredPackets))
+}
+
+// TestH3DatagramLongConnectionIDBoundaryDelivers1401 pins the exact admitted boundary at 1452.
+func TestH3DatagramLongConnectionIDBoundaryDelivers1401(t *testing.T) {
+	server := startLongCIDGeometryServer(t, 20)
+	client, handler, _ := startGeometryClient(t, server.address, option.QUICOptions{
+		InitialPacketSize:        1452,
+		InitialPacketSizeCeiling: 1452,
+		DisablePathMTUDiscovery:  true,
+	})
+	source := netip.MustParseAddr("10.1.0.2")
+	destination := netip.MustParseAddr("192.168.77.10")
+	packet := buildBenchIPv4Packet(1401, 17, source, destination)
+	require.NoError(t, client.WritePacketBuffers(newBenchPacketBuffers(1, packet), false))
+	delivered := waitProbeDelivered(t, server, 1)
+	require.Len(t, delivered, 1, "the exact accounted boundary 1401 at outer 1452 must be admitted")
+	require.Equal(t, packet, delivered[0])
+	require.Empty(t, handler.inboundPackets())
+}
