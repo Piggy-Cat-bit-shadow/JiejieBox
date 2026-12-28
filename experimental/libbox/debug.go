@@ -1,8 +1,10 @@
 package libbox
 
 import (
-	"runtime"
+	"math"
 	"time"
+
+	"github.com/sagernet/sing-box/common/leakcheck"
 )
 
 func TriggerGoPanic() {
@@ -19,12 +21,5 @@ func TriggerGoHang(seconds int32) {
 }
 
 func GoroutineDump() string {
-	buffer := make([]byte, 64*1024)
-	for {
-		n := runtime.Stack(buffer, true)
-		if n < len(buffer) {
-			return string(buffer[:n])
-		}
-		buffer = make([]byte, 2*len(buffer))
-	}
+	return string(leakcheck.Dump(math.MaxInt))
 }

@@ -11,6 +11,7 @@ import (
 	"sync/atomic"
 
 	"github.com/sagernet/sing-box/adapter"
+	"github.com/sagernet/sing-box/common/leakcheck"
 	C "github.com/sagernet/sing-box/constant"
 	"github.com/sagernet/sing-box/daemon"
 	"github.com/sagernet/sing-box/log"
@@ -69,6 +70,10 @@ type CommandServer struct {
 	// network manager dedups by it instead of by a wall-clock window, which could swallow a second,
 	// independent sleep. See NetworkManager.SystemResumed.
 	sleepEpisode atomic.Uint64
+	leakCheck    leakcheck.Check
+	// serviceStarted records the outcome of the most recent service start attempt so Close can
+	// distinguish an ordinary stop from a start failure.
+	serviceStarted atomic.Bool
 }
 
 type CommandServerHandler interface {
@@ -98,6 +103,8 @@ type systemResumer interface {
 }
 
 func NewCommandServer(handler CommandServerHandler, platformInterface PlatformInterface) (*CommandServer, error) {
+	var check leakcheck.Check
+	check.Start()
 	ctx := baseContext(platformInterface)
 	powerManager := powerreport.NewManager()
 	service.MustRegister[*powerreport.Manager](ctx, powerManager)
@@ -138,6 +145,7 @@ func NewCommandServer(handler CommandServerHandler, platformInterface PlatformIn
 		platformInterface: platformInterface,
 		platformWrapper:   platformWrapper,
 		powerManager:      powerManager,
+		leakCheck:         check,
 	}
 	server.StartedService = daemon.NewStartedService(daemon.ServiceOptions{
 		Context:           ctx,
@@ -187,7 +195,7 @@ type commandHandler interface {
 	daemon.ManagedHandler
 }
 
-func newCommandServer(ctx context.Context, handler commandHandler, options ...grpc.ServerOption) *CommandServer {
+func newCommandServer(ctx context.Context, handler commandHandler, newLeakReporter leakcheck.ReporterFactory, options ...grpc.ServerOption) *CommandServer {
 	powerManager := powerreport.NewManager()
 	service.MustRegister[*powerreport.Manager](ctx, powerManager)
 	server := &CommandServer{
@@ -203,6 +211,7 @@ func newCommandServer(ctx context.Context, handler commandHandler, options ...gr
 		OOMKillerEnabled:  sOOMKillerEnabled,
 		OOMKillerDisabled: sOOMKillerDisabled,
 		OOMMemoryLimit:    uint64(sOOMMemoryLimit),
+		NewLeakReporter:   newLeakReporter,
 	})
 	oomRecorder := oomkiller.NewRecorder(OOMRecorderOptions(server.StartedService))
 	service.MustRegister[*oomkiller.Recorder](ctx, oomRecorder)
@@ -455,6 +464,11 @@ func (s *CommandServer) Close() {
 	s.StartedService.Close()
 	s.oomRecorder.Close()
 	s.powerManager.Close()
+	reason := leakcheck.ReasonStop
+	if !s.serviceStarted.Load() {
+		reason = leakcheck.ReasonStartError
+	}
+	s.leakCheck.Finish(reason, NewLeakReporter)
 }
 
 type OverrideOptions struct {
@@ -625,6 +639,7 @@ func (s *CommandServer) applyServiceChange(ctx context.Context, requestID string
 		ExcludePackage:  options.ExcludePackage,
 		LoopbackAddress: parseLoopbackAddresses(options.LoopbackAddress),
 	})
+	s.serviceStarted.Store(err == nil)
 	s.retireTunnelGenerationAfterApply(report, previousDevice)
 	if err != nil {
 		// The report is returned with the error: a failed attempt still has a state worth

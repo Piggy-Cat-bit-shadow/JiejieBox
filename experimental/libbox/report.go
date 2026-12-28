@@ -50,30 +50,40 @@ func baseReportMetadata() reportMetadata {
 	}
 }
 
-func writeReportFile(destPath string, name string, content []byte) {
+func writeReportFile(destPath string, name string, content []byte) error {
 	filePath := filepath.Join(destPath, name)
-	os.WriteFile(filePath, content, 0o666)
+	err := os.WriteFile(filePath, content, 0o666)
+	if err != nil {
+		return err
+	}
 	chownReport(filePath)
+	return nil
 }
 
-func writeReportMetadata(destPath string, metadata any) {
+func writeReportMetadata(destPath string, metadata any) error {
 	data, err := json.Marshal(metadata)
 	if err != nil {
-		return
+		return err
 	}
-	writeReportFile(destPath, "metadata.json", data)
+	return writeReportFile(destPath, "metadata.json", data)
 }
 
 func copyConfigSnapshot(destPath string) {
-	snapshotPath := configSnapshotPath()
+	copyConfigSnapshotFrom(destPath, configSnapshotPath(), nil)
+}
+
+func copyConfigSnapshotFrom(destPath string, snapshotPath string, original os.FileInfo) {
 	content, err := os.ReadFile(snapshotPath)
-	if err != nil {
+	if err != nil || len(bytes.TrimSpace(content)) == 0 {
 		return
 	}
-	if len(bytes.TrimSpace(content)) == 0 {
-		return
+	if original != nil {
+		current, err := os.Stat(snapshotPath)
+		if err != nil || !os.SameFile(original, current) || original.Size() != current.Size() || !original.ModTime().Equal(current.ModTime()) {
+			return
+		}
 	}
-	writeReportFile(destPath, "configuration.json", content)
+	writeReportFile(destPath, configSnapshotFileName, content)
 }
 
 func platformSnapshotPath() string {
@@ -98,39 +108,52 @@ func readPlatformSnapshot() json.RawMessage {
 	return content
 }
 
-func initReportDir(path string) {
-	os.MkdirAll(path, 0o777)
-	chownReport(path)
-}
-
 func chownReport(path string) {
 	if runtime.GOOS != "android" && runtime.GOOS != "windows" {
-		os.Chown(path, sUserID, sGroupID)
+		os.Chown(path, os.Getuid(), os.Getgid())
 	}
 }
 
-func nextAvailableReportPath(reportsDir string, timestamp time.Time) (string, error) {
-	destName := timestamp.Format("2006-01-02T15-04-05")
-	destPath := filepath.Join(reportsDir, destName)
-	_, err := os.Stat(destPath)
-	if os.IsNotExist(err) {
-		return destPath, nil
+func archiveReport(reportsDir string, timestamp time.Time, write func(string) error) error {
+	err := os.MkdirAll(reportsDir, 0o777)
+	if err != nil {
+		return err
 	}
-	for i := 1; i <= 1000; i++ {
-		suffixedPath := filepath.Join(reportsDir, destName+"-"+strconv.Itoa(i))
-		_, err = os.Stat(suffixedPath)
-		if os.IsNotExist(err) {
-			return suffixedPath, nil
+	chownReport(reportsDir)
+	directory, err := os.MkdirTemp(filepath.Dir(reportsDir), ".report-")
+	if err != nil {
+		return err
+	}
+	defer os.RemoveAll(directory)
+	chownReport(directory)
+	err = write(directory)
+	if err != nil {
+		return err
+	}
+	baseName := timestamp.UTC().Format("2006-01-02T15-04-05")
+	for i := 0; i <= 1000; i++ {
+		name := baseName
+		if i > 0 {
+			name += "-" + strconv.Itoa(i)
+		}
+		target := filepath.Join(reportsDir, name)
+		err = os.Rename(directory, target)
+		if err == nil {
+			pruneReports(reportsDir, target, time.Now().UTC())
+			return nil
+		}
+		if _, statErr := os.Lstat(target); statErr != nil {
+			return err
 		}
 	}
-	return "", E.New("no available report path for ", destName)
+	return E.New("no available report path for ", baseName)
 }
 
 // # Diagnostic archive retention
 //
 // Every archived incident is a NEW directory under sWorkingPath: archiveCrashReport creates
 // crash_reports/<timestamp>, oomkiller promotes oom_draft to oom_reports/<timestamp>, and
-// powerreport promotes power_draft to power_reports/<timestamp>. nextAvailableReportPath only
+// powerreport promotes power_draft to power_reports/<timestamp>. archiveReport only
 // ever proposes a name that does not exist yet, and nothing used to remove anything, so the
 // archive was append-only. A process in a crash or OOM loop therefore grew the working path
 // without bound: one directory (and for OOM/power, a heap dump plus six pprof profiles) per
@@ -328,7 +351,7 @@ func pruneReportsWithPolicy(reportsDir string, keepPath string, now time.Time, p
 	}
 
 	// Oldest first. The name tie-break keeps the order total and deterministic even if two
-	// directories share an mtime (nextAvailableReportPath suffixes collisions, but a
+	// directories share an mtime (archiveReport suffixes collisions, but a
 	// filesystem with coarse timestamps can still produce equal mtimes).
 	sort.Slice(candidates, func(i, j int) bool {
 		if !candidates[i].modTime.Equal(candidates[j].modTime) {

@@ -127,6 +127,17 @@ func writeOOMSnapshot(startedService *daemon.StartedService, directory string, p
 	}
 }
 
+func writeRuntimeSnapshot(directory string, prefix string) {
+	for _, name := range oomReportProfiles {
+		writeOOMProfile(filepath.Join(directory, prefix+name+".pb"), name)
+	}
+	runtimeInfoPath := filepath.Join(directory, prefix+"runtime.json")
+	err := runtimeinfo.WriteFile(runtimeInfoPath)
+	if err == nil {
+		chownReport(runtimeInfoPath)
+	}
+}
+
 func acceptOOMDraft(metadataContent []byte) bool {
 	var draftMetadata reportMetadata
 	err := json.Unmarshal(metadataContent, &draftMetadata)

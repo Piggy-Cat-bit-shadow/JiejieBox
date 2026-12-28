@@ -14,6 +14,7 @@ import (
 
 	"github.com/sagernet/sing-box/adapter"
 	"github.com/sagernet/sing-box/common/dialer"
+	"github.com/sagernet/sing-box/common/leakcheck"
 	"github.com/sagernet/sing-box/common/networkquality"
 	"github.com/sagernet/sing-box/common/runtimecoord"
 	"github.com/sagernet/sing-box/common/stun"
@@ -143,6 +144,8 @@ type StartedService struct {
 	// groupID          int
 	// systemProxyEnabled      bool
 	lifecycleAccess  sync.Mutex
+	leakCheck        leakcheck.Check
+	newLeakReporter  leakcheck.ReporterFactory
 	serviceAccess    sync.RWMutex
 	closed           bool
 	startInterrupted bool
@@ -314,6 +317,7 @@ type ServiceOptions struct {
 	OOMKillerEnabled  bool
 	OOMKillerDisabled bool
 	OOMMemoryLimit    uint64
+	NewLeakReporter   leakcheck.ReporterFactory
 	// ConfigRecoveryDirectory, when set, enables the last-good configuration transaction (C05):
 	// a successfully started profile is stored there, and a failed start can recover to it.
 	// Empty keeps the daemon stateless, which is what an iOS NetworkExtension needs.
@@ -404,6 +408,7 @@ func NewStartedService(options ServiceOptions) *StartedService {
 		oomKillerEnabled:  options.OOMKillerEnabled,
 		oomKillerDisabled: options.OOMKillerDisabled,
 		oomMemoryLimit:    options.OOMMemoryLimit,
+		newLeakReporter:   options.NewLeakReporter,
 		recoverToLastGood: options.RecoverToLastGood,
 		// workingDirectory: options.WorkingDirectory,
 		// tempDirectory:    options.TempDirectory,
@@ -897,6 +902,14 @@ func (s *StartedService) applyServiceChange(ctx context.Context, requestID strin
 		s.resetLogs()
 	}
 	s.serviceAccess.Unlock()
+	if s.newLeakReporter != nil {
+		s.leakCheck.Start()
+		defer func() {
+			if returnErr != nil || (report != nil && report.Status == ServiceChangeStatusInterrupted) {
+				s.leakCheck.Finish(leakcheck.ReasonStartError, s.newLeakReporter)
+			}
+		}()
+	}
 	instance, err, candidateCleanup := s.buildAndStart(ctx, targetOptions, targetRevision, oldInstance != nil, nil, s.persistedReferenceSnapshot(), options)
 	if candidateCleanup != nil {
 		cleanupFailures = append(cleanupFailures, *candidateCleanup)
@@ -1256,6 +1269,7 @@ func (s *StartedService) CloseService() error {
 	s.updateStatus(ServiceStatus_IDLE)
 	s.serviceAccess.Unlock()
 	runtimeDebug.FreeOSMemory()
+	s.leakCheck.Finish(leakcheck.ReasonStop, s.newLeakReporter)
 	return closeErr
 }
 
