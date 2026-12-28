@@ -30,7 +30,7 @@ func OpenPtyShell(shell string, args, env []string, dir string, uid, gid int, gr
 }
 
 func OpenSocketpairShell(shell string, args, env []string, dir string, uid, gid int, groups []int) (*Shell, error) {
-	master, stderr, process, err := StartSocketpairProcess(shell, args, env, dir, uid, gid, groups)
+	master, stderr, process, err := StartSocketpairProcessWithStderr(shell, args, env, dir, uid, gid, groups)
 	if err != nil {
 		return nil, err
 	}
@@ -45,7 +45,7 @@ func OpenSocketpairShell(shell string, args, env []string, dir string, uid, gid 
 // layout for legacy libbox clients that only receive the master descriptor.
 // New callers should use OpenSocketpairShell and forward Stderr separately.
 func OpenSocketpairShellWithMergedStderr(shell string, args, env []string, dir string, uid, gid int, groups []int) (*Shell, error) {
-	master, _, process, err := startSocketpairProcess(shell, args, env, dir, uid, gid, groups, false)
+	master, process, err := StartSocketpairProcess(shell, args, env, dir, uid, gid, groups)
 	if err != nil {
 		return nil, err
 	}

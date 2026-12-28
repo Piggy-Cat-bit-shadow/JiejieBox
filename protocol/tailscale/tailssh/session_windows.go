@@ -66,6 +66,12 @@ type windowsShellBackend struct {
 	userTokenProvider windowsUserTokenProvider
 }
 
+func (b *windowsShellBackend) separatesStderr(request shellRequest) bool {
+	// Non-PTY Windows sessions use openPipeSession with a separate stderr
+	// pipe. ConPTY (Term != "") stays merged.
+	return request.Term == ""
+}
+
 func (b *windowsShellBackend) OpenSession(request shellRequest) (session shellSession, err error) {
 	var (
 		userToken    windows.Token

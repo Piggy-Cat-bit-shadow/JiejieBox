@@ -748,11 +748,12 @@ func (s *Server) handleSFTP(ctx context.Context, cancel context.CancelCauseFunc,
 		return
 	}
 	env := s.buildEnvironment(session, conn)
-	sftpSession, err := s.backend.OpenSession(shellRequest{
-		User:    localUser,
-		Command: sftpCommand(sftpPath, localUser.Shell),
-		Env:     env,
-	})
+	sftpRequest := shellRequest{
+		User: localUser,
+		Env:  env,
+	}
+	sftpRequest.Command = sftpCommand(sftpPath, localUser.Shell, s.backend.separatesStderr(sftpRequest))
+	sftpSession, err := s.backend.OpenSession(sftpRequest)
 	if err != nil {
 		s.logger.Error("failed to start sftp-server: ", err)
 		fmt.Fprintf(session.Stderr(), "failed to start SFTP: %s\r\n", err)

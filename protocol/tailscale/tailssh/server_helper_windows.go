@@ -107,7 +107,7 @@ func platformEnvironment(localUser *adapter.PlatformUser) []string {
 	return env
 }
 
-func sftpCommand(sftpPath, shell string) string {
+func sftpCommand(sftpPath, shell string, _ ...bool) string {
 	if isPowerShell(shell) {
 		return `& "` + sftpPath + `"`
 	}

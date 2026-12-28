@@ -16,6 +16,7 @@ import (
 
 var _ ShellSession = (*nativeShellSession)(nil)
 var _ ShellSessionWithStderr = (*nativeShellSession)(nil)
+var _ adapter.PlatformShellStderrSupport = (*platformInterfaceWrapper)(nil)
 
 func b312DupFile(t *testing.T, fd int32, name string) *os.File {
 	t.Helper()
@@ -208,6 +209,9 @@ var _ PlatformShellSessionWithStderr = (*b312StderrShellPlatform)(nil)
 func TestOptionalPlatformShellSessionWithStderrRouting(t *testing.T) {
 	legacyPlatform := &b312LegacyShellPlatform{session: &b312LegacyShellSession{}}
 	wrapper := &platformInterfaceWrapper{iif: legacyPlatform}
+	if wrapper.UsePlatformShellStderr() {
+		t.Fatal("legacy platform wrapper unexpectedly claims separated stderr")
+	}
 	user := &adapter.PlatformUser{
 		Username: "user",
 		Uid:      1,
@@ -233,6 +237,9 @@ func TestOptionalPlatformShellSessionWithStderrRouting(t *testing.T) {
 		},
 	}
 	wrapper.setShellSessionWithStderrHost(stderrPlatform)
+	if !wrapper.UsePlatformShellStderr() {
+		t.Fatal("attached WithStderr provider was not reported as separated")
+	}
 	session, err = wrapper.OpenShellSession(user, "command", nil, "", 0, 0)
 	if err != nil {
 		t.Fatalf("open optional stderr platform shell session: %v", err)
@@ -252,6 +259,9 @@ func TestOptionalPlatformShellSessionWithStderrRouting(t *testing.T) {
 	}
 
 	wrapper.setShellSessionWithStderrHost(nil)
+	if wrapper.UsePlatformShellStderr() {
+		t.Fatal("detached WithStderr provider still reported as separated")
+	}
 	if _, err = wrapper.OpenShellSession(user, "command", nil, "", 0, 0); err != nil {
 		t.Fatalf("open shell session after detaching stderr host: %v", err)
 	}

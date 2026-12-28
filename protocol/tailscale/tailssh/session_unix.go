@@ -36,6 +36,12 @@ func CheckServerSupport(platformInterface adapter.PlatformInterface) (string, er
 
 type directShellBackend struct{}
 
+func (b *directShellBackend) separatesStderr(request shellRequest) bool {
+	// Non-PTY direct sessions use OpenSocketpairShell, whose stderr is a
+	// separate pipe. PTY output remains merged.
+	return request.Term == ""
+}
+
 func (b *directShellBackend) OpenSession(request shellRequest) (shellSession, error) {
 	shell := request.User.Shell
 	var args []string

@@ -108,8 +108,13 @@ func platformEnvironment(_ *adapter.PlatformUser) []string {
 	return nil
 }
 
-func sftpCommand(sftpPath, _ string) string {
-	return sftpPath
+func sftpCommand(sftpPath, _ string, separateStderr ...bool) string {
+	if len(separateStderr) > 0 && separateStderr[0] {
+		return sftpPath
+	}
+	// Without an explicit separation guarantee, keep SFTP diagnostics away from
+	// the binary protocol stream (legacy merged socketpair, PTY, unknown platform).
+	return sftpPath + " 2>/dev/null"
 }
 
 func sshSignalToSyscall(sig gliderssh.Signal) int {

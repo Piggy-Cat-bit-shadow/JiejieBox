@@ -11,6 +11,9 @@ import (
 
 type shellBackend interface {
 	OpenSession(request shellRequest) (shellSession, error)
+	// separatesStderr reports whether a non-PTY session opened for request is
+	// guaranteed to expose stderr separately from stdout.
+	separatesStderr(request shellRequest) bool
 	Close() error
 }
 

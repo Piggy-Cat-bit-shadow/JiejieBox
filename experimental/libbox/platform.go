@@ -175,6 +175,12 @@ type PlatformAutoRedirectPacketHandler interface {
 // detected by NewCommandServer. Until it is attached, the unchanged legacy
 // PlatformInterface.OpenShellSession is used and its sessions keep merged
 // stderr behavior.
+//
+// For a non-PTY request (term == ""), an implementation must return a session
+// whose StderrFD is non-negative: the bridge relies on this guarantee when it
+// decides whether SFTP diagnostics can be forwarded without corrupting the
+// protocol stream. PTY sessions may return -1 because terminal output remains
+// merged.
 type PlatformShellSessionWithStderr interface {
 	OpenShellSessionWithStderr(user PlatformUser, command string, environ []string, term string, rows int32, cols int32) (ShellSessionWithStderr, error)
 }

@@ -14,6 +14,14 @@ type platformShellBackend struct {
 	platform adapter.PlatformInterface
 }
 
+func (b *platformShellBackend) separatesStderr(request shellRequest) bool {
+	if request.Term != "" {
+		return false
+	}
+	support, ok := b.platform.(adapter.PlatformShellStderrSupport)
+	return ok && support.UsePlatformShellStderr()
+}
+
 func (b *platformShellBackend) OpenSession(request shellRequest) (shellSession, error) {
 	session, err := b.platform.OpenShellSession(request.User, request.Command, request.Env, request.Term, int32(request.Rows), int32(request.Cols))
 	if err != nil {

@@ -114,3 +114,13 @@ type ShellSessionWithStderr interface {
 	ShellSession
 	StderrFD() int32
 }
+
+// PlatformShellStderrSupport is implemented by platform bridges that can
+// guarantee a separate stderr stream for non-PTY shell sessions. A bridge must
+// return true only when OpenShellSession returns a ShellSessionWithStderr whose
+// StderrFD is non-negative for every non-PTY request. Callers use this contract
+// only to decide whether diagnostics may share stdout without corrupting
+// protocol streams; unknown platforms keep the safe merged-stream behavior.
+type PlatformShellStderrSupport interface {
+	UsePlatformShellStderr() bool
+}

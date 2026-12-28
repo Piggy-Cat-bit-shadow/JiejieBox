@@ -23,6 +23,10 @@ func CheckServerSupport(platformInterface adapter.PlatformInterface) (string, er
 
 type iosShellBackend struct{}
 
+func (iosShellBackend) separatesStderr(shellRequest) bool {
+	return false
+}
+
 func (iosShellBackend) OpenSession(_ shellRequest) (shellSession, error) {
 	return nil, E.New("shell sessions are not supported on iOS and tvOS")
 }

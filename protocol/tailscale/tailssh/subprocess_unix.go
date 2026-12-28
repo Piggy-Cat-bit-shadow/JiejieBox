@@ -55,7 +55,17 @@ func StartPtyProcess(shell string, args, env []string, dir string, uid, gid int,
 	return master, cmd.Process, nil
 }
 
-func StartSocketpairProcess(shell string, args, env []string, dir string, uid, gid int, groups []int) (*os.File, *os.File, *os.Process, error) {
+// StartSocketpairProcess starts a merged-stderr socketpair command. Its original
+// three-value return is kept for external callers; new separated-stderr callers
+// use StartSocketpairProcessWithStderr.
+func StartSocketpairProcess(shell string, args, env []string, dir string, uid, gid int, groups []int) (*os.File, *os.Process, error) {
+	master, _, process, err := startSocketpairProcess(shell, args, env, dir, uid, gid, groups, false)
+	return master, process, err
+}
+
+// StartSocketpairProcessWithStderr starts a command with stdout on a socketpair
+// and stderr on a separate pipe.
+func StartSocketpairProcessWithStderr(shell string, args, env []string, dir string, uid, gid int, groups []int) (*os.File, *os.File, *os.Process, error) {
 	return startSocketpairProcess(shell, args, env, dir, uid, gid, groups, true)
 }
 

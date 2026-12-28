@@ -298,6 +298,17 @@ func (w *platformInterfaceWrapper) setShellSessionWithStderrHost(handler Platfor
 	w.shellSessionWithStderrAccess.Unlock()
 }
 
+// UsePlatformShellStderr reports whether an explicit platform contract
+// guarantees a separate stderr stream for non-PTY shell sessions. It is true
+// only after a WithStderr provider is attached; legacy clients keep using the
+// merged-stream path.
+func (w *platformInterfaceWrapper) UsePlatformShellStderr() bool {
+	w.shellSessionWithStderrAccess.Lock()
+	supported := w.shellSessionWithStderrHost != nil
+	w.shellSessionWithStderrAccess.Unlock()
+	return supported
+}
+
 // createAutoRedirectPlatformSession invokes the optional platform contract when
 // attached, otherwise the unchanged legacy CreateAutoRedirect. The lock is only
 // held to snapshot the interface pointer, never while calling the host.
