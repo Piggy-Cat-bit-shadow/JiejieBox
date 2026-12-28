@@ -491,3 +491,4 @@ replace github.com/sagernet/sing-shadowsocks => github.com/Piggy-Cat-bit-shadow/
 replace github.com/sagernet/sing-shadowsocks2 => github.com/Piggy-Cat-bit-shadow/sing-shadowsocks2 v0.0.0-20261228121025-526e5ea332fa
 
 replace github.com/sagernet/sing-mux => github.com/Piggy-Cat-bit-shadow/sing-mux v0.3.10-0.20261228123115-f1652b9a6e77
+replace github.com/sagernet/sing-openconnect => github.com/Piggy-Cat-bit-shadow/sing-openconnect v0.1.1-0.20261228125357-e9d7982ee7ab
