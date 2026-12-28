@@ -103,7 +103,13 @@ func TestPublishedSessionWithHeld200IsNotDuplicatedOnRetry(t *testing.T) {
 		"the peer accepted the CONNECT and withheld the 200")
 	require.EqualValues(t, 1, server.published.Load(), "the peer published one tunnel session")
 	require.EqualValues(t, 1, server.streams.Load())
-	require.EqualValues(t, 1, server.active.Load())
+	// active is not a stable snapshot here. The attempt's own window expiring retires the
+	// HTTP/3 connection, and a window-retired connection closes as soon as its last stream is
+	// released, which happens before openTunnel returns. The server observes that close
+	// asynchronously, so it may already have released the published session by this line.
+	// Non-overlap is asserted through peak below, and the release through released/active at
+	// the end.
+	require.LessOrEqual(t, server.active.Load(), int32(1), "no overlapping H3 session")
 	require.Less(t, elapsed, 2*http3TunnelEstablishTimeout,
 		"the setup must be bounded by our own window; measured %s", elapsed)
 	require.Zero(t, tcp.calls, "the same call must not open a second tunnel")
@@ -116,8 +122,10 @@ func TestPublishedSessionWithHeld200IsNotDuplicatedOnRetry(t *testing.T) {
 	require.EqualValues(t, 1, server.published.Load(), "the retry must not open a second H3 CONNECT")
 	require.EqualValues(t, 1, server.peak.Load(), "no overlapping H3 session")
 
-	// The published session is released when the client goes away.
+	// The published session is released exactly once: possibly already by the window-expiry
+	// teardown above, otherwise when the client goes away.
 	require.NoError(t, client.Close())
-	require.Eventually(t, func() bool { return server.released.Load() == 1 }, 2*time.Second, time.Millisecond)
-	require.Zero(t, server.active.Load())
+	require.Eventually(t, func() bool {
+		return server.released.Load() == 1 && server.active.Load() == 0
+	}, 2*time.Second, time.Millisecond)
 }
