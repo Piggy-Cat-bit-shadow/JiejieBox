@@ -101,6 +101,10 @@ type engineLifecycleCounters struct {
 	version     string
 }
 
+// engineCloseErrorReporter is installed before the holder is used. It receives failures from
+// native closes whose result cannot be returned to a caller (late retirement or a deferred close).
+type engineCloseErrorReporter func(operation string, err error)
+
 // engineHolder owns one lazily started engine slot.
 //
 // The zero value is unusable: create must be set before the first acquire. A nil create is a
@@ -123,10 +127,18 @@ type engineHolder struct {
 	// that call, which the pinned binding does not survive.
 	retire   naiveEngine
 	counters engineLifecycleCounters
+	// reportCloseError preserves a native teardown failure that no caller can receive directly.
+	reportCloseError engineCloseErrorReporter
 }
 
 func newEngineHolder(create func() (naiveEngine, error)) *engineHolder {
 	return &engineHolder{create: create}
+}
+
+func (h *engineHolder) reportCloseFailure(operation string, err error) {
+	if err != nil && h.reportCloseError != nil {
+		h.reportCloseError(operation, err)
+	}
 }
 
 // acquire returns the resident engine, starting one if none exists. The second result is non-zero
@@ -213,7 +225,7 @@ func (h *engineHolder) acquireWithVersion(ctx context.Context) (naiveEngine, uin
 
 		if closed {
 			if client != nil {
-				_ = client.Close()
+				h.reportCloseFailure("late start retirement", client.Close())
 			}
 			return nil, 0, "", net.ErrClosed
 		}
@@ -286,7 +298,7 @@ func (h *engineHolder) leaveEngine(client naiveEngine) {
 	}
 	h.access.Unlock()
 	if retire != nil {
-		_ = retire.Close()
+		h.reportCloseFailure("deferred close after native call", retire.Close())
 	}
 }
 
@@ -321,7 +333,7 @@ func (h *engineHolder) releaseIdle() bool {
 	if client == nil {
 		return false
 	}
-	_ = client.Close()
+	h.reportCloseFailure("idle release", client.Close())
 	return true
 }
 

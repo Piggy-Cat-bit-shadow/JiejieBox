@@ -5,6 +5,7 @@ package naive
 import (
 	"context"
 	"encoding/pem"
+	"errors"
 	"net"
 	"strings"
 	"sync"
@@ -299,13 +300,13 @@ func NewOutbound(ctx context.Context, router adapter.Router, logger log.ContextL
 			if fallbackErr != nil {
 				return nil, fallbackErr
 			}
-			if startErr := fallbackClient.Start(); startErr != nil {
-				_ = fallbackClient.Close()
+			if startErr := startH2FallbackClient(fallbackClient, logger); startErr != nil {
 				return nil, startErr
 			}
 			return fallbackClient, nil
 		})
 	}
+	naiveOutbound.wireEngineCloseErrorReporting()
 	uotOptions := common.PtrValueOrDefault(options.UDPOverTCP)
 	if uotOptions.Enabled {
 		naiveOutbound.uotClient = &uot.Client{
@@ -576,11 +577,39 @@ func (h *Outbound) shutdown() error {
 	h.useAccess.Unlock()
 	err := h.primary.close()
 	if h.h2Fallback != nil {
-		if h2Err := h.h2Fallback.Close(); err == nil {
-			err = h2Err
+		if h2Err := h.h2Fallback.Close(); h2Err != nil {
+			if err == nil {
+				err = h2Err
+			} else {
+				err = errors.Join(err, h2Err)
+			}
 		}
 	}
 	return err
+}
+
+// reportEngineCloseError puts a close failure on the outbound's normal log path. Slot and
+// operation identify which lifecycle close failed without changing the close control flow.
+func reportEngineCloseError(log logger.ContextLogger, slot, operation string, err error) {
+	if err == nil || log == nil {
+		return
+	}
+	log.Warn(E.Cause(err, "naive ", slot, " engine close failed during ", operation))
+}
+
+// wireEngineCloseErrorReporting supplies the logger to teardown paths that cannot return their
+// error directly: late-start retirement, retired native calls, and idle releases by the holders.
+func (h *Outbound) wireEngineCloseErrorReporting() {
+	if h.primary != nil {
+		h.primary.reportCloseError = func(operation string, err error) {
+			reportEngineCloseError(h.logger, "primary", operation, err)
+		}
+	}
+	if h.h2Fallback != nil {
+		h.h2Fallback.reportCloseError = func(operation string, err error) {
+			reportEngineCloseError(h.logger, "h2 fallback", operation, err)
+		}
+	}
 }
 
 // CloseIdleConnections is this outbound's adapter.IdleConnectionReleaser action: the existing idle
@@ -626,10 +655,10 @@ func (h *Outbound) CloseIdleConnections() {
 	}
 	h.useAccess.Unlock()
 	if primary != nil {
-		_ = primary.Close()
+		reportEngineCloseError(h.logger, "primary", "idle release", primary.Close())
 	}
 	if secondary != nil {
-		_ = secondary.Close()
+		reportEngineCloseError(h.logger, "h2 fallback", "idle release", secondary.Close())
 	}
 }
 

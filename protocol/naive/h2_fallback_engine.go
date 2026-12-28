@@ -89,10 +89,35 @@ type h2FallbackClient struct {
 	retire naiveH2Client
 	// counters is the observable history, used by tests and by the residency/diagnostic story.
 	counters engineLifecycleCounters
+	// reportCloseError preserves a native teardown failure that no caller can receive directly.
+	reportCloseError engineCloseErrorReporter
 }
 
 func newH2FallbackClient(create func() (naiveH2Client, error)) *h2FallbackClient {
 	return &h2FallbackClient{create: create}
+}
+
+type h2FallbackStarter interface {
+	Start() error
+	Close() error
+}
+
+// startH2FallbackClient preserves the original start failure while reporting a failed cleanup.
+// Start has already made the client unusable, so both errors matter to the caller and operator.
+func startH2FallbackClient(client h2FallbackStarter, log logger.ContextLogger) error {
+	if startErr := client.Start(); startErr != nil {
+		if closeErr := client.Close(); closeErr != nil {
+			reportEngineCloseError(log, "h2 fallback", "failed start cleanup", closeErr)
+		}
+		return startErr
+	}
+	return nil
+}
+
+func (c *h2FallbackClient) reportCloseFailure(operation string, err error) {
+	if err != nil && c.reportCloseError != nil {
+		c.reportCloseError(operation, err)
+	}
 }
 
 // get waits without a caller context. It exists for component callers and tests;
@@ -186,7 +211,7 @@ func (c *h2FallbackClient) acquire(ctx context.Context) (naiveH2Client, func(), 
 		if retired {
 			// Late resource: released here, exactly once, and never published.
 			if client != nil {
-				_ = client.Close()
+				c.reportCloseFailure("late start retirement", client.Close())
 			}
 			return nil, nil, errH2FallbackClosed
 		}
@@ -226,7 +251,7 @@ func (c *h2FallbackClient) releaseIdle() bool {
 	if client == nil {
 		return false
 	}
-	_ = client.Close()
+	c.reportCloseFailure("idle release", client.Close())
 	return true
 }
 
@@ -260,7 +285,7 @@ func (c *h2FallbackClient) leaveEngine(client naiveH2Client) {
 	}
 	c.access.Unlock()
 	if retire != nil {
-		_ = retire.Close()
+		c.reportCloseFailure("deferred close after native call", retire.Close())
 	}
 }
 
