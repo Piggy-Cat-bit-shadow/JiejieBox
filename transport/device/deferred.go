@@ -116,6 +116,13 @@ type deferredDevice struct {
 	buildAccess sync.Mutex
 	access      sync.Mutex
 	inner       *deferredGeneration
+	// buildAdmission, when set by the protocol owner, admits one heavy on-demand build against
+	// the outbound manager's existing residency budget (the same C-06 inventory the sweep uses).
+	// nil keeps the standalone/CLI behavior unchanged. Guarded by access and set before demand.
+	buildAdmission func(context.Context) (func(), error)
+	// buildStopCtx is cancelled by Close so an admission waiter cannot be held by teardown.
+	buildStopCtx    context.Context
+	buildStopCancel context.CancelFunc
 	// started records that Start was requested. A build that happens later applies it, in the same
 	// order the endpoint uses (configuration, then Start).
 	started    bool
@@ -175,6 +182,7 @@ func NewDeferred(options Options) (Deferred, error) {
 		configuration: options.Configuration,
 		mtu:           options.MTU,
 	}
+	deferred.buildStopCtx, deferred.buildStopCancel = context.WithCancel(context.Background())
 	deferred.inet4Address, deferred.inet6Address = firstAddresses(options.Configuration.Address)
 	return deferred, nil
 }
@@ -235,7 +243,7 @@ var (
 // A build result is published only AFTER it is fully configured and started. A build that fails, or
 // one that finishes after Close, is closed here and never published - so no caller can be handed a
 // device that the next line would close.
-func (d *deferredDevice) ensureGeneration() (*deferredGeneration, error) {
+func (d *deferredDevice) ensureGeneration(ctx context.Context) (*deferredGeneration, error) {
 	d.access.Lock()
 	if d.closed {
 		d.access.Unlock()
@@ -276,6 +284,16 @@ func (d *deferredDevice) ensureGeneration() (*deferredGeneration, error) {
 		d.buildInFlight--
 		d.access.Unlock()
 	}()
+
+	// An owner-installed hook admits this build against the same C-06 residency inventory the
+	// sweep uses. buildInFlight is already counted, so Release refuses while the build waits for
+	// its permit. The returned release runs on every exit: publish, failure, cancel, Release or
+	// Close. A nil hook is the standalone behavior and costs no reservation.
+	admissionRelease, admissionErr := d.acquireBuildAdmission(ctx)
+	if admissionErr != nil {
+		return nil, admissionErr
+	}
+	defer admissionRelease()
 
 	inner, err := d.factory(buildOptions)
 	if err != nil {
@@ -334,13 +352,13 @@ func (d *deferredDevice) ensureGeneration() (*deferredGeneration, error) {
 // count leases would replace the concrete connection type the routing layer receives, and a live
 // connection is a fact only the tunnel session can enumerate. Release's contract therefore says the
 // caller must prove its session and flows are gone.
-func (d *deferredDevice) beginOp() (*deferredGeneration, func(), error) {
+func (d *deferredDevice) beginOp(ctx context.Context) (*deferredGeneration, func(), error) {
 	// A release that wins between the build and the counter increment is retried a bounded number of
 	// times: it is a race with the caller's own idle-release, not a real failure, and surfacing it
 	// would make an inbound packet fail for no reason the caller could act on. Three attempts is the
 	// bound; after that the caller sees the error and owns the retry.
 	for attempt := 0; attempt < 3; attempt++ {
-		generation, end, err := d.beginOpOnce()
+		generation, end, err := d.beginOpOnce(ctx)
 		if err == nil {
 			return generation, end, nil
 		}
@@ -351,8 +369,8 @@ func (d *deferredDevice) beginOp() (*deferredGeneration, func(), error) {
 	return nil, nil, errGenerationGone
 }
 
-func (d *deferredDevice) beginOpOnce() (*deferredGeneration, func(), error) {
-	generation, err := d.ensureGeneration()
+func (d *deferredDevice) beginOpOnce(ctx context.Context) (*deferredGeneration, func(), error) {
+	generation, err := d.ensureGeneration(ctx)
 	if err != nil {
 		return nil, nil, err
 	}
@@ -463,7 +481,7 @@ func (d *deferredDevice) writeInbound(packetBuffers []*buf.Buffer, user string, 
 	if len(packetBuffers) == 0 {
 		return nil
 	}
-	generation, end, err := d.beginOp()
+	generation, end, err := d.beginOp(context.Background())
 	if err != nil {
 		return err
 	}
@@ -492,7 +510,7 @@ func (d *deferredDevice) writeInbound(packetBuffers []*buf.Buffer, user string, 
 }
 
 func (d *deferredDevice) DialContext(ctx context.Context, network string, destination M.Socksaddr) (net.Conn, error) {
-	generation, end, err := d.beginOp()
+	generation, end, err := d.beginOp(ctx)
 	if err != nil {
 		return nil, err
 	}
@@ -501,7 +519,7 @@ func (d *deferredDevice) DialContext(ctx context.Context, network string, destin
 }
 
 func (d *deferredDevice) ListenPacket(ctx context.Context, destination M.Socksaddr) (net.PacketConn, error) {
-	generation, end, err := d.beginOp()
+	generation, end, err := d.beginOp(ctx)
 	if err != nil {
 		return nil, err
 	}
@@ -550,7 +568,7 @@ func (d *deferredDevice) UpstreamPort() any {
 }
 
 func (d *deferredDevice) NewOutboundQueue(handler func(packetBuffers []*buf.Buffer)) *tun.OutboundQueue {
-	generation, end, err := d.beginOp()
+	generation, end, err := d.beginOp(context.Background())
 	if err != nil {
 		// The interface returns a queue or nothing, so a nil here is the only signal available.
 		// It is not swallowed: the cause is recorded (counted, logged at error level and exposed
@@ -644,6 +662,9 @@ func (d *deferredDevice) Close() error {
 		inner := d.inner
 		d.inner = nil
 		d.access.Unlock()
+		if d.buildStopCancel != nil {
+			d.buildStopCancel()
+		}
 		if inner != nil {
 			d.closeErr = inner.device.Close()
 		}

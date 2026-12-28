@@ -426,6 +426,13 @@ func (c *ClientEndpoint) Start(stage adapter.StartStage, scope *adapter.Scope) e
 		if err != nil {
 			return err
 		}
+		if !c.system {
+			// The on-demand userspace stack is a Heavy residency unit. Admit its first build
+			// (and every rebuild) against the outbound manager's existing C-06 inventory, just
+			// as the WireGuard lazy transport does. A standalone caller with no admission
+			// capability keeps the previous unconstrained behavior.
+			installMasqueBuildAdmission(c.ctx, tunnelDevice)
+		}
 		tunnelDevice.SetPacketWriter(c.writePacketBuffers)
 		// The scope owns the device, so teardown does not depend on a hand-written Close.
 		scope.Add(tunnelDevice.Close)
