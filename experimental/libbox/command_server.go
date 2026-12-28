@@ -139,6 +139,13 @@ func NewCommandServer(handler CommandServerHandler, platformInterface PlatformIn
 	if packetHandler, isPacketHandler := platformInterface.(PlatformAutoRedirectPacketHandler); isPacketHandler {
 		platformWrapper.setAutoRedirectPacketHandler(packetHandler)
 	}
+	// Go embedders that implement the optional stderr-aware shell-session
+	// platform contract on the value they pass are wired here. A bound client
+	// attaches it explicitly with SetPlatformShellSessionWithStderr, for the
+	// same binding reason as the optional platform interfaces above.
+	if shellSessionWithStderr, isShellSessionWithStderr := platformInterface.(PlatformShellSessionWithStderr); isShellSessionWithStderr {
+		platformWrapper.setShellSessionWithStderrHost(shellSessionWithStderr)
+	}
 	// Go embedders that implement the optional PacketFlow memory bridge on the platform value
 	// are wired here. A bound Swift client cannot be detected through its generated
 	// PlatformInterface proxy and must call SetPacketFlowMemoryControlBridge explicitly.
@@ -299,6 +306,21 @@ func (s *CommandServer) SetPlatformAutoRedirectPreparer(preparer PlatformAutoRed
 // value is auto-detected by NewCommandServer; calling this as well is harmless.
 func (s *CommandServer) SetPlatformAutoRedirectPacketHandler(handler PlatformAutoRedirectPacketHandler) {
 	s.platformWrapper.setAutoRedirectPacketHandler(handler)
+}
+
+// SetPlatformShellSessionWithStderr attaches the optional typed platform
+// shell-session contract that exposes a separate stderr descriptor.
+//
+// A bound client implements PlatformShellSessionWithStderr and passes it here
+// after NewCommandServer (gomobile/sing-ffi does not surface an extra
+// conformance added to the object already passed as PlatformInterface). Until
+// it is attached, the unchanged legacy PlatformInterface.OpenShellSession and
+// five-method ShellSession are used. Passing nil detaches the extension and
+// restores that legacy path. A Go embedder implementing the interface on its
+// platform value is auto-detected by NewCommandServer; calling this as well is
+// harmless.
+func (s *CommandServer) SetPlatformShellSessionWithStderr(handler PlatformShellSessionWithStderr) {
+	s.platformWrapper.setShellSessionWithStderrHost(handler)
 }
 
 // SetPacketFlowMemoryControlBridge attaches the optional Apple fallback memory gate bridge.

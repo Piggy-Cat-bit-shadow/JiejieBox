@@ -24,3 +24,22 @@ func OpenNativePipeSession(
 ) (ShellSession, error) {
 	return nil, E.New("native pipe session not supported on this platform")
 }
+
+func OpenNativeShellSessionWithStderr(
+	shell, cwd string,
+	args, environ []string,
+	term string,
+	rows, cols, uid, gid int32,
+	groups []int32,
+) (ShellSessionWithStderr, error) {
+	return nil, E.New("native shell session not supported on this platform")
+}
+
+func OpenNativePipeSessionWithStderr(
+	shell, cwd string,
+	args, environ []string,
+	uid, gid int32,
+	groups []int32,
+) (ShellSessionWithStderr, error) {
+	return nil, E.New("native pipe session not supported on this platform")
+}

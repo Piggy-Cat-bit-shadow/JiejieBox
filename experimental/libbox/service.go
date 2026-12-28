@@ -243,6 +243,11 @@ type platformInterfaceWrapper struct {
 	// clients that can consume the packet-FD callback. It is nil for legacy clients.
 	autoRedirectPacketHostAccess sync.Mutex
 	autoRedirectPacketHost       PlatformAutoRedirectPacketHandler
+	// shellSessionWithStderrHost is the optional platform shell-session path for
+	// clients that can consume a separate stderr descriptor. It is nil for legacy
+	// clients, which keep using PlatformInterface.OpenShellSession unchanged.
+	shellSessionWithStderrAccess sync.Mutex
+	shellSessionWithStderrHost   PlatformShellSessionWithStderr
 	// packetFlowMemoryBridge is the optional Apple fallback memory-control callback explicitly
 	// attached by a bound client (or auto-detected for a Go embedding). It is independent of the
 	// required PlatformInterface and may be replaced or detached at any time; the lock protects
@@ -282,6 +287,15 @@ func (w *platformInterfaceWrapper) setAutoRedirectPacketHandler(handler Platform
 	w.autoRedirectPacketHostAccess.Lock()
 	w.autoRedirectPacketHost = handler
 	w.autoRedirectPacketHostAccess.Unlock()
+}
+
+// setShellSessionWithStderrHost attaches the optional platform shell-session
+// contract that returns ShellSessionWithStderr. The last attachment wins; nil
+// detaches it and restores the unchanged legacy OpenShellSession path.
+func (w *platformInterfaceWrapper) setShellSessionWithStderrHost(handler PlatformShellSessionWithStderr) {
+	w.shellSessionWithStderrAccess.Lock()
+	w.shellSessionWithStderrHost = handler
+	w.shellSessionWithStderrAccess.Unlock()
 }
 
 // createAutoRedirectPlatformSession invokes the optional platform contract when
@@ -630,6 +644,16 @@ func (w *platformInterfaceWrapper) OpenShellSession(user *adapter.PlatformUser, 
 		HomeDir:  user.HomeDir,
 		Shell:    user.Shell,
 		Groups:   common.Map(user.Groups, func(g int) int32 { return int32(g) }),
+	}
+	w.shellSessionWithStderrAccess.Lock()
+	withStderrHost := w.shellSessionWithStderrHost
+	w.shellSessionWithStderrAccess.Unlock()
+	if withStderrHost != nil {
+		session, err := withStderrHost.OpenShellSessionWithStderr(libboxUser, command, environ, term, rows, cols)
+		if err != nil {
+			return nil, err
+		}
+		return session, nil
 	}
 	session, err := w.iif.OpenShellSession(libboxUser, command, environ, term, rows, cols)
 	if err != nil {

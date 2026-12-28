@@ -103,3 +103,14 @@ type ShellSession interface {
 	WaitExit() (int32, error)
 	Close() error
 }
+
+// ShellSessionWithStderr is the optional extension for shell sessions that can
+// expose stderr separately from the merged output stream. StderrFD returns a
+// borrowed descriptor, or -1 when stderr is not separate (PTY). The legacy
+// ShellSession remains unchanged so existing platform implementations and
+// generated clients keep working; callers must type-assert to this interface
+// before using StderrFD.
+type ShellSessionWithStderr interface {
+	ShellSession
+	StderrFD() int32
+}

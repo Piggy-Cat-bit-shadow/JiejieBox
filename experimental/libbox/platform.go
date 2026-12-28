@@ -163,6 +163,22 @@ type PlatformAutoRedirectPacketHandler interface {
 	CreateAutoRedirectWithPacket(options []byte, handler AutoRedirectHandlerWithPacket) (AutoRedirectSession, error)
 }
 
+// PlatformShellSessionWithStderr is the optional platform-side counterpart for
+// shell sessions whose stderr is separate from stdout. It returns the composed
+// ShellSessionWithStderr interface instead of the legacy five-method
+// ShellSession, so a binding generator exposes StderrFD to the client.
+//
+// A bound client attaches this interface explicitly with
+// CommandServer.SetPlatformShellSessionWithStderr, because gomobile/sing-ffi
+// cannot surface an extra conformance added to the object already passed as
+// PlatformInterface. A Go embedder implementing it on its platform value is
+// detected by NewCommandServer. Until it is attached, the unchanged legacy
+// PlatformInterface.OpenShellSession is used and its sessions keep merged
+// stderr behavior.
+type PlatformShellSessionWithStderr interface {
+	OpenShellSessionWithStderr(user PlatformUser, command string, environ []string, term string, rows int32, cols int32) (ShellSessionWithStderr, error)
+}
+
 type AutoRedirectSession interface {
 	Close() error
 	UpdateRouteAddressSet() error
