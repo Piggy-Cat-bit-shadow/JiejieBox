@@ -154,6 +154,12 @@
       "pinned": "5bd8e02afba1",
       "target": "github.com/Piggy-Cat-bit-shadow/sing-ikev2",
       "version": "v0.0.0-20261228155048-5bd8e02afba1"
+    },
+    {
+      "module": "github.com/sagernet/sing-usbip",
+      "pinned": "4ed0bbb28871",
+      "target": "github.com/Piggy-Cat-bit-shadow/sing-usbip",
+      "version": "v0.0.0-20261228162803-4ed0bbb28871"
     }
   ],
   "nested": [
