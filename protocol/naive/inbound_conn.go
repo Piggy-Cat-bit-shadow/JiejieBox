@@ -107,7 +107,25 @@ func (p *paddingConn) readWithPadding(reader io.Reader, buffer []byte) (n int, e
 	// later frame is misaligned. Reproducing that would be reproducing a defect.
 	// A peer that sends such a frame gets its frame consumed and skipped rather
 	// than a hang.
-	for p.readRemaining == 0 {
+	for {
+		if p.readRemaining > 0 {
+			if len(buffer) > p.readRemaining {
+				buffer = buffer[:p.readRemaining]
+			}
+			n, err = reader.Read(buffer)
+			// A reader may return data and an error together. Account for every
+			// consumed payload byte before returning the error so the next call
+			// resumes at the right offset, while preserving the continuation
+			// behavior: return as soon as a single Read makes progress.
+			p.readRemaining -= n
+			if err != nil {
+				return
+			}
+			if n > 0 {
+				return
+			}
+			continue
+		}
 		if p.paddingRemaining > 0 {
 			var discarded int64
 			discarded, err = io.CopyN(rw.Discard, reader, int64(p.paddingRemaining))
@@ -128,15 +146,25 @@ func (p *paddingConn) readWithPadding(reader io.Reader, buffer []byte) (n int, e
 		}
 		p.readHeaderLen = 0
 		p.readPadding++
-		p.readRemaining = int(binary.BigEndian.Uint16(p.readHeader[:2]))
-		p.paddingRemaining = int(p.readHeader[2])
+		originalDataSize := int(binary.BigEndian.Uint16(p.readHeader[:2]))
+		paddingSize := int(p.readHeader[2])
+		p.paddingRemaining = paddingSize
 		// A zero-length data frame carries no payload. Its padding (if any)
 		// is consumed on the next iteration and the next frame is read the
 		// same way, instead of exposing a no-progress zero-byte read.
+		if originalDataSize == 0 {
+			continue
+		}
+		if len(buffer) > originalDataSize {
+			buffer = buffer[:originalDataSize]
+		}
+		// The first payload read of a frame retains the fork's filled-buffer
+		// audit behavior. Later reads take the continuation branch above and
+		// return as soon as the peer makes any data available.
+		n, err = io.ReadFull(reader, buffer)
+		p.readRemaining = originalDataSize - n
+		return
 	}
-	n, err = io.ReadFull(reader, buffer[:min(len(buffer), p.readRemaining)])
-	p.readRemaining -= n
-	return n, err
 }
 
 // writeFrame emits one padded Naive frame with an explicitly chosen padding
