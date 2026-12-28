@@ -1,6 +1,6 @@
 # JiejieBox v0.1.71 全仓库债务清理与选择性上游融合 — 唯一实时执行台账
 
-> **唯一任务 ID：** `JJB-0.1.71-FUSION-20261226`　**更新时间：** 2026-12-28T08:44:09+08:00　**唯一写入者：** DSH 主窗口 `lead`（`session-2823d6aa-0249-4710-afbb-4343cb7bdc1b`）
+> **唯一任务 ID：** `JJB-0.1.71-FUSION-20261226`　**更新时间：** 2026-12-28T08:45:29+08:00　**唯一写入者：** DSH 主窗口 `lead`（`session-2823d6aa-0249-4710-afbb-4343cb7bdc1b`）
 > 执行任务书：`C:\Deepseek\.codex-collab\JiejieBox-0.1.71-LX1.15架构演进与选择性融合施工计划书-R3-DSH执行版.md`；强制从属 Debug 合同：`C:\Deepseek\.codex-collab\JiejieBox-0.1.71-LX1.15融合-深度Debug与对抗性审核计划书-R3-DSH执行版.md`。R3 原件仅历史来源；本台账仍是唯一实时状态账；**子代理只写自己的证据目录，不写本台账**。
 
 ## 1. 任务身份、绑定与 Goal 回显
@@ -10,7 +10,7 @@
 | 统一任务 ID | `JJB-0.1.71-FUSION-20261226` |
 | 目标版本 | `v0.1.71`（当前基线 `release/JIEJIE_VERSION=0.1.70`，尚未升版） |
 | 主执行窗口 | DSH 主窗口 `session-2823d6aa-0249-4710-afbb-4343cb7bdc1b` |
-| 唯一任务级 Goal | `goal-72c37449-cd94-48f1-821b-59f06dfe7f12`；revision `9`；phase `active`；roundsStarted `62`；maxGoalRounds `256`（2026-12-28T08:44:09+08:00 读回） |
+| 唯一任务级 Goal | `goal-72c37449-cd94-48f1-821b-59f06dfe7f12`；revision `9`；phase `active`；roundsStarted `62`；maxGoalRounds `256`（2026-12-28T08:45:29+08:00 读回） |
 | Codex 技术领航/独立审核绑定（现行主审窗口） | 固定同一主审 thread `01a2b479-695e-7e02-9e26-b760a0c76bfa`（R3 准备时从 `state/acceptance-status.json` 与 last runner 核对；历史日志中 `01a2b25c-26c8-73f1-94fc-8478b91a2518` 等旧线程属过去轮次，不替换当前绑定）。送审前读回实际回执与当前候选。 |
 | 当前施工/集成现场（R3 正式开工读回） | 当前唯一确认的集成/发布候选线 `origin/testing@62cbb720264363dd4100fc0e932bc403bddc17b6`；唯一台账收据分支 `origin/v171/r44-retirement-fix@9da00e9c2e`（相对 testing 为 docs/register 收据领先，不当作产品源码基线）；R2 只读研究分支 `origin/docs/lx115-r2-survey@9c081d44`。历史审计基线 `1e91214a8190e060f733dd72f92796438f132351` 仅作原始证据坐标，**不是本轮固定施工基线**。共享 worktree `C:/Deepseek/.worktrees/v171-integration` 本地分支 `v171/r44-integration` 持台账。详见 evidence/r3/WP00-PREPARATION-20261227.md；不得提前 Release/tag/force push/手动 Actions。 |
 | 唯一状态账 | 本文件（工作树 `KNOWLEDGE/reports/0.1.71-upstream-fusion/EXECUTION-LEDGER.md`，由主窗口提交/推送） |
@@ -239,7 +239,7 @@
 | R2-61 | F NOT_RECONCILED_OR_UNWORKED | B07 mapping row only; no R2-61 lane/receipt found | Native-engine existing-equivalent disposition is draft only; current evidence not reconciled |
 | R2-62 | B PUBLISHED_BOUNDED_RESIDUAL_OPEN | B74-R262 START-OWNER RETURN+VERIFY; Round64 ledger | Bounded ordinary-start lxready window published; H4/full SPEC110/device open |
 | R2-63 | C NO_FIT_EXISTING_EQUIVALENT_EVIDENCE_ONLY | B83-R240-R263-DNS-GROUP RETURN | DNS caller-cancel accounting existing equivalence verified; evidence only |
-| R2-64 | F NOT_RECONCILED_OR_UNWORKED | User 2026-12-28 correction; B07 working draft only; Round64 ledger | Unified latest reconciliation counts remain stale; governance/R2-31 draft dedup is not closure |
+| R2-64 | F NOT_RECONCILED_OR_UNWORKED | User 2026-12-28 correction; B07 working draft only; Round64 ledger | B07 working draft/retirement context only; no fresh R2-64 behavior verification or acceptance lane yet (unified counts now reconciled in ledger; governance/R2-31 dedup is not closure) |
 
 ## 5. 执行日志（本轮）
 
