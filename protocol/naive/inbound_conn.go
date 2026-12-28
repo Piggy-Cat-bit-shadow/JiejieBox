@@ -62,6 +62,8 @@ type paddingConn struct {
 	// once both reach paddingCount.
 	readPadding      int
 	writePadding     int
+	readHeader       [3]byte
+	readHeaderLen    int
 	readRemaining    int
 	paddingRemaining int
 	// paddingSize, when non-nil, supplies the padding length instead of the
@@ -105,63 +107,36 @@ func (p *paddingConn) readWithPadding(reader io.Reader, buffer []byte) (n int, e
 	// later frame is misaligned. Reproducing that would be reproducing a defect.
 	// A peer that sends such a frame gets its frame consumed and skipped rather
 	// than a hang.
-	for {
-		if p.readRemaining > 0 {
-			if len(buffer) > p.readRemaining {
-				buffer = buffer[:p.readRemaining]
-			}
-			n, err = reader.Read(buffer)
-			if err != nil {
-				return
-			}
-			p.readRemaining -= n
-			if n > 0 {
-				return
-			}
-			// A short read that produced nothing: keep draining rather than
-			// reporting a zero-byte success.
-			continue
-		}
+	for p.readRemaining == 0 {
 		if p.paddingRemaining > 0 {
-			err = rw.SkipN(reader, p.paddingRemaining)
+			var discarded int64
+			discarded, err = io.CopyN(rw.Discard, reader, int64(p.paddingRemaining))
+			p.paddingRemaining -= int(discarded)
 			if err != nil {
-				return
+				return 0, err
 			}
-			p.paddingRemaining = 0
 		}
 		if p.readPadding >= paddingCount {
 			// Padding window closed; the remainder of the stream is raw.
 			return reader.Read(buffer)
 		}
-		var paddingHeader []byte
-		if len(buffer) >= 3 {
-			paddingHeader = buffer[:3]
-		} else {
-			paddingHeader = make([]byte, 3)
-		}
-		_, err = io.ReadFull(reader, paddingHeader)
+		var headerRead int
+		headerRead, err = io.ReadFull(reader, p.readHeader[p.readHeaderLen:])
 		if err != nil {
-			return
+			p.readHeaderLen += headerRead
+			return 0, err
 		}
-		originalDataSize := int(binary.BigEndian.Uint16(paddingHeader[:2]))
-		paddingSize := int(paddingHeader[2])
+		p.readHeaderLen = 0
 		p.readPadding++
-		p.paddingRemaining = paddingSize
-		if originalDataSize == 0 {
-			// Empty frame: consume its padding and go around again instead of
-			// handing the caller a zero-byte read.
-			continue
-		}
-		if len(buffer) > originalDataSize {
-			buffer = buffer[:originalDataSize]
-		}
-		n, err = io.ReadFull(reader, buffer)
-		if err != nil {
-			return
-		}
-		p.readRemaining = originalDataSize - n
-		return
+		p.readRemaining = int(binary.BigEndian.Uint16(p.readHeader[:2]))
+		p.paddingRemaining = int(p.readHeader[2])
+		// A zero-length data frame carries no payload. Its padding (if any)
+		// is consumed on the next iteration and the next frame is read the
+		// same way, instead of exposing a no-progress zero-byte read.
 	}
+	n, err = io.ReadFull(reader, buffer[:min(len(buffer), p.readRemaining)])
+	p.readRemaining -= n
+	return n, err
 }
 
 // writeFrame emits one padded Naive frame with an explicitly chosen padding
