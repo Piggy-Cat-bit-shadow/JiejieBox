@@ -16,7 +16,7 @@ import (
 
 var _ ShellSession = (*nativeShellSession)(nil)
 var _ ShellSessionWithStderr = (*nativeShellSession)(nil)
-var _ adapter.PlatformShellStderrSupport = (*platformInterfaceWrapper)(nil)
+var _ adapter.PlatformShellSFTPSession = (*platformInterfaceWrapper)(nil)
 
 func b312DupFile(t *testing.T, fd int32, name string) *os.File {
 	t.Helper()
@@ -184,23 +184,27 @@ func (s *b312StderrShellSession) StderrFD() int32 { return s.stderrFD }
 
 type b312LegacyShellPlatform struct {
 	PlatformInterface
-	session ShellSession
-	calls   int
+	session     ShellSession
+	calls       int
+	lastCommand string
 }
 
-func (p *b312LegacyShellPlatform) OpenShellSession(PlatformUser, string, []string, string, int32, int32) (ShellSession, error) {
+func (p *b312LegacyShellPlatform) OpenShellSession(_ PlatformUser, command string, _ []string, _ string, _ int32, _ int32) (ShellSession, error) {
 	p.calls++
+	p.lastCommand = command
 	return p.session, nil
 }
 
 type b312StderrShellPlatform struct {
 	PlatformInterface
-	session ShellSessionWithStderr
-	calls   int
+	session     ShellSessionWithStderr
+	calls       int
+	lastCommand string
 }
 
-func (p *b312StderrShellPlatform) OpenShellSessionWithStderr(PlatformUser, string, []string, string, int32, int32) (ShellSessionWithStderr, error) {
+func (p *b312StderrShellPlatform) OpenShellSessionWithStderr(_ PlatformUser, command string, _ []string, _ string, _ int32, _ int32) (ShellSessionWithStderr, error) {
 	p.calls++
+	p.lastCommand = command
 	return p.session, nil
 }
 
@@ -209,9 +213,6 @@ var _ PlatformShellSessionWithStderr = (*b312StderrShellPlatform)(nil)
 func TestOptionalPlatformShellSessionWithStderrRouting(t *testing.T) {
 	legacyPlatform := &b312LegacyShellPlatform{session: &b312LegacyShellSession{}}
 	wrapper := &platformInterfaceWrapper{iif: legacyPlatform}
-	if wrapper.UsePlatformShellStderr() {
-		t.Fatal("legacy platform wrapper unexpectedly claims separated stderr")
-	}
 	user := &adapter.PlatformUser{
 		Username: "user",
 		Uid:      1,
@@ -237,9 +238,6 @@ func TestOptionalPlatformShellSessionWithStderrRouting(t *testing.T) {
 		},
 	}
 	wrapper.setShellSessionWithStderrHost(stderrPlatform)
-	if !wrapper.UsePlatformShellStderr() {
-		t.Fatal("attached WithStderr provider was not reported as separated")
-	}
 	session, err = wrapper.OpenShellSession(user, "command", nil, "", 0, 0)
 	if err != nil {
 		t.Fatalf("open optional stderr platform shell session: %v", err)
@@ -259,13 +257,102 @@ func TestOptionalPlatformShellSessionWithStderrRouting(t *testing.T) {
 	}
 
 	wrapper.setShellSessionWithStderrHost(nil)
-	if wrapper.UsePlatformShellStderr() {
-		t.Fatal("detached WithStderr provider still reported as separated")
-	}
 	if _, err = wrapper.OpenShellSession(user, "command", nil, "", 0, 0); err != nil {
 		t.Fatalf("open shell session after detaching stderr host: %v", err)
 	}
 	if legacyPlatform.calls != 2 {
 		t.Fatalf("legacy platform calls after detach = %d, want 2", legacyPlatform.calls)
 	}
+}
+
+func TestPlatformSFTPProviderSnapshotIsAtomic(t *testing.T) {
+	legacyPlatform := &b312LegacyShellPlatform{session: &b312LegacyShellSession{}}
+	wrapper := &platformInterfaceWrapper{iif: legacyPlatform}
+	user := &adapter.PlatformUser{
+		Username: "user",
+		Uid:      1,
+		Gid:      1,
+		HomeDir:  "/",
+		Shell:    "/bin/sh",
+	}
+
+	seenSeparate := true
+	session, err := wrapper.OpenShellSessionForSFTP(user, func(separateStderr bool) string {
+		seenSeparate = separateStderr
+		if separateStderr {
+			return "unexpected-forwarded-command"
+		}
+		return "sftp-suppressed-legacy"
+	}, nil, "", 0, 0)
+	if err != nil {
+		t.Fatalf("open legacy SFTP session: %v", err)
+	}
+	if seenSeparate {
+		t.Fatal("legacy SFTP command builder was told stderr is separate")
+	}
+	if legacyPlatform.calls != 1 || legacyPlatform.lastCommand != "sftp-suppressed-legacy" {
+		t.Fatalf("legacy SFTP session calls=%d command=%q", legacyPlatform.calls, legacyPlatform.lastCommand)
+	}
+	if _, hasStderrFD := session.(ShellSessionWithStderr); hasStderrFD {
+		t.Fatal("legacy SFTP session unexpectedly exposes StderrFD")
+	}
+
+	provider := &b312StderrShellPlatform{
+		session: &b312StderrShellSession{
+			b312LegacyShellSession: &b312LegacyShellSession{},
+			stderrFD:               37,
+		},
+	}
+	wrapper.setShellSessionWithStderrHost(provider)
+	builderCalls := 0
+	builderSeparate := false
+	session, err = wrapper.OpenShellSessionForSFTP(user, func(separateStderr bool) string {
+		builderCalls++
+		builderSeparate = separateStderr
+		if separateStderr {
+			// Detach after the provider snapshot was taken but before the
+			// snapshot opens the session. The selected provider must persist.
+			wrapper.setShellSessionWithStderrHost(nil)
+			return "sftp-forwarded-selected"
+		}
+		return "unexpected-suppressed-command"
+	}, nil, "", 0, 0)
+	if err != nil {
+		t.Fatalf("open snapshot provider SFTP session: %v", err)
+	}
+	if builderCalls != 1 || !builderSeparate {
+		t.Fatalf("snapshot builder calls=%d separate=%v, want 1/true", builderCalls, builderSeparate)
+	}
+	if provider.calls != 1 || provider.lastCommand != "sftp-forwarded-selected" {
+		t.Fatalf("snapshot provider calls=%d command=%q", provider.calls, provider.lastCommand)
+	}
+	if legacyPlatform.calls != 1 {
+		t.Fatalf("legacy provider was called despite selected snapshot: calls=%d", legacyPlatform.calls)
+	}
+	withStderr, hasStderrFD := session.(ShellSessionWithStderr)
+	if !hasStderrFD || withStderr.StderrFD() != 37 {
+		t.Fatalf("snapshot session does not expose the selected separate stderr descriptor")
+	}
+
+	seenSeparate = true
+	session, err = wrapper.OpenShellSessionForSFTP(user, func(separateStderr bool) string {
+		seenSeparate = separateStderr
+		if separateStderr {
+			return "unexpected-forwarded-command"
+		}
+		return "sftp-suppressed-after-detach"
+	}, nil, "", 0, 0)
+	if err != nil {
+		t.Fatalf("open SFTP session after detach: %v", err)
+	}
+	if seenSeparate {
+		t.Fatal("detached SFTP command builder was told stderr is separate")
+	}
+	if legacyPlatform.calls != 2 || legacyPlatform.lastCommand != "sftp-suppressed-after-detach" {
+		t.Fatalf("post-detach legacy session calls=%d command=%q", legacyPlatform.calls, legacyPlatform.lastCommand)
+	}
+	if legacyPlatform.calls != 2 || provider.calls != 1 {
+		t.Fatalf("post-detach provider route mismatch legacy=%d withStderr=%d", legacyPlatform.calls, provider.calls)
+	}
+	_ = session
 }

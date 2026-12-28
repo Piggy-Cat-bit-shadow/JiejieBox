@@ -14,19 +14,40 @@ type platformShellBackend struct {
 	platform adapter.PlatformInterface
 }
 
-func (b *platformShellBackend) separatesStderr(request shellRequest) bool {
-	if request.Term != "" {
-		return false
-	}
-	support, ok := b.platform.(adapter.PlatformShellStderrSupport)
-	return ok && support.UsePlatformShellStderr()
-}
-
 func (b *platformShellBackend) OpenSession(request shellRequest) (shellSession, error) {
 	session, err := b.platform.OpenShellSession(request.User, request.Command, request.Env, request.Term, int32(request.Rows), int32(request.Cols))
 	if err != nil {
 		return nil, err
 	}
+	return b.wrapSession(session, request)
+}
+
+func (b *platformShellBackend) OpenSFTPSession(request shellRequest, sftpPath string) (shellSession, error) {
+	if opener, ok := b.platform.(adapter.PlatformShellSFTPSession); ok {
+		buildCommand := func(separateStderr bool) string {
+			return sftpCommand(sftpPath, request.User.Shell, separateStderr)
+		}
+		session, err := opener.OpenShellSessionForSFTP(
+			request.User,
+			buildCommand,
+			request.Env,
+			request.Term,
+			int32(request.Rows),
+			int32(request.Cols),
+		)
+		if err != nil {
+			return nil, err
+		}
+		return b.wrapSession(session, request)
+	}
+	// A platform without the atomic opener contract cannot prove separation
+	// through session creation; keep diagnostics suppressed for its legacy
+	// merged/unknown session.
+	request.Command = sftpCommand(sftpPath, request.User.Shell, false)
+	return b.OpenSession(request)
+}
+
+func (b *platformShellBackend) wrapSession(session adapter.ShellSession, request shellRequest) (shellSession, error) {
 	dupFd, err := syscall.Dup(int(session.MasterFD()))
 	if err != nil {
 		session.Close()

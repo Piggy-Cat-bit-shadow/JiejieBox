@@ -11,9 +11,10 @@ import (
 
 type shellBackend interface {
 	OpenSession(request shellRequest) (shellSession, error)
-	// separatesStderr reports whether a non-PTY session opened for request is
-	// guaranteed to expose stderr separately from stdout.
-	separatesStderr(request shellRequest) bool
+	// OpenSFTPSession opens an SFTP shell session and selects its stderr mode
+	// atomically with the command, so the chosen redirect always matches the
+	// opened session's actual stream capability.
+	OpenSFTPSession(request shellRequest, sftpPath string) (shellSession, error)
 	Close() error
 }
 

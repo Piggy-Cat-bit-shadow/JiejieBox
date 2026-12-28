@@ -298,17 +298,6 @@ func (w *platformInterfaceWrapper) setShellSessionWithStderrHost(handler Platfor
 	w.shellSessionWithStderrAccess.Unlock()
 }
 
-// UsePlatformShellStderr reports whether an explicit platform contract
-// guarantees a separate stderr stream for non-PTY shell sessions. It is true
-// only after a WithStderr provider is attached; legacy clients keep using the
-// merged-stream path.
-func (w *platformInterfaceWrapper) UsePlatformShellStderr() bool {
-	w.shellSessionWithStderrAccess.Lock()
-	supported := w.shellSessionWithStderrHost != nil
-	w.shellSessionWithStderrAccess.Unlock()
-	return supported
-}
-
 // createAutoRedirectPlatformSession invokes the optional platform contract when
 // attached, otherwise the unchanged legacy CreateAutoRedirect. The lock is only
 // held to snapshot the interface pointer, never while calling the host.
@@ -647,8 +636,8 @@ func (w *platformInterfaceWrapper) CheckPlatformShell() error {
 	return w.iif.CheckPlatformShell()
 }
 
-func (w *platformInterfaceWrapper) OpenShellSession(user *adapter.PlatformUser, command string, environ []string, term string, rows int32, cols int32) (adapter.ShellSession, error) {
-	libboxUser := PlatformUser{
+func platformUserFromAdapter(user *adapter.PlatformUser) PlatformUser {
+	return PlatformUser{
 		Username: user.Username,
 		Uid:      int32(user.Uid),
 		Gid:      int32(user.Gid),
@@ -656,6 +645,10 @@ func (w *platformInterfaceWrapper) OpenShellSession(user *adapter.PlatformUser, 
 		Shell:    user.Shell,
 		Groups:   common.Map(user.Groups, func(g int) int32 { return int32(g) }),
 	}
+}
+
+func (w *platformInterfaceWrapper) OpenShellSession(user *adapter.PlatformUser, command string, environ []string, term string, rows int32, cols int32) (adapter.ShellSession, error) {
+	libboxUser := platformUserFromAdapter(user)
 	w.shellSessionWithStderrAccess.Lock()
 	withStderrHost := w.shellSessionWithStderrHost
 	w.shellSessionWithStderrAccess.Unlock()
@@ -666,6 +659,32 @@ func (w *platformInterfaceWrapper) OpenShellSession(user *adapter.PlatformUser, 
 		}
 		return session, nil
 	}
+	session, err := w.iif.OpenShellSession(libboxUser, command, environ, term, rows, cols)
+	if err != nil {
+		return nil, err
+	}
+	return session, nil
+}
+
+// OpenShellSessionForSFTP snapshots the provider once, asks the SFTP caller to
+// build the command for that snapshot, and opens the session with the same
+// snapshot. A concurrent setter attach/detach cannot change which provider
+// handles this call, so an unsuppressed command is never paired with a merged
+// legacy session.
+func (w *platformInterfaceWrapper) OpenShellSessionForSFTP(user *adapter.PlatformUser, buildCommand func(separateStderr bool) string, environ []string, term string, rows int32, cols int32) (adapter.ShellSession, error) {
+	w.shellSessionWithStderrAccess.Lock()
+	withStderrHost := w.shellSessionWithStderrHost
+	w.shellSessionWithStderrAccess.Unlock()
+	libboxUser := platformUserFromAdapter(user)
+	if withStderrHost != nil {
+		command := buildCommand(true)
+		session, err := withStderrHost.OpenShellSessionWithStderr(libboxUser, command, environ, term, rows, cols)
+		if err != nil {
+			return nil, err
+		}
+		return session, nil
+	}
+	command := buildCommand(false)
 	session, err := w.iif.OpenShellSession(libboxUser, command, environ, term, rows, cols)
 	if err != nil {
 		return nil, err

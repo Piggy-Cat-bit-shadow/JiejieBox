@@ -66,10 +66,11 @@ type windowsShellBackend struct {
 	userTokenProvider windowsUserTokenProvider
 }
 
-func (b *windowsShellBackend) separatesStderr(request shellRequest) bool {
+func (b *windowsShellBackend) OpenSFTPSession(request shellRequest, sftpPath string) (shellSession, error) {
 	// Non-PTY Windows sessions use openPipeSession with a separate stderr
 	// pipe. ConPTY (Term != "") stays merged.
-	return request.Term == ""
+	request.Command = sftpCommand(sftpPath, request.User.Shell, request.Term == "")
+	return b.OpenSession(request)
 }
 
 func (b *windowsShellBackend) OpenSession(request shellRequest) (session shellSession, err error) {

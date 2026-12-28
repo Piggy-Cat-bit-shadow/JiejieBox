@@ -23,8 +23,8 @@ func CheckServerSupport(platformInterface adapter.PlatformInterface) (string, er
 
 type iosShellBackend struct{}
 
-func (iosShellBackend) separatesStderr(shellRequest) bool {
-	return false
+func (iosShellBackend) OpenSFTPSession(request shellRequest, _ string) (shellSession, error) {
+	return iosShellBackend{}.OpenSession(request)
 }
 
 func (iosShellBackend) OpenSession(_ shellRequest) (shellSession, error) {

@@ -4,6 +4,7 @@ package tailssh
 
 import (
 	"bytes"
+	"errors"
 	"io"
 	"os"
 	"path/filepath"
@@ -116,41 +117,66 @@ func TestSFTPCommandSuppressesMergedStreamAndForwardsSeparatedDiagnostics(t *tes
 	})
 }
 
-type b312SFTPPlatform struct {
+func TestDirectBackendOpenSFTPSessionForwardsSeparatedDiagnostic(t *testing.T) {
+	script := writeB312SFTPServer(t)
+	frame := []byte{0, 0, 0, 5, 2, 0, 0, 0, 3}
+	request := shellRequest{
+		User: &adapter.PlatformUser{
+			Shell:   "/bin/sh",
+			HomeDir: "/",
+			Uid:     os.Getuid(),
+			Gid:     os.Getgid(),
+		},
+		Env: os.Environ(),
+	}
+	session, err := (&directShellBackend{}).OpenSFTPSession(request, script)
+	if err != nil {
+		t.Fatalf("open direct SFTP session: %v", err)
+	}
+	defer session.Close()
+	if session.Stderr() == nil {
+		t.Fatal("direct non-PTY SFTP session has no separate stderr")
+	}
+	payload, err := readShellAll(t, session)
+	if err != nil {
+		t.Fatalf("read direct SFTP payload: %v", err)
+	}
+	diagnostic, err := readShellAll(t, session.Stderr())
+	if err != nil {
+		t.Fatalf("read direct SFTP stderr: %v", err)
+	}
+	if status, err := session.Wait(); err != nil || status != 0 {
+		t.Fatalf("wait direct SFTP session: status=%d err=%v", status, err)
+	}
+	if !bytes.Equal(payload, frame) {
+		t.Fatalf("direct SFTP frame = %x", payload)
+	}
+	if string(diagnostic) != "diagnostic\n" {
+		t.Fatalf("direct SFTP diagnostic = %q", diagnostic)
+	}
+}
+
+type b312LegacySFTPPlatform struct {
 	adapter.PlatformInterface
-	separate bool
+	command string
 }
 
-func (p *b312SFTPPlatform) UsePlatformShellStderr() bool {
-	return p.separate
+func (p *b312LegacySFTPPlatform) OpenShellSession(_ *adapter.PlatformUser, command string, _ []string, _ string, _ int32, _ int32) (adapter.ShellSession, error) {
+	p.command = command
+	return nil, os.ErrInvalid
 }
 
-func TestSFTPBackendStderrCapability(t *testing.T) {
-	if !(&directShellBackend{}).separatesStderr(shellRequest{}) {
-		t.Fatal("direct non-PTY shell is not marked as separated")
+func TestPlatformBackendWithoutAtomicSFTPSupportSuppressesStderr(t *testing.T) {
+	platform := &b312LegacySFTPPlatform{}
+	request := shellRequest{
+		User: &adapter.PlatformUser{Shell: "/bin/sh"},
+		Env:  os.Environ(),
 	}
-	if (&directShellBackend{}).separatesStderr(shellRequest{Term: "xterm"}) {
-		t.Fatal("direct PTY shell must not be marked as separated")
+	_, err := (&platformShellBackend{platform: platform}).OpenSFTPSession(request, "/usr/lib/sftp-server")
+	if !errors.Is(err, os.ErrInvalid) {
+		t.Fatalf("legacy platform SFTP error = %v, want os.ErrInvalid", err)
 	}
-
-	platformBackend := &platformShellBackend{platform: &b312SFTPPlatform{separate: true}}
-	if !platformBackend.separatesStderr(shellRequest{}) {
-		t.Fatal("explicit platform WithStderr provider was not marked as separated")
+	if !strings.Contains(platform.command, "2>/dev/null") {
+		t.Fatalf("legacy platform SFTP command lacks suppression: %q", platform.command)
 	}
-	if platformBackend.separatesStderr(shellRequest{Term: "xterm"}) {
-		t.Fatal("platform PTY session must not be marked as separated")
-	}
-
-	legacyBackend := &platformShellBackend{platform: &b312SFTPPlatform{separate: false}}
-	if legacyBackend.separatesStderr(shellRequest{}) {
-		t.Fatal("legacy platform session must not be marked as separated")
-	}
-	unknownBackend := &platformShellBackend{platform: &b312SFTPUnknownPlatform{}}
-	if unknownBackend.separatesStderr(shellRequest{}) {
-		t.Fatal("platform without a stderr capability must keep merged-stream suppression")
-	}
-}
-
-type b312SFTPUnknownPlatform struct {
-	adapter.PlatformInterface
 }
