@@ -1,6 +1,6 @@
 # JiejieBox v0.1.71 全仓库债务清理与选择性上游融合 — 唯一实时执行台账
 
-> **唯一任务 ID：** `JJB-0.1.71-FUSION-20261226`　**更新时间：** 2026-12-28T12:03:12+08:00　**唯一写入者：** DSH 主窗口 `lead`（`session-2823d6aa-0249-4710-afbb-4343cb7bdc1b`）
+> **唯一任务 ID：** `JJB-0.1.71-FUSION-20261226`　**更新时间：** 2026-12-28T12:15:03+08:00　**唯一写入者：** DSH 主窗口 `lead`（`session-2823d6aa-0249-4710-afbb-4343cb7bdc1b`）
 > 执行任务书：`C:\Deepseek\.codex-collab\JiejieBox-0.1.71-LX1.15架构演进与选择性融合施工计划书-R3-DSH执行版.md`；强制从属 Debug 合同：`C:\Deepseek\.codex-collab\JiejieBox-0.1.71-LX1.15融合-深度Debug与对抗性审核计划书-R3-DSH执行版.md`。R3 原件仅历史来源；本台账仍是唯一实时状态账；**子代理只写自己的证据目录，不写本台账**。
 
 ## 1. 任务身份、绑定与 Goal 回显
@@ -10,9 +10,9 @@
 | 统一任务 ID | `JJB-0.1.71-FUSION-20261226` |
 | 目标版本 | `v0.1.71`（当前基线 `release/JIEJIE_VERSION=0.1.70`，尚未升版） |
 | 主执行窗口 | DSH 主窗口 `session-2823d6aa-0249-4710-afbb-4343cb7bdc1b` |
-| 唯一任务级 Goal | `goal-72c37449-cd94-48f1-821b-59f06dfe7f12`；revision `9`；phase `active`；roundsStarted `62`；maxGoalRounds `256`（2026-12-28T12:03:12+08:00 读回） |
+| 唯一任务级 Goal | `goal-72c37449-cd94-48f1-821b-59f06dfe7f12`；revision `9`；phase `active`；roundsStarted `62`；maxGoalRounds `256`（2026-12-28T12:15:03+08:00 读回） |
 | Codex 技术领航/独立审核绑定（现行主审窗口） | 固定同一主审 thread `01a2b479-695e-7e02-9e26-b760a0c76bfa`（R3 准备时从 `state/acceptance-status.json` 与 last runner 核对；历史日志中 `01a2b25c-26c8-73f1-94fc-8478b91a2518` 等旧线程属过去轮次，不替换当前绑定）。送审前读回实际回执与当前候选。 |
-| 当前施工/集成现场（R3 正式开工读回） | 当前唯一确认的集成/发布候选线 `origin/testing@62cbb720264363dd4100fc0e932bc403bddc17b6`；唯一台账收据分支 `origin/v171/r44-retirement-fix@9da00e9c2e`（相对 testing 为 docs/register 收据领先，不当作产品源码基线）；R2 只读研究分支 `origin/docs/lx115-r2-survey@9c081d44`。历史审计基线 `1e91214a8190e060f733dd72f92796438f132351` 仅作原始证据坐标，**不是本轮固定施工基线**。共享 worktree `C:/Deepseek/.worktrees/v171-integration` 本地分支 `v171/r44-integration` 持台账。详见 evidence/r3/WP00-PREPARATION-20261227.md；不得提前 Release/tag/force push/手动 Actions。 |
+| 当前施工/集成现场（R3 正式开工读回） | 当前唯一确认的集成/发布候选线 `origin/testing@f34a2b24247418dc43b1d645e9a41104a6243683`；唯一台账收据分支 `origin/v171/r44-retirement-fix@9da00e9c2e`（相对 testing 为 docs/register 收据领先，不当作产品源码基线）；R2 只读研究分支 `origin/docs/lx115-r2-survey@9c081d44`。历史审计基线 `1e91214a8190e060f733dd72f92796438f132351` 仅作原始证据坐标，**不是本轮固定施工基线**。共享 worktree `C:/Deepseek/.worktrees/v171-integration` 本地分支 `v171/r44-integration` 持台账。详见 evidence/r3/WP00-PREPARATION-20261227.md；不得提前 Release/tag/force push/手动 Actions。 |
 | 唯一状态账 | 本文件（工作树 `KNOWLEDGE/reports/0.1.71-upstream-fusion/EXECUTION-LEDGER.md`，由主窗口提交/推送） |
 | 本地证据根 | `C:\Deepseek\.codex-collab\0.1.71-upstream-fusion-evidence\`（脚本、快照、日志、派工单、回传） |
 | 原始审计材料（只读） | 提交 `1e91214a8190e060f733dd72f92796438f132351` 的 `KNOWLEDGE/reports/JiejieBox-全仓库债务清理与选择性上游融合审计报告.md` 与 `full-audit-2026-12-26-evidence/`（本地只读克隆 `C:\Deepseek\.tmp\jjb-audit\kernel\`）；已读 census/cross-verification/source-lock/host-test 与报告核心条款。 |
@@ -27,7 +27,7 @@
 ### 2.0 R3 WP-00 当前现场（唯一有效的当前接续快照）
 
 - **正式开工与 Goal：** 用户在 2026-12-27 明确下达正式开工命令；同一 Goal `goal-72c37449-cd94-48f1-821b-59f06dfe7f12` 读回 active/armed，revision 以 §1 为准；仍只有这一任务级 Goal 和这一份实时台账。
-- **最新远端读回（时间见页眉）：** `origin/testing=62cbb720264363dd4100fc0e932bc403bddc17b6`；台账收据分支 `origin/v171/r44-retirement-fix` 由 lead 推进 docs/register（具体 tip 开工/发布均重新读回，不当作产品源码基线）；`origin/docs/lx115-r2-survey=9c081d44...` 仅作只读研究材料。所有 SHA 是调查坐标，施工/送审必须重读实际 refs。
+- **最新远端读回（时间见页眉）：** `origin/testing=f34a2b24247418dc43b1d645e9a41104a6243683`；台账收据分支 `origin/v171/r44-retirement-fix` 由 lead 推进 docs/register（具体 tip 开工/发布均重新读回，不当作产品源码基线）；`origin/docs/lx115-r2-survey=9c081d44...` 仅作只读研究材料。所有 SHA 是调查坐标，施工/送审必须重读实际 refs。
 - **共享 worktree：** `C:/Deepseek/.worktrees/v171-integration`，分支 `v171/r44-integration`，HEAD `9da00e9c2e...`，WP-00 只读检查 clean；主窗口唯一写台账/共享文件。
 - **R2 研究快照：** 已只读提取到 `evidence/r3/research/lx115-r2-survey-9c081d44/`（31 文件及 SNAPSHOT-MANIFEST-9c081d44.json），不并入产品主线。R2 64 项决策、123 项迁移、47 项关联复验、历史 88/26+13/100+23 等尚未完整映射入本台账；按 R3 规则作为来源寄存器映射，不另建第二套实时状态。
 - **首轮 WP-00 差额：** 27 主键/24 DBG 的历史状态/候选仍以 §3 的实时矩阵为准，多个仅 source-signed/scoped/local/partial，整体结案未满足；UP 寄存器 793 行中 OPEN/placeholder 708。R2-08/R2-09/R2-10 由本轮 R2 原探针标为已确认优先候选，**仍须在 `d507...` 冻结基线上重跑原反例后再修**；不得直接把旧 log 当本轮结果。
@@ -39,7 +39,7 @@
 
 > 以下大段是原 0.1.71 开工时的 cleanup/Branch 审计历史记录，保留原证据；其中 testing SHA/worktree 数量/dirty/清理描述**不代表 2026-12-27 R3 开工后的当前状态**。当前只以 §2.0、§3 和实时 refs 为准。
 
-**快照：** 开工 `snapshots/live-refs-20261226-220643.json`；清理最新 `snapshots/live-refs-20261226-224017.json`、`snapshots/worktree-audit.json`、`snapshots/branch-classification.json`（实时 own-origin `ls-remote` 与本地 `for-each-ref`/`worktree list`/`status`）。自有远端 21 仓，实时 **27 个 heads**；JiejieBox `testing` 由审计时 `ba52d037600a` 前进到 `1e91214a8190e060f733dd72f92796438f132351`（审计 docs 提交）再到本窗口 docs 台账 `62cbb720264363dd4100fc0e932bc403bddc17b6`，源码树/锁未变。其余 20 个自有远端 head 与审计冻结一致，未发现新增/删除/移动 own-origin 分支。全部 21 仓实时 heads 已落盘，外部 23 仓无自有 origin 分支（沿用审计冻结上游坐标，仅作消费/上游复核，不做分支删除对象）。下表为**清理后**的本地主克隆/分支数/注册 worktree 现状。
+**快照：** 开工 `snapshots/live-refs-20261226-220643.json`；清理最新 `snapshots/live-refs-20261226-224017.json`、`snapshots/worktree-audit.json`、`snapshots/branch-classification.json`（实时 own-origin `ls-remote` 与本地 `for-each-ref`/`worktree list`/`status`）。自有远端 21 仓，实时 **27 个 heads**；JiejieBox `testing` 由审计时 `ba52d037600a` 前进到 `1e91214a8190e060f733dd72f92796438f132351`（审计 docs 提交）再到本窗口 docs 台账 `f34a2b24247418dc43b1d645e9a41104a6243683`，源码树/锁未变。其余 20 个自有远端 head 与审计冻结一致，未发现新增/删除/移动 own-origin 分支。全部 21 仓实时 heads 已落盘，外部 23 仓无自有 origin 分支（沿用审计冻结上游坐标，仅作消费/上游复核，不做分支删除对象）。下表为**清理后**的本地主克隆/分支数/注册 worktree 现状。
 
 | 自有仓 | 实时 origin heads（前 12 位） | 本地主克隆 HEAD（branch） | 本地分支数 | 注册 worktree | 主克隆 dirty 行 |
 | --- | --- | --- | --- | --- | --- |
@@ -156,7 +156,7 @@
 | 寄存器 | 行数 | 入口 | 初始状态 |
 | --- | --- | --- | --- |
 | 上游事件统一台账（含 history-only） | 793（其中 membership=current **509**，history-only 另列） | `registers/upstream-events.tsv` | 除已逐项记录的本地处置外初始为 `PENDING_TRIAGE / OPEN`；审计分类/覆盖仅为初判，非最终决策。`U-mieru-14161ed29df8` 已独立 `COVERED` / `INDEPENDENT_PASS__COVERED`（m06/M-06-REPORT.md，thread01a2b377） |
-| R3：R2 专项决策最新对账 | 64 | `state/r2-64-current.tsv`（主台账 §4.1 全表） | **A=0 · B=33 · C=22 · D=6 · E=0 · F=3（合计 64/64）**。A=完整验收关闭；B=已发布有界修复残余OPEN；C=现有等价/无需修改证据only；D=政策/接口/范围决策OPEN；E=主机等价或差额需环境/设备补证；F=最新证据未对账/未施工。**A=0：没有一行可冒充完整验收关闭；不新增验收键。** |
+| R3：R2 专项决策最新对账 | 64 | `state/r2-64-current.tsv`（主台账 §4.1 全表） | **A=0 · B=33 · C=25 · D=6 · E=0 · F=0（合计 64/64）**。A=完整验收关闭；B=已发布有界修复残余OPEN；C=现有等价/无需修改证据only；D=政策/接口/范围决策OPEN；E=主机等价或差额需环境/设备补证；F=最新证据未对账/未施工。**A=0：没有一行可冒充完整验收关闭；不新增验收键。** |
 | R3：R2 上游架构迁移 | 123（107 迁移/核销候选 + 16 产品边界排除） | 只读快照 `.../upstream-migration-plan.md`、主台账 | 尚未完整映射入实时账；逐条处置，不默认采纳、不相加到独立 Bug 数 |
 | R3：R2 关联复验 | 47 | 只读快照 `.../upstream-associated.md` 等 | 映射回原 U/T，不重复建债；尚未完整回填 |
 | R3：历史架构核销来源 | 原 88（55+22+11）、26+13、100+23 等 | R3 §2.2/§10.2、`historical-reconciliation.md`、`upgrade-ledger.md`、原 `other-project-learning-and-integration/` | 以原始 ID/来源核销；尚未完整回填，不得把历史已签范围自动当本轮最终签收 |
@@ -171,7 +171,7 @@
 
 ### 4.1 R2-64 最新统一对账（行为来源，不是新增验收键）
 
-- **计数：A=0 · B=33 · C=22 · D=6 · E=0 · F=3（合计 64/64）。** 由 lead 对当前 `state/acceptance-status.json`、全部 `r3/B*` RETURN/VERIFY、Codex final receipt 与 Round64台账逐行对账；旧 B07 映射的 `current_status` 只作历史坐标，不再计入当前完成度。
+- **计数：A=0 · B=33 · C=25 · D=6 · E=0 · F=0（合计 64/64）。** 由 lead 对当前 `state/acceptance-status.json`、全部 `r3/B*` RETURN/VERIFY、Codex final receipt 与 Round64台账逐行对账；旧 B07 映射的 `current_status` 只作历史坐标，不再计入当前完成度。
 - **阅读规则：** A 仅在完整验收全部满足时使用，目前0；B 的独立/Codex PASS均为 scoped，残余以行内说明为准；C 是evidence-only等价/不适用，不等于设备/主键完整签收；D需产品/接口/范围owner决定；E本次为0（环境的总体差额仍在 §7 保留）；F是尚缺最新证据/接受记录，不能被旧草案“暂不处理/已有等价”替代。完成度只能报统一计数与分面残余，不能用收据数量或多个编号混算。
 
 | R2 ID | 最新统一处置 | 最新证据入口 | 残余/原因 |
@@ -222,7 +222,7 @@
 | R2-44 | B PUBLISHED_BOUNDED_RESIDUAL_OPEN | B58-R244-OPENVPN-NEWLINE RETURN; Round62 ledger | OpenVPN inline PEM newline fix published; scoped parser |
 | R2-45 | B PUBLISHED_BOUNDED_RESIDUAL_OPEN | B61-R245-REPORT-RETENTION RETURN+VERIFY; Round62 ledger | OOM archive retention fix published; high-risk bounded scope |
 | R2-46 | B PUBLISHED_BOUNDED_RESIDUAL_OPEN | B62-R246-CLASH-DELAY; B78 native; Round63-64 ledger | Clash+native display provenance fixes published; bounded display layers, no full R2-46/device claim |
-| R2-47 | F NOT_RECONCILED_OR_UNWORKED | B07 mapping row only; no R2-47 lane/receipt found | TT existing-equivalent disposition is draft only; current evidence/acceptance not reconciled |
+| R2-47 | C NO_FIT_EXISTING_EQUIVALENT_EVIDENCE_ONLY | B141-R247-UDP-LIMIT/RETURN.md; 01/02/03/05 logs; Round65 reconciliation | Fresh existing-mechanism PASS at62cbb: 14 focused tests PASS, -count=3 42 PASS, vet PASS; active admitted flows answered under full load, refuse-new not evict, live Associations/QueuedBytes return0. NO_FIT for LX migration; in-process host only, no exact LX1024/eviction parity or device/race claim. |
 | R2-48 | B PUBLISHED_BOUNDED_RESIDUAL_OPEN | B07 dedup canonical XHTTP_LATE_BODY_RELEASE/R2-08; Round50/64 ledger | Shares R2-08 published XHTTP late-body evidence; full historical/device scope open |
 | R2-49 | C NO_FIT_EXISTING_EQUIVALENT_EVIDENCE_ONLY | B59-R249-TUN-RECOVERY RETURN | No JJB restoration claim/log; existing platform-recovery behavior verified, evidence only |
 | R2-50 | D POLICY_OR_INTERFACE_OPEN_NO_FIT | B68-R250-TAILDROP RETURN | Taildrop sender identity requires M14 interface decision; no product candidate |
@@ -236,13 +236,14 @@
 | R2-58 | D POLICY_OR_INTERFACE_OPEN_NO_FIT | B76-R258-CONNECTIP RETURN | CONNECT-IP data-plane interface acceptance is open; evidence-only NO_FIT |
 | R2-59 | C NO_FIT_EXISTING_EQUIVALENT_EVIDENCE_ONLY | B73-R259-PLATFORM-RELOAD RETURN | LX deltas already covered/equivalent; no candidate; no real device run |
 | R2-60 | C NO_FIT_EXISTING_EQUIVALENT_EVIDENCE_ONLY | B81-R213-R260-H2-RETURN RETURN | Same H2 failed-dial cleanup evidence as R2-13; existing equivalent |
-| R2-61 | F NOT_RECONCILED_OR_UNWORKED | B07 mapping row only; no R2-61 lane/receipt found | Native-engine existing-equivalent disposition is draft only; current evidence not reconciled |
+| R2-61 | C NO_FIT_EXISTING_EQUIVALENT_EVIDENCE_ONLY | B142-R261-NATIVE-OWNER/RETURN.md; host-tests-clean.log; lead-clean-rerun.log; Round65 reconciliation | Fresh source +59 host fake-engine tests PASS (lead clean rerun59/0/0): per-config lazy primary/H2 holder, first-dial creation, idle releaser and terminal close existing. NO_FIT keep local owner; real native archive/device creation cost, reuse/gain, ABI/performance remain BOUNDED_OPEN_ENV, not full acceptance. |
 | R2-62 | B PUBLISHED_BOUNDED_RESIDUAL_OPEN | B74-R262 START-OWNER RETURN+VERIFY; Round64 ledger | Bounded ordinary-start lxready window published; H4/full SPEC110/device open |
 | R2-63 | C NO_FIT_EXISTING_EQUIVALENT_EVIDENCE_ONLY | B83-R240-R263-DNS-GROUP RETURN | DNS caller-cancel accounting existing equivalence verified; evidence only |
-| R2-64 | F NOT_RECONCILED_OR_UNWORKED | User 2026-12-28 correction; B07 working draft only; Round64 ledger | B07 working draft/retirement context only; no fresh R2-64 behavior verification or acceptance lane yet (unified counts now reconciled in ledger; governance/R2-31 dedup is not closure) |
+| R2-64 | C NO_FIT_EXISTING_EQUIVALENT_EVIDENCE_ONLY | B143-R264-GROUP-SUCCESSOR/RETURN.md; host-interrupt/group/route-nested logs + WSL race; Round65 reconciliation | Fresh host evidence-only at62cbb: retired LX patch absent; official successor registerInterrupt/AttachConnection/InterruptSelection closes old TCP/UDP on Selector/URLTest switches; local interrupt hooks/close outside locks. Host15+18+12 PASS, WSL targeted race PASS. NO code needed; synthetic leaf/no real TUN/UI/device e2e, not full signed acceptance. |
 
 ## 5. 执行日志（本轮）
 
+- 2026-12-28T12:15:03+08:00 **R3 Round65：R2-47/R2-61/R2-64从F补新证据后改C evidence-only，统一计数A0/B33/C25/D6/E0/F0；同时按用户12:13直接校准，第一份原0.1.71任务书必须优先完整施工/核销，追加R3仅补充：** ①R2-47 B141：TrustTunnel现有UDP上限在62cbb exact源证与主机测试，14 focused PASS、-count=3共42 PASS、vet通过，instrument仅日志：limit4时4 active均应答且后续活动流继续，8新请求refuse-new不逐出；service limit3第二流2拒但首流仍应答，关闭后live Associations/QueuedBytes归0，Refused/丢弃为单调历史计数保留。NO_FIT现有本地机制；不是LX1024 idle-eviction逐值同义，仅进程内Windows loopback无设备/race全称。②R2-61 B142：每config独立lazy primary/H2 engineHolder、首次dial才创建、既有idle releaser及terminal close；59主机fake-engine测试PASS，主窗口在恢复clean exact树复跑59/0/0（lead-clean-rerun.log）。NO_FIT保留本地owner；真实native archive/engine、真实创建成本、idle复用/收益、ABI/性能仍BOUNDED_OPEN_ENV，不称完整核销。③R2-64 B143：确无退役LX SingPacketConn/NewConnection补丁，官方后继registerInterrupt/AttachConnection/InterruptSelection真实覆盖Selector/URLTest切换，旧TCP/UDP在切换关闭，同tag refresh Interrupt，本地interrupt hooks/close锁外；host common/interrupt15、group18、route nested12 PASS，WSL targeted race通过。NO_FIT现有等价/无代码；合成leaf非真实TUN/UI/设备全链路不称完整签收。独立verifier对三行及计数回读PASS，原TSV/SHA证据在B141/B142/B143与B136。④用户直接指出资源偏斜：最近R2-only岗位过多且未持续保持4–6子代理。此后主窗口亲做关键路径、持续4–6实际施工/独立复验动态补位、长测试/Codex后台、等待只技术依赖；第一份原27主键+DBG24的未施工/未回填/未完整核销工作优先，第二本只剩依赖收尾，不再以R2收据替代原任务完成度。⑤在途Mobile低内存CI夹具时序修复候选a7818c6f已隔离复现与测试，待独立复验及fixed Codex；尚未发布/新testing仍f34，CI未称全绿。
 - 2026-12-28T12:03:12+08:00 **上一份任务书台账已按用户指示回填（保持历史签收不变）：/Deepseek/.codex-collab/JiejieBox-内存回收体系闭环完善-执行状态与验收台账.md` 是上一份任务 `JJB-MEMORY-RECLAIM-CLOSED-LOOP-20261225` 的 v0.1.69 历史22键台账，不替代当前R3唯一实时状态。顶部已标明历史属性、唯一状态源、当前testing/统一计数/CI失败和正式Release门禁；第3节历史矩阵与第5节v0.1.69交付/Release记录原样保留，不重签、不把旧PASS继承到0.1.71。文末新增第6节后继更新：①R2-45 OOM archive retention精确发布收据（候选2ec595ce，栈8112adfbdefd580866ad886a21b3735be4ef5ff4；只加既有prune精确回调，软上限/同步非重入/旧mtime窗口/ABI等残余保留）；②诊断四项bounded核查（仅第4项UnknownReasons透传有代码，已发布1723900e639427290e73d3dcb0da18d72cdc336e；前三项为正常行为/接线证据，无真机或原生内存根因）；③R2-27 PhaseB仅WG lazy已发布5922e2ee06cfefdc0d620ebeadef441a99ce8877及残余；④R3完整验收未关闭，R2-64统一计数A0/B33/C22/D6/E0/F3，当前CI 4success/2failure（Verify census两ticker sites；Mobile低内存门TestPublishedSessionWithHeld200IsNotDuplicatedOnRetry）与正式Release前全任务终审条件。旧账SHA256 1c91c902fe6848895e22576b64b1138ced84fa9fbc2f1e11f762a8f10999892c→b9aaea35a76a0e4f5197e9769bcf157ab04f37331e8ab9f5a25e617828f59647；备份与回执在evidence/r3/B138-PRIOR-MEMORY-LEDGER/RETURN.md 与 before.md。该旧账仍不是第二份当前状态源。
 - 2026-12-27T06:05:44+08:00 开工：`get_goal` 返回 null -> `create_goal` 建唯一任务级 Goal（含任务书/Debug 文件/完整验收/唯一台账/清理/发布/结案）并读回 `id/revision/phase/roundsStarted/maxGoalRounds`；修正本会话桥接绑定（备份 `bindings.json.bak-before-jjb-0.1.71`）并 `binding` 读回 `01a2b25c-26c8-73f1-94fc-8478b91a2518`。
 - 2026-12-27T06:05:44+08:00 完整读取两份计划书及本地通用/骨架/编写指南/桥接使用说明；读取审计 census/cross-verification/source-lock/host-test 及各仓阶段核心表；确认现场 `origin/testing = 1e91214a8190e060f733dd72f92796438f132351`、基线 source-lock 同审计（f37e00…）。
