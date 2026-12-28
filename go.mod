@@ -79,7 +79,7 @@ require (
 	github.com/sagernet/sing-snell v0.0.0-20261222102955-6be4ed9421fb
 	github.com/sagernet/sing-sstp v0.0.0-20261222094048-e0309992b8c5
 	github.com/sagernet/sing-tun v0.9.7-0.20261217041505-f007fa411c3f
-	github.com/sagernet/sing-usbip v0.0.0-20261220054920-1dddbdd2f7b6
+	github.com/sagernet/sing-usbip v0.0.0-20261220060220-7b255b498dca
 	github.com/sagernet/sing-vmess v0.2.9-0.20261215040148-b26a184b5b73
 	github.com/sagernet/smux v1.5.50-sing-box-mod.1
 	github.com/sagernet/tailscale v1.106.3-sing-box-1.15-mod.1
