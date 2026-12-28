@@ -721,7 +721,11 @@ func readWalkedControlNode(group adapter.OutboundGroup, tag string, network stri
 	}
 	if provider, typed := group.(committedSelectionProvider); typed {
 		committed := provider.SelectedCommitted(network)
-		if committed == nil || committed.Tag() != selected.Tag() {
+		// Identity, not tag: a provider refresh or same-tag replacement installs a DIFFERENT
+		// outbound object under the same tag. Its committed slot does not retroactively make the
+		// old walk's preview committed. The Hops were built from `selected`, so only that exact
+		// object may be reported as the committed decision.
+		if committed == nil || committed != selected {
 			// Selected(network) may answer a preview/fallback and this group has not committed that
 			// member for this network (URLTest keeps independent TCP and UDP slots). A walked
 			// preview is a real hop, but it is not the group's committed decision.
