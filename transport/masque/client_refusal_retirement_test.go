@@ -24,8 +24,26 @@ func (h *retirementRefusalHandler) UpdateTunnelTransport(_ context.Context, tran
 		return
 	}
 	select {
-	case h.got <- (<-h.clients).RefusalError():
+	case client := <-h.clients:
+		select {
+		case h.got <- client.RefusalError():
+		default:
+		}
 	default:
+	}
+}
+
+func TestRetirementHandlerWithoutQueuedClientDoesNotBlock(t *testing.T) {
+	handler := &retirementRefusalHandler{got: make(chan error, 1), clients: make(chan *Client, 1)}
+	done := make(chan struct{})
+	go func() {
+		handler.UpdateTunnelTransport(context.Background(), transportHTTP.TunnelTransportUnknown)
+		close(done)
+	}()
+	select {
+	case <-done:
+	case <-time.After(time.Second):
+		t.Fatal("a retirement notification with no queued client blocked its caller")
 	}
 }
 
