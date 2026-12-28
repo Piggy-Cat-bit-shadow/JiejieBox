@@ -428,6 +428,19 @@ func (c *ClientEndpoint) Start(stage adapter.StartStage, scope *adapter.Scope) e
 			// The measured prize is bounded and small (9.7 KB/node at Initialize, 43.6 KB more at
 			// first configuration), which is why this defers construction only and runs no idle
 			// releaser: releasing a built stack needs flow proofs that belong to the session.
+			// The device owner context must follow BOTH the construction context (the Box/instance
+			// context) and the lifecycle Scope that Start was handed. Box.New supplies the endpoint
+			// construction context before creating the lifecycle scope, so a child-scope Close
+			// cancels only scope.Context: binding admission to the construction context alone left
+			// the session loop blocked until an unrelated heavy-build permit was released.
+			ownerCtx, cancelOwner := context.WithCancel(c.deviceOptions.Context)
+			stopOwnerWatch := context.AfterFunc(scope.Context(), cancelOwner)
+			scope.Add(func() error {
+				stopOwnerWatch()
+				cancelOwner()
+				return nil
+			})
+			c.deviceOptions.Context = ownerCtx
 			tunnelDevice, err = device.NewDeferred(*c.deviceOptions)
 		}
 		if err != nil {
