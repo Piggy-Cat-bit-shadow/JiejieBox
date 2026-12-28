@@ -368,7 +368,7 @@ replace github.com/sagernet/quic-go => github.com/Piggy-Cat-bit-shadow/quic-go v
 // ConnectionReceiveWindow keep their "one value for both" meaning and still win when set; 6c2f947
 // adds the real-loopback matrix that proves 1/10/40 streams still deliver byte-exact payloads under
 // the lowered grant with immediate, throttled and paused readers.
-replace github.com/sagernet/sing-quic => github.com/Piggy-Cat-bit-shadow/sing-quic v0.7.2-0.20261228113317-5a8e9cefbef1
+replace github.com/sagernet/sing-quic => github.com/Piggy-Cat-bit-shadow/sing-quic v0.7.2-0.20261228120850-60f87a76104b
 
 // The system stack's TCP accept loop used to die permanently on one unexpected listener error:
 // the listener is bound to the stack's own address and its port is what every new SYN is rewritten
@@ -488,6 +488,6 @@ replace github.com/sagernet/sing-vmess => github.com/Piggy-Cat-bit-shadow/sing-v
 
 replace github.com/sagernet/sing-shadowsocks => github.com/Piggy-Cat-bit-shadow/sing-shadowsocks v0.2.9-0.20261227094313-ad597980a2ee
 
-replace github.com/sagernet/sing-shadowsocks2 => github.com/Piggy-Cat-bit-shadow/sing-shadowsocks2 v0.0.0-20261227082918-217b1c9f4048
+replace github.com/sagernet/sing-shadowsocks2 => github.com/Piggy-Cat-bit-shadow/sing-shadowsocks2 v0.0.0-20261228121025-526e5ea332fa
 
 replace github.com/sagernet/sing-mux => github.com/Piggy-Cat-bit-shadow/sing-mux v0.3.10-0.20261227104543-52f77ecdaf9a
