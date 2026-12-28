@@ -473,6 +473,18 @@ func (d *deferredDevice) WaitWriteInboundBuffersWithUser(packetBuffers []*buf.Bu
 	return d.writeInbound(packetBuffers, user, true)
 }
 
+// demandContext is the lifetime context for demand paths whose interface carries no context
+// (inbound packet delivery, outbound-queue creation). The owner's construction context is the
+// MASQUE endpoint context: Scope.Close cancels it before any cleanup runs, so an admission
+// waiter is released before teardown waits for the session loop. nil keeps Background for
+// standalone/test callers.
+func (d *deferredDevice) demandContext() context.Context {
+	if d.options.Context != nil {
+		return d.options.Context
+	}
+	return context.Background()
+}
+
 // writeInbound delivers inbound packets to the current generation, applying this facade's return
 // path first.
 //
@@ -485,7 +497,7 @@ func (d *deferredDevice) writeInbound(packetBuffers []*buf.Buffer, user string, 
 	if len(packetBuffers) == 0 {
 		return nil
 	}
-	generation, end, err := d.beginOp(context.Background())
+	generation, end, err := d.beginOp(d.demandContext())
 	if err != nil {
 		return err
 	}
@@ -572,7 +584,7 @@ func (d *deferredDevice) UpstreamPort() any {
 }
 
 func (d *deferredDevice) NewOutboundQueue(handler func(packetBuffers []*buf.Buffer)) *tun.OutboundQueue {
-	generation, end, err := d.beginOp(context.Background())
+	generation, end, err := d.beginOp(d.demandContext())
 	if err != nil {
 		// The interface returns a queue or nothing, so a nil here is the only signal available.
 		// It is not swallowed: the cause is recorded (counted, logged at error level and exposed

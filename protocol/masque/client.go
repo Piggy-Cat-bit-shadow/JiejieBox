@@ -392,6 +392,13 @@ func NewClientEndpoint(ctx context.Context, router adapter.Router, logger log.Co
 // so a failed create cannot leave a transport, its idle connections and its goroutines behind.
 func (c *ClientEndpoint) Close() error {
 	c.generation.Close()
+	// Cancel any pending deferred-device admission wait before c.client.Close waits for the
+	// session loop. A direct endpoint Close (outside the Scope cleanup order) has no earlier
+	// context cancellation, so the device's own Close is the only thing that releases a ctx-less
+	// inbound/queue build waiter. It is idempotent with the Scope's registered tunnelDevice.Close.
+	if c.device != nil {
+		_ = c.device.Close()
+	}
 	if c.client != nil {
 		return c.client.Close()
 	}
