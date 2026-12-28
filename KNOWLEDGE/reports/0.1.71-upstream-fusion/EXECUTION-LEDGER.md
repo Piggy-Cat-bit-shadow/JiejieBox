@@ -1,6 +1,6 @@
 # JiejieBox v0.1.71 全仓库债务清理与选择性上游融合 — 唯一实时执行台账
 
-> **唯一任务 ID：** `JJB-0.1.71-FUSION-20261226`　**更新时间：** 2026-12-28T09:01:14+08:00　**唯一写入者：** DSH 主窗口 `lead`（`session-2823d6aa-0249-4710-afbb-4343cb7bdc1b`）
+> **唯一任务 ID：** `JJB-0.1.71-FUSION-20261226`　**更新时间：** 2026-12-28T12:03:12+08:00　**唯一写入者：** DSH 主窗口 `lead`（`session-2823d6aa-0249-4710-afbb-4343cb7bdc1b`）
 > 执行任务书：`C:\Deepseek\.codex-collab\JiejieBox-0.1.71-LX1.15架构演进与选择性融合施工计划书-R3-DSH执行版.md`；强制从属 Debug 合同：`C:\Deepseek\.codex-collab\JiejieBox-0.1.71-LX1.15融合-深度Debug与对抗性审核计划书-R3-DSH执行版.md`。R3 原件仅历史来源；本台账仍是唯一实时状态账；**子代理只写自己的证据目录，不写本台账**。
 
 ## 1. 任务身份、绑定与 Goal 回显
@@ -10,7 +10,7 @@
 | 统一任务 ID | `JJB-0.1.71-FUSION-20261226` |
 | 目标版本 | `v0.1.71`（当前基线 `release/JIEJIE_VERSION=0.1.70`，尚未升版） |
 | 主执行窗口 | DSH 主窗口 `session-2823d6aa-0249-4710-afbb-4343cb7bdc1b` |
-| 唯一任务级 Goal | `goal-72c37449-cd94-48f1-821b-59f06dfe7f12`；revision `9`；phase `active`；roundsStarted `62`；maxGoalRounds `256`（2026-12-28T09:01:14+08:00 读回） |
+| 唯一任务级 Goal | `goal-72c37449-cd94-48f1-821b-59f06dfe7f12`；revision `9`；phase `active`；roundsStarted `62`；maxGoalRounds `256`（2026-12-28T12:03:12+08:00 读回） |
 | Codex 技术领航/独立审核绑定（现行主审窗口） | 固定同一主审 thread `01a2b479-695e-7e02-9e26-b760a0c76bfa`（R3 准备时从 `state/acceptance-status.json` 与 last runner 核对；历史日志中 `01a2b25c-26c8-73f1-94fc-8478b91a2518` 等旧线程属过去轮次，不替换当前绑定）。送审前读回实际回执与当前候选。 |
 | 当前施工/集成现场（R3 正式开工读回） | 当前唯一确认的集成/发布候选线 `origin/testing@62cbb720264363dd4100fc0e932bc403bddc17b6`；唯一台账收据分支 `origin/v171/r44-retirement-fix@9da00e9c2e`（相对 testing 为 docs/register 收据领先，不当作产品源码基线）；R2 只读研究分支 `origin/docs/lx115-r2-survey@9c081d44`。历史审计基线 `1e91214a8190e060f733dd72f92796438f132351` 仅作原始证据坐标，**不是本轮固定施工基线**。共享 worktree `C:/Deepseek/.worktrees/v171-integration` 本地分支 `v171/r44-integration` 持台账。详见 evidence/r3/WP00-PREPARATION-20261227.md；不得提前 Release/tag/force push/手动 Actions。 |
 | 唯一状态账 | 本文件（工作树 `KNOWLEDGE/reports/0.1.71-upstream-fusion/EXECUTION-LEDGER.md`，由主窗口提交/推送） |
@@ -243,6 +243,7 @@
 
 ## 5. 执行日志（本轮）
 
+- 2026-12-28T12:03:12+08:00 **上一份任务书台账已按用户指示回填（保持历史签收不变）：/Deepseek/.codex-collab/JiejieBox-内存回收体系闭环完善-执行状态与验收台账.md` 是上一份任务 `JJB-MEMORY-RECLAIM-CLOSED-LOOP-20261225` 的 v0.1.69 历史22键台账，不替代当前R3唯一实时状态。顶部已标明历史属性、唯一状态源、当前testing/统一计数/CI失败和正式Release门禁；第3节历史矩阵与第5节v0.1.69交付/Release记录原样保留，不重签、不把旧PASS继承到0.1.71。文末新增第6节后继更新：①R2-45 OOM archive retention精确发布收据（候选2ec595ce，栈8112adfbdefd580866ad886a21b3735be4ef5ff4；只加既有prune精确回调，软上限/同步非重入/旧mtime窗口/ABI等残余保留）；②诊断四项bounded核查（仅第4项UnknownReasons透传有代码，已发布1723900e639427290e73d3dcb0da18d72cdc336e；前三项为正常行为/接线证据，无真机或原生内存根因）；③R2-27 PhaseB仅WG lazy已发布5922e2ee06cfefdc0d620ebeadef441a99ce8877及残余；④R3完整验收未关闭，R2-64统一计数A0/B33/C22/D6/E0/F3，当前CI 4success/2failure（Verify census两ticker sites；Mobile低内存门TestPublishedSessionWithHeld200IsNotDuplicatedOnRetry）与正式Release前全任务终审条件。旧账SHA256 1c91c902fe6848895e22576b64b1138ced84fa9fbc2f1e11f762a8f10999892c→b9aaea35a76a0e4f5197e9769bcf157ab04f37331e8ab9f5a25e617828f59647；备份与回执在evidence/r3/B138-PRIOR-MEMORY-LEDGER/RETURN.md 与 before.md。该旧账仍不是第二份当前状态源。
 - 2026-12-27T06:05:44+08:00 开工：`get_goal` 返回 null -> `create_goal` 建唯一任务级 Goal（含任务书/Debug 文件/完整验收/唯一台账/清理/发布/结案）并读回 `id/revision/phase/roundsStarted/maxGoalRounds`；修正本会话桥接绑定（备份 `bindings.json.bak-before-jjb-0.1.71`）并 `binding` 读回 `01a2b25c-26c8-73f1-94fc-8478b91a2518`。
 - 2026-12-27T06:05:44+08:00 完整读取两份计划书及本地通用/骨架/编写指南/桥接使用说明；读取审计 census/cross-verification/source-lock/host-test 及各仓阶段核心表；确认现场 `origin/testing = 1e91214a8190e060f733dd72f92796438f132351`、基线 source-lock 同审计（f37e00…）。
 - 2026-12-27T06:05:44+08:00 创建隔离集成工作树 `C:\Deepseek\.worktrees\v171-integration`（branch `v171/integration`，基于 `origin/testing`），用其写下唯一台账；提交 `b47a56de5fa599b610fff74409f53f62c0b84c65` docs-only，已 `push origin HEAD:testing`（[skip ci]，源码/锁树未变）。
