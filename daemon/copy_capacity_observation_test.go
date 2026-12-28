@@ -205,10 +205,17 @@ func TestCopyBufferObservationSameBoxStopReopenAndHeldBorrow(t *testing.T) {
 	require.True(t, boxInstance.CopyBufferObservationEnabled())
 
 	oldFlow := startCopyObservationFlow(t, instance)
+	// A duplex stream copy has two directions. Each direction attaches its
+	// observer and acquires its initial read buffer independently, so waiting
+	// for only the first acquisition lets the second direction legitimately
+	// borrow its buffer after heldBeforeStop is sampled but before the stop
+	// disables new observers. Wait until both directions are attached and
+	// holding their initial buffers before taking the pre-stop snapshot; the
+	// post-stop equality assertions below remain strict.
 	require.Eventually(t, func() bool {
 		stats := copyObservationStats(started).ObservedCapacity
-		return stats.Observed && stats.CurrentBackingBytes >= int64(buf.BufferSize) &&
-			stats.AcquireCount >= 1
+		return stats.Observed && stats.ActiveCopies >= 2 && stats.AcquireCount >= 2 &&
+			stats.CurrentBackingBytes >= 2*int64(buf.BufferSize)
 	}, 5*time.Second, time.Millisecond, "the live recording must observe a real stream copy buffer")
 	heldBeforeStop := copyObservationStats(started).ObservedCapacity
 
