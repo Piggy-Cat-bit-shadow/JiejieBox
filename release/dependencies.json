@@ -144,6 +144,13 @@
       "branch": "v171/b239-openconnect-dpd",
       "policy": "update",
       "note": "2026-12-28 B239 first fork replace for previously upstream-only sing-openconnect: owner fork branch v171/b239-openconnect-dpd at e9d7982ee7ab (v0.1.1-0.20261228125357-e9d7982ee7ab), based exact upstream pin af1e0fb9 with five pin-only commits preserved; canonical89c742e CSTP/GPST/PPP stalled-write DPD deadline fix exact four-file patch plus real in-memory TLS net.Pipe timeout tests. Independent scoped PASS used temp external modfile for two unrelated missing compression modules; exact dependency CI remains. Root/test replace/sums candidate; frozen source-lock row added after Codex pre-limit review flagged missing record. No live VPN/device/release."
+    },
+    {
+      "module": "github.com/sagernet/tailscale",
+      "slug": "Piggy-Cat-bit-shadow/tailscale",
+      "branch": "v171/b245-tailscale-emptyhost",
+      "policy": "update",
+      "note": "2026-12-28 B245 first owner fork replacement for previously upstream-only github.com/sagernet/tailscale v1.106.3-sing-box-1.15-mod.1: fork branch v171/b245-tailscale-emptyhost at 8b84cd1404c8b38013df094a0a95f3193b6d3061, direct child of upstream dev tag mod.1 commit ebd0640814fe40c40787e784454da0a53fbacd45; source-lock/root/test consume proxy version v1.106.3-sing-box-1.15-mod.1.0.20261227071001-8b84cd1404c8. net/netcheck/netcheck.go nodeAddrPort after proto switch adds canonical4fb5ace8dccd guard: n.HostName empty returns zero,false without DNS lookupIPAddr for absent family. New netcheck_dns_test.go +129 fake resolver. Independent r205 Windows Go1.27.5 baseline exact pinned source+test fails empty-host IPv4OnlyProbeIPv6/IPv6OnlyProbeIPv4; candidate3top/6sub PASS0.082s, full ./net/netcheck0.085s, vet exit0, gofmt/diffcheck clean. No live DNS/DERP. Root/test replace retains official require; module downloaded through local proxy7890 with sumdb verified checksum. No kernel source changed; no Release."
     }
   ],
   "cronet_native": {

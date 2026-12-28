@@ -142,6 +142,12 @@
       "pinned": "e9d7982ee7ab",
       "target": "github.com/Piggy-Cat-bit-shadow/sing-openconnect",
       "version": "v0.1.1-0.20261228125357-e9d7982ee7ab"
+    },
+    {
+      "module": "github.com/sagernet/tailscale",
+      "pinned": "8b84cd1404c8",
+      "target": "github.com/Piggy-Cat-bit-shadow/tailscale",
+      "version": "v1.106.3-sing-box-1.15-mod.1.0.20261227071001-8b84cd1404c8"
     }
   ],
   "nested": [
