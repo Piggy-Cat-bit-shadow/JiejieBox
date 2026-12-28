@@ -127,9 +127,15 @@ type TunFailureGenerationReporter interface {
 type AutoRedirectHandler interface {
 	JudgeFlowFileDescriptor() (int32, error)
 	RedirectListenerFileDescriptor() (int32, error)
-	RedirectPacketFileDescriptor() (int32, error)
 	RouteAddressSetFileDescriptor() (int32, error)
 	WriteLog(level int32, message string)
+}
+
+// AutoRedirectPacketHandler is an optional extension of AutoRedirectHandler.
+// Older platform clients implement only AutoRedirectHandler; absence of this
+// capability must fall back to starting without the IPv6 DNS packet relay.
+type AutoRedirectPacketHandler interface {
+	RedirectPacketFileDescriptor() (int32, error)
 }
 
 type AutoRedirectSession interface {

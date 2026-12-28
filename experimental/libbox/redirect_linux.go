@@ -98,11 +98,25 @@ func (w *autoRedirectHandlerWrapper) RedirectListenerFileDescriptor() (int32, er
 }
 
 func (w *autoRedirectHandlerWrapper) RedirectPacketFileDescriptor() (int32, error) {
+	if w.packetFileDescriptor == nil {
+		return 0, os.ErrInvalid
+	}
 	fd, err := w.packetFileDescriptor()
 	if err != nil {
 		return 0, err
 	}
 	return int32(fd), nil
+}
+
+func autoRedirectPacketCallback(handler AutoRedirectHandler) func() (int, error) {
+	packetHandler, ok := handler.(AutoRedirectPacketHandler)
+	if !ok {
+		return nil
+	}
+	return func() (int, error) {
+		fd, fdErr := packetHandler.RedirectPacketFileDescriptor()
+		return int(fd), fdErr
+	}
 }
 
 func (w *autoRedirectHandlerWrapper) RouteAddressSetFileDescriptor() (int32, error) {
@@ -174,10 +188,7 @@ func NewAutoRedirectService(options []byte, handler AutoRedirectHandler) (AutoRe
 			fd, fdErr := handler.RedirectListenerFileDescriptor()
 			return int(fd), fdErr
 		},
-		CustomRedirectPacketFD: func() (int, error) {
-			fd, fdErr := handler.RedirectPacketFileDescriptor()
-			return int(fd), fdErr
-		},
+		CustomRedirectPacketFD: autoRedirectPacketCallback(handler),
 		RouteAddressSet: func() ([]netip.Prefix, []netip.Prefix, error) {
 			fd, fdErr := handler.RouteAddressSetFileDescriptor()
 			if fdErr != nil {
