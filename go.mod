@@ -61,7 +61,7 @@ require (
 	github.com/sagernet/cronet-go v0.0.1-143.0.7499.109-2.0.20261224172335-e01869dd56bf
 	github.com/sagernet/cronet-go/all v0.0.0-20261224153222-7ea82bd9ec8c
 	github.com/sagernet/fswatch v0.1.3-0.20261206004412-0f3da2cc8c36
-	github.com/sagernet/gliderssh v0.3.4-0.20261023092853-e0cad6d28647
+	github.com/sagernet/gliderssh v0.3.4-0.20261220033922-3c435f70482b
 	github.com/sagernet/netlink v0.0.0-20261125120807-b006b90aa077
 	github.com/sagernet/nftables v0.3.0-mod.4.0.20261114074246-0b310c3e010b
 	github.com/sagernet/quic-go v0.61.0-sing-box-mod.16
