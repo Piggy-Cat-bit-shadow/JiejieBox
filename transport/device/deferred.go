@@ -125,6 +125,11 @@ type deferredDevice struct {
 	// buildStopCtx is cancelled by Close so an admission waiter cannot be held by teardown.
 	buildStopCtx    context.Context
 	buildStopCancel context.CancelFunc
+	// buildLifetime is the protocol owner's lifecycle-scope context. Its cancellation is checked
+	// DIRECTLY at the admission grant handoff: the owner-scoped ctx follows it only through an
+	// asynchronous context.AfterFunc, so a permit granted in that window must still be returned.
+	// Guarded by access and set before demand.
+	buildLifetime context.Context
 	// started records that Start was requested. A build that happens later applies it, in the same
 	// order the endpoint uses (configuration, then Start).
 	started    bool

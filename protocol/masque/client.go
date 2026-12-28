@@ -451,6 +451,12 @@ func (c *ClientEndpoint) Start(stage adapter.StartStage, scope *adapter.Scope) e
 			// (and every rebuild) against the outbound manager's existing C-06 inventory, just
 			// as the WireGuard lazy transport does. A standalone caller with no admission
 			// capability keeps the previous unconstrained behavior.
+			// The lifecycle scope context is handed to the device separately: ownerCtx below
+			// observes it only through the asynchronous AfterFunc, so a permit granted in the
+			// race window must be rejected by the device's direct handoff check.
+			if lifetime, ok := tunnelDevice.(interface{ SetBuildAdmissionLifetime(context.Context) }); ok {
+				lifetime.SetBuildAdmissionLifetime(scope.Context())
+			}
 			installMasqueBuildAdmission(c.ctx, tunnelDevice)
 		}
 		tunnelDevice.SetPacketWriter(c.writePacketBuffers)

@@ -18,6 +18,20 @@ func (d *deferredDevice) SetBuildAdmission(acquire func(context.Context) (func()
 	d.access.Unlock()
 }
 
+// SetBuildAdmissionLifetime installs the protocol owner's lifecycle context. Cancellation of
+// this context is checked synchronously at the admission grant handoff (and also wakes the
+// admission wait), because the owner-scoped ctx reaches the device through an asynchronous
+// AfterFunc: a permit can be granted after the lifecycle context was cancelled but before that
+// callback ran. Set before demand; guarded by access.
+func (d *deferredDevice) SetBuildAdmissionLifetime(ctx context.Context) {
+	if d == nil {
+		return
+	}
+	d.access.Lock()
+	d.buildLifetime = ctx
+	d.access.Unlock()
+}
+
 // acquireBuildAdmission waits for one heavy-build permit if an owner installed the hook. The
 // returned release is idempotent and must run on every exit of the build path. The admission
 // context is cancelled by the caller's ctx or Close; the release itself does not depend on that
@@ -28,6 +42,7 @@ func (d *deferredDevice) acquireBuildAdmission(ctx context.Context) (func(), err
 	d.access.Lock()
 	admission := d.buildAdmission
 	buildStopCtx := d.buildStopCtx
+	buildLifetime := d.buildLifetime
 	d.access.Unlock()
 	if admission == nil {
 		return func() {}, nil
@@ -38,6 +53,11 @@ func (d *deferredDevice) acquireBuildAdmission(ctx context.Context) (func(), err
 	if err := ctx.Err(); err != nil {
 		return nil, err
 	}
+	if buildLifetime != nil {
+		if err := buildLifetime.Err(); err != nil {
+			return nil, err
+		}
+	}
 	if buildStopCtx == nil {
 		buildStopCtx = context.Background()
 	}
@@ -46,10 +66,19 @@ func (d *deferredDevice) acquireBuildAdmission(ctx context.Context) (func(), err
 	}
 	admissionCtx, cancel := context.WithCancel(ctx)
 	stopClose := context.AfterFunc(buildStopCtx, cancel)
+	stopLifetime := func() bool { return false }
+	if buildLifetime != nil {
+		stopLifetime = context.AfterFunc(buildLifetime, cancel)
+	}
 	release, err := admission(admissionCtx)
 	handoffErr := func() error {
 		if buildStopCtx.Err() != nil {
 			return errDeviceClosed
+		}
+		if buildLifetime != nil {
+			if err := buildLifetime.Err(); err != nil {
+				return err
+			}
 		}
 		if ctxErr := ctx.Err(); ctxErr != nil {
 			return ctxErr
@@ -64,6 +93,7 @@ func (d *deferredDevice) acquireBuildAdmission(ctx context.Context) (func(), err
 		err = handoffErr
 	}
 	stopClose()
+	stopLifetime()
 	cancel()
 	if err != nil {
 		if buildStopCtx.Err() != nil {
