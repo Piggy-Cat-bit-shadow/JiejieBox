@@ -26,7 +26,7 @@
 | `github.com/sagernet/sing-openconnect` | `e9d7982ee7ab` | `v0.1.1-0.20261228125357-e9d7982ee7ab`；2026-12-28 B239保持alive stalled-write DPD（owner fork 分支 `v171/b239-openconnect-dpd`，父官方pin `af1e0fb9e9c7`，保留五个pin-only提交）：canonical `89c742e08215` CSTP/GPST/PPP 写截止时间与已收数据重置，CSTP/GPST真实TLS net.Pipe停滞写超时测试。独立r244 scoped PASS（exact deps临时外部modfile caveat）及固定Codex batch73B Technical PASS；root/test replace消费该pin，无live VPN/设备，未Release。 |
 | `github.com/sagernet/cronet-go` | `c04c832660c6` | 2026-12-27 M-10 Go-only 修复：root replace `v0.0.1-143.0.7499.109-2.0.20261226232802-c04c832660c6`；cronet-go fork go=`c04c832660c645a7a8a4d66275af29b4339d628d`；当前工作树非发布消费。 |
 | `github.com/sagernet/cronet-go/all` | `c04c832660c6` | 2026-12-27 同 fork go commit `c04c832660c645a7a8a4d66275af29b4339d628d`；all replace `v0.0.0-20261226232802-c04c832660c6`；其 go.mod 仍指 root e01869dd56bf、29 native lib pins 未变。 |
-| `clients/desktop` | `a315bd9a7fcdaba59d47a8f99e092af33917bf13` | 2026-12-29 B267**未发布候选**（parent pinned15ba）：只将nested dashboard gitlink 1822→a342，消费canonical c586工具栏菜单no-drag一行CSS修复；可复现host-static检查及r262/r247独立源码复核PASS；无前端构建/Electron指针运行证据，固定Codex审核与前门禁尚未通过。 |
+| `clients/desktop` | `d4d6e35769030044675d3dcd44c48e58fb9a098c` | 2026-12-29 B217 round2**未发布候选**（父已审核B267 a315；含两重放等价3cf3+002011）：加入canonical2ac session-created拼写检查字典下载守卫，提取到src/main/spellchecker.ts并由index.ts调用+无Electron stub测试；保留dashboard gitlink a342；相对a315仅3文件+52。作者host headless87/87 PASS且r227独立host/source PASS；无Electron运行/字典网络实测，typecheck残余99无关错误零候选文件；固定Codex尚未审，未Release。 |
 
 `nested`候选：`clients/desktop/dashboard` = `a342eae3f28571ff39c9397724b21e55114fcaa9`（pinned1822+canonical c586一行CSS；host-static验证`.toolbar :global(.menu)`进入`-webkit-app-region:no-drag`组且ui.tsx菜单节点为消费者）。这是B267候选，非发布pin、未计COVERED。
 
