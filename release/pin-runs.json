@@ -3444,21 +3444,21 @@
       "repo": "Piggy-Cat-bit-shadow/sing-box-for-desktop",
       "branch": "main",
       "tip": "15ba7327a6613eb646ff8fbdf17a89bee9d26e26",
-      "pin": "15ba7327a661",
-      "relation": "identical",
+      "pin": "a315bd9a7fcd",
+      "relation": "ahead",
       "policy": "report",
-      "observed_at": "2026-12-21",
-      "note": "2026-12-21 release gate: Desktop main 15ba7327 consumes dashboard 1822 and fixes electron-builder NSIS launcher/cross-spawn quoting plus child exit status; nested pin stays1822."
+      "observed_at": "2026-12-29",
+      "note": "2026-12-29 B267 candidate on branch v171/b267-desktop-pointer-shell: pin a315bd9a7fcdaba59d47a8f99e092af33917bf13 parent15ba changes only nested dashboard gitlink1822cfc4f591 -> a342eae3f285. Dashboard candidate is direct child pinned1822 adding canonical c586 one-line .toolbar :global(.menu), no-drag. Reproducible host-static dashboard+desktop checks exit0 and independent r262/r247 source PASS; observed main tip remains15ba. No node_modules/frontend build/Electron pointer runtime; fixed Codex pending, not release."
     },
     {
       "repo": "Piggy-Cat-bit-shadow/sing-box-dashboard",
       "branch": "main",
       "tip": "1822cfc4f5911b81861cf85c1504de882c919b0f",
-      "pin": "1822cfc4f591",
-      "relation": "identical",
+      "pin": "a342eae3f285",
+      "relation": "ahead",
       "policy": "report",
-      "observed_at": "2026-12-21",
-      "note": "2026-12-21 r25 alignment: Dashboard main 1822cfc4f591 (parent 3b6d4eea) is workflow-only, aligning standalone CI/deploy SHELL_SHA eb2dbf8 -> 55e2f960; local frozen install/generate/lint/lint:css/140 tests/build PASS; consumed by Desktop 959c23c0cc3b."
+      "observed_at": "2026-12-29",
+      "note": "2026-12-29 B267 candidate on branch v171/b267-dashboard-pointer-css: a342eae3f28571ff39c9397724b21e55114fcaa9 parent pinned1822, one file CSS +1 adds .toolbar :global(.menu), to no-drag group. UI toolbar/popover/submenu consumer wiring and canonical c586 same selector verified host-static; independent r262 product PASS and evidence-script reproducibility blocker cleared. Observed main tip remains1822; no frontend build/Electron pointer runtime; fixed Codex pending, not release."
     },
     {
       "repo": "Piggy-Cat-bit-shadow/sing-openconnect",

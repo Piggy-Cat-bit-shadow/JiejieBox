@@ -187,7 +187,7 @@
       "slug": "Piggy-Cat-bit-shadow/sing-box-for-desktop",
       "branch": "main",
       "policy": "report",
-      "note": "Windows client and installer. `report` policy: a pin behind the branch tip is recorded, never fatal. 2026-12-21 v0.1.66 consumes Desktop 15ba7327a661 (via 959c23c0cc3b): nested dashboard pin 1822cfc4f591 (workflow-only shared shell alignment); NSIS packaging now invokes real makensis.exe directly and propagates subprocess failures (fixes cross-spawn quote error, previously hidden by a green packaging status). Final 1d022 Windows build audit 50772446156 + runtime audits 50775887226/50775938189 passed; Dashboard standalone local lint/css/140 tests/build and remote Deploy 50716818016@1822 passed (GitHub fork auto push/PR CI did not run). Electron real window not verified."
+      "note": "Windows client and installer. `report` policy: a pin behind the branch tip is recorded, never fatal. 2026-12-29 B267 candidate advances clients/desktop 15ba7327a661 -> a315bd9a7fcdaba59d47a8f99e092af33917bf13 (parent15ba), only nested dashboard gitlink1822cfc4f591 -> a342eae3f285. a342 is pinned1822 plus canonical c586 one-line CSS adding `.toolbar :global(.menu),` to the existing no-drag selector group. Reproducible host-static checks pass (baseline false, candidate true, styles.toolbar/global menu popover and submenu consumers, canonical one-line match); independent r262/r247 source PASS. No frontend toolchain/Electron pointer runtime; fixed Codex pending, not release. Historical v0.1.66 15ba evidence retained below. Historical v0.1.66: consumes Desktop15ba via959c23 and NSIS fixes; 1d022 Windows build audit50772446156 + runtime50775887226/50775938189; Dashboard1822 local lint/css/140 tests/build; Electron real window not verified."
     }
   ],
   "nested": [
@@ -197,7 +197,7 @@
       "slug": "Piggy-Cat-bit-shadow/sing-box-dashboard",
       "branch": "main",
       "policy": "report",
-      "note": "The web UI embedded in the Desktop client. Its pin lives in the Desktop repository, so a lag is reported here and fixed there first. 2026-12-21 r25: 1822cfc4f591b81861cf85c1504de882c919b0f is recorded in Desktop 15ba7327a661 and in source-lock nested.pinned; the workflow-only commit aligns standalone CI/deploy shared shell pin 55e2f960."
+      "note": "The web UI embedded in the Desktop client. Its pin lives in the Desktop repository, so a lag is reported here and fixed there first. 2026-12-29 B267 candidate: nested dashboard pin a342eae3f28571ff39c9397724b21e55114fcaa9 (direct child pinned1822) is consumed by Desktop a315bd9a7fcd and carries canonical c586 one-line CSS no-drag fix for toolbar menu popover/submenu nodes. Host-static checks and r262/r247 source review PASS; no frontend build/Electron runtime, fixed Codex pending, not release. Historical 2026-12-21 r25: 1822cfc4f591 is recorded in Desktop15ba and source-lock nested.pinned; workflow-only shared-shell alignment."
     }
   ],
   "upstream_mirrors": [
