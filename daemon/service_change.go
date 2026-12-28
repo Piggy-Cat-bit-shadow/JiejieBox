@@ -158,6 +158,25 @@ type ServiceChangeReport struct {
 	CleanupFailures []ServiceCleanupFailure `json:"cleanupFailures,omitempty"`
 }
 
+// HasRunningService reports whether the serialized apply outcome leaves a Box running.
+//
+// The returned error alone cannot answer this: a refused reload can retain the running service,
+// while an interrupted start returns without an error and leaves nothing running.
+func (r *ServiceChangeReport) HasRunningService() bool {
+	if r == nil || r.Status == ServiceChangeStatusInterrupted {
+		return false
+	}
+	switch r.Status {
+	case ServiceChangeStatusStarted, ServiceChangeStatusUnchanged, ServiceChangeStatusAppliedLive,
+		ServiceChangeStatusRestarted, ServiceChangeStatusRecovered:
+		return true
+	case ServiceChangeStatusFailed:
+		return r.Retained
+	default:
+		return r.Retained || r.InstanceID != ""
+	}
+}
+
 // ServiceCleanupFailure identifies one teardown error by the instance it belonged to. It is
 // additive and optional in ServiceChangeReport so old JSON consumers keep their status/error view.
 type ServiceCleanupFailure struct {

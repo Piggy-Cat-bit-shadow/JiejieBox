@@ -71,9 +71,13 @@ type CommandServer struct {
 	// independent sleep. See NetworkManager.SystemResumed.
 	sleepEpisode atomic.Uint64
 	leakCheck    leakcheck.Check
-	// serviceStarted records the outcome of the most recent service start attempt so Close can
-	// distinguish an ordinary stop from a start failure.
+	// serviceStarted records whether the most recent serialized apply outcome leaves a Box
+	// running, so Close can distinguish an ordinary stop from a start failure. It is not derived
+	// from the returned error: a retained failure is still running and an interrupted start is not.
 	serviceStarted atomic.Bool
+	// closeOnce makes Close idempotent and safe to call concurrently, including the outer leak
+	// check's non-atomic Finish and the socket-ownership cleanup.
+	closeOnce sync.Once
 }
 
 type CommandServerHandler interface {
@@ -446,29 +450,31 @@ func (s *CommandServer) serve(listener net.Listener) {
 }
 
 func (s *CommandServer) Close() {
-	s.cancelPendingApplies()
-	if s.grpcServer != nil {
-		s.grpcServer.Stop()
-	}
-	common.Close(s.listener)
-	// The path is free once the listener is closed, so the ownership lock can go. Releasing it earlier
-	// would let another instance bind while this one still accepts on the old inode.
-	unlockCommandSocketPath(s.socketLock)
-	s.socketLock = nil
-	// Close is the process-local shutdown, so it owns the Box as well as the subscribers. The
-	// separate CloseService RPC is the ordered path a client uses while the transport is alive;
-	// an embedder that tears the transport down first must not leave the Box running merely
-	// because it did not issue one last RPC. CloseService is idempotent and reuses the same
-	// lifecycle lock, so the ordered path and this one cannot race into a double close.
-	_ = s.CloseService()
-	s.StartedService.Close()
-	s.oomRecorder.Close()
-	s.powerManager.Close()
-	reason := leakcheck.ReasonStop
-	if !s.serviceStarted.Load() {
-		reason = leakcheck.ReasonStartError
-	}
-	s.leakCheck.Finish(reason, NewLeakReporter)
+	s.closeOnce.Do(func() {
+		s.cancelPendingApplies()
+		if s.grpcServer != nil {
+			s.grpcServer.Stop()
+		}
+		common.Close(s.listener)
+		// The path is free once the listener is closed, so the ownership lock can go. Releasing it earlier
+		// would let another instance bind while this one still accepts on the old inode.
+		unlockCommandSocketPath(s.socketLock)
+		s.socketLock = nil
+		// Close is the process-local shutdown, so it owns the Box as well as the subscribers. The
+		// separate CloseService RPC is the ordered path a client uses while the transport is alive;
+		// an embedder that tears the transport down first must not leave the Box running merely
+		// because it did not issue one last RPC. CloseService is idempotent and reuses the same
+		// lifecycle lock, so the ordered path and this one cannot race into a double close.
+		_ = s.CloseService()
+		s.StartedService.Close()
+		s.oomRecorder.Close()
+		s.powerManager.Close()
+		reason := leakcheck.ReasonStop
+		if !s.serviceStarted.Load() {
+			reason = leakcheck.ReasonStartError
+		}
+		s.leakCheck.Finish(reason, NewLeakReporter)
+	})
 }
 
 type OverrideOptions struct {
@@ -639,7 +645,7 @@ func (s *CommandServer) applyServiceChange(ctx context.Context, requestID string
 		ExcludePackage:  options.ExcludePackage,
 		LoopbackAddress: parseLoopbackAddresses(options.LoopbackAddress),
 	})
-	s.serviceStarted.Store(err == nil)
+	s.serviceStarted.Store(report.HasRunningService())
 	s.retireTunnelGenerationAfterApply(report, previousDevice)
 	if err != nil {
 		// The report is returned with the error: a failed attempt still has a state worth

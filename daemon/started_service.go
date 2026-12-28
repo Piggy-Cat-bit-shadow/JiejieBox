@@ -905,7 +905,7 @@ func (s *StartedService) applyServiceChange(ctx context.Context, requestID strin
 	if s.newLeakReporter != nil {
 		s.leakCheck.Start()
 		defer func() {
-			if returnErr != nil || (report != nil && report.Status == ServiceChangeStatusInterrupted) {
+			if !report.HasRunningService() {
 				s.leakCheck.Finish(leakcheck.ReasonStartError, s.newLeakReporter)
 			}
 		}()
