@@ -11,7 +11,7 @@ is refused mechanically instead of being trusted.
 | --- | --- |
 | Range base (F0) | `fcb5e9cd7eff1c0db45843c2e446783df2f7683e` |
 | Upstream (U0) | `d1abdf6e6d0561fc3d7f78062ae9ed26a06d3a1b` |
-| Product tip judged | `d2b78e889c260dbe117dd2b04abb225c393ec30a` |
+| Product tip judged | `e7ef0dd22e45ec584961c67036eb69f8fc2ec98f` |
 | Non-merge commits in range | `168` |
 
 The guard cross-checks `--range-base` and `--upstream` against these two rows, so a
@@ -59,15 +59,19 @@ retained. `CONTENT-COMPLETE` stays `NO`.
 > with the fork pin 52f77ecdaf9a (consumed at a19a448cc9) and the four upstream go.sum lines
 > are replaced by fork module sums; its tree count is added 2/6 present and removed 6/6 gone,
 > so it is DEFERRED-PIN-CHAIN rather than MATCHED-H. All other rows remain as previously measured.
+>
+> **2026-12-28 re-measure at corrected candidate `e7ef0dd22e45ec584961c67036eb69f8fc2ec98f`** (B246 continuation fix + B247 F-Droid test; after published testing54c): MATCHED-H 22, MATCHED-R 13,
+> RE-LANDED-PARTIAL 30, FORK-KEPT 1, DEFERRED-PIN-CHAIN 28, UNVERIFIED 74;
+> **CONTENT-COMPLETE remains NO.** Only `abf484da11` changes: root and test go.mod still carry the upstream tailscale require, but both modules now replace tailscale with fork pin 8b84cd1404c8 (v1.106.3-sing-box-1.15-mod.1.0.20261227071001-8b84cd1404c8, consumed by B245) and the old official go.sum lines are gone replaced by fork sums; its tree count is added 2/6 present, removed 6/6 gone, so it is DEFERRED-PIN-CHAIN rather than MATCHED-H. All other manual rows remain as previously recorded.
 
 ## Summary
 
 | Category | Count |
 | --- | --- |
-| `MATCHED-H` | 23 |
+| `MATCHED-H` | 22 |
 | `MATCHED-R` | 13 |
 | `RE-LANDED-PARTIAL` | 30 |
-| `DEFERRED-PIN-CHAIN` | 27 |
+| `DEFERRED-PIN-CHAIN` | 28 |
 | `FORK-KEPT` | 1 |
 | `UNVERIFIED` | 74 |
 
@@ -196,7 +200,7 @@ the summary is a census of categories, and an extra row would be read as a categ
 | `cfed9dcde812325c294ea739b00cb9516a313998` | Complete LazyConn handshakes and remove internal timeouts in ShadowTLS, Snell and VMess | `DEFERRED-PIN-CHAIN` | DEFERRED-PIN-CHAIN: dependency manifests `go.mod`, `go.sum`, `test/go.mod` @69b8b50bed; the pinned revision this commit asks for is not what the tree resolves; moving the pin chain is a separate authorised round; resume when the fork's dependency forks are released at that revision |
 | `e19c39fde3ccd9adfc36f365c8a3a07f1bc9e7c2` | Remove speculative cipher probing from Shadowsocks2 | `DEFERRED-PIN-CHAIN` | DEFERRED-PIN-CHAIN: dependency manifests `go.mod`, `go.sum`, `test/go.mod`, `test/go.sum` @633b8efd29; added 2/6 present, removed 6/6 gone; root and test go.mod still require sing-shadowsocks2 v0.2.2-0.20261130040933-46f0d2cda3d6, but both go.sum hashes are gone and both modules replace github.com/sagernet/sing-shadowsocks2 with github.com/Piggy-Cat-bit-shadow/sing-shadowsocks2 v0.0.0-20261220220941-0683bfcbab71 (pin consumed at 3cc2887c8a); resume by verifying the fix at that resolved fork revision rather than restoring the old upstream hash; pid=2e4ffe07ee39 |
 | `46541db655c13f1166d5e93783c82ffd0bcc4881` | Fix edge rotation and stream handling in Cloudflared | `DEFERRED-PIN-CHAIN` | DEFERRED-PIN-CHAIN: dependency manifests `go.mod`, `go.sum`, `test/go.mod`, `test/go.sum` @e940d8b444; 0/6 added lines present (the requested sing-cloudflared v0.1.4-0.20261130041832-2a193a6e353e is absent), 6/6 removed lines gone; the tree resolves github.com/sagernet/sing-cloudflared v0.1.4-0.20261215151234-52a3a5dde868, absorbed at e3d53fc639; resume by verifying the fix at that resolved revision; pid=5343914e93f2 |
-| `abf484da110f594614221e4fe52b0a550796e08b` | Update tailscale to v1.106.3 | `MATCHED-H` | REWRITTEN-EQUIVALENT: added 6/6 present, removed 6/6 gone on `go.mod`, `go.sum`, `test/go.mod` @69b8b50bed; rewrite=0795f37f90; fork=none; pid=09ac72154fde; anchor=`go.mod`|`github.com/sagernet/tailscale v1.106.3-sing-box-1.15-mod.1`; actual consumption verified 2026-12-15: go list -m in root and test modules resolves github.com/sagernet/tailscale v1.106.3-sing-box-1.15-mod.1 (no pending pin chain) |
+| `abf484da110f594614221e4fe52b0a550796e08b` | Update tailscale to v1.106.3 | `DEFERRED-PIN-CHAIN` | DEFERRED-PIN-CHAIN: dependency manifests `go.mod`, `go.sum`, `test/go.mod` @e7ef0dd22e; added 2/6 present, removed 6/6 gone; root and test go.mod still require github.com/sagernet/tailscale v1.106.3-sing-box-1.15-mod.1 but both modules now replace github.com/sagernet/tailscale with fork github.com/Piggy-Cat-bit-shadow/tailscale v1.106.3-sing-box-1.15-mod.1.0.20261227071001-8b84cd1404c8 (owner branch v171/b245-tailscale-emptyhost, consumed at testing54c by B245 batch75), and the old official go.sum lines are gone replaced by fork module sums; resume by verifying the tailscale update behaviour at the resolved fork revision rather than restoring the stale upstream pin; pid=09ac72154fde |
 | `f3a32ff6f9aa8f0e0ce7a14c9af4cc8c1375d308` | Fix HTTP/2 client connection initialization and reservation release | `RE-LANDED-PARTIAL` | RE-LANDED-PARTIAL: carried 6/13 lines of this commit on `transport/http/client_h2_wrap.go`; landed-via=c97ae25b67e; the upstream counterpart this content came from is row 28 of the Counterparts table; 6 added lines not in the tree |
 | `8d494f1977ad4e6fba78a7e2181ff278db4f5a67` | Add Tailscale reauthentication | `RE-LANDED-PARTIAL` | RE-LANDED-PARTIAL: carried 622/1044 lines of this commit on `adapter/tailscale.go`, `cmd/sing-box/cmd_api_tailscale_reauthenticate.go`, `daemon/started_service.go`; landed-via=c97ae25b67e; the upstream counterpart this content came from is row 29 of the Counterparts table; 408 added lines not in the tree |
 | `80b02f678efc8c6d495de21f4c9e3a237c19a633` | Apply UDP socket buffer size to inbound listeners | `MATCHED-H` | REWRITTEN-EQUIVALENT: added 1/1 present, removed 0/0 gone on `common/listener/listener_udp.go` @69b8b50bed; rewrite=2a4ce7dd62; fork=none; pid=1c826b9cc5ee; anchor=`common/listener/listener_udp.go`|`listenConfig.Control = control.Append(listenConfig.Control, control.UDPSocketBuffer(UDPSocketBufferSize()))` |
