@@ -172,8 +172,8 @@ func TestFFIJSONKeepsForkTagContract(t *testing.T) {
 	if config.Version != 2 || config.Name != "Libbox" || config.Package != "." {
 		t.Fatalf("unexpected ffi.json identity: version=%d name=%q package=%q", config.Version, config.Name, config.Package)
 	}
-	if !slices.Equal(config.Exclude, []string{"OOMRecorderOptions", "PowerReportOptions"}) {
-		t.Fatalf("exclude = %v, want the two unsupported option types", config.Exclude)
+	if !slices.Equal(config.Exclude, []string{"NewLeakReporter", "OOMRecorderOptions", "PowerReportOptions"}) {
+		t.Fatalf("exclude = %v, want the unsupported option types and leak reporter factory", config.Exclude)
 	}
 	base := config.Build.Tags
 	for _, required := range []string{
