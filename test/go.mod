@@ -16,7 +16,7 @@ require (
 	github.com/miekg/dns v1.1.72
 	github.com/opencontainers/image-spec v1.1.0
 	github.com/sagernet/quic-go v0.61.0-sing-box-mod.16
-	github.com/sagernet/sing v0.9.7-0.20261215065026-5380e42d66c5
+	github.com/sagernet/sing v0.9.7-0.20261221041315-4600cb2a55be
 	github.com/sagernet/sing-anytls v0.0.0-20261130041010-3d7db6ab4eb1
 	github.com/sagernet/sing-ikev2 v0.0.0-20261217042009-10b5bf01520b
 	github.com/sagernet/sing-openvpn v0.1.1-0.20261217042010-ab47cee6201b
@@ -169,7 +169,7 @@ require (
 	github.com/sagernet/sing-mux v0.3.10-0.20261130041448-9cdc0254e52b // indirect
 	github.com/sagernet/sing-openconnect v0.1.1-0.20261217090410-af1e0fb9e9c7 // indirect
 	github.com/sagernet/sing-shadowtls v0.2.2-0.20261130041900-48a23e99c5db // indirect
-	github.com/sagernet/sing-snell v0.0.0-20261130040758-408285b2f496 // indirect
+	github.com/sagernet/sing-snell v0.0.0-20261222102955-6be4ed9421fb // indirect
 	github.com/sagernet/sing-usbip v0.0.0-20261215065319-9b98aa2e5327 // indirect
 	github.com/sagernet/sing-vmess v0.2.9-0.20261215040148-b26a184b5b73 // indirect
 	github.com/sagernet/smux v1.5.50-sing-box-mod.1 // indirect
