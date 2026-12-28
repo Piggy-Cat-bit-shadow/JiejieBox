@@ -1446,8 +1446,10 @@ func (s *Box) close() error {
 	s.statusView.Disconnect()
 	viewElapsed := time.Since(closeStarted)
 	pauseStarted := time.Now()
-	// The governor is closed first and its callback unregistered, so no lifecycle event can arrive
-	// while the scope is tearing down components that would have asked it what to do.
+	// The callback is unregistered first and the governor closed below. Snapshot-based pause
+	// dispatch means Unregister does not wait for a callback that was already captured: an
+	// in-flight callback may still overlap governor Close. That overlap is why the governor's
+	// methods must remain closed-aware; Unregister is not a dispatch fence.
 	if s.pauseManager != nil && s.pauseCallback != nil {
 		s.pauseManager.UnregisterCallback(s.pauseCallback)
 		s.pauseCallback = nil
