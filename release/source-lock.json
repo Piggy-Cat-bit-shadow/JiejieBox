@@ -136,6 +136,12 @@
       "pinned": "c04c832660c6",
       "target": "github.com/Piggy-Cat-bit-shadow/cronet-go/all",
       "version": "v0.0.0-20261226232802-c04c832660c6"
+    },
+    {
+      "module": "github.com/sagernet/sing-openconnect",
+      "pinned": "e9d7982ee7ab",
+      "target": "github.com/Piggy-Cat-bit-shadow/sing-openconnect",
+      "version": "v0.1.1-0.20261228125357-e9d7982ee7ab"
     }
   ],
   "nested": [

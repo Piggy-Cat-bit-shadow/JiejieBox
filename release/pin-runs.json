@@ -3459,6 +3459,16 @@
       "policy": "report",
       "observed_at": "2026-12-21",
       "note": "2026-12-21 r25 alignment: Dashboard main 1822cfc4f591 (parent 3b6d4eea) is workflow-only, aligning standalone CI/deploy SHELL_SHA eb2dbf8 -> 55e2f960; local frozen install/generate/lint/lint:css/140 tests/build PASS; consumed by Desktop 959c23c0cc3b."
+    },
+    {
+      "repo": "Piggy-Cat-bit-shadow/sing-openconnect",
+      "branch": "v171/b239-openconnect-dpd",
+      "tip": "e9d7982ee7abdc8a0e7fa0d113acf7ce4c377bf3",
+      "pin": "e9d7982ee7ab",
+      "relation": "identical",
+      "policy": "update",
+      "observed_at": "2026-12-28",
+      "note": "2026-12-28 B239 sing-openconnect first fork replace for previously upstream-only module: owner fork branch v171/b239-openconnect-dpd tip/pin e9d7982e, child of exact upstream pin af1e0fb9 with five pin-only commits preserved; canonical 89c742e CSTP/GPST stalled-write DPD timeout patch exact plus real TLS net.Pipe tests. Release/source-lock frozen row added after Codex pre-limit review noted missing record; root/test replace and sums verified. Scoped independent PASS with two unrelated compression modules substituted in temp external modfile; exact deps CI pending. No live VPN/device/release."
     }
   ],
   "not_covered": [
