@@ -265,3 +265,51 @@ func (r *oneByteReader) Read(p []byte) (int, error) {
 	r.pos++
 	return 1, nil
 }
+
+// TestReaderReplaceableWaitsForTrailingPadding pins the last frame's padding
+// as part of the frame layer. The eighth header is already counted when its
+// payload has been returned; the layer is still required until that frame's
+// trailing padding is skipped, or replacing the reader exposes zero padding
+// bytes as application data.
+func TestReaderReplaceableWaitsForTrailingPadding(t *testing.T) {
+	const trailingPadding = 4
+
+	var stream bytes.Buffer
+	writer := &paddingConn{
+		enabled:     true,
+		paddingSize: func() int { return trailingPadding },
+	}
+	for index := range paddingCount {
+		_, err := writer.writeChunked(&stream, []byte{byte('a' + index)})
+		require.NoError(t, err)
+	}
+	stream.WriteString("raw-tail")
+
+	reader := &paddingConn{enabled: true}
+	out := make([]byte, 64)
+	for index := range paddingCount {
+		n, err := reader.readWithPadding(&stream, out)
+		require.NoError(t, err)
+		require.Equal(t, []byte{byte('a' + index)}, out[:n])
+		if index < paddingCount-1 {
+			require.False(t, reader.readerReplaceable())
+		}
+	}
+	require.Equal(t, paddingCount, reader.readPadding)
+	require.Equal(t, trailingPadding, reader.paddingRemaining)
+	require.False(t, reader.readerReplaceable(),
+		"the eighth header is counted but its trailing padding is still unread")
+
+	n, err := reader.readWithPadding(&stream, out)
+	require.NoError(t, err)
+	require.Equal(t, []byte("raw-tail"), out[:n],
+		"consuming the trailing padding must leave only the raw tail")
+	require.Zero(t, reader.paddingRemaining)
+	require.True(t, reader.readerReplaceable(),
+		"the padding layer is replaceable only after the trailing padding is consumed")
+
+	require.True(t, (&paddingConn{enabled: true, readPadding: paddingCount}).readerReplaceable(),
+		"the window end without trailing padding remains replaceable")
+	require.True(t, (&paddingConn{enabled: false, paddingRemaining: trailingPadding}).readerReplaceable(),
+		"unpadded plain connections remain replaceable regardless of paddingRemaining")
+}

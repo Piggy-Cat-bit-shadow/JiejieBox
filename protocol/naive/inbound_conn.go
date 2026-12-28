@@ -365,7 +365,7 @@ func (p *paddingConn) writerMTU() int {
 // window, and an unpadded connection is replaceable immediately because there is
 // no frame layer at all.
 func (p *paddingConn) readerReplaceable() bool {
-	return !p.enabled || p.readPadding == paddingCount
+	return !p.enabled || (p.readPadding == paddingCount && p.paddingRemaining == 0)
 }
 
 func (p *paddingConn) writerReplaceable() bool {
