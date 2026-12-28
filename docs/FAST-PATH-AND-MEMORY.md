@@ -142,6 +142,8 @@ flowchart TD
 
 DNS cache 使用至少 512 KiB 的有效回收量子：Triggered 带内的小 cache 一次请求到目标，不再按每次减半的几何序列连续执行多次；超过触发线时至少请求该量子，同时不超过当前 cache。预算限制保留在 owner 内，只有离开 Triggered 才恢复，因此业务重查不能在同一压力期内立即把刚收回的 cache 长回来。Flow 的 `ObjectRetired`、copy owner 归还与 disposal 是实际生命周期事实，`ActualReleasedBytes=0` 时不会给 MemoryDirector 增加 credited bytes；随后 linked retest 是 footprint 观测，不等于物理页已归还，也不作为释放收益。
 
+Flow 主动退役另有一条只约束 `RetireFlow` 候选的最小间隔：`SettleWindow` 保持默认 2 秒及原有 release-pending/page-pending 全 kind 共享结算语义，`MemoryDirectorConfig.FlowRetireInterval` 默认 15 秒（零/负值归一默认，正值可覆盖）。只有 planner 应用了已接受的 Flow 回执（`Executed && ObjectRetired`，含仍有 copy owner 的 release-pending 与无 copy owner 的 page-pending 两种形式）才以回执 `ReceivedAt`（无时间戳的旧/手写回执用 `obs.At`）为锚起算；2 秒共享结算结束后 DNS/TUN/ordinary 等仍可选，仅 Flow 候选在 `obs.At < acceptedAt+15s` 时以 `flow-retire-cadence` 拒绝/等待，`obs.At >= acceptedAt+15s` 才恢复资格。该 hold 独立于共享 settle，跨 Normal 下落/重入与无关 generation/policy/budget 变化保留，不因重复、迟到、失败、抢占、超时、取消或低收益回执起算；Flow return/retest 门和既有 owner 授权/退避仍先于且独立于它。15 秒是共享观察时钟上的最小间隔，不是新 timer 或精确唤醒保证；常规/紧急轮询、压力阈值、GC 与其它回收路径不变。host 伪时钟回归只证明策略边界，不代表真机内存或干预频率收益。
+
 TUN 控制只在 Go engine 的 safe point 执行。成功 trim 清空回收前的读窗口需求，只允许 trim 后新读到的帧增长批次；Critical 压力的 trim 在同一条 directive 中冻结后续读增长，离开 Triggered、停止或旧代退休时按 owner generation 解冻。它不关闭活跃流、不丢弃已接收的 packet，也不解除其它平台策略；压力期的读吞吐可能受限，这是局部内存守住的明确代价。逻辑槽/缓冲/slab 容量不等于 allocator backing bytes 或 OS 已归还页，后两者不可测时保持未知。TUN 引擎异常退出、Close、撤销许可、旧 generation 回执与有界的回执历史见 [Power Report v2 契约](internal/power-report-v2.md) 和 `service/oomkiller`、`adapter/tun_memory*.go`。
 
 ### 报告开关、容量与危机诊断

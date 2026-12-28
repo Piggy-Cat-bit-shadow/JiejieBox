@@ -612,6 +612,15 @@ type MemoryDirectorConfig struct {
 	// SettleWindow is the bounded settlement window opened by release-pending or
 	// page-pending receipts.
 	SettleWindow time.Duration
+	// FlowRetireInterval is the minimum interval after an accepted retire-flow receipt
+	// (Executed && ObjectRetired) before another retire-flow action may be selected.
+	// It is anchored at the receipt's ReceivedAt acceptance timestamp (or the applying
+	// observation when legacy/manual receipts have no timestamp) and is separate from
+	// SettleWindow: the global settlement window still runs first, then only retire-flow
+	// candidates remain blocked until this interval ends. Other resource kinds are not
+	// throttled. The interval persists across Normal phases and unrelated synthetic
+	// resource-generation changes; Normal already forbids retire-flow by permission.
+	FlowRetireInterval time.Duration
 }
 
 const (
@@ -622,6 +631,7 @@ const (
 	memoryDirectorDefaultLowYieldMaxAttempts = 2
 	memoryDirectorDefaultActionTimeout       = 30 * time.Second
 	memoryDirectorDefaultSettleWindow        = 2 * time.Second
+	memoryDirectorDefaultFlowRetireInterval  = 15 * time.Second
 )
 
 func (c MemoryDirectorConfig) normalized() MemoryDirectorConfig {
@@ -645,6 +655,9 @@ func (c MemoryDirectorConfig) normalized() MemoryDirectorConfig {
 	}
 	if c.SettleWindow <= 0 {
 		c.SettleWindow = memoryDirectorDefaultSettleWindow
+	}
+	if c.FlowRetireInterval <= 0 {
+		c.FlowRetireInterval = memoryDirectorDefaultFlowRetireInterval
 	}
 	return c
 }
@@ -760,6 +773,10 @@ type MemoryDirectorPlanner struct {
 	expired []memoryDirectorExpiredAction
 
 	settle memoryDirectorSettle
+	// flowRetireNotBefore is the planner-wide end of the accepted retire-flow cadence.
+	// It is independent of the pressure level and synthetic resource generation, so a
+	// Normal dip or generation change cannot reopen continuous Flow retirement early.
+	flowRetireNotBefore time.Time
 
 	attempts  []memoryDirectorAttempt
 	estimates []memoryDirectorEstimate
@@ -1248,6 +1265,7 @@ func (p *MemoryDirectorPlanner) Next(obs MemoryDirectorObs, candidates []MemoryD
 	}
 	eligible := make([]eligibleCandidate, 0, len(candidates))
 	var invalid, unavailable, staleGeneration, notPermitted, groupBlocked, exhausted, cooling int
+	var flowRetireCadence int
 	var earliestCooldown time.Time
 	reject := func(candidate MemoryDirectorCandidate, reason string, cooldownUntil time.Time) {
 		decision.Rejected = append(decision.Rejected, MemoryDirectorRejectedCandidate{
@@ -1282,6 +1300,14 @@ func (p *MemoryDirectorPlanner) Next(obs MemoryDirectorObs, candidates []MemoryD
 		if !MemoryDirectorKindPermitted(obs.Level, candidate.Kind) {
 			notPermitted++
 			reject(candidate, "not-permitted", time.Time{})
+			continue
+		}
+		if candidate.Kind == MemoryDirectorKindRetireFlow && !p.flowRetireNotBefore.IsZero() && obs.At.Before(p.flowRetireNotBefore) {
+			flowRetireCadence++
+			reject(candidate, "flow-retire-cadence", p.flowRetireNotBefore)
+			if earliestCooldown.IsZero() || p.flowRetireNotBefore.Before(earliestCooldown) {
+				earliestCooldown = p.flowRetireNotBefore
+			}
 			continue
 		}
 		if p.groupIsBlocked(candidate) {
@@ -1335,9 +1361,9 @@ func (p *MemoryDirectorPlanner) Next(obs MemoryDirectorObs, candidates []MemoryD
 			decision.Reason = fmt.Sprintf("no candidate offered at footprint %d B, level %s: a footprint drop or idle change is not a candidate action", obs.FootprintBytes, obs.Level)
 			return decision
 		}
-		decision.Reason = fmt.Sprintf("no usable candidate (%d offered at footprint %d B, level %s): invalid=%d unavailable=%d stale-generation=%d not-permitted=%d shared-group-uncertain=%d low-yield-exhausted=%d cooling-down=%d",
-			len(candidates), obs.FootprintBytes, obs.Level, invalid, unavailable, staleGeneration, notPermitted, groupBlocked, exhausted, cooling)
-		if cooling > 0 && !earliestCooldown.IsZero() {
+		decision.Reason = fmt.Sprintf("no usable candidate (%d offered at footprint %d B, level %s): invalid=%d unavailable=%d stale-generation=%d not-permitted=%d shared-group-uncertain=%d low-yield-exhausted=%d cooling-down=%d flow-retire-cadence=%d",
+			len(candidates), obs.FootprintBytes, obs.Level, invalid, unavailable, staleGeneration, notPermitted, groupBlocked, exhausted, cooling, flowRetireCadence)
+		if (cooling > 0 || flowRetireCadence > 0) && !earliestCooldown.IsZero() {
 			decision.Kind = MemoryDirectorDecisionWait
 			decision.DeadlineSignal = MemoryDirectorSignalCooldown
 			decision.WaitUntil = earliestCooldown
@@ -1586,6 +1612,7 @@ func (p *MemoryDirectorPlanner) applyReceipt(receipt MemoryDirectorReceipt, obse
 
 	switch {
 	case wait == MemoryDirectorWaitReleasePending:
+		p.recordFlowRetireCadence(action, receipt, now)
 		until := now.Add(p.Config.SettleWindow)
 		p.settle = memoryDirectorSettle{kind: wait, until: until, actionID: action.ActionID, candidateID: action.CandidateID, generation: action.Generation}
 		p.recordReleasePending(action, now, until)
@@ -1594,6 +1621,7 @@ func (p *MemoryDirectorPlanner) applyReceipt(receipt MemoryDirectorReceipt, obse
 		}
 		return true, MemoryDirectorOutcomeReleaseWait, remaining, ""
 	case wait == MemoryDirectorWaitPagePending || (receipt.ObjectRetired && !receipt.PagesReturnedKnown):
+		p.recordFlowRetireCadence(action, receipt, now)
 		until := now.Add(p.Config.SettleWindow)
 		p.settle = memoryDirectorSettle{kind: MemoryDirectorWaitPagePending, until: until, actionID: action.ActionID, candidateID: action.CandidateID, generation: action.Generation}
 		p.recordPagesPending(action, now, until)
@@ -1602,6 +1630,7 @@ func (p *MemoryDirectorPlanner) applyReceipt(receipt MemoryDirectorReceipt, obse
 		}
 		return true, MemoryDirectorOutcomePagesPending, remaining, ""
 	case credit > 0:
+		p.recordFlowRetireCadence(action, receipt, now)
 		if remaining == 0 {
 			p.recordProgress(action, now, MemoryDirectorOutcomeSuccess, remaining, receipt.ObjectRetired)
 			return true, MemoryDirectorOutcomeSuccess, remaining, ""
@@ -1632,6 +1661,23 @@ func (p *MemoryDirectorPlanner) applyReceipt(receipt MemoryDirectorReceipt, obse
 		// cooldown/max-attempt rule below decides.
 		p.recordLowYield(action, now, receipt.ObjectRetired)
 		return true, MemoryDirectorOutcomeLowYield, remaining, ""
+	}
+}
+
+// recordFlowRetireCadence starts the proactive Flow retirement interval only when an
+// accepted retirement receipt is applied. Non-executed/failure/timeout and low-yield
+// paths return before reaching an accepted branch, so they never throttle other flows.
+func (p *MemoryDirectorPlanner) recordFlowRetireCadence(action MemoryDirectorAction, receipt MemoryDirectorReceipt, now time.Time) {
+	if action.Kind != MemoryDirectorKindRetireFlow || !receipt.Executed || !receipt.ObjectRetired {
+		return
+	}
+	acceptedAt := now
+	if !receipt.ReceivedAt.IsZero() {
+		acceptedAt = receipt.ReceivedAt
+	}
+	until := acceptedAt.Add(p.Config.FlowRetireInterval)
+	if until.After(p.flowRetireNotBefore) {
+		p.flowRetireNotBefore = until
 	}
 }
 

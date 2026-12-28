@@ -47,9 +47,10 @@ func TestMemoryDirectorRetiredFlowAttemptsDoNotAccumulate(t *testing.T) {
 		candidate := memoryDirectorFlowAttemptsTestCandidate(index)
 		decision := planner.Next(obs, []MemoryDirectorCandidate{candidate}, receipts)
 		if decision.Kind != MemoryDirectorDecisionAction {
-			// The previous release-pending settle window ends two seconds after its receipt;
-			// advance past it and evaluate this flow again.
-			obs = obs.Later(3 * time.Second)
+			// The previous release-pending receipt opens the two-second global settlement
+			// window and the default 15-second Flow retirement cadence. This test is about
+			// attempt pruning, so advance past both before offering the next Flow.
+			obs = obs.Later(memoryDirectorDefaultFlowRetireInterval + time.Second)
 			decision = planner.Next(obs, []MemoryDirectorCandidate{candidate}, receipts)
 			receipts = nil
 		}

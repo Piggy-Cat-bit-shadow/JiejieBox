@@ -722,7 +722,9 @@ func TestMemoryDirectorFlowRetestValidSampleUnblocksNextRetirement(t *testing.T)
 	first := m16DriveFlowReturnAction(t, host, owner)
 	firstID := first.Action.ActionID
 	host.poll()
-	m16AdvanceClock(host, 3*time.Second)
+	// Advance past the default Flow retirement cadence as well as the two-second global
+	// settlement, so this test continues to isolate the retest-boundary condition.
+	m16AdvanceClock(host, memoryDirectorDefaultFlowRetireInterval+time.Second)
 	owner.mu.Lock()
 	owner.observations = []adapter.FlowObservation{secondFlow}
 	owner.mu.Unlock()
@@ -775,7 +777,9 @@ func TestMemoryDirectorFlowRetestTwoPreReturnSamplesBlockedByBoundary(t *testing
 	first := m16DriveFlowReturnAction(t, host, owner)
 	actionID := first.Action.ActionID
 	host.poll()
-	m16AdvanceClock(host, 3*time.Second)
+	// Advance past the default Flow retirement cadence as well as the two-second global
+	// settlement, so only the post-return observation boundary remains under test.
+	m16AdvanceClock(host, memoryDirectorDefaultFlowRetireInterval+time.Second)
 	owner.mu.Lock()
 	owner.observations = []adapter.FlowObservation{second}
 	owner.mu.Unlock()
