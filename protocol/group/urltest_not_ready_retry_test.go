@@ -13,6 +13,7 @@ import (
 	"time"
 
 	"github.com/sagernet/sing-box/adapter"
+	"github.com/sagernet/sing-box/common/resourceguard"
 	"github.com/sagernet/sing-box/common/urltest"
 	"github.com/sagernet/sing-box/log"
 	M "github.com/sagernet/sing/common/metadata"
@@ -324,5 +325,130 @@ func TestR254RetryFreshRefusalAfterNetworkResetReplacesStaleSeries(t *testing.T)
 		require.Equal(t, 1, group.retryDue(), "a not-ready again keeps the series while its next absolute step is ahead")
 		require.NoError(t, group.Close())
 		synctest.Wait()
+	})
+}
+
+func TestR254RetryDeniedBackgroundClearsDueSeries(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		var level atomic.Int32
+		level.Store(int32(resourceguard.LevelCritical))
+		config := resourceguard.DefaultNetworkExtensionConfig()
+		config.DemoteAfter = 10 * time.Millisecond // shorten the dwell; the test still waits for the real transition
+		guard := resourceguard.NewGuard(config, func() resourceguard.Level {
+			return resourceguard.Level(level.Load())
+		})
+		require.Equal(t, resourceguard.LevelCritical, guard.Advance())
+		ctx := resourceguard.NewContext(t.Context(), guard)
+		member := &k2RetryOutbound{tag: "vpn"}
+		group, _ := newK2RetryGroup(t, ctx, member)
+		require.False(t, resourceguard.BackgroundAllowed(ctx))
+
+		group.CheckOutbounds(context.Background(), true)
+		synctest.Wait()
+		require.Equal(t, int32(1), member.calls.Load())
+		require.Equal(t, 1, group.retryDue())
+
+		// At the first due instant the background gate is closed. The due
+		// series must be discarded, not left waiting for pressure to clear.
+		time.Sleep(5 * time.Second)
+		synctest.Wait()
+		require.Equal(t, int32(1), member.calls.Load(), "a denied background retry must not probe")
+		require.Zero(t, group.retryDue(), "denial clears the due series")
+
+		level.Store(int32(resourceguard.LevelNormal))
+		guard.Advance() // first lower observation starts the guard's demotion dwell
+		time.Sleep(10 * time.Millisecond)
+		require.Equal(t, resourceguard.LevelNormal, guard.Advance())
+		require.True(t, resourceguard.BackgroundAllowed(ctx))
+		time.Sleep(30 * time.Second)
+		synctest.Wait()
+		require.Equal(t, int32(1), member.calls.Load(), "a cleared denied series must not execute after pressure clears")
+		require.Zero(t, group.retryDue())
+	})
+}
+
+func TestR254RetryInterleavesWithPeriodicAndForcedRounds(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		releaseRecheck := make(chan struct{})
+		member := &k2RetryOutbound{tag: "vpn"}
+		member.dial = func(call int32) (net.Conn, error) {
+			if call == 2 {
+				<-releaseRecheck
+			}
+			return nil, adapter.ErrEndpointNotReady
+		}
+		ctx := pause.WithDefaultManager(t.Context())
+		group, _ := newK2RetryGroup(t, ctx, member)
+		// Establish the real ticker and activity baseline without PostStart's
+		// own initial round, so this test controls every round boundary.
+		group.access.Lock()
+		group.started = true
+		group.lastActive.Store(time.Now())
+		group.access.Unlock()
+		group.Touch()
+		group.access.Lock()
+		ticker := group.ticker
+		group.access.Unlock()
+		require.NotNil(t, ticker)
+		lastActive := group.lastActive.Load()
+
+		group.CheckOutbounds(context.Background(), true) // call 1 at t=0, schedules 5s
+		synctest.Wait()
+		require.Equal(t, int32(1), member.calls.Load())
+		require.Equal(t, 1, group.retryDue())
+		require.Zero(t, group.recheckRuns.Load())
+
+		time.Sleep(5 * time.Second)
+		synctest.Wait()
+		require.Equal(t, int32(2), member.calls.Load(), "the restricted recheck is held at the original 5s due")
+		require.Equal(t, 1, group.retryDue())
+		require.Zero(t, group.recheckRuns.Load(), "the restricted run is not a forced round")
+		require.Zero(t, group.recheckRequested)
+		require.Zero(t, group.recheckServed)
+
+		// A periodic tick during the held restricted round takes the existing
+		// skip path. A forced request is queued, not overlapped.
+		group.CheckOutbounds(context.Background(), false)
+		require.Equal(t, int32(2), member.calls.Load())
+		group.CheckOutbounds(context.Background(), true)
+		group.recheckAccess.Lock()
+		requested := group.recheckRequested
+		group.recheckAccess.Unlock()
+		require.EqualValues(t, 1, requested)
+		require.Zero(t, group.recheckRuns.Load())
+		require.Same(t, ticker, group.ticker)
+		require.Equal(t, lastActive, group.lastActive.Load())
+
+		close(releaseRecheck)
+		time.Sleep(10 * time.Millisecond) // let the queued forced worker win its 1ms handoff retry
+		synctest.Wait()
+		require.Equal(t, int32(3), member.calls.Load(), "the queued forced round runs after the restricted one")
+		require.EqualValues(t, 1, group.recheckRuns.Load(), "only the explicit forced request increments forced-round runs")
+		group.recheckAccess.Lock()
+		requested = group.recheckRequested
+		served := group.recheckServed
+		group.recheckAccess.Unlock()
+		require.EqualValues(t, 1, requested)
+		require.EqualValues(t, 1, served)
+		require.Equal(t, 1, group.retryDue(), "the interleaved forced refusal neither ends nor duplicates the series")
+		require.Same(t, ticker, group.ticker)
+		require.Equal(t, lastActive, group.lastActive.Load(), "neither restricted nor forced rounds reset activity")
+
+		// The interleaved forced round must not move the absolute origin. The
+		// next restricted retries remain at original t=15 and t=30.
+		time.Sleep(9 * time.Second)
+		synctest.Wait()
+		require.Equal(t, int32(3), member.calls.Load(), "no recheck before the original 15s due")
+		require.Equal(t, 1, group.retryDue())
+		time.Sleep(time.Second)
+		synctest.Wait()
+		require.Equal(t, int32(4), member.calls.Load(), "the second restricted retry stays at original 15s")
+		require.Equal(t, 1, group.retryDue())
+		time.Sleep(15 * time.Second)
+		synctest.Wait()
+		require.Equal(t, int32(5), member.calls.Load(), "the third restricted retry stays at original 30s")
+		require.Zero(t, group.retryDue())
+		require.Equal(t, lastActive, group.lastActive.Load())
+		require.Same(t, ticker, group.ticker)
 	})
 }
