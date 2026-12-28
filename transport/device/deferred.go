@@ -112,8 +112,10 @@ type deferredDevice struct {
 	inet4Address  netip.Addr
 	inet6Address  netip.Addr
 
-	// buildAccess serializes construction, Start and configuration application.
-	buildAccess sync.Mutex
+	// buildAccess serializes construction, Start and configuration application. It is a
+	// context-aware gate so a queued same-device demand can stop waiting when its ctx is
+	// cancelled instead of blocking behind the owner's admission wait.
+	buildAccess deferredBuildGate
 	access      sync.Mutex
 	inner       *deferredGeneration
 	// buildAdmission, when set by the protocol owner, admits one heavy on-demand build against
@@ -258,7 +260,9 @@ func (d *deferredDevice) ensureGeneration(ctx context.Context) (*deferredGenerat
 	// Single flight: construction, Start and configuration application all serialize here. The
 	// re-check after acquiring is what makes a concurrent demand share the generation instead of
 	// building a second one.
-	d.buildAccess.Lock()
+	if err := d.buildAccess.LockContext(ctx); err != nil {
+		return nil, err
+	}
 	defer d.buildAccess.Unlock()
 	d.access.Lock()
 	if d.closed {

@@ -1,6 +1,9 @@
 package device
 
-import "context"
+import (
+	"context"
+	"sync"
+)
 
 // SetBuildAdmission installs the heavy-build admission hook owned by the adapter. It is called
 // once at construction/Initialize, before any demand, by a protocol owner (MASQUE client) that
@@ -75,4 +78,51 @@ func (d *deferredDevice) acquireBuildAdmission(ctx context.Context) (func(), err
 		release = func() {}
 	}
 	return release, nil
+}
+
+// deferredBuildGate is the buildAccess mutex with a context-aware acquire for demand callers.
+// It keeps the mutual exclusion and lock order of sync.Mutex (zero value ready), so Start and
+// configuration updates still serialize against a build the same way. The only difference is
+// that a caller waiting behind another caller's admission wait can stop waiting when its own
+// context is cancelled. This mirrors transport/wireguard's buildGate.
+type deferredBuildGate struct {
+	once  sync.Once
+	token chan struct{}
+}
+
+func (g *deferredBuildGate) initialize() {
+	g.once.Do(func() {
+		g.token = make(chan struct{}, 1)
+	})
+}
+
+func (g *deferredBuildGate) Lock() {
+	g.initialize()
+	g.token <- struct{}{}
+}
+
+func (g *deferredBuildGate) Unlock() {
+	<-g.token
+}
+
+func (g *deferredBuildGate) LockContext(ctx context.Context) error {
+	if ctx == nil {
+		ctx = context.Background()
+	}
+	if err := ctx.Err(); err != nil {
+		return err
+	}
+	g.initialize()
+	select {
+	case g.token <- struct{}{}:
+		// A cancellation can become ready in the same instant as the token. The caller already
+		// gave up, so return the token instead of starting work it no longer wants.
+		if err := ctx.Err(); err != nil {
+			<-g.token
+			return err
+		}
+		return nil
+	case <-ctx.Done():
+		return ctx.Err()
+	}
 }
