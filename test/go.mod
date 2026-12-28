@@ -23,7 +23,7 @@ require (
 	github.com/sagernet/sing-quic v0.7.2-0.20261109110824-5253224b67cf
 	github.com/sagernet/sing-shadowsocks v0.2.9-0.20261213145502-4f499931b16e
 	github.com/sagernet/sing-shadowsocks2 v0.2.2-0.20261130040933-46f0d2cda3d6
-	github.com/sagernet/sing-sstp v0.0.0-20261219002605-1b06ff5a4363
+	github.com/sagernet/sing-sstp v0.0.0-20261222094048-e0309992b8c5
 	github.com/sagernet/sing-tun v0.9.7-0.20261218103015-f2de80020885
 	github.com/sagernet/tailscale v1.106.3-sing-box-1.15-mod.1
 	github.com/spyzhov/ajson v0.9.4
