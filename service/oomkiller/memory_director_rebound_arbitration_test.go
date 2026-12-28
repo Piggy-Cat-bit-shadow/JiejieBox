@@ -52,13 +52,40 @@ func TestMemoryDirectorPressurePreemptionDoesNotSpendTheReboundOpportunity(t *te
 	host.advance(time.Second)
 	reboundSetUsageMiB(host, 46.0)
 
+	// The reclaim worker is signalled as soon as poll queues the director request. Hold it
+	// before it can take that pending request so the pressure callback below is guaranteed
+	// to run against a queued (not already in-flight) director action. This is a test-only
+	// gate: production leaves the hook nil and its scheduling is unchanged.
+	workerPaused := make(chan struct{})
+	releaseWorker := make(chan struct{})
+	var releaseOnce sync.Once
+	release := func() {
+		releaseOnce.Do(func() {
+			timer.access.Lock()
+			timer.beforeReclaimClaimHook = nil
+			timer.access.Unlock()
+			close(releaseWorker)
+		})
+	}
+	timer.access.Lock()
+	timer.beforeReclaimClaimHook = func() {
+		close(workerPaused)
+		<-releaseWorker
+	}
+	timer.access.Unlock()
+	defer release()
+
 	// This hook runs inside poll after t.access is released, i.e. after the director request
 	// was accepted into the single queue but before the reclaim worker has to claim it.
 	timer.memoryDirectorAfterUnlockBeforeFlowPermitHook = func() {
 		timer.notifyPressure()
+		// Do not return from poll until the worker has reached the pause, so the test's
+		// subsequent report read observes the deterministic supersession, not a scheduling race.
+		<-workerPaused
 	}
 	host.pollStable()
 	timer.memoryDirectorAfterUnlockBeforeFlowPermitHook = nil
+	release()
 	reboundLogState(t, host, "preemption/after-46-poll")
 
 	first := host.report(t).LastDecision

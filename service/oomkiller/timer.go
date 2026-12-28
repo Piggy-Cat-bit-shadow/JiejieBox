@@ -679,6 +679,11 @@ type adaptiveTimer struct {
 	// beforeCrisisClaimHook is a test-only pause point called at the start of runReclaim for a
 	// crisis request, before the shared claim is acquired. Nil in production.
 	beforeCrisisClaimHook func()
+	// beforeReclaimClaimHook is a test-only pause point called by reclaimLoop after wake and
+	// before it takes pendingReclaim. The caller must clear the field before returning (under
+	// t.access); it holds the single executor off a just-queued request while a higher-priority
+	// callback deterministically supersedes that still-pending request. Nil in production.
+	beforeReclaimClaimHook func()
 	// publishCriticalPressure, when set by startTimer in authority mode, is the one publication
 	// entry for the reclaim/crisis path that marks the process Critical without a poll sample
 	// (releaseMemoryCollecting). It runs under t.access at the same boundary as publishPressure,
@@ -2498,6 +2503,11 @@ func (t *adaptiveTimer) reclaimLoop(wake <-chan struct{}, stopChannel <-chan str
 	defer close(exited)
 	for {
 		t.access.Lock()
+		if beforeClaim := t.beforeReclaimClaimHook; beforeClaim != nil {
+			t.access.Unlock()
+			beforeClaim()
+			continue
+		}
 		if t.reclaimStopped {
 			t.dropPendingReclaimLocked()
 			t.access.Unlock()
