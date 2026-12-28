@@ -15,4 +15,6 @@
 
 [submodule "clients/windows"]
 	path = clients/windows
-	url = https://github.com/SagerNet/sing-box-for-windows.git
+	# SagerNet upstream is read-only for this account; reviewed Windows candidates
+	# are published on the maintainable owner fork until an accepted backport lands.
+	url = https://github.com/Piggy-Cat-bit-shadow/sing-box-for-windows.git
