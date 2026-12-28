@@ -3394,11 +3394,11 @@
       "repo": "Piggy-Cat-bit-shadow/sing-mux",
       "branch": "v171/up-69-mux-padding",
       "tip": "52f77ecdaf9a4f2a958147e20381166a68d0ade6",
-      "pin": "52f77ecdaf9a",
-      "relation": "identical",
+      "pin": "f1652b9a6e77",
+      "relation": "ahead",
       "policy": "update",
-      "observed_at": "2026-12-27",
-      "note": "2026-12-27 S69-5 sing-mux padding zero-fill candidate consumed by kernel testing a19a448cc9fc: pin 52f77ecdaf9a (v0.3.10-0.20261227104543-52f77ecdaf9a) is the fork branch v171/up-69-mux-padding tip (identical); fork main remains upstream e0956bd and dev 29cb9368 diverges (cea218a/e095/dev extras). Candidate diff vs old upstream pin 9cdc0254e52b: 3 files +345/-4 (padding.go/protocol.go zero-fill, padding_zero_test.go +341). This is the first fork replace for the previously upstream-only sing-mux; the release-freeze lock row was added after testing CI flagged the missing record. Root/test consumer tests and candidate module tests/race are verified in r3/B15P-S695-MUX-PIN; full #69/UP-01 OPEN; no release."
+      "observed_at": "2026-12-28",
+      "note": "2026-12-27 S69-5 sing-mux padding zero-fill candidate consumed by kernel testing a19a448cc9fc: pin 52f77ecdaf9a (v0.3.10-0.20261227104543-52f77ecdaf9a) is the fork branch v171/up-69-mux-padding tip (identical); fork main remains upstream e0956bd and dev 29cb9368 diverges (cea218a/e095/dev extras). Candidate diff vs old upstream pin 9cdc0254e52b: 3 files +345/-4 (padding.go/protocol.go zero-fill, padding_zero_test.go +341). This is the first fork replace for the previously upstream-only sing-mux; the release-freeze lock row was added after testing CI flagged the missing record. Root/test consumer tests and candidate module tests/race are verified in r3/B15P-S695-MUX-PIN; full #69/UP-01 OPEN; no release. 2026-12-28 B238 destination-address canonical cea218a74cf3 candidate f1652b9a6e77 (v0.3.10-0.20261228123115-f1652b9a6e77), direct child of fork pin52f77ecdaf9a on branch v171/b238-mux-destination: clientPacketConn ReadFrom/ReadPacket/WaitReadPacket and server ReadFrom set fixed domain Socksaddr or IP UDPAddr only after successful read; error destinations preserved; PacketAddr variants/padding/minStreams untouched. Three production post blobs equal canonical cea218a. New destination_address_test231lines covers domain/IPv4/IPv6 success12leaves+6error controls. Independent m14 PASS exactf165: focused18leaves/full module/vet/WSLrace1.030 no race; base52f tests all12success leaves fail nil/:0 errors pass; Windows focused author. Root/test consumes pin; residual deterministic synthetic module tests only no live UDP/peer/fuzz/device; no release."
     },
     {
       "repo": "Piggy-Cat-bit-shadow/mieru",

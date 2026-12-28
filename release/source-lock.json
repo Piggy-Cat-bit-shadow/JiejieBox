@@ -115,9 +115,9 @@
     },
     {
       "module": "github.com/sagernet/sing-mux",
-      "pinned": "52f77ecdaf9a",
+      "pinned": "f1652b9a6e77",
       "target": "github.com/Piggy-Cat-bit-shadow/sing-mux",
-      "version": "v0.3.10-0.20261227104543-52f77ecdaf9a"
+      "version": "v0.3.10-0.20261228123115-f1652b9a6e77"
     },
     {
       "module": "github.com/enfein/mieru/v3",
