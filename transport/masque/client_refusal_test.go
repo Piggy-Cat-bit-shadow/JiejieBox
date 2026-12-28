@@ -33,6 +33,13 @@ func TestRefusalErrorOnlyTypesFreshBringUp(t *testing.T) {
 		client.current = &clientSession{}
 		require.ErrorIs(t, client.RefusalError(), adapter.ErrEndpointNotReady)
 	})
+	t.Run("retiring carrier is not fresh bring-up", func(t *testing.T) {
+		client := newRefusalErrorClient()
+		client.current = &clientSession{client: client, retiring: true}
+		err := client.RefusalError()
+		require.EqualError(t, err, "endpoint is not ready yet")
+		require.False(t, adapter.IsEndpointNotReady(err))
+	})
 	t.Run("recorded failure stays untyped and private", func(t *testing.T) {
 		client := newRefusalErrorClient()
 		client.lastError = errors.New("authentication rejected for secret-user")

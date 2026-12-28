@@ -633,6 +633,15 @@ func (c *Client) connect() (bool, error) {
 		}
 	}
 	c.access.Lock()
+	// Record a real failed attempt before clearing current and notifying the
+	// retirement handler. The handler and any concurrent RefusalError observe
+	// this failure through c.access; leaving it to loop() would open a window
+	// where a finished failed carrier looks like fresh bring-up. Owner-driven
+	// cancellation (Suspend/RestartSession/Resume/Close) is not a node failure.
+	if err != nil && c.ctx.Err() == nil && !c.suspended && !c.restarting && !c.resumePending {
+		c.lastError = err
+		c.generationFailed = true
+	}
 	c.current = nil
 	c.access.Unlock()
 	c.sessionsTerminated.Add(1)
@@ -799,8 +808,15 @@ func (c *Client) RefusalError() error {
 		return E.New("endpoint is not ready yet")
 	}
 	current := c.carrierSessionLocked()
-	if current != nil && current.loadState().ready {
-		return nil
+	if current != nil {
+		if current.loadState().ready {
+			return nil
+		}
+	} else if c.current != nil {
+		// A carrier that is cancelled or retiring is still the current
+		// generation, but it is no longer fresh bring-up. Do not return the
+		// typed sentinel while its retirement is being published.
+		return E.New("endpoint is not ready yet")
 	}
 	if !c.suspended && !c.restarting && !c.generationFailed && c.lastError == nil {
 		return adapter.ErrEndpointNotReady
