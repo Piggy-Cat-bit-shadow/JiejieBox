@@ -1,6 +1,6 @@
 # JiejieBox v0.1.71 全仓库债务清理与选择性上游融合 — 唯一实时执行台账
 
-> **唯一任务 ID：** `JJB-0.1.71-FUSION-20261226`　**更新时间：** 2026-12-29T00:31:10+08:00　**唯一写入者：** DSH 主窗口 `lead`（`session-2823d6aa-0249-4710-afbb-4343cb7bdc1b`）
+> **唯一任务 ID：** `JJB-0.1.71-FUSION-20261226`　**更新时间：** 2026-12-29T00:44:40+08:00　**唯一写入者：** DSH 主窗口 `lead`（`session-2823d6aa-0249-4710-afbb-4343cb7bdc1b`）
 > 执行任务书：`C:\Deepseek\.codex-collab\JiejieBox-0.1.71-LX1.15架构演进与选择性融合施工计划书-R3-DSH执行版.md`；强制从属 Debug 合同：`C:\Deepseek\.codex-collab\JiejieBox-0.1.71-LX1.15融合-深度Debug与对抗性审核计划书-R3-DSH执行版.md`。R3 原件仅历史来源；本台账仍是唯一实时状态账；**子代理只写自己的证据目录，不写本台账**。
 
 ## 1. 任务身份、绑定与 Goal 回显
@@ -10,9 +10,9 @@
 | 统一任务 ID | `JJB-0.1.71-FUSION-20261226` |
 | 目标版本 | `v0.1.71`（当前基线 `release/JIEJIE_VERSION=0.1.70`，尚未升版） |
 | 主执行窗口 | DSH 主窗口 `session-2823d6aa-0249-4710-afbb-4343cb7bdc1b` |
-| 唯一任务级 Goal | `goal-72c37449-cd94-48f1-821b-59f06dfe7f12`；revision `14`；phase `active`；roundsStarted `71`；maxGoalRounds `256`（2026-12-29T00:31:10+08:00 读回） |
+| 唯一任务级 Goal | `goal-72c37449-cd94-48f1-821b-59f06dfe7f12`；revision `14`；phase `active`；roundsStarted `71`；maxGoalRounds `256`（2026-12-29T00:44:40+08:00 读回） |
 | Codex 技术领航/独立审核绑定（现行主审窗口） | 固定同一主审 thread `01a2b479-695e-7e02-9e26-b760a0c76bfa`（R3 准备时从 `state/acceptance-status.json` 与 last runner 核对；历史日志中 `01a2b25c-26c8-73f1-94fc-8478b91a2518` 等旧线程属过去轮次，不替换当前绑定）。送审前读回实际回执与当前候选。 |
-| 当前施工/集成现场（R3 正式开工读回） | 当前唯一确认的集成/发布候选线 `origin/testing@1e4463e9701a73b89fd0d96294121930ffc6e190`；唯一台账收据分支 `origin/v171/r44-retirement-fix（收据tip以远端实时回读为准；WP-00历史起点9da00e9c2e）`（相对 testing 为 docs/register 收据领先，不当作产品源码基线）；R2 只读研究分支 `origin/docs/lx115-r2-survey@9c081d44`。历史审计基线 `1e91214a8190e060f733dd72f92796438f132351` 仅作原始证据坐标，**不是本轮固定施工基线**。共享 worktree `C:/Deepseek/.worktrees/v171-integration` 本地分支 `v171/r44-integration` 持台账。详见 evidence/r3/WP00-PREPARATION-20261227.md；不得提前 Release/tag/force push/手动 Actions。 |
+| 当前施工/集成现场（R3 正式开工读回） | 当前唯一确认的集成/发布候选线 `origin/testing@d38fa33c7deb47c62ea543cbe78f4ee5092ffd1f`；唯一台账收据分支 `origin/v171/r44-retirement-fix（收据tip以远端实时回读为准；WP-00历史起点9da00e9c2e）`（相对 testing 为 docs/register 收据领先，不当作产品源码基线）；R2 只读研究分支 `origin/docs/lx115-r2-survey@9c081d44`。历史审计基线 `1e91214a8190e060f733dd72f92796438f132351` 仅作原始证据坐标，**不是本轮固定施工基线**。共享 worktree `C:/Deepseek/.worktrees/v171-integration` 本地分支 `v171/r44-integration` 持台账。详见 evidence/r3/WP00-PREPARATION-20261227.md；不得提前 Release/tag/force push/手动 Actions。 |
 | 唯一状态账 | 本文件（工作树 `KNOWLEDGE/reports/0.1.71-upstream-fusion/EXECUTION-LEDGER.md`，由主窗口提交/推送） |
 | 本地证据根 | `C:\Deepseek\.codex-collab\0.1.71-upstream-fusion-evidence\`（脚本、快照、日志、派工单、回传） |
 | 原始审计材料（只读） | 提交 `1e91214a8190e060f733dd72f92796438f132351` 的 `KNOWLEDGE/reports/JiejieBox-全仓库债务清理与选择性上游融合审计报告.md` 与 `full-audit-2026-12-26-evidence/`（本地只读克隆 `C:\Deepseek\.tmp\jjb-audit\kernel\`）；已读 census/cross-verification/source-lock/host-test 与报告核心条款。 |
@@ -30,7 +30,7 @@
 - **寄存器对账后的实际差额：** UP-01 793 = PENDING532 / COVERED192 / NEEDS_CANDIDATE47 / NA9 / DEFERRED10 / REDESIGN1 / PARTIAL2；47个NEEDS中**0个closure-ready**（已有证据5个均未满足完整集成或验证条件；其余42个为真需要整改/原生实现）。HD-01 253 = OPEN204 / COVERED22 / DEFER16 / FIXED9 / RETIRED2。PT-01 180全部OPEN、可退休0。以上取代旧摘要中过期的183/56、208/20等叙述；Round65历史快照保留不改写。
 - **四类分桶：** C1“已有覆盖”仅指上述已有bounded/scoped证据和寄存器已COVERED行；C2“证据已有但未核销/叙述滞后”本轮修正27主键锚点与matrix旧bd4a883、UP计数、HD合计、work-queue、页眉收据/Goal回显，并记录Batch82–85结果；C3“确需整改/决策/终局门禁”为B251三阻断整改重审、B261 Android pin治理withheld、R2六项owner决策、UP47/HD204/PT180及最终BR/INT/REL/KB门禁；C4“环境受限”包括真TUN/设备、真实peer/长期负载、Apple原生、Android SDK/libbox、Windows特权、Cronet原生重建等，保留环境差额，不伪报PASS、不自动豁免。
 - **交叉去重（仅复用证据，不按标题批量核销）：** R2→UP有30行关联37个唯一UP ID，其中28个唯一UP行仍OPEN/PENDING；PT→UP有118行按patch-id匹配25个UP行（46匹配已COVERED UP、72匹配OPEN UP），可复用同一调查而非重复施工，保留补丁/不批量退休；HD与UP/R2/PT无外来ID，49行已有非OPEN处置、204行仍真正OPEN，跨账映射必须按行为切片。UP源SHA/patch-id唯一；84个同名组覆盖285行只是工作清单，不得按标题合并或自动传播状态。
-- **近期施工与在审状态：** B237 sing-ikev2已发布5a27并核销，故寄存器192/47。B251 batch84对113ab0给Technical FAIL/Publication WITHHELD，r244已整改出fork8f172/JiejieBox1e446：with_gvisor caller、缺callback受控fallback与optional packet-FD capability已修，正由固定Codex batch85重审，**尚未计入COVERED**。B261 Android source07ac静态PASS但kernel pin aa62因ABI门禁/binding consumer仍ed0a而withheld，未发布未核销；不得手改proof。B248仅bounded modernize证据（15→11，恰消4目标），全golangci未验，不夸大。R3来源映射123/47/88/26+13/100+23仍按原来源逐条映射，不新增验收键。
+- **近期施工与在审状态（校准后刷新至batch86发布）：** B237 sing-ikev2已发布5a27并核销，当时寄存器192/47。B251 batch84对113ab0给Technical FAIL/Publication WITHHELD后，r244整改fork8f172/JiejieBox1e446修with_gvisor caller、缺callback受控fallback与optional packet-FD capability；固定Codex batch85 PASS并normal FF发布1e446，U-sing-tun-abd9由NEEDS→COVERED（193/46）。B267 dashboard a342/desktop a315/JiejieBox d38经r262/r247独立源码复核与固定Codex batch86 PASS后发布testing d38，dashboard c586589与desktop84d105两个根事件→COVERED（195/44），仍仅bounded source/pin，无frontend build/typecheck/Electron pointer runtime。B261 Android source07ac静态PASS但kernel pin aa62因ABI门禁/binding consumer仍ed0a而withheld，未发布未核销；不得手改proof。B263 Round2 d60e0cb、B266 ff6e/B268 dcdf/B269 6f6a/B270 192685、B271 bb0da与Windows组合9ecbea3，以及B217 desktop002011是已完成主机/静态复核或待接线的源码候选，未获固定Codex发布pass前不计COVERED；B248仅bounded modernize证据（15→11，恰消4目标），全golangci未验，不夸大。R3来源映射123/47/88/26+13/100+23仍按原来源逐条映射，不新增验收键。
 - **本轮账务不变量：** 未将任何主键或DBG从OPEN改为完整关闭；没有Release/tag/upload；现有唯一实时台账、寄存器、state对账记录和证据报告是同一快照。后续重心按真实差额：先完成B251高风险重审与明确缺陷整改，继续原生可主机验证源码包；owner决策与环境依赖项分别保留恢复条件。
 
 ## 2. 历史清理快照与当前 R3 现场
@@ -38,7 +38,7 @@
 ### 2.0 R3 WP-00 当前现场（唯一有效的当前接续快照）
 
 - **正式开工与 Goal：** 用户在 2026-12-27 明确下达正式开工命令；同一 Goal `goal-72c37449-cd94-48f1-821b-59f06dfe7f12` 读回 active/armed，revision 以 §1 为准；仍只有这一任务级 Goal 和这一份实时台账。
-- **最新远端读回（时间见页眉）：** `origin/testing=1e4463e9701a73b89fd0d96294121930ffc6e190`；台账收据分支 `origin/v171/r44-retirement-fix` 由 lead 推进 docs/register（具体 tip 开工/发布均重新读回，不当作产品源码基线）；`origin/docs/lx115-r2-survey=9c081d44...` 仅作只读研究材料。所有 SHA 是调查坐标，施工/送审必须重读实际 refs。
+- **最新远端读回（时间见页眉）：** `origin/testing=d38fa33c7deb47c62ea543cbe78f4ee5092ffd1f`；台账收据分支 `origin/v171/r44-retirement-fix` 由 lead 推进 docs/register（具体 tip 开工/发布均重新读回，不当作产品源码基线）；`origin/docs/lx115-r2-survey=9c081d44...` 仅作只读研究材料。所有 SHA 是调查坐标，施工/送审必须重读实际 refs。
 - **共享 worktree：** `C:/Deepseek/.worktrees/v171-integration`，分支 `v171/r44-integration`，HEAD 以当前台账提交/远端回读为准（WP-00历史起点 `9da00e9c2e...`）；主窗口唯一写台账/共享文件。
 - **R2 研究快照：** 已只读提取到 `evidence/r3/research/lx115-r2-survey-9c081d44/`（31 文件及 SNAPSHOT-MANIFEST-9c081d44.json），不并入产品主线。R2 64 项决策、123 项迁移、47 项关联复验、历史 88/26+13/100+23 等尚未完整映射入本台账；按 R3 规则作为来源寄存器映射，不另建第二套实时状态。
 - **首轮 WP-00 差额：** 27 主键/24 DBG 的历史状态/候选仍以 §3 的实时矩阵为准，多个仅 source-signed/scoped/local/partial，整体结案未满足；UP 寄存器 793 行中 OPEN/placeholder 708。R2-08/R2-09/R2-10 由本轮 R2 原探针标为已确认优先候选，**仍须在 `d507...` 冻结基线上重跑原反例后再修**；不得直接把旧 log 当本轮结果。
@@ -50,7 +50,7 @@
 
 > 以下大段是原 0.1.71 开工时的 cleanup/Branch 审计历史记录，保留原证据；其中 testing SHA/worktree 数量/dirty/清理描述**不代表 2026-12-27 R3 开工后的当前状态**。当前只以 §2.0、§3 和实时 refs 为准。
 
-**快照：** 开工 `snapshots/live-refs-20261226-220643.json`；清理最新 `snapshots/live-refs-20261226-224017.json`、`snapshots/worktree-audit.json`、`snapshots/branch-classification.json`（实时 own-origin `ls-remote` 与本地 `for-each-ref`/`worktree list`/`status`）。自有远端 21 仓，实时 **27 个 heads**；JiejieBox `testing` 由审计时 `ba52d037600a` 前进到 `1e91214a8190e060f733dd72f92796438f132351`（审计 docs 提交）再到本窗口 docs 台账 `1e4463e9701a73b89fd0d96294121930ffc6e190`，源码树/锁未变。其余 20 个自有远端 head 与审计冻结一致，未发现新增/删除/移动 own-origin 分支。全部 21 仓实时 heads 已落盘，外部 23 仓无自有 origin 分支（沿用审计冻结上游坐标，仅作消费/上游复核，不做分支删除对象）。下表为**清理后**的本地主克隆/分支数/注册 worktree 现状。
+**快照：** 开工 `snapshots/live-refs-20261226-220643.json`；清理最新 `snapshots/live-refs-20261226-224017.json`、`snapshots/worktree-audit.json`、`snapshots/branch-classification.json`（实时 own-origin `ls-remote` 与本地 `for-each-ref`/`worktree list`/`status`）。自有远端 21 仓，实时 **27 个 heads**；JiejieBox `testing` 由审计时 `ba52d037600a` 前进到 `1e91214a8190e060f733dd72f92796438f132351`（审计 docs 提交）再到本窗口 docs 台账 `d38fa33c7deb47c62ea543cbe78f4ee5092ffd1f`，源码树/锁未变。其余 20 个自有远端 head 与审计冻结一致，未发现新增/删除/移动 own-origin 分支。全部 21 仓实时 heads 已落盘，外部 23 仓无自有 origin 分支（沿用审计冻结上游坐标，仅作消费/上游复核，不做分支删除对象）。下表为**清理后**的本地主克隆/分支数/注册 worktree 现状。
 
 | 自有仓 | 实时 origin heads（前 12 位） | 本地主克隆 HEAD（branch） | 本地分支数 | 注册 worktree | 主克隆 dirty 行 |
 | --- | --- | --- | --- | --- | --- |
