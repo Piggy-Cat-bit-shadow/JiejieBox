@@ -36,7 +36,7 @@ func TestAHeavyBuildAdmissionCancelDuringStaleVictimEvictStaysResponsive(t *test
 	victim := lazySinglePeerEndpoint(t, "r227-cross-idle")
 	queued := lazySinglePeerEndpoint(t, "r227-cross-queued")
 	for _, endpoint := range []*Endpoint{holder, victim, queued} {
-		require.NoError(t, endpoint.Start(false))
+		require.NoError(t, endpoint.Start(true))
 	}
 	v := &admissionStaleVictim{
 		admittedEndpoint: &admittedEndpoint{Endpoint: victim, tag: "r227-cross-victim"},

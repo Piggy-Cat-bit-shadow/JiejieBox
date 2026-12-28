@@ -22,8 +22,8 @@ import (
 func TestAHeavyBuildAdmissionCancelSecondSameEndpointDialPromptly(t *testing.T) {
 	holder := lazySinglePeerEndpoint(t, "r227-same-endpoint-holder")
 	queued := lazySinglePeerEndpoint(t, "r227-same-endpoint-queued")
-	require.NoError(t, holder.Start(false))
-	require.NoError(t, queued.Start(false))
+	require.NoError(t, holder.Start(true))
+	require.NoError(t, queued.Start(true))
 	partition := &admittedEndpointManager{endpoints: []adapter.Endpoint{
 		&admittedEndpoint{Endpoint: holder, tag: "r227-same-endpoint-holder"},
 		&admittedEndpoint{Endpoint: queued, tag: "r227-same-endpoint-queued"},

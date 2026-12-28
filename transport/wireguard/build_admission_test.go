@@ -147,7 +147,7 @@ func TestAHeavyBuildAdmissionCapsElevenColdLazyFirstBuilds(t *testing.T) {
 	endpoints := make([]*Endpoint, endpointCount)
 	for index := range endpoints {
 		endpoint := lazySinglePeerEndpoint(t, fmt.Sprintf("wg-admitted-cold-%02d", index))
-		require.NoError(t, endpoint.Start(false))
+		require.NoError(t, endpoint.Start(true))
 		require.True(t, endpoint.HeavyChainState().Released)
 		require.False(t, endpoint.HeavyChainState().Published)
 		endpoints[index] = endpoint
@@ -174,7 +174,7 @@ func TestAHeavyBuildAdmissionCapsElevenReleasedChainRebuilds(t *testing.T) {
 	endpoints := make([]*Endpoint, endpointCount)
 	for index := range endpoints {
 		endpoint := lazySinglePeerEndpoint(t, fmt.Sprintf("wg-admitted-rebuild-%02d", index))
-		require.NoError(t, endpoint.Start(false))
+		require.NoError(t, endpoint.Start(true))
 		release, err := endpoint.beginUse(context.Background())
 		require.NoError(t, err)
 		release()
@@ -199,8 +199,8 @@ func TestAHeavyBuildAdmissionCapsElevenReleasedChainRebuilds(t *testing.T) {
 func TestAHeavyBuildAdmissionReleasesOnFailureAndCancelWithoutLeak(t *testing.T) {
 	holder := lazySinglePeerEndpoint(t, "wg-admitted-holder")
 	queued := lazySinglePeerEndpoint(t, "wg-admitted-queued")
-	require.NoError(t, holder.Start(false))
-	require.NoError(t, queued.Start(false))
+	require.NoError(t, holder.Start(true))
+	require.NoError(t, queued.Start(true))
 	gate := newHeavyBuildGate(1)
 	holder.SetBuildAdmission(gate.Acquire)
 	queued.SetBuildAdmission(gate.Acquire)
@@ -275,7 +275,7 @@ func TestAHeavyBuildAdmissionReleasesOnFailureAndCancelWithoutLeak(t *testing.T)
 	// Close of a different queued endpoint must unblock it with os.ErrClosed and no build.
 	require.Eventually(t, func() bool { return gate.waiters.Load() == 0 }, 2*time.Second, 5*time.Millisecond)
 	closeIdle := lazySinglePeerEndpoint(t, "wg-admitted-close")
-	require.NoError(t, closeIdle.Start(false))
+	require.NoError(t, closeIdle.Start(true))
 	closeIdle.SetBuildAdmission(gate.Acquire)
 	var closeBuilds atomic.Int32
 	closeIdle.buildDeviceHook = func() error {

@@ -330,7 +330,7 @@ func newRebindFixture(t *testing.T, listenPort uint16) *rebindFixture {
 	})
 	require.NoError(t, err)
 	require.NoError(t, endpoint.Initialize(nil))
-	require.NoError(t, endpoint.Start(false))
+	require.NoError(t, endpoint.Start(true))
 	// These rebind fixtures describe an already-published Device. A lazyEligible shape now starts
 	// cold (no Device until the first demand), so make that demand explicitly; for a listening or
 	// otherwise ineligible shape Start already published it and beginUse only takes/releases a use.

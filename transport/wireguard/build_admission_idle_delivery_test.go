@@ -18,8 +18,8 @@ import (
 func TestAHeavyBuildAdmissionIdleDeliveryDuringQueuedTrafficRebuild(t *testing.T) {
 	holder := lazySinglePeerEndpoint(t, "r227-idle-holder")
 	queued := lazySinglePeerEndpoint(t, "r227-idle-queued")
-	require.NoError(t, holder.Start(false))
-	require.NoError(t, queued.Start(false))
+	require.NoError(t, holder.Start(true))
+	require.NoError(t, queued.Start(true))
 	manager := outbound.NewManager(nil, &admittedEndpointManager{endpoints: []adapter.Endpoint{
 		&admittedEndpoint{Endpoint: holder, tag: "r227-idle-holder"},
 		&admittedEndpoint{Endpoint: queued, tag: "r227-idle-queued"},
@@ -93,8 +93,8 @@ func TestAHeavyBuildAdmissionIdleDeliveryDuringQueuedTrafficRebuild(t *testing.T
 func TestAHeavyBuildAdmissionIdleDeliveryInterruptsQueuedDial(t *testing.T) {
 	holder := lazySinglePeerEndpoint(t, "r227-idle-dial-holder")
 	queued := lazySinglePeerEndpoint(t, "r227-idle-dial-queued")
-	require.NoError(t, holder.Start(false))
-	require.NoError(t, queued.Start(false))
+	require.NoError(t, holder.Start(true))
+	require.NoError(t, queued.Start(true))
 	manager := outbound.NewManager(nil, &admittedEndpointManager{endpoints: []adapter.Endpoint{
 		&admittedEndpoint{Endpoint: holder, tag: "r227-idle-dial-holder"},
 		&admittedEndpoint{Endpoint: queued, tag: "r227-idle-dial-queued"},

@@ -48,9 +48,10 @@ func TestStartRegistersThePauseCallbacks(t *testing.T) {
 	manager := &fakePauseManager{}
 	endpoint := newPauseEndpoint(t, manager)
 
-	// The fixture's peer is a literal address, so the initial (non-postStart) pass is the one that
-	// builds the device - see Start's hasDomainPeer gate.
-	require.NoError(t, endpoint.Start(false), "the smallest endpoint must start")
+	// The fixture is a non-system userspace endpoint with a literal-address peer: the post-start
+	// pass is the one that builds the device - see Start's !System gate. System endpoints keep
+	// the early (pre-post-start) literal-IP build.
+	require.NoError(t, endpoint.Start(true), "the smallest endpoint must start")
 
 	require.NotNil(t, endpoint.pauseCallback,
 		"Start did not register onPauseUpdated, so the endpoint never sees EventNetworkPause and a "+
@@ -74,7 +75,7 @@ func TestCloseUnregistersTheCallbacksStartRegistered(t *testing.T) {
 	manager := &fakePauseManager{}
 	endpoint := newPauseEndpoint(t, manager)
 
-	require.NoError(t, endpoint.Start(false))
+	require.NoError(t, endpoint.Start(true))
 	require.Equal(t, 2, manager.callbackCount(),
 		"precondition: Start registered both, or the assertion below is vacuous")
 

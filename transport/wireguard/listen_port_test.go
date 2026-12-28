@@ -51,7 +51,7 @@ func TestListenPortIsBoundAndRefusedToOthers(t *testing.T) {
 
 	endpoint := newListenPortEndpoint(t, port)
 	require.NoError(t, endpoint.Initialize(nil))
-	require.NoError(t, endpoint.Start(false))
+	require.NoError(t, endpoint.Start(true))
 	t.Cleanup(func() { _ = endpoint.Close() })
 
 	// No sleep, no retry: the bind is part of Start's contract, so it must already have happened.
@@ -95,7 +95,7 @@ func TestListenPortIsReleasedByClose(t *testing.T) {
 
 	endpoint := newListenPortEndpoint(t, port)
 	require.NoError(t, endpoint.Initialize(nil))
-	require.NoError(t, endpoint.Start(false))
+	require.NoError(t, endpoint.Start(true))
 	require.False(t, udpPortIsFree(t, port), "the endpoint must hold the port before Close")
 
 	require.NoError(t, endpoint.Close())
@@ -112,7 +112,7 @@ func TestOccupiedListenPortFailsClosed(t *testing.T) {
 	endpoint := newListenPortEndpoint(t, port)
 	require.NoError(t, endpoint.Initialize(nil))
 
-	startErr := endpoint.Start(false)
+	startErr := endpoint.Start(true)
 	require.Error(t, startErr,
 		"a listen_port that another process already holds must fail the start, not be reported as success")
 	require.Nil(t, endpoint.device.Load(),
@@ -135,10 +135,10 @@ func TestStartAfterCloseIsRefusedAndLeavesThePortFree(t *testing.T) {
 
 	endpoint := newListenPortEndpoint(t, port)
 	require.NoError(t, endpoint.Initialize(nil))
-	require.NoError(t, endpoint.Start(false))
+	require.NoError(t, endpoint.Start(true))
 	require.NoError(t, endpoint.Close())
 
-	startErr := endpoint.Start(false)
+	startErr := endpoint.Start(true)
 	require.Error(t, startErr, "a second Start after Close must be refused")
 	require.True(t, udpPortIsFree(t, port),
 		"the refused start must not have bound listen_port=%d", port)
@@ -146,7 +146,7 @@ func TestStartAfterCloseIsRefusedAndLeavesThePortFree(t *testing.T) {
 	// The rule survives the restart: a fresh endpoint on the same pinned port binds it.
 	restarted := newListenPortEndpoint(t, port)
 	require.NoError(t, restarted.Initialize(nil))
-	require.NoError(t, restarted.Start(false))
+	require.NoError(t, restarted.Start(true))
 	t.Cleanup(func() { _ = restarted.Close() })
 	require.False(t, udpPortIsFree(t, port),
 		"a fresh endpoint on the same listen_port must bind it, and the refused start must not have poisoned it")
@@ -157,7 +157,7 @@ func TestStartAfterCloseIsRefusedAndLeavesThePortFree(t *testing.T) {
 func TestDynamicListenPortReportsTheRealPort(t *testing.T) {
 	endpoint := newListenPortEndpoint(t, 0)
 	require.NoError(t, endpoint.Initialize(nil))
-	require.NoError(t, endpoint.Start(false))
+	require.NoError(t, endpoint.Start(true))
 	t.Cleanup(func() { _ = endpoint.Close() })
 	// No listen_port is configured, so this is the lazyEligible shape: the first Start is cold and
 	// the first real demand builds the bind/Device that allocates the dynamic port.
@@ -190,7 +190,7 @@ func TestListenPortIsHeldOnBothFamilies(t *testing.T) {
 
 	endpoint := newListenPortEndpoint(t, port)
 	require.NoError(t, endpoint.Initialize(nil))
-	require.NoError(t, endpoint.Start(false))
+	require.NoError(t, endpoint.Start(true))
 	t.Cleanup(func() { _ = endpoint.Close() })
 
 	v4Listener, v4Err := net.ListenPacket("udp4", "0.0.0.0:"+strconv.Itoa(int(port)))
@@ -243,7 +243,7 @@ func TestListenPortWithoutAListeningDialerFailsClosed(t *testing.T) {
 	require.NoError(t, endpoint.Initialize(nil))
 	t.Cleanup(func() { _ = endpoint.Close() })
 
-	startErr := endpoint.Start(false)
+	startErr := endpoint.Start(true)
 	require.Error(t, startErr,
 		"a configured listen_port that the dialer cannot own must fail the start")
 	require.ErrorContains(t, startErr, "listen_port")
@@ -274,7 +274,7 @@ func TestNoListenPortWithANonListeningDialerStarts(t *testing.T) {
 	})
 	require.NoError(t, err)
 	require.NoError(t, endpoint.Initialize(nil))
-	require.NoError(t, endpoint.Start(false),
+	require.NoError(t, endpoint.Start(true),
 		"a detour-shaped endpoint without listen_port must keep working exactly as before")
 	t.Cleanup(func() { _ = endpoint.Close() })
 	// A non-listening ClientBind shape with an endpoint peer is lazyEligible: Start is cold and the
@@ -293,7 +293,7 @@ func TestPinnedPortSurvivesARebind(t *testing.T) {
 
 	endpoint := newListenPortEndpoint(t, port)
 	require.NoError(t, endpoint.Initialize(nil))
-	require.NoError(t, endpoint.Start(false))
+	require.NoError(t, endpoint.Start(true))
 	t.Cleanup(func() { _ = endpoint.Close() })
 
 	wgDevice := endpoint.device.Load()
@@ -315,14 +315,14 @@ func TestFailedStartLeavesNoSocket(t *testing.T) {
 
 	failed := newListenPortEndpoint(t, port)
 	require.NoError(t, failed.Initialize(nil))
-	require.Error(t, failed.Start(false))
+	require.Error(t, failed.Start(true))
 	require.NoError(t, failed.Close())
 
 	require.NoError(t, holder.Close())
 
 	second := newListenPortEndpoint(t, port)
 	require.NoError(t, second.Initialize(nil))
-	require.NoError(t, second.Start(false), "the port must be free again after the failed start")
+	require.NoError(t, second.Start(true), "the port must be free again after the failed start")
 	t.Cleanup(func() { _ = second.Close() })
 	require.False(t, udpPortIsFree(t, port))
 }
@@ -339,7 +339,7 @@ func TestStartRacingCloseDoesNotStrandThePort(t *testing.T) {
 
 	startDone := make(chan error, 1)
 	go func() {
-		startDone <- endpoint.Start(false)
+		startDone <- endpoint.Start(true)
 	}()
 	closeDone := make(chan error, 1)
 	go func() {
@@ -380,7 +380,7 @@ func TestEndpointWithoutADialerFailsClosed(t *testing.T) {
 
 	require.NotPanics(t, func() {
 		require.NoError(t, endpoint.Initialize(nil))
-		startErr := endpoint.Start(false)
+		startErr := endpoint.Start(true)
 		require.Error(t, startErr,
 			"an endpoint with no dialer cannot reach the network; its start must fail, not succeed")
 		require.ErrorContains(t, startErr, "dialer")
@@ -407,7 +407,7 @@ func TestListenPortDoesNotDependOnTheTunUpEvent(t *testing.T) {
 	require.True(t, udpPortIsFree(t, port))
 
 	endpoint := newEventlessEndpoint(t, port)
-	require.NoError(t, endpoint.Start(false))
+	require.NoError(t, endpoint.Start(true))
 	t.Cleanup(func() { _ = endpoint.Close() })
 
 	require.False(t, udpPortIsFree(t, port),
@@ -425,7 +425,7 @@ func TestOccupiedListenPortFailsClosedWithoutTheTunUpEvent(t *testing.T) {
 	endpoint := newEventlessEndpoint(t, port)
 	t.Cleanup(func() { _ = endpoint.Close() })
 
-	startErr := endpoint.Start(false)
+	startErr := endpoint.Start(true)
 	require.Error(t, startErr,
 		"a listen_port that cannot be bound must fail the start whether or not the tun device has "+
 			"reported itself up; reporting success here leaves a dead endpoint that looks ready")

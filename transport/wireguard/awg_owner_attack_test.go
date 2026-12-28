@@ -58,7 +58,7 @@ func TestAWGEndpointCloseReleasesBlockedDialers(t *testing.T) {
 	})
 	require.NoError(t, err)
 	require.NoError(t, endpoint.Initialize(nil))
-	require.NoError(t, endpoint.Start(false))
+	require.NoError(t, endpoint.Start(true))
 
 	const dialers = 8
 	destination := M.ParseSocksaddrHostPort("10.10.0.2", 80)
@@ -121,7 +121,7 @@ func TestAWGEndpointDialAfterCloseFailsClosed(t *testing.T) {
 	})
 	require.NoError(t, err)
 	require.NoError(t, endpoint.Initialize(nil))
-	require.NoError(t, endpoint.Start(false))
+	require.NoError(t, endpoint.Start(true))
 	require.NoError(t, endpoint.Close())
 
 	dialCtx, cancel := context.WithTimeout(ctx, 5*time.Second)

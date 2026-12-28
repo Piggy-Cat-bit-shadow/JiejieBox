@@ -94,7 +94,7 @@ func TestAEgressPoolWithoutAMonitorIsRefusedRatherThanPanicking(t *testing.T) {
 			t.Cleanup(func() { _ = endpoint.Close() })
 			require.NoError(t, endpoint.Initialize(nil))
 
-			err = endpoint.Start(false)
+			err = endpoint.Start(true)
 			require.Error(t, err, "a zero-valued egress pool option must be refused, not dereferenced")
 			require.ErrorContains(t, err, testCase.missing,
 				"the refusal must name the field that is missing, or the operator cannot fix it")
@@ -135,7 +135,7 @@ func TestACompleteEgressPoolStillStarts(t *testing.T) {
 	require.NoError(t, err)
 	t.Cleanup(func() { _ = endpoint.Close() })
 	require.NoError(t, endpoint.Initialize(nil))
-	require.NoError(t, endpoint.Start(false))
+	require.NoError(t, endpoint.Start(true))
 	// The eligible shape now starts cold: the complete options are accepted at Start, and the bind,
 	// egress pool and port are built by the first real demand (beginUse) instead of by Start.
 	require.False(t, endpoint.HeavyChainState().Published, "no Device is published by the cold Start")

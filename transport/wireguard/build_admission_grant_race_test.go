@@ -23,7 +23,7 @@ func TestAHeavyBuildAdmissionCancelWaitBeforeManagerGrant(t *testing.T) {
 	previous := runtime.GOMAXPROCS(1)
 	defer runtime.GOMAXPROCS(previous)
 	queued := lazySinglePeerEndpoint(t, "r227-cancel-before-grant")
-	require.NoError(t, queued.Start(false))
+	require.NoError(t, queued.Start(true))
 	manager := outbound.NewManager(nil, &admittedEndpointManager{endpoints: []adapter.Endpoint{
 		&admittedEndpoint{Endpoint: queued, tag: "r227-cancel-before-grant"},
 	}}, "")
@@ -61,7 +61,7 @@ func TestAHeavyBuildAdmissionCloseBeforeManagerGrantReleasesReservation(t *testi
 	previous := runtime.GOMAXPROCS(1)
 	defer runtime.GOMAXPROCS(previous)
 	queued := lazySinglePeerEndpoint(t, "r227-close-before-grant")
-	require.NoError(t, queued.Start(false))
+	require.NoError(t, queued.Start(true))
 	manager := outbound.NewManager(nil, &admittedEndpointManager{endpoints: []adapter.Endpoint{
 		&admittedEndpoint{Endpoint: queued, tag: "r227-close-before-grant"},
 	}}, "")

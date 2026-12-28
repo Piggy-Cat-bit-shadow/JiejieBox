@@ -125,7 +125,7 @@ func awaitBeginUse(t *testing.T, result <-chan error, what string) error {
 func TestColdLazyEgressCloseBeforeBindIsTheCodexShutdownProbe(t *testing.T) {
 	endpoint, finder := newEgressProbeEndpoint(t, 0)
 	require.True(t, endpoint.lazyEligible)
-	require.NoError(t, endpoint.Start(false))
+	require.NoError(t, endpoint.Start(true))
 	require.Nil(t, endpoint.egressPool)
 	require.Zero(t, finder.registered.Load())
 
@@ -161,7 +161,7 @@ func TestColdLazyEgressCloseBeforeBindIsTheCodexShutdownProbe(t *testing.T) {
 // its rejected exit cleanup must close the pool again and unregister that late callback.
 func TestColdLazyEgressCloseAfterBindCreationUnregistersLateCallback(t *testing.T) {
 	endpoint, finder := newEgressProbeEndpoint(t, 0)
-	require.NoError(t, endpoint.Start(false))
+	require.NoError(t, endpoint.Start(true))
 	require.Nil(t, endpoint.egressPool)
 
 	entered := make(chan struct{})
@@ -205,7 +205,7 @@ func TestColdLazyEgressCloseAfterBindCreationUnregistersLateCallback(t *testing.
 // rejected build's exit cleanup must both release the pool/callback and no late publish may occur.
 func TestColdLazyEgressCloseAfterDeviceBuiltReleasesPoolAndCallback(t *testing.T) {
 	endpoint, finder := newEgressProbeEndpoint(t, 0)
-	require.NoError(t, endpoint.Start(false))
+	require.NoError(t, endpoint.Start(true))
 
 	entered := make(chan struct{})
 	proceed := make(chan struct{})
@@ -247,7 +247,7 @@ func TestColdLazyEgressCloseAfterDeviceBuiltReleasesPoolAndCallback(t *testing.T
 // and stay retryable; the retry builds normally and owns a live pool until Close.
 func TestColdLazyEgressFailedBuildReturnsPoolAndRetryPublishes(t *testing.T) {
 	endpoint, finder := newEgressProbeEndpoint(t, 0)
-	require.NoError(t, endpoint.Start(false))
+	require.NoError(t, endpoint.Start(true))
 
 	// The production IpcSet parse failure happens after newBind created the pool.
 	endpoint.peers[0].allowedIPs = []netip.Prefix{{}}
@@ -288,7 +288,7 @@ func TestEagerListenPortCloseDuringStartReleasesPoolAndCallback(t *testing.T) {
 		})
 	}
 	result := make(chan error, 1)
-	go func() { result <- endpoint.Start(false) }()
+	go func() { result <- endpoint.Start(true) }()
 	waitEgressProbe(t, entered, "the eager Start after-device boundary")
 	require.GreaterOrEqual(t, finder.active.Load(), int32(1))
 	require.Nil(t, endpoint.device.Load())
@@ -310,7 +310,7 @@ func TestEagerListenPortCloseDuringStartReleasesPoolAndCallback(t *testing.T) {
 // again and leave the endpoint unpublished.
 func TestReleasedChainTrafficRebuildCloseReleasesPoolAndCallback(t *testing.T) {
 	endpoint, finder := newEgressProbeEndpoint(t, 0)
-	require.NoError(t, endpoint.Start(false))
+	require.NoError(t, endpoint.Start(true))
 	release, err := endpoint.beginUse(context.Background())
 	require.NoError(t, err)
 	release()
@@ -359,7 +359,7 @@ func TestReleasedChainTrafficRebuildCloseReleasesPoolAndCallback(t *testing.T) {
 func TestEagerListenPortEgressPoolIsPublishedThenClosed(t *testing.T) {
 	endpoint, finder := newEgressProbeEndpoint(t, freeUDPPort(t))
 	require.False(t, endpoint.lazyEligible)
-	require.NoError(t, endpoint.Start(false))
+	require.NoError(t, endpoint.Start(true))
 	require.True(t, endpoint.HeavyChainState().Published)
 	require.NotNil(t, endpoint.device.Load())
 	require.NotNil(t, endpoint.egressPool)

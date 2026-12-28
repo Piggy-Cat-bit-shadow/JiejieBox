@@ -226,7 +226,7 @@ func TestPauseRegistrationDoesNotRunUnderTheStateLock(t *testing.T) {
 	var startErr error
 	startDone := make(chan struct{})
 	go func() {
-		startErr = endpoint.Start(false)
+		startErr = endpoint.Start(true)
 		close(startDone)
 	}()
 	// The release is registered BEFORE the assertions: every one of them can call t.Fatal, and a
@@ -281,7 +281,7 @@ func TestCloseUnregistersWithoutHoldingTheStateLock(t *testing.T) {
 	manager := &fakePauseManager{}
 	endpoint := newPauseEndpoint(t, manager)
 
-	require.NoError(t, endpoint.Start(false))
+	require.NoError(t, endpoint.Start(true))
 	require.Equal(t, 2, manager.callbackCount(),
 		"precondition: Start registered both callbacks, or the assertion below is vacuous")
 
@@ -473,7 +473,7 @@ func TestPauseBeforeFirstPacketAppliesTheStateAtPublish(t *testing.T) {
 	manager.NetworkPause()
 	endpoint := newPauseEndpoint(t, manager)
 
-	require.NoError(t, endpoint.Start(false))
+	require.NoError(t, endpoint.Start(true))
 	// The lazyEligible fixture starts cold; the paused network state is still recorded at Start and
 	// must be applied when the first real demand builds/publishes the device.
 	endpoint.stateAccess.Lock()

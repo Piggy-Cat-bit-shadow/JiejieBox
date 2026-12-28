@@ -134,7 +134,7 @@ func TestAFailedIpcSetDoesNotLeakThePrivateKey(t *testing.T) {
 	// the zero netip.Prefix renders as "invalid Prefix", which the IPC parser rejects everywhere.
 	// This fixture is lazyEligible, so Start is cold (no IpcSet yet); the first real demand builds
 	// the Device and reaches the same IpcSet parse failure the leak detector asserts about.
-	require.NoError(t, endpoint.Start(false))
+	require.NoError(t, endpoint.Start(true))
 	buildRelease, startErr := endpoint.beginUse(context.Background())
 	if startErr == nil {
 		buildRelease()
@@ -200,7 +200,7 @@ func TestNoWireGuardErrorCarriesAKeyLikeString(t *testing.T) {
 				if initErr := endpoint.Initialize(nil); initErr != nil {
 					return initErr
 				}
-				if startErr := endpoint.Start(false); startErr != nil {
+				if startErr := endpoint.Start(true); startErr != nil {
 					return startErr
 				}
 				buildRelease, buildErr := endpoint.beginUse(context.Background())

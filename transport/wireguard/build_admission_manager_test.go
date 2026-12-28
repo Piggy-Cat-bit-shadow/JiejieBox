@@ -56,7 +56,7 @@ func TestARealManagerAdmissionCapsElevenColdBuildsAndEvictsOnlyIdle(t *testing.T
 	wrapped := make([]adapter.Endpoint, endpointCount)
 	for index := range endpoints {
 		endpoint := lazySinglePeerEndpoint(t, fmt.Sprintf("wg-manager-admitted-%02d", index))
-		require.NoError(t, endpoint.Start(false))
+		require.NoError(t, endpoint.Start(true))
 		endpoints[index] = endpoint
 		wrapped[index] = &admittedEndpoint{Endpoint: endpoint, tag: fmt.Sprintf("wg-manager-%02d", index)}
 	}

@@ -193,7 +193,7 @@ func TestThePublishedMTUIsNotStaleAcrossTheLifecycle(t *testing.T) {
 			"first and size themselves then")
 
 	require.NoError(t, endpoint.Initialize(nil))
-	require.NoError(t, endpoint.Start(false))
+	require.NoError(t, endpoint.Start(true))
 	require.Equal(t, beforeStart, endpoint.PortMTU(),
 		"and the value the device was built with must be the value it publishes")
 

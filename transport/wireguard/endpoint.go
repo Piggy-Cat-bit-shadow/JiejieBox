@@ -307,7 +307,7 @@ func (e *Endpoint) Start(postStart bool) error {
 	hasDomainPeer := common.Any(e.peers, func(peer peerConfig) bool {
 		return peer.destination.IsDomain()
 	})
-	if postStart != hasDomainPeer {
+	if postStart != (!e.options.System || hasDomainPeer) {
 		return nil
 	}
 	// Box.Close is legal at any point of Box.Start - the daemon deliberately lets a stop arrive

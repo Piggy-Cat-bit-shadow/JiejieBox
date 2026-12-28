@@ -84,7 +84,7 @@ func lazySinglePeerEndpoint(t *testing.T, tag string) *Endpoint {
 
 func lazyStart(t *testing.T, endpoint *Endpoint) {
 	t.Helper()
-	require.NoError(t, endpoint.Start(false), "the eligible shape must start exactly as before")
+	require.NoError(t, endpoint.Start(true), "the eligible shape must start exactly as before")
 }
 
 // lazyEchoHandler is the server side of the real pair: it accepts the tunnel's TCP flows and echoes
@@ -160,7 +160,7 @@ func lazyStartPair(t *testing.T, amneziaWG option.AmneziaWGOptions) *lazyPair {
 	require.NoError(t, err)
 	require.NoError(t, server.Initialize(nil))
 	t.Cleanup(func() { _ = server.Close() })
-	require.NoError(t, server.Start(false))
+	require.NoError(t, server.Start(true))
 	require.NotNil(t, server.device.Load(), "the server's Device must be published")
 	serverPort := server.currentListenPort(server.device.Load())
 	require.NotZero(t, serverPort, "the server must own a real UDP port")
@@ -192,7 +192,7 @@ func lazyStartPair(t *testing.T, amneziaWG option.AmneziaWGOptions) *lazyPair {
 		handler:     handler,
 		destination: M.SocksaddrFrom(netip.MustParseAddr("10.66.0.1"), 18443),
 	}
-	require.NoError(t, client.Start(false))
+	require.NoError(t, client.Start(true))
 	return pair
 }
 
@@ -522,7 +522,7 @@ func TestConfigurationErrorsKeepTheirOriginalStage(t *testing.T) {
 	require.NoError(t, err)
 	require.NoError(t, endpoint.Initialize(nil))
 	t.Cleanup(func() { _ = endpoint.Close() })
-	require.ErrorContains(t, endpoint.Start(false), "missing dialer for wireguard endpoint")
+	require.ErrorContains(t, endpoint.Start(true), "missing dialer for wireguard endpoint")
 	published, _ := endpoint.lazyState()
 	require.False(t, published, "a failed Start must publish nothing")
 
@@ -793,7 +793,7 @@ func TestWGSelectiveLazyResourceLedger(t *testing.T) {
 
 	startBegan := time.Now()
 	for _, endpoint := range endpoints {
-		require.NoError(t, endpoint.Start(false))
+		require.NoError(t, endpoint.Start(true))
 	}
 	startElapsed := time.Since(startBegan)
 	startPeak, startAlloc := lazyPeakNow()
@@ -866,7 +866,7 @@ func TestWGSelectiveLazyResourceLedger(t *testing.T) {
 		endpoint := newEndpoint(index)
 		endpoint.lazyEligible = false
 		require.NoError(t, endpoint.Initialize(nil))
-		require.NoError(t, endpoint.Start(false))
+		require.NoError(t, endpoint.Start(true))
 		downOnly = append(downOnly, endpoint)
 	}
 	downOnlyStart := lazySampleNow()

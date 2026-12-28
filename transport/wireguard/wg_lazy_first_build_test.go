@@ -40,10 +40,10 @@ func coldLazyDialSingle(t *testing.T, endpoint *Endpoint, timeout time.Duration)
 func TestColdLazyFirstStartPublishesNothingAndFirstDialBuildsOnce(t *testing.T) {
 	endpoint := lazySinglePeerEndpoint(t, "wg-cold-first")
 	require.True(t, endpoint.lazyEligible, "fixture must be the lazyEligible shape")
-	require.NoError(t, endpoint.Start(false))
+	require.NoError(t, endpoint.Start(true))
 
 	published, released := endpoint.lazyState()
-	require.False(t, published, "the first Start(false) must not publish a heavy Device")
+	require.False(t, published, "the first Start(true) must not publish a heavy Device")
 	require.True(t, released, "the cold endpoint is in the deferred/rebuilt-on-demand state")
 	state := endpoint.HeavyChainState()
 	require.True(t, state.Eligible)
@@ -75,7 +75,7 @@ func TestColdLazyFirstStartPublishesNothingAndFirstDialBuildsOnce(t *testing.T) 
 
 func TestColdLazyConcurrentFirstUsesBuildOnce(t *testing.T) {
 	endpoint := lazySinglePeerEndpoint(t, "wg-cold-concurrent")
-	require.NoError(t, endpoint.Start(false))
+	require.NoError(t, endpoint.Start(true))
 	require.False(t, endpoint.HeavyChainState().Published)
 
 	var builds atomic.Int32
@@ -142,7 +142,7 @@ func TestColdLazyListenPortStillBuildsAtStart(t *testing.T) {
 	require.False(t, endpoint.lazyEligible, "listen_port must never be lazyEligible")
 	require.NoError(t, endpoint.Initialize(nil))
 	t.Cleanup(func() { _ = endpoint.Close() })
-	require.NoError(t, endpoint.Start(false))
+	require.NoError(t, endpoint.Start(true))
 	state := endpoint.HeavyChainState()
 	require.True(t, state.Published, "a listening endpoint must still build/publish at Start")
 	require.NotNil(t, endpoint.device.Load())
@@ -151,7 +151,7 @@ func TestColdLazyListenPortStillBuildsAtStart(t *testing.T) {
 
 func TestColdLazyCancelAndFailedFirstBuildStayRetryable(t *testing.T) {
 	endpoint := lazySinglePeerEndpoint(t, "wg-cold-retry")
-	require.NoError(t, endpoint.Start(false))
+	require.NoError(t, endpoint.Start(true))
 
 	var builds atomic.Int32
 	endpoint.buildDeviceHook = func() error {
@@ -195,7 +195,7 @@ func TestColdLazyCancelAndFailedFirstBuildStayRetryable(t *testing.T) {
 
 func TestColdLazyCloseDuringFirstBuildNeverPublishes(t *testing.T) {
 	endpoint := lazySinglePeerEndpoint(t, "wg-cold-close")
-	require.NoError(t, endpoint.Start(false))
+	require.NoError(t, endpoint.Start(true))
 
 	entered := make(chan struct{})
 	unblock := make(chan struct{})
@@ -222,7 +222,7 @@ func TestColdLazyCloseDuringFirstBuildNeverPublishes(t *testing.T) {
 
 func TestColdLazyWakeProbeAndRebindDoNotBuildButRecordPause(t *testing.T) {
 	endpoint := lazySinglePeerEndpoint(t, "wg-cold-hooks")
-	require.NoError(t, endpoint.Start(false))
+	require.NoError(t, endpoint.Start(true))
 
 	var builds atomic.Int32
 	endpoint.buildDeviceHook = func() error {
