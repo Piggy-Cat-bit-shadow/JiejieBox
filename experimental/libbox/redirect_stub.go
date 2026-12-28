@@ -15,3 +15,7 @@ func (w *platformInterfaceWrapper) CreateAutoRedirect(options adapter.AutoRedire
 func NewAutoRedirectService(options []byte, handler AutoRedirectHandler) (AutoRedirectSession, error) {
 	return nil, os.ErrInvalid
 }
+
+func NewAutoRedirectServiceWithPacket(options []byte, handler AutoRedirectHandlerWithPacket) (AutoRedirectSession, error) {
+	return nil, os.ErrInvalid
+}

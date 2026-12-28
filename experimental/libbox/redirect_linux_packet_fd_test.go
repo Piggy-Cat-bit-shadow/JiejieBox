@@ -9,6 +9,9 @@ import (
 	"github.com/stretchr/testify/require"
 )
 
+var _ func([]byte, AutoRedirectHandler) (AutoRedirectSession, error) = NewAutoRedirectService
+var _ func([]byte, AutoRedirectHandlerWithPacket) (AutoRedirectSession, error) = NewAutoRedirectServiceWithPacket
+
 // legacyRedirectHandler implements only the original AutoRedirectHandler.
 type legacyRedirectHandler struct{}
 
@@ -140,4 +143,43 @@ func TestOptionalPlatformReceivesPacketFDAndLegacyPathIsSkipped(t *testing.T) {
 	require.NoError(t, err)
 	require.NotNil(t, session)
 	require.Equal(t, 1, legacy.calls)
+}
+
+func TestNewAutoRedirectServiceWithPacketNilHandler(t *testing.T) {
+	var session AutoRedirectSession
+	var err error
+	require.NotPanics(t, func() {
+		session, err = NewAutoRedirectServiceWithPacket(nil, nil)
+	})
+	require.Nil(t, session)
+	require.Error(t, err)
+	require.Contains(t, err.Error(), "auto-redirect packet handler is nil")
+}
+
+func TestNewAutoRedirectServiceWithPacketDecodeErrorMatchesLegacy(t *testing.T) {
+	handler := &packetRedirectHandler{legacyRedirectHandler: &legacyRedirectHandler{}, fd: 42}
+	legacySession, legacyErr := NewAutoRedirectService([]byte("{"), &legacyRedirectHandler{})
+	packetSession, packetErr := NewAutoRedirectServiceWithPacket([]byte("{"), handler)
+	require.Nil(t, legacySession)
+	require.Nil(t, packetSession)
+	require.Error(t, legacyErr)
+	require.Error(t, packetErr)
+	require.Equal(t, legacyErr.Error(), packetErr.Error())
+	require.Contains(t, packetErr.Error(), "decode auto-redirect options")
+}
+
+func TestNewAutoRedirectServiceWithPacketAcceptsComposedHandler(t *testing.T) {
+	handler := &packetRedirectHandler{legacyRedirectHandler: &legacyRedirectHandler{}, fd: 42}
+	legacySession, legacyErr := NewAutoRedirectService([]byte("{}"), handler)
+	packetSession, packetErr := NewAutoRedirectServiceWithPacket([]byte("{}"), handler)
+	require.Nil(t, legacySession)
+	require.Nil(t, packetSession)
+	require.ErrorIs(t, legacyErr, os.ErrInvalid)
+	require.ErrorIs(t, packetErr, os.ErrInvalid)
+	require.Equal(t, legacyErr.Error(), packetErr.Error())
+	callback := autoRedirectPacketCallback(handler)
+	require.NotNil(t, callback)
+	fd, err := callback()
+	require.NoError(t, err)
+	require.Equal(t, 42, fd)
 }

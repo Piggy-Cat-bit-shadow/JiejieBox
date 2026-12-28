@@ -214,6 +214,18 @@ func NewAutoRedirectService(options []byte, handler AutoRedirectHandler) (AutoRe
 	return session, nil
 }
 
+// NewAutoRedirectServiceWithPacket is the service-side binding that accepts the
+// complete callback surface from AutoRedirectHandlerWithPacket. The legacy
+// NewAutoRedirectService entry point and its four-method handler signature are
+// unchanged; this typed entry point delegates to the same implementation while
+// making the packet-FD callback part of the generated binding method.
+func NewAutoRedirectServiceWithPacket(options []byte, handler AutoRedirectHandlerWithPacket) (AutoRedirectSession, error) {
+	if handler == nil {
+		return nil, E.New("auto-redirect packet handler is nil")
+	}
+	return NewAutoRedirectService(options, handler)
+}
+
 func connFromFileDescriptor(fd int, name string) (net.Conn, error) {
 	file := os.NewFile(uintptr(fd), name)
 	if file == nil {
