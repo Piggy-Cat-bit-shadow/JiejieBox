@@ -449,6 +449,9 @@ replace github.com/sagernet/wireguard-go => github.com/Piggy-Cat-bit-shadow/wire
 // call them, so the machinery stays - only the eager allocation goes.
 replace github.com/sagernet/sing-tun => github.com/Piggy-Cat-bit-shadow/sing-tun v0.9.7-0.20261228173315-19b27f0944f1
 
+// Fork: github.com/Piggy-Cat-bit-shadow/sing-usbip (a fork of SagerNet/sing-usbip)
+replace github.com/sagernet/sing-usbip => github.com/Piggy-Cat-bit-shadow/sing-usbip v0.0.0-20261228162803-4ed0bbb28871
+
 // gVisor is RETIRED, and this is deliberately a comment rather than a replace directive.
 //
 // LX 048 was real: the pinned gVisor dereferences the TCP endpoint's handshake after checking only
