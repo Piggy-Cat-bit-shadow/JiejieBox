@@ -138,6 +138,31 @@ type AutoRedirectPacketHandler interface {
 	RedirectPacketFileDescriptor() (int32, error)
 }
 
+// AutoRedirectHandlerWithPacket is the complete callback surface for a bound
+// platform that can provide the IPv6 DNS packet relay descriptor. It composes
+// the legacy handler with the existing optional capability, giving a binding
+// generator one interface from which both the legacy methods and the packet
+// method are available. The legacy AutoRedirectHandler remains unchanged.
+type AutoRedirectHandlerWithPacket interface {
+	AutoRedirectHandler
+	AutoRedirectPacketHandler
+}
+
+// PlatformAutoRedirectPacketHandler is the optional platform-side counterpart.
+// A client that implements it receives the complete callback through
+// CreateAutoRedirectWithPacket instead of the legacy CreateAutoRedirect. It is
+// attached explicitly with CommandServer.SetPlatformAutoRedirectPacketHandler
+// (or detected on a Go platform value), following the same binding rule as
+// PlatformAutoRedirectPreparer: gomobile/sing-ffi cannot surface an extra
+// conformance added to the object already passed as PlatformInterface, so the
+// bound client must pass this interface explicitly.
+//
+// Clients that do not implement or attach it keep using the unchanged legacy
+// PlatformInterface.CreateAutoRedirect and its AutoRedirectHandler argument.
+type PlatformAutoRedirectPacketHandler interface {
+	CreateAutoRedirectWithPacket(options []byte, handler AutoRedirectHandlerWithPacket) (AutoRedirectSession, error)
+}
+
 type AutoRedirectSession interface {
 	Close() error
 	UpdateRouteAddressSet() error

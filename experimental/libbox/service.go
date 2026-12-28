@@ -239,6 +239,10 @@ type platformInterfaceWrapper struct {
 	// that has not attached one; the kernel then falls back to the historical boolean query.
 	autoRedirectPreparerAccess sync.Mutex
 	autoRedirectPreparer       PlatformAutoRedirectPreparer
+	// autoRedirectPacketHost is the optional typed auto-redirect platform path for
+	// clients that can consume the packet-FD callback. It is nil for legacy clients.
+	autoRedirectPacketHostAccess sync.Mutex
+	autoRedirectPacketHost       PlatformAutoRedirectPacketHandler
 	// packetFlowMemoryBridge is the optional Apple fallback memory-control callback explicitly
 	// attached by a bound client (or auto-detected for a Go embedding). It is independent of the
 	// required PlatformInterface and may be replaced or detached at any time; the lock protects
@@ -269,6 +273,28 @@ func (w *platformInterfaceWrapper) setAutoRedirectPreparer(preparer PlatformAuto
 	w.autoRedirectPreparerAccess.Lock()
 	w.autoRedirectPreparer = preparer
 	w.autoRedirectPreparerAccess.Unlock()
+}
+
+// setAutoRedirectPacketHandler attaches the optional platform-side packet-FD
+// auto-redirect contract. The last attachment wins; nil detaches it and restores
+// the legacy CreateAutoRedirect path.
+func (w *platformInterfaceWrapper) setAutoRedirectPacketHandler(handler PlatformAutoRedirectPacketHandler) {
+	w.autoRedirectPacketHostAccess.Lock()
+	w.autoRedirectPacketHost = handler
+	w.autoRedirectPacketHostAccess.Unlock()
+}
+
+// createAutoRedirectPlatformSession invokes the optional platform contract when
+// attached, otherwise the unchanged legacy CreateAutoRedirect. The lock is only
+// held to snapshot the interface pointer, never while calling the host.
+func (w *platformInterfaceWrapper) createAutoRedirectPlatformSession(options []byte, handler AutoRedirectHandlerWithPacket) (AutoRedirectSession, error) {
+	w.autoRedirectPacketHostAccess.Lock()
+	packetHost := w.autoRedirectPacketHost
+	w.autoRedirectPacketHostAccess.Unlock()
+	if packetHost != nil {
+		return packetHost.CreateAutoRedirectWithPacket(options, handler)
+	}
+	return w.iif.CreateAutoRedirect(options, handler)
 }
 
 // PreparePlatformAutoRedirect implements the kernel's optional preparer contract. The daemon calls

@@ -132,6 +132,13 @@ func NewCommandServer(handler CommandServerHandler, platformInterface PlatformIn
 	if preparer, isPreparer := platformInterface.(PlatformAutoRedirectPreparer); isPreparer {
 		platformWrapper.setAutoRedirectPreparer(preparer)
 	}
+	// Go embedders that implement the optional packet-FD auto-redirect platform
+	// contract on the value they pass are wired here. A bound client attaches it
+	// explicitly with SetPlatformAutoRedirectPacketHandler for the same reason as
+	// the other optional interfaces above.
+	if packetHandler, isPacketHandler := platformInterface.(PlatformAutoRedirectPacketHandler); isPacketHandler {
+		platformWrapper.setAutoRedirectPacketHandler(packetHandler)
+	}
 	// Go embedders that implement the optional PacketFlow memory bridge on the platform value
 	// are wired here. A bound Swift client cannot be detected through its generated
 	// PlatformInterface proxy and must call SetPacketFlowMemoryControlBridge explicitly.
@@ -278,6 +285,20 @@ func (s *CommandServer) SetTunFailureReporter(reporter TunFailureReporter) {
 // of selecting the process-internal redirect.
 func (s *CommandServer) SetPlatformAutoRedirectPreparer(preparer PlatformAutoRedirectPreparer) {
 	s.platformWrapper.setAutoRedirectPreparer(preparer)
+}
+
+// SetPlatformAutoRedirectPacketHandler attaches the optional typed auto-redirect
+// platform contract whose callback includes the IPv6 DNS packet relay FD.
+//
+// A bound client implements PlatformAutoRedirectPacketHandler and passes it here
+// after NewCommandServer (gomobile/sing-ffi does not surface an extra conformance
+// added to the object already passed as PlatformInterface). Until it is attached
+// the unchanged legacy PlatformInterface.CreateAutoRedirect and four-method
+// AutoRedirectHandler are used. Passing nil detaches the extension and restores
+// that legacy path. A Go embedder implementing the interface on its platform
+// value is auto-detected by NewCommandServer; calling this as well is harmless.
+func (s *CommandServer) SetPlatformAutoRedirectPacketHandler(handler PlatformAutoRedirectPacketHandler) {
+	s.platformWrapper.setAutoRedirectPacketHandler(handler)
 }
 
 // SetPacketFlowMemoryControlBridge attaches the optional Apple fallback memory gate bridge.

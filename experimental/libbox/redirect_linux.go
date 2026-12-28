@@ -43,13 +43,14 @@ func (w *platformInterfaceWrapper) CreateAutoRedirect(options adapter.AutoRedire
 		return nil, E.Cause(err, "open judge flow server socket")
 	}
 	judgeServer := newJudgeFlowServer(serverConn, options.Handler)
-	session, err := w.iif.CreateAutoRedirect(encodedOptions, &autoRedirectHandlerWrapper{
+	handler := &autoRedirectHandlerWrapper{
 		judgeFlowFD:               socketPair[1],
 		listenerFileDescriptor:    options.RedirectListenerFileDescriptor,
 		packetFileDescriptor:      options.RedirectPacketFileDescriptor,
 		routeAddressSetDescriptor: options.RouteAddressSetFileDescriptor,
 		logger:                    options.TunOptions.Logger,
-	})
+	}
+	session, err := w.createAutoRedirectPlatformSession(encodedOptions, handler)
 	if err != nil {
 		_ = judgeServer.Close()
 		return nil, err
