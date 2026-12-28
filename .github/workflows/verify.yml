@@ -857,15 +857,16 @@ jobs:
         # fixture is a real repository because the defect lives in `input_digest`/`git ls-tree`.
         run: python3 scripts/ci/test-android-binding-inputs.py
 
-      - name: kTLS wait-path tests
-        # The wait path is Linux + badlinkname only, so it is invisible to the Windows host
-        # checks and to the untagged compile gate. Exercise the delayed-data/error contract on
-        # the same Ubuntu runner the wire implementation builds on.
+      - name: kTLS/badTLS wait-path race tests
+        # The wait paths are go1.25 + badlinkname only (kTLS is Linux-only), so they are
+        # invisible to the Windows host checks and to the untagged compile gate. Race both the
+        # kTLS delayed-data/error contract and badTLS's concurrent wait/read path on the same
+        # Ubuntu runner the wire implementation builds on.
         run: |
           set -euo pipefail
           tags="$(cat release/DEFAULT_BUILD_TAGS_OTHERS)"
-          go test -count=1 -tags "$tags" ./common/ktls
-          echo "PASS: kTLS wait-path tests"
+          go test -race -count=1 -timeout 5m -tags "$tags" ./common/ktls ./common/badtls
+          echo "PASS: kTLS/badTLS wait-path race tests"
 
       - name: listener MPTCP default
         # The socket-level MPTCP assertion is Linux-only: the Windows host checks
@@ -1068,6 +1069,8 @@ jobs:
         #                              - push, every push
         #   verify.yml (HTTP step)     HTTP (whole package)
         #                              - push, every push; see that step's own comment
+        #   verify.yml (kTLS step)     KTLS, BADTLS
+        #                              - push, every push; Linux + badlinkname wait paths
         #   server-linux-amd64.yml     masque, http, naive, ROUTE, httpclient
         #                              - workflow_dispatch WITH deep_checks=true
         #   client-macos.yml           masque(x2), http, naive, ROUTE, httpclient, TRAFFICSCHED
