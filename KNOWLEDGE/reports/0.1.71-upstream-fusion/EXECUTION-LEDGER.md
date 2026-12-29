@@ -175,6 +175,14 @@
 - **1条→NOT_APPLICABLE**：`U-JiejieBox-7054cac51244` upstream1.14.3 bump/old gitlinks由current fork0.1.70及newer client gitlinks supersede。
 - **计数：UP-01 793 = PENDING243 / COVERED481 / NEEDS_CANDIDATE30 / NA29 / DEFERRED6 / REDESIGN1 / PARTIAL3。** HD/PT/B324/B325/ss2-46f0冲突不变；full UP/final OPEN，无设备/Release。
 
+### 1.22 Round103 historical-only JiejieBox增量核销（16 COVERED+2 NA；119未审+2保留）
+
+- 只读报告 `r3/RECONCILE-JJB-R103-r262.md`与`r3/RECONCILE-JJB-R103-r247.md/json`。递归排除已审IDs后审计20个新historical-only pending。
+- **16条→COVERED/TRIAGE_COVERED__CURRENT_SOURCE_EVIDENCE**：Go1.27.4/Go1.26 base由当前toolchain/go1.26.11 superseded、Tailscale v1.106.3当前fork、两条移除local sing-tun replace当前无../../sing-tun、Shadowsocks2 bump require46f0+fork、LegacyListable兼容；libbox sing-ffi迁移beta7、anytls新fork、per-user VPN pools/auth、DNS rule items、fallback_delay deprecation/unknown fields、cert SHA256 pinning、plural Listable、Tailscale SSH auth banners。
+- **2条→NOT_APPLICABLE**：规范changelog-only版本bump文档迁出无产品行为。
+- **保留PENDING**：tun inconsistent DNS mode without auto_route旧bug/hunks未映射；parallel dial stagger实现/符号未找到。其余119条historical-only仍unaudited。
+- **计数：UP-01 793 = PENDING225 / COVERED497 / NEEDS_CANDIDATE30 / NA31 / DEFERRED6 / REDESIGN1 / PARTIAL3。** HD/PT/B324/B325/ss2-46f0冲突不变；full UP/final OPEN，无设备/Release。
+
 ## 2. 历史清理快照与当前 R3 现场
 
 ### 2.0 R3 WP-00 当前现场（唯一有效的当前接续快照）
