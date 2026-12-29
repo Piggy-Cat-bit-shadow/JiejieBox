@@ -71,44 +71,20 @@ func (c *clientStreamConn) CloseWrite() error {
 // those carry every other stream on the connection, so trading one blocked tunnel for all of them
 // is worse than the bug. See TestH2TunnelCloseIsBoundedBehindABlockedWriter.
 //
-// # What is left unbounded, and why it is not fixed here
+// # Unread-body flow-control return
 //
-// x/net/http2's response-body Close has one earlier step that takes the same write mutex to return
-// connection-level flow control for buffered-but-unread body bytes:
+// Older x/net/http2 response-body Close acquired cc.wmu to return connection-level credit for
+// buffered-but-unread body bytes before reaching its context-aware select. A peer that stopped
+// reading could therefore park Close behind the surviving request writer. This tree now consumes
+// the reviewed M15 owner-fork backport of real golang.org/x/net v0.63.0: unread credit is queued
+// on ClientConn and returned by one per-connection worker outside the stream's Close path.
+// clientStreamConn.Close can therefore return while that writer is stalled. A fatal worker write
+// error keeps the upstream ClientConn fatal semantics and may close sibling streams; the shared
+// connection is not closed merely to unblock a healthy Close.
 //
-//	unread := cs.bufPipe.Len()
-//	if unread > 0 {
-//	    cc.mu.Lock(); connAdd := cc.inflow.add(unread); cc.mu.Unlock()
-//	    cc.wmu.Lock()   // blocks here, BEFORE the select below
-//	    ...
-//	}
-//	select { case <-cs.donec: ... case <-cs.ctx.Done(): return nil ... }
-//
-// The context escape this file relies on comes AFTER the lock, so it cannot break it. cc.wmu is
-// held by the request-body writer across `cc.fr.WriteData` + `cc.bw.Flush`, and
-// ConfigureHTTP2Transport leaves http2.Transport.WriteByteTimeout at zero, so that flush is a bare
-// socket write with no deadline: a peer that has stopped reading parks it with cc.wmu held for as
-// long as it stays silent.
-//
-// This was re-verified rather than assumed. The tree pins golang.org/x/net v0.57.0, and
-// transportResponseBody.Close is byte-for-byte identical in v0.58.0 and v0.59.0 (current), TODO
-// included, so a dependency bump cannot fix it; v0.59.0 additionally requires go >= 1.26 while this
-// tree is on go1.25.5. Upstream is golang/go#48908, "x/net/http2: indefinite hangs when closing
-// response body", still open; the CL it references (355491) fixed only the other half, closing the
-// Request's Body when a stream is aborted.
-//
-// It cannot be closed from this package either. Draining first does not avoid cc.wmu, because
-// transportResponseBody.Read takes the same mutex to return the tokens for the bytes it consumed;
-// and a drain has no bound, since bufPipe.Read parks on a sync.Cond when the buffer is empty and
-// neither its length nor a deadline is exported, so the drain goroutine would be the leaked waiter
-// this ordering exists to prevent. Discarding the credit would starve every other stream on the
-// shared connection, detaching a closer goroutine leaks, and closing the ClientConn to unblock the
-// mutex kills those same streams. It is reachable only when the peer has BOTH stopped reading and
-// already delivered unread tunnel payload, and bounding it is a change x/net/http2 must make.
-//
-// TestH2TunnelCloseWithUnreadBodyStaysBlockedBehindABlockedWriter (client_h2_unread_close_test.go)
-// is the deterministic reproducer, and it fails with a pointer back to this paragraph if upstream
-// ever moves the flow-control return off the write mutex.
+// TestH2TunnelCloseWithUnreadBodyIsBoundedBehindABlockedWriter (client_h2_unread_close_test.go)
+// keeps the prior stall precondition and now asserts the bounded-close behavior and preserved
+// shared socket until the peer is released.
 func (c *clientStreamConn) Close() error {
 	c.closed.Store(true)
 	c.cancel()

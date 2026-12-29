@@ -22,57 +22,15 @@ import (
 	"golang.org/x/net/http2"
 )
 
-// # The residual this test reproduces
+// # Unread-body Close is bounded
 //
-// clientStreamConn.Close is bounded for a blocked WRITER: it releases the stream context before it
-// closes the response body, and the body close's wait is a select that the context breaks (see
-// client_h2_close_test.go). It is NOT bounded when the peer has also delivered tunnel payload that
-// nobody has read, and that is a dependency limitation rather than an ordering one.
-//
-// x/net/http2's transportResponseBody.Close runs this before its context-watching select:
-//
-//	unread := cs.bufPipe.Len()
-//	if unread > 0 {
-//	    cc.mu.Lock(); connAdd := cc.inflow.add(unread); cc.mu.Unlock()
-//	    // TODO(dneil): Acquiring this mutex can block indefinitely.
-//	    cc.wmu.Lock()          // <-- BLOCKS HERE
-//	    ...
-//	}
-//	select { case <-cs.donec: ... case <-cs.ctx.Done(): return nil ... }
-//
-// cc.wmu is the connection's write mutex, and the request-body writer holds it across
-// `cc.fr.WriteData` + `cc.bw.Flush` (http2/transport.go, writeRequestBody). This fork never sets
-// http2.Transport.WriteByteTimeout (ConfigureHTTP2Transport leaves it zero), so `cc.bw`'s
-// stickyErrWriter calls the socket directly with no deadline: a peer that has stopped reading parks
-// that flush with cc.wmu held, and the response-body close waits for it. The context escape is
-// unreachable because it is after the lock.
-//
-// # Upstream status (checked, not assumed)
-//
-// The pinned golang.org/x/net is v0.57.0. `transportResponseBody.Close` is byte-for-byte identical
-// in v0.58.0 and v0.59.0 (the current release), TODO included, so a dependency bump cannot fix it;
-// v0.59.0 additionally requires go >= 1.26 and this tree is on go1.25.5. The upstream issue is
-// golang/go#48908, "x/net/http2: indefinite hangs when closing response body", still open with the
-// first case (flow-control return on a write-blocked conn) unaddressed; the CL that mentions it
-// (355491) fixed the second case, closing the request body when aborting a stream.
-//
-// # Why it cannot be closed from this package
-//
-//   - Draining first does not avoid cc.wmu: transportResponseBody.Read takes the same mutex to
-//     return the tokens for bytes it consumed. And the drain has no bound: bufPipe.Read parks on a
-//     sync.Cond when the buffer is empty, and neither its length nor a deadline is exported, so any
-//     drain goroutine can wait forever on a silent peer - the immortal waiter this package refuses
-//     to detach.
-//   - Discarding the unread bytes (skipping the flow-control return) permanently shrinks the
-//     connection's receive window, which starves every other stream on the shared connection.
-//   - Not reading into the pipe at all is not a choice this package can make; the http2 read loop
-//     fills it, and keeping it empty would require buffering the peer's whole window in the tunnel.
-//   - Closing the shared ClientConn or its socket unblocks the mutex by destroying every other
-//     stream on the connection, which the bounded-writer test already forbids.
-//
-// So this test PINS the residual instead of asserting a fix: it must FAIL (Close returning inside
-// the window) when x/net/http2 finally moves the flow-control return off the write mutex, and the
-// doc comment on clientStreamConn.Close should be rewritten when it does.
+// A peer that stops reading can park the HTTP/2 request-body writer while it holds cc.wmu. Older
+// x/net/http2 response-body Close also returned buffered connection-level flow-control credit
+// synchronously under cc.wmu, so Close itself could wait indefinitely behind that writer. The
+// consumed M15 owner fork of real v0.63.0 queues unread credit to one ClientConn worker outside
+// Close. This test establishes unread payload plus a blocked writer, requires stream Close to
+// return promptly without closing the shared socket, then releases the peer and verifies the
+// blocked writer is released. Fatal worker errors remain the upstream ClientConn's responsibility.
 
 // unreadH2Conn is the server half of an HTTP/2 connection that answers one CONNECT, delivers one
 // DATA frame's worth of tunnel payload, proves the client buffered it, and then stops reading.
@@ -237,7 +195,7 @@ func pingFrame() []byte {
 // held and the body has unread bytes" is a liveness property, and the only observable form of it is
 // that Close has not returned after everything needed to complete it is in place. The test then
 // releases the peer and requires Close to return, so it can never leave a goroutine parked.
-func TestH2TunnelCloseWithUnreadBodyStaysBlockedBehindABlockedWriter(t *testing.T) {
+func TestH2TunnelCloseWithUnreadBodyIsBoundedBehindABlockedWriter(t *testing.T) {
 	t.Parallel()
 
 	fakeConn := newUnreadH2Conn()
@@ -311,38 +269,26 @@ func TestH2TunnelCloseWithUnreadBodyStaysBlockedBehindABlockedWriter(t *testing.
 	select {
 	case closeErr := <-closeDone:
 		require.NoError(t, closeErr)
-		t.Fatal("Close returned while the peer was stalled and the response body had unread bytes. " +
-			"This is GOOD news and means the residual may be gone: golang.org/x/net/http2's " +
-			"transportResponseBody.Close no longer blocks on cc.wmu before its context select. " +
-			"Re-check the pinned x/net version, then rewrite the residual paragraph on " +
-			"clientStreamConn.Close (and this test) instead of deleting the explanation.")
 	case <-time.After(time.Second):
-		// Expected: Close is in transportResponseBody.Close, past BreakWithError/abortStream and
-		// stuck acquiring cc.wmu.
+		t.Fatal("Close did not return promptly with unread payload and a write-blocked peer; the unread-credit path is still waiting on cc.wmu")
 	}
 
-	// Bounded teardown must not have been bought by destroying the connection, which is what would
-	// unblock cc.wmu from underneath.
+	// Bounded Close must not have been bought by closing the shared ClientConn/socket underneath
+	// the still-running writer. The owned worker returns credit later or observes the fatal error.
 	select {
 	case <-fakeConn.closed:
-		t.Fatal("the shared socket was closed to unblock the response-body close")
+		t.Fatal("Close closed the shared socket to unblock the response-body close")
 	default:
 	}
 
-	// Release the peer: the parked write returns an error, cc.wmu is dropped, and Close can
-	// finish. This is also what keeps the test from leaking the paused goroutines.
+	// Release the peer: the parked request write returns an error, and the consumed x/net worker
+	// can perform its normal fatal cleanup. The tunnel wrapper reports this as net.ErrClosed.
 	_ = fakeConn.Close()
-	select {
-	case closeErr := <-closeDone:
-		require.NoError(t, closeErr)
-	case <-time.After(5 * time.Second):
-		t.Fatal("Close did not return even after the peer released cc.wmu")
-	}
 	select {
 	case writeErr := <-writeDone:
 		require.Error(t, writeErr)
 		require.True(t, errors.Is(writeErr, net.ErrClosed), "got %v", writeErr)
 	case <-time.After(5 * time.Second):
-		t.Fatal("the blocked writer did not observe the close")
+		t.Fatal("the blocked writer did not observe the released peer")
 	}
 }

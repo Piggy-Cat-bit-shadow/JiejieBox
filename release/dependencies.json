@@ -172,6 +172,13 @@
       "branch": "v171/up-next-cloudflared-closure",
       "policy": "update",
       "note": "2026-12-30 cloudflared closure-fix owner-fork pin candidate: prior official git pin 52a3a5dde868 retained as require; fork branch v171/up-next-cloudflared-closure tip 5e5d4e97223eab0234c35b68481130bd03232380 is three commits above it (d54bdd2 propagate tunnel stream closure to relays; 0d07f212 closure-capable graph/notifier tests; 5e5d4e97 notify-once/idempotent close tests). Go direct VCS pseudo-version v0.1.4-0.20261229162152-5e5d4e97223e Sum h1:okpxMfUOwBRCz47rs8PWX50Ixhm7v55atJ2ovGLdEeA= GoModSum h1:EQxMFiwpJobLZjuyUIJQIPMKzattkL3fk1qYQlLfCiw=. Root/test replace and sums synchronized; owner-candidate focused closure tests and full module tests PASS; root with_cloudflared protocol/cloudflare consumer and include compile PASS; root generic half-close flow and resourceguard relay focused tests PASS. Root/test module resolve PASS; nested test compile offline blocked by uncached unrelated Docker dependencies. Candidate only awaiting lead review; no Release."
+    },
+    {
+      "module": "golang.org/x/net",
+      "slug": "Piggy-Cat-bit-shadow/net",
+      "branch": "v171/m15-xnet-v063-flowcredit",
+      "policy": "controlled",
+      "note": "2026-12-30 M-15 unread-close relay fix: controlled owner-fork pin of the real golang.org/x/net v0.63.0 tag e573c118f8a9bddf68306f814cd38dbe11bf7b10, candidate commit b6668d91e6c35e7fdd61c6b34e7dd50fe597771d on fork branch v171/m15-xnet-v063-flowcredit (pseudo-version v0.63.1-0.20261229162311-b6668d91e6c3; upstream tag parent; exact hookless local fork-ready independent review PASS_WITH_ISSUES). Root and test/go.mod use identical replace and sums come from Go tooling. Fork trimmed master+candidate only; controlled pin is not auto-moved. Candidate root consumption only; no release or append-ready claim."
     }
   ],
   "cronet_native": {

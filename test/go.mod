@@ -358,3 +358,9 @@ replace github.com/sagernet/tailscale => github.com/Piggy-Cat-bit-shadow/tailsca
 replace github.com/sagernet/sing-openconnect => github.com/Piggy-Cat-bit-shadow/sing-openconnect v0.1.1-0.20261228125357-e9d7982ee7ab
 
 replace github.com/sagernet/sing-cloudflared => github.com/Piggy-Cat-bit-shadow/sing-cloudflared v0.1.4-0.20261229162152-5e5d4e97223e
+
+// 2026-12-30 M-15 unread-close relay fix: owner fork of the real golang.org/x/net
+// v0.63.0 tag (e573c118f8a9), candidate b6668d91e6c3 on the reviewed
+// v171/m15-xnet-v063-flowcredit branch. The owner fork keeps the upstream module
+// path; this controlled pin is identical to the published branch tip.
+replace golang.org/x/net => github.com/Piggy-Cat-bit-shadow/net v0.63.1-0.20261229162311-b6668d91e6c3

@@ -166,6 +166,12 @@
       "pinned": "5e5d4e97223e",
       "target": "github.com/Piggy-Cat-bit-shadow/sing-cloudflared",
       "version": "v0.1.4-0.20261229162152-5e5d4e97223e"
+    },
+    {
+      "module": "golang.org/x/net",
+      "pinned": "b6668d91e6c3",
+      "target": "github.com/Piggy-Cat-bit-shadow/net",
+      "version": "v0.63.1-0.20261229162311-b6668d91e6c3"
     }
   ],
   "nested": [

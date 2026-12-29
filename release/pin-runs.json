@@ -3509,6 +3509,16 @@
       "policy": "update",
       "observed_at": "2026-12-30",
       "note": "2026-12-30 cloudflared closure candidate: live ls-remote of owner fork branch v171/up-next-cloudflared-closure returned full tip 5e5d4e97223eab0234c35b68481130bd03232380, exactly the candidate pin; fork main remains 51adfce56aec814428497fa9da62d1e227401434 and was not consumed. Candidate awaits lead review; no Release."
+    },
+    {
+      "repo": "Piggy-Cat-bit-shadow/net",
+      "branch": "v171/m15-xnet-v063-flowcredit",
+      "tip": "b6668d91e6c35e7fdd61c6b34e7dd50fe597771d",
+      "pin": "b6668d91e6c3",
+      "relation": "identical",
+      "policy": "controlled",
+      "observed_at": "2026-12-30",
+      "note": "2026-12-30 M-15 owner fork published branch v171/m15-xnet-v063-flowcredit at b6668d91e6c35e7fdd61c6b34e7dd50fe597771d (v0.63.1-0.20261229162311-b6668d91e6c3); ls-remote also resolves lightweight tag v0.63.0 to upstream parent e573c118f8a9bddf68306f814cd38dbe11bf7b10. Real-tag backport review local fork-ready PASS_WITH_ISSUES. Root consumption candidate only; build/run receipt to be recorded, no release or pin authorization."
     }
   ],
   "not_covered": [
