@@ -157,9 +157,9 @@
     },
     {
       "module": "github.com/sagernet/sing-usbip",
-      "pinned": "4ed0bbb28871",
+      "pinned": "45cf17b55ae5",
       "target": "github.com/Piggy-Cat-bit-shadow/sing-usbip",
-      "version": "v0.0.0-20261228162803-4ed0bbb28871"
+      "version": "v0.0.0-20261229113928-45cf17b55ae5"
     }
   ],
   "nested": [

@@ -450,7 +450,7 @@ replace github.com/sagernet/wireguard-go => github.com/Piggy-Cat-bit-shadow/wire
 replace github.com/sagernet/sing-tun => github.com/Piggy-Cat-bit-shadow/sing-tun v0.9.7-0.20261228173315-19b27f0944f1
 
 // Fork: github.com/Piggy-Cat-bit-shadow/sing-usbip (a fork of SagerNet/sing-usbip)
-replace github.com/sagernet/sing-usbip => github.com/Piggy-Cat-bit-shadow/sing-usbip v0.0.0-20261228162803-4ed0bbb28871
+replace github.com/sagernet/sing-usbip => github.com/Piggy-Cat-bit-shadow/sing-usbip v0.0.0-20261229113928-45cf17b55ae5
 
 // gVisor is RETIRED, and this is deliberately a comment rather than a replace directive.
 //
