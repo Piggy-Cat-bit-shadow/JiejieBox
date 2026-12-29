@@ -379,9 +379,12 @@ func runStack(header reportHeader, primeCount, waveCount, depth int, deepWave bo
 			// WaitGroup.Wait returns after Done is called, but the worker goroutines can still be
 			// finishing their exit path. Give them a bounded window to retire before taking the
 			// wave's post-run snapshot so the snapshot measures steady state, not the scheduling
-			// tail. Creation counts and the progress checks remain exact.
-			retireStacks := waitForChurnRetirement(16, 2*time.Second)
+			// tail. The snapshot uses the count observed by that bounded wait: a fresh sample after
+			// the wait can catch an unrelated transient runtime goroutine and report it as a leaked
+			// worker. Creation counts and the progress checks remain exact.
+			retired, retireStacks := waitForChurnRetirement(16, 2*time.Second)
 			phase := readPhase(time.Since(waveStart).Microseconds())
+			phase.NumGoroutines = retired
 			phase.StackDump = retireStacks
 			report.ChurnReadings = append(report.ChurnReadings, phase)
 		}
@@ -414,30 +417,48 @@ func runStack(header reportHeader, primeCount, waveCount, depth int, deepWave bo
 	}
 	var afterGCStacks string
 	if churnWaves > 0 {
-		afterGCStacks = waitForChurnRetirement(16, 2*time.Second)
+		_, afterGCStacks = waitForChurnRetirement(16, 2*time.Second)
 	}
 	gcStart := time.Now()
 	runtime.GC()
-	report.AfterGC = readPhase(time.Since(gcStart).Microseconds())
-	report.AfterGC.StackDump = afterGCStacks
+	gcElapsed := time.Since(gcStart).Microseconds()
+	report.AfterGC = readPhase(gcElapsed)
+	if churnWaves > 0 {
+		// runtime.GC can start runtime workers of its own. Let that transient tail pass and use
+		// the bounded wait's final count and dump for the post-GC assertion too; gcElapsed above
+		// still measures only the GC itself.
+		report.AfterGC.NumGoroutines, afterGCStacks = waitForChurnRetirement(16, 2*time.Second)
+		report.AfterGC.StackDump = afterGCStacks
+	}
 	report.HeapProfileSamples = heapProfileSampleCount()
 	emit(report)
 }
 
 // waitForChurnRetirement lets workers finish their exit path after WaitGroup.Wait before a churn
-// snapshot. It returns a goroutine stack dump only when the bounded wait expires with the count
-// still above the caller's limit, so a persistent worker remains a failure with diagnostic data.
-func waitForChurnRetirement(limit int, timeout time.Duration) string {
+// snapshot. It returns the exact count that satisfied the wait, or the final count plus a goroutine
+// stack dump when the bounded wait expires with the count still above the caller's limit. Two
+// consecutive low samples avoid treating a momentarily quiet runtime as settled; callers must use
+// the returned count for the assertion instead of taking another unrelated sample.
+func waitForChurnRetirement(limit int, timeout time.Duration) (int, string) {
 	deadline := time.Now().Add(timeout)
-	for runtime.NumGoroutine() > limit && time.Now().Before(deadline) {
+	quietSamples := 0
+	for {
+		count := runtime.NumGoroutine()
+		if count <= limit {
+			quietSamples++
+			if quietSamples >= 2 || !time.Now().Before(deadline) {
+				return count, ""
+			}
+		} else {
+			quietSamples = 0
+		}
+		if !time.Now().Before(deadline) {
+			buffer := make([]byte, 1<<20)
+			n := runtime.Stack(buffer, true)
+			return count, string(buffer[:n])
+		}
 		time.Sleep(time.Millisecond)
 	}
-	if runtime.NumGoroutine() <= limit {
-		return ""
-	}
-	buffer := make([]byte, 1<<20)
-	n := runtime.Stack(buffer, true)
-	return string(buffer[:n])
 }
 
 func readPhase(wallMicros int64) phaseReading {
