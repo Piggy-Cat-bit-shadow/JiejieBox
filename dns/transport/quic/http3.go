@@ -69,17 +69,7 @@ func NewHTTP3(ctx context.Context, logger log.ContextLogger, tag string, options
 		return nil, err
 	}
 	headers := options.Headers.Build()
-	host := headers.Get("Host")
-	if host != "" {
-		headers.Del("Host")
-	} else {
-		if tlsConfig.ServerName() != "" {
-			host = tlsConfig.ServerName()
-		} else {
-			host = options.Server
-		}
-	}
-	destinationURL := url.URL{Scheme: "https", Host: http3DestinationHost(M.ParseSocksaddrHostPort(host, options.ServerPort), options.ServerPort)}
+	destinationURL := url.URL{Scheme: "https", Host: http3DestinationHost(headers, tlsConfig.ServerName(), options.Server, options.ServerPort)}
 	path := options.Path
 	if path == "" {
 		path = "/dns-query"
@@ -278,15 +268,15 @@ func (t *HTTP3Transport) ExchangeAsync(ctx context.Context, message *mDNS.Msg, c
 	}()
 }
 
-// http3DestinationHost renders a DNS server address for a url.URL. The same rules as the
-// HTTP/2 transport apply: an explicit non-443 port keeps the address spelling, otherwise an
-// IPv6 literal is bracketed and a domain/IPv4 literal is left alone.
-func http3DestinationHost(address M.Socksaddr, port uint16) string {
-	if port != 0 && port != 443 {
-		return address.String()
+// http3DestinationHost resolves the URL authority exactly as the HTTPS DNS transport does:
+// explicit Host is preserved verbatim, and only SNI/server fallback uses shared formatting.
+func http3DestinationHost(headers http.Header, tlsServerName string, server string, port uint16) string {
+	if host := headers.Get("Host"); host != "" {
+		headers.Del("Host")
+		return host
 	}
-	if address.IsIPv6() {
-		return "[" + address.AddrString() + "]"
+	if tlsServerName != "" {
+		return badhttp.FormatHostPort(tlsServerName, port, 443)
 	}
-	return address.AddrString()
+	return badhttp.FormatHostPort(server, port, 443)
 }

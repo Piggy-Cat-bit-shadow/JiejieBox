@@ -1,31 +1,53 @@
 package quic
 
 import (
+	"net/http"
 	"testing"
-
-	M "github.com/sagernet/sing/common/metadata"
 )
 
-// HTTP/3 uses the same URL host rules as HTTP/2; this pins that the IPv6 brackets survive the
-// separate transport and that a domain is not bracketed.
 func TestHTTP3DestinationHost(t *testing.T) {
-	testCases := []struct {
-		name    string
-		address M.Socksaddr
-		port    uint16
-		want    string
+	for _, testCase := range []struct {
+		name          string
+		hostHeader    string
+		tlsServerName string
+		server        string
+		port          uint16
+		want          string
 	}{
-		{"domain default port", M.ParseSocksaddrHostPort("dns.example", 443), 443, "dns.example"},
-		{"domain explicit port", M.ParseSocksaddrHostPort("dns.example", 8443), 8443, "dns.example:8443"},
-		{"ipv4 default port", M.ParseSocksaddrHostPort("192.0.2.1", 443), 443, "192.0.2.1"},
-		{"ipv6 default port", M.ParseSocksaddrHostPort("2001:db8::1", 443), 443, "[2001:db8::1]"},
-		{"ipv6 zero port", M.ParseSocksaddrHostPort("2001:db8::1", 0), 0, "[2001:db8::1]"},
-		{"ipv6 explicit port", M.ParseSocksaddrHostPort("2001:db8::1", 8443), 8443, "[2001:db8::1]:8443"},
-	}
-	for _, testCase := range testCases {
+		{"explicit host preserved with nondefault transport port", "dns.example", "sni.example", "192.0.2.1", 8443, "dns.example"},
+		{"explicit host with port is not double appended", "dns.example:8443", "", "192.0.2.1", 8443, "dns.example:8443"},
+		{"explicit bracketed IPv6 host preserved verbatim", "[2001:db8::1]:8443", "", "192.0.2.1", 8443, "[2001:db8::1]:8443"},
+		{"explicit host wins over SNI and server", "explicit.example", "sni.example", "server.example", 443, "explicit.example"},
+		{"explicit mapped IPv6 host preserved verbatim", "::ffff:192.0.2.1", "", "192.0.2.1", 8443, "::ffff:192.0.2.1"},
+
+		{"SNI domain default port", "", "sni.example", "192.0.2.1", 443, "sni.example"},
+		{"SNI domain nondefault port", "", "sni.example", "192.0.2.1", 8443, "sni.example:8443"},
+		{"SNI native IPv6 default port", "", "2001:db8::1", "192.0.2.1", 443, "[2001:db8::1]"},
+		{"SNI native IPv6 nondefault port", "", "2001:db8::1", "192.0.2.1", 8443, "[2001:db8::1]:8443"},
+		{"SNI mapped IPv6 is unwrapped", "", "::ffff:192.0.2.1", "2001:db8::1", 443, "192.0.2.1"},
+		{"SNI mapped IPv6 nondefault port", "", "::ffff:192.0.2.1", "2001:db8::1", 8443, "192.0.2.1:8443"},
+
+		{"server domain default port", "", "", "dns.example", 443, "dns.example"},
+		{"server domain nondefault port", "", "", "dns.example", 8443, "dns.example:8443"},
+		{"server domain zero port", "", "", "dns.example", 0, "dns.example"},
+		{"server IPv4 default port", "", "", "192.0.2.1", 443, "192.0.2.1"},
+		{"server IPv4 nondefault port", "", "", "192.0.2.1", 8443, "192.0.2.1:8443"},
+		{"server native IPv6 default port", "", "", "2001:db8::1", 443, "[2001:db8::1]"},
+		{"server native IPv6 zero port", "", "", "2001:db8::1", 0, "[2001:db8::1]"},
+		{"server native IPv6 nondefault port", "", "", "2001:db8::1", 8443, "[2001:db8::1]:8443"},
+		{"server mapped IPv6 is unwrapped", "", "", "::ffff:192.0.2.1", 8443, "192.0.2.1:8443"},
+	} {
 		t.Run(testCase.name, func(t *testing.T) {
-			if got := http3DestinationHost(testCase.address, testCase.port); got != testCase.want {
-				t.Fatalf("http3DestinationHost(%s, %d) = %q, want %q", testCase.address, testCase.port, got, testCase.want)
+			headers := make(http.Header)
+			if testCase.hostHeader != "" {
+				headers.Set("Host", testCase.hostHeader)
+			}
+			if got := http3DestinationHost(headers, testCase.tlsServerName, testCase.server, testCase.port); got != testCase.want {
+				t.Fatalf("http3DestinationHost(%q, %q, %q, %d) = %q, want %q",
+					testCase.hostHeader, testCase.tlsServerName, testCase.server, testCase.port, got, testCase.want)
+			}
+			if testCase.hostHeader != "" && headers.Get("Host") != "" {
+				t.Fatalf("explicit Host header was not removed from request headers")
 			}
 		})
 	}

@@ -85,17 +85,7 @@ func NewHTTPS(ctx context.Context, logger log.ContextLogger, tag string, options
 		tlsConfig.SetNextProtos([]string{"h2", "http/1.1"})
 	}
 	headers := options.Headers.Build()
-	host := headers.Get("Host")
-	if host != "" {
-		headers.Del("Host")
-	} else {
-		if tlsConfig.ServerName() != "" {
-			host = tlsConfig.ServerName()
-		} else {
-			host = options.Server
-		}
-	}
-	destinationURL := url.URL{Scheme: "https", Host: httpsDestinationHost(M.ParseSocksaddrHostPort(host, options.ServerPort), options.ServerPort)}
+	destinationURL := url.URL{Scheme: "https", Host: httpsDestinationHost(headers, tlsConfig.ServerName(), options.Server, options.ServerPort)}
 	path := options.Path
 	if path == "" {
 		path = "/dns-query"
@@ -375,16 +365,16 @@ func (t *HTTPSTransport) exchange(ctx context.Context, message *mDNS.Msg) (*mDNS
 	return &responseMessage, nil
 }
 
-// httpsDestinationHost renders a DNS server address for a url.URL. An explicit non-443 port
-// uses the address's own host:port spelling; otherwise the port is omitted and an IPv6 literal
-// needs brackets so the URL parser does not read the address as a host:port pair. Ordinary
-// domains and IPv4 literals must remain unchanged.
-func httpsDestinationHost(address M.Socksaddr, port uint16) string {
-	if port != 0 && port != 443 {
-		return address.String()
+// httpsDestinationHost resolves the URL authority. An explicit Host is already an authority and
+// must be preserved verbatim (including a port); only the TLS server-name/server fallback is
+// formatted for the transport's port.
+func httpsDestinationHost(headers http.Header, tlsServerName string, server string, port uint16) string {
+	if host := headers.Get("Host"); host != "" {
+		headers.Del("Host")
+		return host
 	}
-	if address.IsIPv6() {
-		return "[" + address.AddrString() + "]"
+	if tlsServerName != "" {
+		return badhttp.FormatHostPort(tlsServerName, port, 443)
 	}
-	return address.AddrString()
+	return badhttp.FormatHostPort(server, port, 443)
 }
