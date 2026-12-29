@@ -8,11 +8,11 @@ import (
 	"net/url"
 	"os"
 	"slices"
-	"strconv"
 	"strings"
 	"sync"
 
 	"github.com/sagernet/sing-box/adapter"
+	"github.com/sagernet/sing-box/common/badhttp"
 	boxTLS "github.com/sagernet/sing-box/common/tls"
 	C "github.com/sagernet/sing-box/constant"
 	boxDNS "github.com/sagernet/sing-box/dns"
@@ -277,14 +277,12 @@ func (t *DNSTransport) createResolver(server ovpntransport.DNSServer, address ne
 	if err != nil {
 		return nil, err
 	}
-	host := serverName
-	if port != 443 {
-		host = net.JoinHostPort(host, strconv.Itoa(int(port)))
-	} else if strings.Contains(host, ":") {
-		host = "[" + host + "]"
-	}
-	destination := &url.URL{Scheme: "https", Host: host, Path: "/dns-query"}
+	destination := &url.URL{Scheme: "https", Host: openVPNDNSURLHost(serverName, port), Path: "/dns-query"}
 	return dnsTransport.NewHTTPSRaw(t.TransportAdapter, t.logger, t.dialer, destination, http.Header{}, M.SocksaddrFrom(address.Addr(), port), tlsConfig), nil
+}
+
+func openVPNDNSURLHost(serverName string, port uint16) string {
+	return badhttp.FormatHostPort(serverName, port, 443)
 }
 
 // CloseIdleConnections retires the idle reusable state of every resolver this transport owns.

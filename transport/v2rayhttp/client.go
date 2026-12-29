@@ -165,11 +165,7 @@ func (c *Client) dialHTTP(ctx context.Context) (net.Conn, error) {
 	}
 	switch hostLen := len(c.host); hostLen {
 	case 0:
-		if c.serverAddr.IsIPv6() {
-			request.Host = "[" + c.serverAddr.AddrString() + "]"
-		} else {
-			request.Host = c.serverAddr.AddrString()
-		}
+		request.Host = defaultHTTP1Host(c.serverAddr)
 	case 1:
 		request.Host = c.host[0]
 	default:
@@ -177,6 +173,10 @@ func (c *Client) dialHTTP(ctx context.Context) (net.Conn, error) {
 	}
 
 	return NewHTTP1Conn(conn, request), nil
+}
+
+func defaultHTTP1Host(serverAddr M.Socksaddr) string {
+	return badhttp.FormatHost(serverAddr.AddrString())
 }
 
 func (c *Client) dialHTTP2(ctx context.Context) (net.Conn, error) {
