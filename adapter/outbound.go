@@ -32,6 +32,14 @@ type OutboundWithMultiplex interface {
 	MultiplexEnabled() bool
 }
 
+// IPOnlyOutbound reports whether this outbound must receive an IP address, rather than a domain,
+// for this flow. Route-only resolution uses it to decide whether resolved candidates are dialing
+// evidence or were published solely for route matching.
+type IPOnlyOutbound interface {
+	Outbound
+	IPOnly(metadata *InboundContext) bool
+}
+
 // ConnectionCopyTuner is an OPTIONAL capability an outbound may implement to tune
 // how the route layer copies bytes for connections through it.
 //

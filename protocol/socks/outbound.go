@@ -41,6 +41,8 @@ func RegisterOutbound(registry *outbound.Registry) {
 
 var _ adapter.Outbound = (*Outbound)(nil)
 
+var _ adapter.IPOnlyOutbound = (*Outbound)(nil)
+
 var _ adapter.DestinationDNSOwner = (*Outbound)(nil)
 
 type Outbound struct {
@@ -220,6 +222,10 @@ func NewOutbound(ctx context.Context, router adapter.Router, logger log.ContextL
 // destination_dns_ownership and finds this true is a configuration whose declaration is honoured.
 func (h *Outbound) DestinationDNSOwnership() bool {
 	return h.destinationDNSOwnership
+}
+
+func (h *Outbound) IPOnly(metadata *adapter.InboundContext) bool {
+	return h.resolve && (metadata.Network != N.NetworkUDP || h.uotClient == nil)
 }
 
 // EarlyConnectionBufferGrowth implements adapter.ConnectionCopyTuner.

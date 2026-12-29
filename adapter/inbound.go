@@ -199,6 +199,10 @@ type InboundContext struct {
 	FallbackDelay       time.Duration
 
 	DestinationAddresses []netip.Addr
+	// DestinationAddressesRouteOnly marks DestinationAddresses as evidence for route matching only.
+	// Before dialing, a final outbound that does not require an IP discards the candidates so the
+	// original domain remains its destination.
+	DestinationAddressesRouteOnly bool
 	// MatchAddresses holds the addresses a `resolve` action produced for MATCHING ONLY, i.e. for an
 	// action configured with `match_only: true`.
 	//

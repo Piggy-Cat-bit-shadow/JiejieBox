@@ -118,6 +118,7 @@ func (r *Router) dialCandidatePermitted(metadata *adapter.InboundContext, candid
 	}
 	// The candidate list is what is being judged, so it must not be an input to the judgement.
 	candidateMetadata.DestinationAddresses = nil
+	candidateMetadata.DestinationAddressesRouteOnly = false
 	candidateMetadata.MatchAddresses = nil
 	candidateMetadata.RouteRule = ""
 	candidateMetadata.RouteOutbound = ""

@@ -491,6 +491,7 @@ func (g *packetDestinationGuard) childMetadata(destination M.Socksaddr) adapter.
 	child := g.metadata
 	child.Destination = destination
 	child.DestinationAddresses = nil
+	child.DestinationAddressesRouteOnly = false
 	child.MatchAddresses = nil
 	child.Domain = ""
 	child.Protocol = ""
@@ -701,6 +702,7 @@ func (g *packetDestinationGuard) dialCandidatePermitted(parent *adapter.InboundC
 		candidateMetadata.IPVersion = 6
 	}
 	candidateMetadata.DestinationAddresses = nil
+	candidateMetadata.DestinationAddressesRouteOnly = false
 	candidateMetadata.MatchAddresses = nil
 	candidateMetadata.RouteRule = ""
 	candidateMetadata.RouteOutbound = ""

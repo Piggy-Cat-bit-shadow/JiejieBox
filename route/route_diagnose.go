@@ -296,6 +296,7 @@ func (r *Router) DiagnoseRoute(ctx context.Context, request RouteDiagnoseRequest
 		return result, chainErr
 	}
 	leaf := chain[len(chain)-1]
+	applyRouteOnlyDestinationAddresses(leaf, &metadata)
 	// Pin the leaf for the hand-off, exactly as production does: a provider refresh replaces the
 	// object without changing its tag, and dialling the object the chain named would use a closed
 	// one.

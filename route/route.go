@@ -236,6 +236,7 @@ func (r *Router) routeConnection(ctx context.Context, conn net.Conn, metadata ad
 		buf.ReleaseMulti(buffers)
 		return err
 	}
+	applyRouteOnlyDestinationAddresses(chain[len(chain)-1], &metadata)
 	for _, buffer := range slices.Backward(buffers) {
 		conn = bufio.NewCachedConn(conn, buffer)
 	}
@@ -355,7 +356,30 @@ func resolveOutbound(outbound adapter.Outbound, metadata *adapter.InboundContext
 	if !common.Contains(outbound.Network(), network) {
 		return nil, E.New(strings.ToUpper(network), " is not supported by outbound: ", outbound.Tag())
 	}
+	if commit {
+		applyRouteOnlyDestinationAddresses(outbound, metadata)
+	}
 	return chain, nil
+}
+
+func outboundRequiresIP(outbound adapter.Outbound, metadata *adapter.InboundContext) bool {
+	switch outbound := outbound.(type) {
+	case adapter.FlowOutbound:
+		return true
+	case adapter.IPOnlyOutbound:
+		return outbound.IPOnly(metadata)
+	default:
+		return false
+	}
+}
+
+// applyRouteOnlyDestinationAddresses discards route-only dial candidates once the final outbound
+// is known. Call this only at an actual handoff, after any preview walk: preview resolution must
+// leave the published candidates untouched.
+func applyRouteOnlyDestinationAddresses(outbound adapter.Outbound, metadata *adapter.InboundContext) {
+	if metadata.DestinationAddressesRouteOnly && !outboundRequiresIP(outbound, metadata) {
+		metadata.DestinationAddresses = nil
+	}
 }
 
 func registerInterrupt(chain []adapter.Outbound, closer io.Closer, onClose N.CloseHandlerFunc) N.CloseHandlerFunc {
@@ -527,6 +551,7 @@ func (r *Router) routePacketConnection(ctx context.Context, conn N.PacketConn, m
 		N.ReleaseMultiPacketBuffer(packetBuffers)
 		return err
 	}
+	applyRouteOnlyDestinationAddresses(chain[len(chain)-1], &metadata)
 	for _, buffer := range slices.Backward(packetBuffers) {
 		conn = bufio.NewCachedPacketConn(conn, buffer.Buffer, buffer.Destination)
 		N.PutPacketBuffer(buffer)
@@ -873,6 +898,7 @@ func applyActionRouteOptions(metadata *adapter.InboundContext, action adapter.Ru
 func invalidateResolvedAddressEvidence(metadata *adapter.InboundContext) bool {
 	hadEvidence := len(metadata.DestinationAddresses) > 0 || len(metadata.MatchAddresses) > 0
 	metadata.DestinationAddresses = nil
+	metadata.DestinationAddressesRouteOnly = false
 	metadata.MatchAddresses = nil
 	return hadEvidence
 }
@@ -2066,6 +2092,7 @@ func publishResolvedAddresses(metadata *adapter.InboundContext, action *R.RuleAc
 	}
 	metadata.MatchAddresses = nil
 	metadata.DestinationAddresses = mergeOriginalDestination(metadata.Destination, addresses, strategy)
+	metadata.DestinationAddressesRouteOnly = action.RouteOnly
 }
 
 // lookupResolveAction performs one resolve action's DNS query and reports the EFFECTIVE strategy.
