@@ -130,6 +130,13 @@
 - **保留PENDING**：NetBird absent；DERP options partial；peer/exit selectors absent；route-only DNS absent；docs empty HTTPS/SVCB FakeIP recommendation旧docs路径缺失待映射/NA；version bump b668未审。r227称其排除后8候选中仅这1未审；其他族仍须逐条而非按ancestry。
 - **计数：UP-01 793 = PENDING351 / COVERED382 / NEEDS_CANDIDATE30 / NA20 / DEFERRED6 / REDESIGN1 / PARTIAL3。** HD/PT/B324/B325不变；full UP/final OPEN，无设备/Release。
 
+### 1.16 Round97 sing-tun依赖仓增量核销（15 COVERED；9保留PENDING；余未审）
+
+- 只读报告 `r3/RECONCILE-SINGTUN-R97-r227.md/json`与`...r247.md/json`。50条PENDING sing-tun按event_id分半，各选审12：r227 6COVERED/6PENDING，r247 9COVERED/3PENDING；其他未审保持PENDING。
+- **15条→COVERED/TRIAGE_COVERED__CURRENT_SOURCE_EVIDENCE**：UDP NAT reply refresh、ICMP error builder/types、drop IPv6 ext headers、drain stream tail before terminal、UDP NAT backpressure、AutoRedirectOutputMarkOrDefault；go conn concurrency、ping.NewPort control func、keepalive ACK test、Go stack close drain/lingering data、nonblocking flow judge队列、utun MultiPendingPackets、per-peer path MTU、arm64 NEON checksum、iptables fallback warning/useNFTables。
+- **保留PENDING9**：Android auto-redirect bypass route文件/实现缺；direct frame TUN/FrameTun缺；external wintun.dll要求缺（仍embedded）；network header []byte slice view未证；Windows NativeTun BatchRead缺；WaitWriteInboundBuffers/blocking memory API缺；ForwardLoopback缺；with_external_wintun缺；WatchUDPEgress缺。其余sing-tun行未审。
+- **计数：UP-01 793 = PENDING336 / COVERED397 / NEEDS_CANDIDATE30 / NA20 / DEFERRED6 / REDESIGN1 / PARTIAL3。** HD/PT/B324/B325不变；full UP/final OPEN，无设备/Release。
+
 ## 2. 历史清理快照与当前 R3 现场
 
 ### 2.0 R3 WP-00 当前现场（唯一有效的当前接续快照）
