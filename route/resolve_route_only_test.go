@@ -106,7 +106,7 @@ func TestApplyRouteOnlyDestinationAddressesAtHandoff(t *testing.T) {
 	}
 }
 
-func TestResolveOutboundPreviewPreservesRouteOnlyCommitClears(t *testing.T) {
+func TestResolveOutboundPreservesRouteOnlyUntilLeasedHandoff(t *testing.T) {
 	t.Parallel()
 
 	addresses := []netip.Addr{netip.MustParseAddr("198.51.100.10")}
@@ -129,8 +129,13 @@ func TestResolveOutboundPreviewPreservesRouteOnlyCommitClears(t *testing.T) {
 	committedMetadata := makeMetadata()
 	_, err = resolveOutbound(&f2Outbound{tag: "plain"}, committedMetadata, N.NetworkTCP, true)
 	require.NoError(t, err)
+	require.Equal(t, addresses, committedMetadata.DestinationAddresses,
+		"selection commit alone must not finalize evidence before the actual leased outbound is known")
+	require.True(t, committedMetadata.DestinationAddressesRouteOnly)
+	plain := &f2Outbound{tag: "plain"}
+	finalizeRouteOnlyHandoff(nil, plain, committedMetadata)
 	require.Empty(t, committedMetadata.DestinationAddresses,
-		"commit for an ordinary outbound discards route-only candidates")
+		"the leased ordinary outbound discards route-only candidates at handoff")
 	require.True(t, committedMetadata.DestinationAddressesRouteOnly)
 
 	ipOnly := &routeOnlyIPCapabilityOutbound{needsIP: true}
@@ -138,12 +143,16 @@ func TestResolveOutboundPreviewPreservesRouteOnlyCommitClears(t *testing.T) {
 	_, err = resolveOutbound(ipOnly, ipOnlyMetadata, N.NetworkTCP, true)
 	require.NoError(t, err)
 	require.Equal(t, addresses, ipOnlyMetadata.DestinationAddresses)
+	require.Zero(t, ipOnly.calls, "selection resolution must not ask the capability before the lease")
+	finalizeRouteOnlyHandoff(nil, ipOnly, ipOnlyMetadata)
+	require.Equal(t, addresses, ipOnlyMetadata.DestinationAddresses)
 	require.Equal(t, 1, ipOnly.calls)
 
 	ipOnly.needsIP = false
 	clearedMetadata := makeMetadata()
 	_, err = resolveOutbound(ipOnly, clearedMetadata, N.NetworkTCP, true)
 	require.NoError(t, err)
+	finalizeRouteOnlyHandoff(nil, ipOnly, clearedMetadata)
 	require.Empty(t, clearedMetadata.DestinationAddresses)
 	require.Equal(t, 2, ipOnly.calls)
 }

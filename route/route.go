@@ -236,7 +236,6 @@ func (r *Router) routeConnection(ctx context.Context, conn net.Conn, metadata ad
 		buf.ReleaseMulti(buffers)
 		return err
 	}
-	finalizeRouteOnlyRouteDecision(chain, dialOwner, &metadata)
 	for _, buffer := range slices.Backward(buffers) {
 		conn = bufio.NewCachedConn(conn, buffer)
 	}
@@ -258,21 +257,12 @@ func (r *Router) routeConnection(ctx context.Context, conn net.Conn, metadata ad
 	// every consumer of OutboundChain looking at an unclassified flow.
 	metadata.TrafficClass = resolveTrafficClass(chain, r.trafficClassPolicies)
 	metadata.OutboundChain = chain
-	// Before the trackers and before the connection manager: a flow through an on-demand tunnel is
-	// what makes that tunnel "active" for the device-pause verdict, and this is where its payload is
-	// both visible and attributable. See route/traffic_activity.go.
-	conn = r.trackOnDemandActivity(conn, chain)
-	for _, tracker := range r.trackers {
-		conn = tracker.RoutedConnection(ctx, conn, metadata, selectedRule, selectedOutbound)
-	}
-	ctx = interrupt.ContextWithIsExternalConnection(ctx, true)
-	onClose = registerInterrupt(chain, conn, onClose)
 	outbound := chain[len(chain)-1]
-	// Pin the leaf for the whole hand-off. The chain was resolved BEFORE this point, so a provider
-	// refresh may already have replaced the tag and completed its publication round; without the
-	// lease the object could be closed while the connection manager is still dialling through it.
-	// The release runs after NewConnection/NewPacketConnection returned, which is the point where
-	// setup authority ends: a connection that exists from then on no longer needs the object.
+	// Pin the leaf for the whole hand-off before publishing metadata to trackers or the connection
+	// manager. The chain was resolved BEFORE this point, so a provider refresh may already have
+	// replaced the tag and completed its publication round; without the lease the object could be
+	// closed while the connection manager is still dialling through it. The release runs after
+	// NewConnection/NewPacketConnection returned, which is the point where setup authority ends.
 	releaseOutbound, leased := r.acquireOutbound(outbound)
 	if !leased {
 		// The tag was replaced between the chain resolution and this hand-off (an endpoint rebind
@@ -291,6 +281,16 @@ func (r *Router) routeConnection(ctx context.Context, conn net.Conn, metadata ad
 		}
 	}
 	defer releaseOutbound()
+	finalizeRouteOnlyHandoff(dialOwner, outbound, &metadata)
+	// Before the trackers and before the connection manager: a flow through an on-demand tunnel is
+	// what makes that tunnel "active" for the device-pause verdict, and this is where its payload is
+	// both visible and attributable. See route/traffic_activity.go.
+	conn = r.trackOnDemandActivity(conn, chain)
+	for _, tracker := range r.trackers {
+		conn = tracker.RoutedConnection(ctx, conn, metadata, selectedRule, selectedOutbound)
+	}
+	ctx = interrupt.ContextWithIsExternalConnection(ctx, true)
+	onClose = registerInterrupt(chain, conn, onClose)
 	if outboundHandler, isHandler := outbound.(adapter.ConnectionHandler); isHandler {
 		// A member that owns the whole connection never returns one to this layer, so there
 		// is no attempt to replace and the capability does not apply. Falling through keeps
@@ -356,9 +356,6 @@ func resolveOutbound(outbound adapter.Outbound, metadata *adapter.InboundContext
 	if !common.Contains(outbound.Network(), network) {
 		return nil, E.New(strings.ToUpper(network), " is not supported by outbound: ", outbound.Tag())
 	}
-	if commit {
-		applyRouteOnlyDestinationAddresses(outbound, metadata)
-	}
 	return chain, nil
 }
 
@@ -375,12 +372,14 @@ func applyRouteOnlyDestinationAddresses(outbound adapter.Outbound, metadata *ada
 	}
 }
 
-// finalizeRouteOnlyRouteDecision applies preview finalization only when no failover owner will
-// choose the actual leaf. With an owner, the candidate pool must remain intact for the per-attempt
-// decision inside the group; the previewed primary's capabilities say nothing about its alternate.
-func finalizeRouteOnlyRouteDecision(chain []adapter.Outbound, dialOwner adapter.FailoverOutboundGroup, metadata *adapter.InboundContext) {
+// finalizeRouteOnlyHandoff applies finalization only when no failover owner will choose the actual
+// leaf. With an owner, the candidate pool must remain intact for the per-attempt decision inside
+// the group; the previewed primary's capabilities say nothing about its alternate. The outbound
+// passed here must be the actual LEASED object: a same-tag provider replacement can change its
+// capability, so the pre-lease chain leaf must not decide route-only candidates.
+func finalizeRouteOnlyHandoff(dialOwner adapter.FailoverOutboundGroup, outbound adapter.Outbound, metadata *adapter.InboundContext) {
 	if dialOwner == nil {
-		applyRouteOnlyDestinationAddresses(chain[len(chain)-1], metadata)
+		applyRouteOnlyDestinationAddresses(outbound, metadata)
 	}
 }
 
@@ -553,29 +552,9 @@ func (r *Router) routePacketConnection(ctx context.Context, conn N.PacketConn, m
 		N.ReleaseMultiPacketBuffer(packetBuffers)
 		return err
 	}
-	applyRouteOnlyDestinationAddresses(chain[len(chain)-1], &metadata)
 	for _, buffer := range slices.Backward(packetBuffers) {
 		conn = bufio.NewCachedPacketConn(conn, buffer.Buffer, buffer.Destination)
 		N.PutPacketBuffer(buffer)
-	}
-	// A packet session is authorised once, from its session destination. Some
-	// transports (notably the non-connect forms of UoT v1 and v2) then carry a
-	// DIFFERENT destination on every datagram, so the session decision does not
-	// cover them. Guard those per-datagram destinations with the same rules, so
-	// a session approved for one address cannot be used to reach another -
-	// which would otherwise expose loopback and internal services.
-	var packetGuard *packetDestinationGuard
-	if metadata.UoTDatagramDestinations {
-		guard := newPacketDestinationGuard(ctx, r, conn, metadata, func(destination M.Socksaddr, reason error) {
-			// The reason distinguishes "the rules refused this" from "this could not be judged",
-			// which are different investigations. Before it was passed through, a resolver failure
-			// on a domain destination was reported as a rule rejection, and the reader would go
-			// looking at rules that had never been consulted.
-			r.logger.DebugContext(ctx, "drop datagram to ", destination, ": ", reason)
-		})
-		guard.bindSessionOutbound(selectedOutbound, chain)
-		packetGuard = guard
-		conn = guard
 	}
 	if selectedRule != nil {
 		metadata.RouteRule = selectedRule.String()
@@ -594,21 +573,6 @@ func (r *Router) routePacketConnection(ctx context.Context, conn N.PacketConn, m
 	// every consumer of OutboundChain looking at an unclassified flow.
 	metadata.TrafficClass = resolveTrafficClass(chain, r.trafficClassPolicies)
 	metadata.OutboundChain = chain
-	// As on the stream path: count the session's datagrams against the tunnel carrying them, before
-	// anything else wraps the conn.
-	conn = r.trackOnDemandPacketActivity(conn, chain)
-	for _, tracker := range r.trackers {
-		conn = tracker.RoutedPacketConnection(ctx, conn, metadata, selectedRule, selectedOutbound)
-	}
-	if metadata.FakeIP {
-		fakeIPConn := newFakeIPNATPacketConn(bufio.NewNetPacketConn(conn), metadata.OriginDestination, metadata.Destination)
-		if packetGuard != nil {
-			fakeIPConn.setReadOriginalDestinationObserver(packetGuard.LastReadOriginalDestination)
-		}
-		conn = fakeIPConn
-	}
-	ctx = interrupt.ContextWithIsExternalConnection(ctx, true)
-	onClose = registerInterrupt(chain, conn, onClose)
 	outbound := chain[len(chain)-1]
 	releaseOutbound, leased := r.acquireOutbound(outbound)
 	if !leased {
@@ -627,6 +591,39 @@ func (r *Router) routePacketConnection(ctx context.Context, conn N.PacketConn, m
 		}
 	}
 	defer releaseOutbound()
+	applyRouteOnlyDestinationAddresses(outbound, &metadata)
+	// A packet session is authorised once, from its session destination. Some
+	// transports (notably the non-connect forms of UoT v1 and v2) then carry a
+	// DIFFERENT destination on every datagram, so the session decision does not
+	// cover them. Guard those per-datagram destinations with the same rules, so
+	// a session approved for one address cannot be used to reach another -
+	// which would otherwise expose loopback and internal services. Build it
+	// after the leased leaf finalizes route-only evidence so its metadata copy
+	// describes the actual outbound that will carry the session.
+	var packetGuard *packetDestinationGuard
+	if metadata.UoTDatagramDestinations {
+		guard := newPacketDestinationGuard(ctx, r, conn, metadata, func(destination M.Socksaddr, reason error) {
+			r.logger.DebugContext(ctx, "drop datagram to ", destination, ": ", reason)
+		})
+		guard.bindSessionOutbound(selectedOutbound, chain)
+		packetGuard = guard
+		conn = guard
+	}
+	// As on the stream path: count the session's datagrams against the tunnel carrying them, before
+	// anything else wraps the conn.
+	conn = r.trackOnDemandPacketActivity(conn, chain)
+	for _, tracker := range r.trackers {
+		conn = tracker.RoutedPacketConnection(ctx, conn, metadata, selectedRule, selectedOutbound)
+	}
+	if metadata.FakeIP {
+		fakeIPConn := newFakeIPNATPacketConn(bufio.NewNetPacketConn(conn), metadata.OriginDestination, metadata.Destination)
+		if packetGuard != nil {
+			fakeIPConn.setReadOriginalDestinationObserver(packetGuard.LastReadOriginalDestination)
+		}
+		conn = fakeIPConn
+	}
+	ctx = interrupt.ContextWithIsExternalConnection(ctx, true)
+	onClose = registerInterrupt(chain, conn, onClose)
 	if outboundHandler, isHandler := outbound.(adapter.PacketConnectionHandler); isHandler {
 		outboundHandler.NewPacketConnection(ctx, conn, metadata, onClose)
 	} else {

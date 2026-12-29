@@ -134,7 +134,7 @@ func TestRouteOnlyFailoverUsesActualLeafCapability(t *testing.T) {
 					require.Equal(t, "primary", chain[len(chain)-1].Tag())
 
 					// The route path must leave the pool for the failover owner to decide per actual leaf.
-					finalizeRouteOnlyRouteDecision(chain, owner, metadata)
+					finalizeRouteOnlyHandoff(owner, chain[len(chain)-1], metadata)
 					require.Equal(t, originalCandidates, metadata.DestinationAddresses,
 						"preview finalization must not consume the route-only pool")
 					require.True(t, metadata.DestinationAddressesRouteOnly)
@@ -252,7 +252,7 @@ func TestRouteOnlyNestedFailoverUsesActualLeafCapability(t *testing.T) {
 			chain, owner, err := routeDialDecision(outer, metadata, N.NetworkTCP)
 			require.NoError(t, err)
 			require.NotNil(t, owner)
-			finalizeRouteOnlyRouteDecision(chain, owner, metadata)
+			finalizeRouteOnlyHandoff(owner, chain[len(chain)-1], metadata)
 			require.Equal(t, originalCandidates, metadata.DestinationAddresses)
 
 			parallel, ok := routeDialer(chain[len(chain)-1], owner, metadata).(boxdialer.ParallelNetworkDialer)
