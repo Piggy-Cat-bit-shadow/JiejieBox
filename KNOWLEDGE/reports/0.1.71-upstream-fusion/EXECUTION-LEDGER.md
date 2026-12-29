@@ -225,6 +225,12 @@
 - **r247另审9条** `r3/RECONCILE-JJB-R109-r247.md/json`：7COVERED/2PENDING（不含gVisor）：min_streams/h2mux、OpenVPN/OpenConnect session handling newer pins、WireGuard recovery/retry两个旧提交及测试、forward endpoint local flows、Android auto redirect source contract；保留IKEv2 endpoints/DNS旧别名与async DNS/native collections映射缺口。余16 non-gVisor historical-only未审。
 - **计数：UP-01 793 = PENDING145 / COVERED577 / NEEDS_CANDIDATE30 / NA31 / DEFERRED6 / REDESIGN1 / PARTIAL3。** HD/PT/B324/B325/ss2-46f0冲突不变；full UP/final OPEN，无设备/Release。
 
+### 1.29 Round110 historical-only JiejieBox增量核销（12 unique COVERED；余4未审）
+
+- 只读报告 `r3/RECONCILE-JJB-R110-r262.md`与`...r244.md/json`。两代理未按排序真正分半：各审8但重叠4（b7cb50、bad847、cfed9、fedf2），去重后12 unique COVERED；余4条未审 `1b5147d1f080、9c1fa5a61956、805852a33d6d、17e950e74cc0`保留PENDING，未冒称已审。
+- **12条→COVERED/TRIAGE_COVERED__CURRENT_SOURCE_EVIDENCE**：Tailcat support、NAT/L3 recovery dependency bumps由更新sing-tun、LazyConn dependency bumps更新pins、endpoint local flows两旧提交、neighbor table ENOBUFS rebuild/debounced overrun reload stronger；Reduce NAT exhaustion/L3 recovery newer sing-tun、idle connection management SetKeepIdleConnections/RetireSuspect/on-demand resume tests、duplicate idle patch、process search multi-value ProcessPaths/PackageNames across OS+owner tests、duplicate process search。
+- **计数：UP-01 793 = PENDING133 / COVERED589 / NEEDS_CANDIDATE30 / NA31 / DEFERRED6 / REDESIGN1 / PARTIAL3。** HD/PT/B324/B325/ss2-46f0冲突不变；full UP/final OPEN，无设备/Release。
+
 ## 2. 历史清理快照与当前 R3 现场
 
 ### 2.0 R3 WP-00 当前现场（唯一有效的当前接续快照）
