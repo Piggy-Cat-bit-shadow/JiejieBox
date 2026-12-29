@@ -237,6 +237,12 @@
 - 当前20da有OnDemand option及docs/schema on_demand、WG/OpenVPN/OpenConnect/Tailscale endpoint实现、AnyTLS/keeper SetKeepIdleConnections/route reference walk/apply、WG transport SetIdle、Tailscale atomic idleRequested/suspendPending（更强）及evolved tests；临时idleFlushed被后续提交移除不构成缺失。
 - **计数：UP-01 793 = PENDING129 / COVERED593 / NEEDS_CANDIDATE30 / NA31 / DEFERRED6 / REDESIGN1 / PARTIAL3。** HD/PT/B324/B325/ss2-46f0冲突不变；historical-only JiejieBox候选已无未审，余PENDING主要是已审实质缺口/owner决定或他仓/sing-tun已审保留。full UP/final OPEN，无设备/Release。
 
+### 1.57 Round121 cloudflared tunnel closure传播最终发布：UP-01 PENDING110→109 / COVERED612→613（bounded source-equivalence + host regression）
+
+- **最终发布：** owner fork `Piggy-Cat-bit-shadow/sing-cloudflared` branch `v171/up-next-cloudflared-closure` tip `5e5d4e97223eab0234c35b68481130bd03232380`；root pin候选 `1f5508eb`（batch152 Technical PASS/Publication WITHHELD，仅BASELINE当前pin行缺失）→ docs child **`b494a53a735afc8d06ac5c214320b7ba7fa0a6d7`** parent19c10c。Codex batch154 **Technical PASS + Publication PASS** exactb494；主窗口fresh refs/ancestry normal FF `19c10c3a6b→b494a53a73`并回读testing=b494a53a。新CI初始queued，不称全绿。
+- **范围：** canonical `90d26f53df6a` tunnel stream closure通知传播至connection relays；fork三提交在旧official pin52a3a5dde868上：d54bdd2 propagation、0d07f212 declared graph/producer tests、5e5d4e97 notify-once/idempotent tests。生产源dispatch Upstream暴露、HTTP2 context AfterFunc NotifyClose/cancel、QUIC raw rwc/NotifyClose均为canonical后像；root/test replace/checksum、dependencies19th、source-lock/observed_tips与BASELINE当前非发布行同步。r244/r247独立审PASS_WITH_ISSUES0blocking、最终测试加严PASS；r262 root pin实测fork full module、focused closure+actual H2/QUIC producer、root consumer/relay测试、preflight PENDING only。fake in-memory tunnel+real loopback TCP origin：旧pin提前截断reverse tail，候选保留exact tail。
+- **边界：** 仅source-equivalence+host-regression；真实Cloudflare edge、真实TLS H2请求ctx、真实QUIC传输、设备、full root/nested/tidy/modverify未验；无Release。历史债务台账不参与此裁定。
+
 ### 1.56 Round115 B345发布后自动CI Maintenance ledger失败→BASELINE当前pin同步修复19c10c发布（docs-only CI repair；不新增credit）
 
 - **失败定位：** `71144461336d8c08633e5d9700f7c700e19349b1`自动CI中Android Core ARM64、Upstream merge guard、Android libbox binding success；Verify/Release contract仍in_progress；**Maintenance ledger run52556860398 completed failure**。日志r3/B345-ANDROID-BINDER-PUBLISHED-CI-FAIL-52556860398.log：`check-knowledge-facts.py`报`release/source-lock.json pins clients/android at b117a0c0… but no line in KNOWLEDGE/BASELINE.md names that module with that pin: the module table is stale`。此前batch149/独立审漏掉该知识入口门，不能称CI全绿或验收完成。
