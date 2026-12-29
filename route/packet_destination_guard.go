@@ -826,10 +826,6 @@ func (r *Router) guardSniffPacket(ctx context.Context, metadata *adapter.Inbound
 	metadata.SnifferNames = action.SnifferNames
 	metadata.SniffError = err
 	if err == nil {
-		//goland:noinspection GoDeprecation
-		if action.OverrideDestination {
-			applySniffOverride(metadata)
-		}
 		return nil
 	}
 	if errors.Is(err, sniff.ErrNeedMoreData) {

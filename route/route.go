@@ -710,14 +710,6 @@ func (r *Router) PreMatch(metadata adapter.InboundContext, firstPacket []byte) a
 				}
 				continue
 			}
-			//goland:noinspection GoDeprecation
-			if action.OverrideDestination {
-				// A rewritten destination is a different target: the address evidence produced for the
-				// previous one (matching-only and dial candidates alike) stops describing this flow.
-				if _, dropped := applySniffOverride(&metadata); dropped {
-					r.logger.DebugContext(ctx, "sniff override to ", metadata.Domain, " dropped the address evidence of the previous target")
-				}
-			}
 			if metadata.Domain != "" && metadata.Client != "" {
 				r.logger.DebugContext(ctx, "sniffed packet protocol: ", metadata.Protocol, ", domain: ", metadata.Domain, ", client: ", metadata.Client)
 			} else if metadata.Domain != "" {
@@ -885,31 +877,6 @@ func invalidateResolvedAddressEvidence(metadata *adapter.InboundContext) bool {
 	return hadEvidence
 }
 
-// applySniffOverride applies the legacy `override_destination` rewrite to the flow's destination and
-// reports whether the destination's IDENTITY changed and whether the previous target's address
-// evidence had to be dropped.
-//
-// The two questions are separate on purpose. A sniff that merely confirms the name the client already
-// used rewrites nothing (`rewritten == metadata.Destination`), so the evidence produced for that same
-// name is still valid and must not be thrown away; a sniff that replaces the target makes every
-// address observation about the previous target stale. The port is preserved, which is what makes the
-// comparison meaningful: only the name decides whether this is the same target.
-func applySniffOverride(metadata *adapter.InboundContext) (targetChanged bool, evidenceDropped bool) {
-	if !M.IsDomainName(metadata.Domain) {
-		return false, false
-	}
-	rewritten := M.Socksaddr{
-		Fqdn: metadata.Domain,
-		Port: metadata.Destination.Port,
-	}
-	if rewritten == metadata.Destination {
-		return false, false
-	}
-	evidenceDropped = invalidateResolvedAddressEvidence(metadata)
-	metadata.Destination = rewritten
-	return true, evidenceDropped
-}
-
 func applyRouteOptionsMetadata(metadata *adapter.InboundContext, routeOptions *R.RuleActionRouteOptions) {
 	// The original destination is captured before any rewrite, and only the first time: it records
 	// what the application asked for, which later rules must not overwrite.
@@ -996,8 +963,8 @@ func applyRouteOptionsMetadata(metadata *adapter.InboundContext, routeOptions *R
 // # Why the arguments
 //
 // packetDestination is the destination the TUN flow was created for, before any rule could
-// rewrite it. Comparing against metadata.Destination is how an override, a FakeIP rewrite or a
-// sniff override_destination is detected - the fast path may only carry a connection to the
+// rewrite it. Comparing against metadata.Destination is how an override or a FakeIP rewrite is
+// detected - the fast path may only carry a connection to the
 // address the platform already put on the wire.
 // # The chain condition, and the one narrow branch it has
 //
@@ -1781,14 +1748,6 @@ func (r *Router) actionSniff(
 		metadata.SnifferNames = action.SnifferNames
 		metadata.SniffError = err
 		if err == nil {
-			//goland:noinspection GoDeprecation
-			if action.OverrideDestination {
-				// Same target identity rule as the packet arm: evidence about the previous target must
-				// not judge (or dial) the rewritten one.
-				if _, dropped := applySniffOverride(metadata); dropped {
-					r.logger.DebugContext(ctx, "sniff override to ", metadata.Domain, " dropped the address evidence of the previous target")
-				}
-			}
 			if metadata.Domain != "" && metadata.Client != "" {
 				r.logger.DebugContext(ctx, "sniffed protocol: ", metadata.Protocol, ", domain: ", metadata.Domain, ", client: ", metadata.Client)
 			} else if metadata.Domain != "" {
@@ -2013,14 +1972,6 @@ func (r *Router) actionSniff(
 		}
 	finally:
 		if err == nil {
-			//goland:noinspection GoDeprecation
-			if action.OverrideDestination {
-				// The packet arm of the same rewrite. A UoT/TUN datagram whose payload revealed a name
-				// gets a new target, so the previous target's address evidence is dropped here too.
-				if _, dropped := applySniffOverride(metadata); dropped {
-					r.logger.DebugContext(ctx, "sniff override to ", metadata.Domain, " dropped the address evidence of the previous target")
-				}
-			}
 			if metadata.Domain != "" && metadata.Client != "" {
 				r.logger.DebugContext(ctx, "sniffed packet protocol: ", metadata.Protocol, ", domain: ", metadata.Domain, ", client: ", metadata.Client)
 			} else if metadata.Domain != "" {

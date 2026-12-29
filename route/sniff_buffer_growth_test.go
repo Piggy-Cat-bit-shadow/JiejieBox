@@ -18,6 +18,7 @@ import (
 	"fmt"
 	"io"
 	"net"
+	"net/netip"
 	"strconv"
 	"strings"
 	"sync"
@@ -274,25 +275,29 @@ func TestRouteSniffServerFirstSkipAllocatesNothing(t *testing.T) {
 	require.Zero(t, sniff.StreamSniffGrowthCount()-before)
 }
 
-// TestRouteSniffGrowthKeepsOverrideDestination: growth changes where the bytes are, never what the
-// sniff decides, so the override branch must still rewrite the target.
-func TestRouteSniffGrowthKeepsOverrideDestination(t *testing.T) {
+// TestRouteSniffGrowthKeepsOriginalDestination: growth changes where the bytes are, never what the
+// sniff decides. It recovers the hostname without rewriting the destination or dropping evidence.
+func TestRouteSniffGrowthKeepsOriginalDestination(t *testing.T) {
 	router := sniffTestRouter(nil)
 	metadata := &adapter.InboundContext{
-		Network:     N.NetworkTCP,
-		Destination: M.Socksaddr{Fqdn: "old.example", Port: 80},
+		Network:              N.NetworkTCP,
+		Destination:          M.Socksaddr{Fqdn: "old.example", Port: 80},
+		MatchAddresses:       []netip.Addr{netip.MustParseAddr("198.51.100.10")},
+		DestinationAddresses: []netip.Addr{netip.MustParseAddr("198.51.100.10")},
 	}
 	payload := sniffGrowthHTTPRequest()
 	conn := &sniffGrowthConn{reader: bytes.NewReader(payload)}
 
 	buffer, _, err := router.actionSniff(context.Background(), metadata,
-		&R.RuleActionSniff{OverrideDestination: true}, conn, nil, nil, nil)
+		&R.RuleActionSniff{}, conn, nil, nil, nil)
 
 	require.NoError(t, err)
 	require.NotNil(t, buffer)
 	require.Equal(t, buf.UDPBufferSize, buffer.Cap(), "the fixture must actually have grown")
-	require.Equal(t, "big.example", metadata.Destination.Fqdn)
-	require.Equal(t, uint16(80), metadata.Destination.Port)
+	require.Equal(t, "big.example", metadata.Domain, "the grown payload is still sniffed")
+	require.Equal(t, M.Socksaddr{Fqdn: "old.example", Port: 80}, metadata.Destination)
+	require.Equal(t, []netip.Addr{netip.MustParseAddr("198.51.100.10")}, metadata.MatchAddresses)
+	require.Equal(t, []netip.Addr{netip.MustParseAddr("198.51.100.10")}, metadata.DestinationAddresses)
 	buffer.Release()
 }
 

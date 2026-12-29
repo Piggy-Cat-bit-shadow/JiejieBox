@@ -76,7 +76,6 @@ DNS 答案"看起来是公网"而丢失 `ip_is_private` 命中。
 | --- | --- |
 | 同一流再次普通 `resolve` | 清除 `MatchAddresses`（新的、用于拨号的答案更晚更权威）后写候选 |
 | 同一流再次 `resolve(match_only)` | 覆盖（最近一次匹配答案生效） |
-| sniff `override_destination` 改写目标（packet / stream / packet 全匹配三条执行点，当前配置面已移除该选项，代码保留防御） | 与 `DestinationAddresses` 一起清除；只有目标身份真的变了才清（同名确认不清） |
 | `override_address` 改写目标 | 与 `DestinationAddresses` 一起清除（旧目标的地址不得 judge 新目标） |
 | `override_port` | 保留（地址未变，仍描述同一目标） |
 | UoT / 每数据报目标（`packet_destination_guard`） | `childMetadata.MatchAddresses = nil`，会话的匹配证据不得用于另一个数据报 |
@@ -175,10 +174,9 @@ DNS 答案"看起来是公网"而丢失 `ip_is_private` 命中。
 | `route::TestFakeIPFlowRejectionExplainsMatchOnly` | FakeIP + 流式出站的拒绝原因区分"缺少 resolve 动作"与"resolve 用了 match_only" |
 | `route/rule::rule_match_addresses_test.go` | 正/反/优先级：CIDR、私网、字面量优先、来源规则、DNS 响应规则、`ip_version`、`preferred_by`、规则组、空证据 |
 | `route::TestMatchOnlyAfterDialResolveKeepsCandidatesAndReplacesMatchingEvidence` | 反向顺序：普通 resolve → match_only，候选保留、匹配用最新答案 |
-| `route::TestApplySniffOverrideDropsEvidenceOnlyWhenTheTargetChanges` 等 | 目标身份：sniff 改写才清证据；同名确认/无域名/端口改写不清 |
-| `route::TestSniffOverrideInvalidatesEvidenceOnTheStreamArm` / `OnThePacketArm` | 两条 sniff 改写执行点（TLS ClientHello / QUIC Initial）都清除旧目标证据；关闭重写时保留 |
-| `route::TestPreMatchSniffOverrideDropsEvidenceBeforeTheNextRule` | 预匹配 walk：改写后旧答案不再触发 CIDR 规则；对照（规则在改写前）仍触发 |
-| `route::TestSniffActionFromConfigurationNeverEnablesOverrideDestination` | 可达性事实：当前配置面无法打开该重写，三个分支属于防御性保留 |
+| `route::TestSniffKeepsDestinationAndEvidenceOnTheStreamArm` / `OnThePacketArm` | 嗅探恢复域名但原目标与两份地址证据不变（TLS ClientHello / QUIC Initial） |
+| `route::TestPreMatchSniffKeepsEvidenceForTheNextRule` | 预匹配 walk：嗅探后旧目标解析出的 CIDR 规则仍命中，捕获规则不运行 |
+| `route::TestRouteSniffGrowthKeepsOriginalDestination` | 缓冲区增长后仍完成嗅探，但不改写目标、不清证据 |
 | `option::TestResolveActionMatchOnlyDecodes/Roundtrips/Omitted` | JSON 解析、roundtrip、非法类型与省略/`false` 等价 |
 
 运行侧证据：`go test ./route`（446s）、`./e2e` 全包、`-race`（route/rule、route 定向、e2e 定向）全部通过；

@@ -51,8 +51,8 @@ import (
 // connections API and the logs display, and a non-empty Domain also disqualifies the flow from the
 // direct fast path. A peer that can choose what lands there can choose part of its own
 // classification. The router keeps a second line of defence for the resolve path
-// (`validSniffedDomain`, route/route.go:1577-1608), but the metadata write itself is the contract,
-// and the deprecated `override_destination` path promotes a sniffed "domain" to a destination name.
+// (`validSniffedDomain`, route/route.go), but the metadata write itself is the contract, and the
+// router never promotes a sniffed "domain" to a destination name.
 
 // baseSNI is long enough that every substituted name fits without changing the greeting's length.
 const baseSNI = "aaaaaaaaaaaaaaaa.example.com"

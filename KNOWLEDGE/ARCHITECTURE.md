@@ -96,8 +96,8 @@ Apple Libbox 的堆采样、NE 压力轮询、Power Report 资源快照分别按
 
 ## 6. 嗅探元数据只用于规划，不改写目标地址（Sniff metadata informs planning; it does not rewrite the destination）
 
-嗅探出的域名可用于 DNS 规划和选择拨号候选；嗅探本身不会改写 `Destination`，显式使用
-已弃用的 `override_destination` 动作除外。FakeIP 反向映射是另一条路径：
+嗅探出的域名可用于 DNS 规划和选择拨号候选；嗅探本身不会改写 `Destination`。
+FakeIP 反向映射是另一条路径：
 `route/route.go` 会保存 `OriginDestination`，并将 `Destination` 替换为映射出的 FQDN。
 不要把 FakeIP 映射和嗅探改写目的地址混为一谈。
 → `modules/sniff.md`

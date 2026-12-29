@@ -400,10 +400,10 @@ gitlink。显式覆盖是支持的，而且就源码选择而言，gitlink 相�
 * **复检：** 分别在带与不带 `with_quic` 的情况下构建，并断言判定结果不同。
 * **类型：** 平台/构建约束。**归属：** `modules/naive-http-transport.md`、`modules/build-pruning-release.md`
 
-### A17 — 除非显式配置，嗅探元数据不是目的地址重写（Sniff metadata is not a destination rewrite unless explicitly configured）
+### A17 — 嗅探元数据不是目的地址重写（Sniff metadata is not a destination rewrite）
 
 嗅探到的域名会作为 DNS 规划与拨号候选项进入路由；单靠嗅探不会重写
-`Destination`，除非显式启用已弃用的 `override_destination`。还有一项独立机制：FakeIP
+`Destination`。还有一项独立机制：FakeIP
 反向映射保存原始地址，并在 `route/route.go` 中把它替换成 FQDN。
 
 * **原因：** 照嗅探到的名字去重写目的地址，会改变哪些规则命中、哪个地址被

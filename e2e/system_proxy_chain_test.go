@@ -228,7 +228,7 @@ func TestSystemProxyChain(t *testing.T) {
 		}
 		require.Greater(t, round, 100, "the long-lived loop should have run many rounds")
 		// The SNI selects the outbound but does NOT rewrite the destination: the sniff action has
-		// no override_destination, so the remote node is asked for the address the client named.
+		// no destination override, so the remote node is asked for the address the client named.
 		// Both halves are asserted, because a proxy that silently re-resolved the sniffed name
 		// would still pass a rule-match assertion.
 		request := sink.waitForHostPort(t, "127.0.0.1", tlsPort, 10*time.Second)

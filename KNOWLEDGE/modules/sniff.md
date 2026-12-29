@@ -131,8 +131,7 @@ S6–S8 有以下测试依据：`quic_ownership_test.go:314-350` 检查地址范
   途中排除 UoT 哨兵（`:1757-1760`），并由 `validSniffedDomain` 做严格校验（`:1764-1802`）。
 * `metadata.DestinationAddresses`（`:1720`）作为**拨号候选**使用
   （`route/conn.go:284-285`、`:523-531`、`:562-563`；`common/dialer/default_parallel_network.go:15-35`）。
-* 仅靠嗅探不会重写 `Destination`；与嗅探相关的例外是显式且已废弃的按动作
-  `OverrideDestination`，它会保留端口。
+* 仅靠嗅探不会重写 `Destination`；动作类型中没有 `OverrideDestination` 分支。
 * 另外，`route/route.go` 中的 FakeIP 反向映射会保存 `OriginDestination`，
   把 `Destination.Fqdn` 设为映射到的名字并标记 `FakeIP`。这次转换不是嗅探覆写。
 * 被嗅探出的域名**会使 Direct Offload 快速路径失效**：
@@ -268,9 +267,8 @@ fork 重新应用了自己基线已经包含的上游补丁。
    附有已记录的修复前测量。
 10. **绝不要收紧 UTP 检查，也不要开始检查 WireGuard 的第 4–147 字节**
     （`wireguard.go:54-71`）。该歧义已有记录，且是结构性的。
-11. **绝不要用嗅探出的域名重写 `Destination`**，唯一的例外是已废弃的 `OverrideDestination`
-    （`route/route.go:1421-1425`），也绝不要在没有 `validSniffedDomain` 的情况下
-    解析被嗅探出的名字（`:1764-1802`）。
+11. **绝不要用嗅探出的域名重写 `Destination`**，也绝不要在没有 `validSniffedDomain` 的情况下
+    解析被嗅探出的名字。
 12. **不要从 `metadata.Domain` 推断整个 FakeIP 状态。**
     当前的反向映射可以改为在 `Destination.Fqdn` 中携带已知域名。
 13. **绝不要用 `runtime.NumGoroutine` 做泄漏普查**（`sniff_stream_test.go:21-47`、`:89-126`）；
