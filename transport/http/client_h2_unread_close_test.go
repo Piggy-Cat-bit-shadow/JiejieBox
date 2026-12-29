@@ -189,12 +189,12 @@ func pingFrame() []byte {
 	return frame.Bytes()
 }
 
-// TestH2TunnelCloseWithUnreadBodyStaysBlockedBehindABlockedWriter is the deterministic reproducer.
+// TestH2TunnelCloseWithUnreadBodyIsBoundedBehindABlockedWriter verifies the fixed behavior.
 //
-// The final wait is the assertion, not padding: "Close does not complete while the write mutex is
-// held and the body has unread bytes" is a liveness property, and the only observable form of it is
-// that Close has not returned after everything needed to complete it is in place. The test then
-// releases the peer and requires Close to return, so it can never leave a goroutine parked.
+// The peer sends unread DATA and stops reading while an upload occupies the HTTP/2 writer.
+// With the reviewed x/net fork, response-body Close returns within one second without closing
+// the shared ClientConn; once the peer resumes, the blocked write can finish. This replaces the
+// old characterization that expected Close to remain blocked behind the writer.
 func TestH2TunnelCloseWithUnreadBodyIsBoundedBehindABlockedWriter(t *testing.T) {
 	t.Parallel()
 
