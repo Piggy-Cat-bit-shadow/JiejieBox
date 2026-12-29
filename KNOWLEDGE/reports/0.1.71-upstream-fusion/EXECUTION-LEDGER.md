@@ -190,6 +190,13 @@
 - **保留PENDING**：QUIC PacketCodec/Brutal raw I/O迁移未证（current sing-quic Nov9早于canonical Nov30，custom paths仍在）；275588f69924仅client gitlink无kernel code未审。其他约99条historical-only仍unaudited。
 - **计数：UP-01 793 = PENDING209 / COVERED513 / NEEDS_CANDIDATE30 / NA31 / DEFERRED6 / REDESIGN1 / PARTIAL3。** HD/PT/B324/B325/ss2-46f0冲突不变；full UP/final OPEN，无设备/Release。
 
+### 1.24 Round105 historical-only JiejieBox增量核销（13 COVERED；6+未审保留；d069冲突保守PENDING）
+
+- 只读报告 `r3/RECONCILE-JJB-R105-r262.md`与`...r247.md/json`；r262审10(4COVERED/6PENDING)，r247审10全COVERED；一份ID `d0698c55a8c9` schema IP validation存在实证冲突（r247称COVERED、r262称evolved schema未充分等价），保守保留PENDING，不计入。
+- **13条→COVERED/TRIAGE_COVERED__CURRENT_SOURCE_EVIDENCE**：Add tailcat support、SS2 cipher-probe removal由当前require/fork、local replace removal、zero UDP checksum由更新sing-tun；libbox→sing-ffi、anytls新fork、三条AnyTLS control deadline under lock、fallback_delay deprecation/unknown routing、per-user VPN pools/auth、cloudflared edge rotation newer pin、cert SHA256 pinning。
+- **保留PENDING**：d0698c55a8c9 schema IP validation冲突；gVisor仍indirect/replace；own anytls library迁移未做仍external；Android auto-redirect全量映射不足；Go TUN stack foundational跨包变更未映射。r262余81条（扣本轮covered）historical-only未审。
+- **计数：UP-01 793 = PENDING196 / COVERED526 / NEEDS_CANDIDATE30 / NA31 / DEFERRED6 / REDESIGN1 / PARTIAL3。** HD/PT/B324/B325/ss2-46f0冲突不变；full UP/final OPEN，无设备/Release。
+
 ## 2. 历史清理快照与当前 R3 现场
 
 ### 2.0 R3 WP-00 当前现场（唯一有效的当前接续快照）
