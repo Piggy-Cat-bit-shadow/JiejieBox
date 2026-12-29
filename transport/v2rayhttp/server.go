@@ -24,7 +24,6 @@ import (
 	aTLS "github.com/sagernet/sing/common/tls"
 
 	"golang.org/x/net/http2"
-	"golang.org/x/net/http2/h2c" //nolint:staticcheck
 )
 
 var _ adapter.V2RayServerTransport = (*Server)(nil)
@@ -35,8 +34,6 @@ type Server struct {
 	tlsConfig  tls.ServerConfig
 	handler    adapter.V2RayServerTransportHandler
 	httpServer *http.Server
-	h2Server   *http2.Server
-	h2cHandler http.Handler
 	host       []string
 	path       string
 	method     string
@@ -49,19 +46,17 @@ func NewServer(ctx context.Context, logger logger.ContextLogger, options option.
 		tlsConfig: tlsConfig,
 		logger:    logger,
 		handler:   handler,
-		h2Server: &http2.Server{
-			IdleTimeout: time.Duration(options.IdleTimeout),
-		},
-		host:    options.Host,
-		path:    options.Path,
-		method:  options.Method,
-		headers: options.Headers.Build(),
+		host:      options.Host,
+		path:      options.Path,
+		method:    options.Method,
+		headers:   options.Headers.Build(),
 	}
 	if !strings.HasPrefix(server.path, "/") {
 		server.path = "/" + server.path
 	}
 	server.httpServer = &http.Server{
 		Handler:           server,
+		IdleTimeout:       time.Duration(options.IdleTimeout),
 		ReadHeaderTimeout: C.TCPTimeout,
 		MaxHeaderBytes:    http.DefaultMaxHeaderBytes,
 		BaseContext: func(net.Listener) context.Context {
@@ -71,16 +66,11 @@ func NewServer(ctx context.Context, logger logger.ContextLogger, options option.
 			return log.ContextWithNewID(ctx)
 		},
 	}
-	//nolint:staticcheck
-	server.h2cHandler = h2c.NewHandler(server, server.h2Server)
+	badhttp.ConfigureHTTP2(server.httpServer)
 	return server, nil
 }
 
 func (s *Server) ServeHTTP(writer http.ResponseWriter, request *http.Request) {
-	if request.Method == "PRI" && len(request.Header) == 0 && request.URL.Path == "*" && request.Proto == "HTTP/2.0" {
-		s.h2cHandler.ServeHTTP(writer, request)
-		return
-	}
 	host := request.Host
 	if len(s.host) > 0 && !common.Contains(s.host, host) {
 		s.invalidRequest(writer, request, http.StatusBadRequest, E.New("bad host: ", host))

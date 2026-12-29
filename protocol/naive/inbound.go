@@ -31,7 +31,6 @@ import (
 	aTLS "github.com/sagernet/sing/common/tls"
 
 	"golang.org/x/net/http2"
-	"golang.org/x/net/http2/h2c" //nolint:staticcheck
 )
 
 var (
@@ -184,8 +183,7 @@ func (n *Inbound) Start(stage adapter.StartStage, scope *adapter.Scope) error {
 			return err
 		}
 		n.httpServer = &http.Server{
-			//nolint:staticcheck
-			Handler: h2c.NewHandler(n, n.http2Server()),
+			Handler: n,
 			BaseContext: func(listener net.Listener) context.Context {
 				return n.ctx
 			},
@@ -209,10 +207,10 @@ func (n *Inbound) Start(stage adapter.StartStage, scope *adapter.Scope) error {
 		}
 		badhttp.ConfigureHTTP2(n.httpServer)
 		// Go's built-in HTTP/2 server (installed by Protocols.SetHTTP2(true))
-		// uses a fresh internal http2.Server and never looks at the value
-		// passed to h2c.NewHandler. Register the configured x/net/http2 server
-		// through the documented hook so HTTP2Options reach the live TLS and
-		// h2c connections; without this the hooks in http2Server() are dead.
+		// uses a fresh internal http2.Server. Register the configured x/net/http2
+		// server through the documented hook so HTTP2Options reach the live TLS
+		// and unencrypted HTTP/2 connections; without this the hooks in
+		// http2Server() are dead.
 		//nolint:staticcheck // Protocols' built-in h2 ignores http2Server(); this hook is what installs it.
 		if err := http2.ConfigureServer(n.httpServer, n.http2Server()); err != nil {
 			return E.Cause(err, "configure naive HTTP/2 server")

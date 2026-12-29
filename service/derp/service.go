@@ -21,6 +21,7 @@ import (
 
 	"github.com/sagernet/sing-box/adapter"
 	boxService "github.com/sagernet/sing-box/adapter/service"
+	"github.com/sagernet/sing-box/common/badhttp"
 	"github.com/sagernet/sing-box/common/dialer"
 	"github.com/sagernet/sing-box/common/listener"
 	"github.com/sagernet/sing-box/common/tls"
@@ -50,8 +51,6 @@ import (
 	"github.com/coder/websocket"
 	"github.com/go-chi/render"
 	"go4.org/mem"
-	"golang.org/x/net/http2"
-	"golang.org/x/net/http2/h2c" //nolint:staticcheck
 )
 
 func Register(registry *boxService.Registry) {
@@ -278,10 +277,8 @@ func (d *Service) Start(stage adapter.StartStage, scope *adapter.Scope) error {
 		// The lazy TLS listener is wrapped so the service closes the accepted transport
 		// instead of the dependency's swap-prone embedded conn; see tls_listener.go.
 		tcpListener = newOwnedTLSListener(tcpListener, d.tlsConfig)
-		httpServer := &http.Server{
-			//nolint:staticcheck
-			Handler: h2c.NewHandler(derpMux, &http2.Server{}),
-		}
+		httpServer := &http.Server{Handler: derpMux}
+		badhttp.ConfigureHTTP2(httpServer)
 		d.access.Lock()
 		d.httpServer = httpServer
 		d.access.Unlock()

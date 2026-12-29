@@ -22,7 +22,6 @@ import (
 	aTLS "github.com/sagernet/sing/common/tls"
 
 	"golang.org/x/net/http2"
-	"golang.org/x/net/http2/h2c" //nolint:staticcheck
 )
 
 var _ adapter.V2RayServerTransport = (*Server)(nil)
@@ -32,8 +31,6 @@ type Server struct {
 	logger     logger.ContextLogger
 	handler    adapter.V2RayServerTransportHandler
 	httpServer *http.Server
-	h2Server   *http2.Server
-	h2cHandler http.Handler
 	path       string
 }
 
@@ -44,12 +41,10 @@ func NewServer(ctx context.Context, logger logger.ContextLogger, options option.
 		handler:   handler,
 		// The service name is a PATH, not a path segment; service_name.go has the reference's rule.
 		path: servicePath(options.ServiceName),
-		h2Server: &http2.Server{
-			IdleTimeout: time.Duration(options.IdleTimeout),
-		},
 	}
 	server.httpServer = &http.Server{
-		Handler: server,
+		Handler:     server,
+		IdleTimeout: time.Duration(options.IdleTimeout),
 		BaseContext: func(net.Listener) context.Context {
 			return ctx
 		},
@@ -57,16 +52,11 @@ func NewServer(ctx context.Context, logger logger.ContextLogger, options option.
 			return log.ContextWithNewID(ctx)
 		},
 	}
-	//nolint:staticcheck
-	server.h2cHandler = h2c.NewHandler(server, server.h2Server)
+	badhttp.ConfigureHTTP2(server.httpServer)
 	return server, nil
 }
 
 func (s *Server) ServeHTTP(writer http.ResponseWriter, request *http.Request) {
-	if request.Method == "PRI" && len(request.Header) == 0 && request.URL.Path == "*" && request.Proto == "HTTP/2.0" {
-		s.h2cHandler.ServeHTTP(writer, request)
-		return
-	}
 	// EscapedPath, not Path: net/http DECODES the request target into Path, so a service name that
 	// is itself an escape (`a%2Fb`) could never match its own literal comparison - and a name with a
 	// literal `/` would match a path the reference would not have sent. EscapedPath() is the raw

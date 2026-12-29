@@ -29,8 +29,7 @@ import (
 //
 // A unit assertion on inbound.http2Server() is not enough: after the Go 1.24+
 // net/http migration an http.Server with Protocols.SetHTTP2(true) installs its
-// own built-in HTTP/2 server and never reaches the x/net/http2.Server passed to
-// h2c.NewHandler. This test opens a real socket, performs the TLS/h2c
+// own built-in HTTP/2 server. This test opens a real socket, performs the TLS/h2c
 // handshake, and reads the server's first SETTINGS frame and connection
 // WINDOW_UPDATE.
 
