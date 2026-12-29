@@ -370,8 +370,5 @@ func packetTimeout(metadata *adapter.InboundContext) time.Duration {
 	if inboundTimeout := metadata.InboundUDPTimeout; inboundTimeout > 0 && (udpTimeout == 0 || udpTimeout > inboundTimeout) {
 		udpTimeout = inboundTimeout
 	}
-	if udpTimeout == 0 && metadata.InboundType == C.TypeTailcat {
-		udpTimeout = C.UDPTimeout
-	}
 	return udpTimeout
 }
