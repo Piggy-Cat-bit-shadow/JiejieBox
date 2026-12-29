@@ -79,6 +79,13 @@
 - **保留PENDING**：gVisor fallback（当前明确fail-closed并测试断言never fallback，需产品supersession决定）；remove tproxy mark（当前仍暴露/使用）；bug templates/policies不匹配；lint code cleanups缺失；systemd root未实施；drop32-bit无证据。
 - **计数：UP-01 793 = PENDING435 / COVERED307 / NEEDS_CANDIDATE30 / NA11 / DEFERRED6 / REDESIGN1 / PARTIAL3。** HD/PT/B324/B325不变；full UP/final OPEN，无设备/Release。
 
+### 1.9 Round90 UP-01祖先线索增量核销（5 COVERED；15保留PENDING）
+
+- 只读报告 `r3/RECONCILE-ANCESTOR-R90-r227.md/json`与`...r244.md`；r227审10(2COVERED/8PENDING)，r244审10(3COVERED/7PENDING)。
+- **5条→COVERED/TRIAGE_COVERED__CURRENT_SOURCE_EVIDENCE**：DNS timeouts sibling保护由更强completeContextDoneFor覆盖；移除默认DNS mux idle timeout（当前无默认，显式keepIdle）；systemd-resolved polkit rule字节一致；依赖已为canonical更新后的更新版本；`UnderAppStore()` loopback-address rejection已存在。
+- **保留PENDING15**包括Windows TLS CloseWrite/Schannel Shutdown、stalled relay23file等价、shared DNS helpers、Taildrop callback pull、shutdown timeout reason、systemd root、ECHPublicName部分、process match casefold、Apple ARM64 overlay、NativeAOT symbols、package-repository workflow、dual-Go CI matrix、modernize fixes、pnpm12 support、macOS USB/IP exclusion等；均列于报告，无充分当前等价证据，不冒称已审/已覆盖。
+- **计数：UP-01 793 = PENDING430 / COVERED312 / NEEDS_CANDIDATE30 / NA11 / DEFERRED6 / REDESIGN1 / PARTIAL3。** HD/PT/B324/B325不变；full UP/final OPEN，无设备/Release。
+
 ## 2. 历史清理快照与当前 R3 现场
 
 ### 2.0 R3 WP-00 当前现场（唯一有效的当前接续快照）
