@@ -49,6 +49,14 @@
 - **R84补核：** `U-JiejieBox-52f9bad034d2` 的18处hunks已由r247逐hunk映射至当前20da等价/更强实现（r3/RECONCILE-UP-52F9-R84.md/json），转为COVERED；不使用ancestry代替行为映射。
 - **Round84更新：52f9的18处缺口经逐hunk映射全部归属当前20da等价/更强实现，52f9→COVERED；计数 UP-01 793 = PENDING494 / COVERED250 / NEEDS_CANDIDATE30 / NA9 / DEFERRED6 / REDESIGN1 / PARTIAL3。** HD/PT不变；未新增验收键、无设备/发布声明，full UP-01/final仍OPEN。B324 Android pin与B325 Windows C# producer阻塞不变。B315 fb9f CI test-only与B312 20da SSH stderrFD核心前置已发布，仍不含设备运行/Release。
 
+### 1.5 Round86 UP-01祖先线索增量核销（只作线索，按当前源/有效pin证据）
+
+- 只读报告 `r3/RECONCILE-ANCESTOR-R86-r262.md`与`...r247.md/json`：从祖先关系线索限定审计20条，不按ancestry计分。
+- **15条→COVERED/TRIAGE_COVERED__CURRENT_SOURCE_EVIDENCE**：VPN pools/auth、USBIP status、Naive preamble newer pin、UDP inbound buffer、cert provider resolution、MASQUE static options、Tailscale v1.106.1/1.106.3；docs move、Go1.27.5、Go1.27.4(由1.27.5 superseded)、stale workflow absent、anchors、MASQUE docs defaults、test local replace。
+- **1条→NOT_APPLICABLE**：`U-JiejieBox-7e35400d47ad`仅docs changelog bump，当前文件迁出、无可消费产品行为。
+- **5条保持PENDING**：`35232d2e1ef8` http2client package存在但无消费者；`1cf19ba385e5` OpenConnect form/native collections映射缺口；`0fef74b06fc0` h2c removal仅部分；`4890364d6f88` Go1.26 lint仅配置残片；`69a243837a7b` quic-go v0.66未消费(当前pin v0.61.1-c3023)。
+- **计数：UP-01 793 = PENDING478 / COVERED265 / NEEDS_CANDIDATE30 / NA10 / DEFERRED6 / REDESIGN1 / PARTIAL3。** HD/PT不变；B324/B325阻塞不变；full UP/final OPEN，无设备/Release。
+
 ## 2. 历史清理快照与当前 R3 现场
 
 ### 2.0 R3 WP-00 当前现场（唯一有效的当前接续快照）
