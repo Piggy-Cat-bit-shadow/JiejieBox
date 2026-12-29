@@ -161,6 +161,13 @@
 - **保留PENDING14**：bbolt Stats仍未移除；fswatch根未选x/sys v0.51；cloudflared closure propagation旧pin未含；Windows其余7条（beta6/Wintun bundle/async SSH/Taildrop pull/undo history/F5 SAML/unified VPN endpoint）不在current pin c22dda；Desktop4条（Linux graphics/audio deps、version bumps、Electron45 drop32-bit）不在current pin08c7444b。
 - **计数：UP-01 793 = PENDING288 / COVERED440 / NEEDS_CANDIDATE30 / NA25 / DEFERRED6 / REDESIGN1 / PARTIAL3。** HD/PT/B324/B325/ss2-46f0冲突不变；full UP/final OPEN，无设备/Release。
 
+### 1.20 Round101 已发布Android/Apple客户端pin增量核销（23 COVERED +3 NA；13保留PENDING）
+
+- 只读报告 `r3/RECONCILE-CLIENTPINS-R101-r244.md/json`与`r3/RECONCILE-CLIENTPINS-R101-r227.md/json`。实际published20da gitlink：Android **ed0a251201bb6b56ab90c76e33f68118433d8071**（fbcaa819仅是旧libbox producer字符串，不是client tip）；Apple **b6781677cf1bbe6d03e5d3ad623b7a19f89e0159**。未把未发布的B296/B305/B309/B310/B311/B318等候选分支计入。
+- **Android COVERED11**：当前ed0a2512内same-title replay commits与pinned behavior/blob一致（log selection reset、groups/connections/logs performance、hide static USBIP sharing、MicroG false positive、52-locale、FFI value types/async DNS、sing-ffi wrappers、Tailscale reauth、JudgeFlow FD、DNS search domains、full auto redirect）。**NA3**：upstream Android1.15beta6/1.14.11/1.14.10版本bump不适用独立fork0.1.70/code758。**保持PENDING6**：pull-based SendTaildropFiles、Binder exception marshaling（auto-redirect与privileged）、F5 SAML、unified VPN endpoint status/auth、ghostty alpha03 shared parser。
+- **Apple COVERED12**：当前b6781677 pin内版本1.14.12覆盖target1.14.11/1.14.10、processPaths XPC、Libbox local package/value types、VPNEndpoint/Status/Browser、filterConnectionsNow、F5 optional finalURL flow、dashboard cards、Tailscale reauth UI、auto-redirect stub等。**保持PENDING7**：部分version targets（1.14.14/13/11）、pull Taildrop、52-locale/docs、manual linking cleanup、isStatic USBIP gate、实际beta.1非beta.6等。
+- **计数：UP-01 793 = PENDING262 / COVERED463 / NEEDS_CANDIDATE30 / NA28 / DEFERRED6 / REDESIGN1 / PARTIAL3。** HD/PT/B324/B325/ss2-46f0冲突不变；source-bounded no runtime/Apple build/device/Release。
+
 ## 2. 历史清理快照与当前 R3 现场
 
 ### 2.0 R3 WP-00 当前现场（唯一有效的当前接续快照）
