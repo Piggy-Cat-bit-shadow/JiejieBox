@@ -42,6 +42,13 @@
 - **PT/HD增量：** `RT-PAIR-020` 仅作append-only重复退休 `decision=RETIRED/status=RETIRED`：fork23c733c9明确cherry-pick upstream73698e43，stable patch-id d68af7e8相等、rewrite空、pin2/2，两端post-blob与当前698c一致且无后继改动；无UP/HD对应行、仅PT-01/DBG-04映射、不删除历史。PT-01为OPEN179/RETIRED1；HD仍OPEN204/COVERED22/DEFER16/FIXED9/RETIRED2，无新HD核销。
 - **边界：** B305/B306/B309/B310/B311/B313/B314等Android源候选未pinned/未AAR/未设备验证，不计UP；Windows d208等未dotnet/WinUI/UI，不计；无Release/tag/force/manual Actions。R2-03子记录标签对齐为PhaseA+PhaseB bounded，不升级父键。
 
+### 1.4 Round83 UP-01标题簇增量核销（published20da既有证据；无新施工）
+
+- 三组只读报告 `r3/RECONCILE-UP-TITLE-R83-r244.md`、`r3/RECONCILE-UP-TITLE-R83-r262.md`、`r3/RECONCILE-UP-TITLE-R83-r247.md/json` 对38条与既有COVERED同repo+同标题但patch-id不同的PENDING行逐ID核对，不以标题/ancestry自动核销。
+- **37条→COVERED/TRIAGE_COVERED__CURRENT_SOURCE_EVIDENCE**：AnyTLS close-idle6、deadline4、UDP6；proxy handling1；HTTP/2 extended CONNECT1；SOCKS UDP/HTTP cleanup1；TCP dispatch1；daemon stream subscriptions1；min_streams4；per-destination backpressure4；protocol validation核心6；VPN interface naming1；libbox pass-by-value/F-Droid1。均复用changed-line multiset/blob exact、effective20da module pin descendants、当前源码+tests及covered-peer等价映射，逐ID理由写入upstream-events.tsv next_action，报告见r3/RECONCILE-UP-TITLE-R83-*。
+- **1条保持PENDING**：`U-JiejieBox-52f9bad034d2` broad protocol input validation20源文件，18处hunks missing/reworked且旧文件路径移动；ancestry不足，保留PENDING，须逐hunk映射或证明superseded。
+- **计数：UP-01 793 = PENDING495 / COVERED249 / NEEDS_CANDIDATE30 / NA9 / DEFERRED6 / REDESIGN1 / PARTIAL3。** HD/PT不变；未新增验收键、无设备/发布声明，full UP-01/final仍OPEN。B324 Android pin与B325 Windows C# producer阻塞不变。B315 fb9f CI test-only与B312 20da SSH stderrFD核心前置已发布，仍不含设备运行/Release。
+
 ## 2. 历史清理快照与当前 R3 现场
 
 ### 2.0 R3 WP-00 当前现场（唯一有效的当前接续快照）
