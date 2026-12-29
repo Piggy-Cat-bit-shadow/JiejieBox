@@ -36,7 +36,7 @@ func TestDefaultPacketSniffersClassifyWireGuardBeforeUTP(t *testing.T) {
 	t.Parallel()
 
 	initiation := wireGuardSnifferTestInitiation()
-	require.Len(t, defaultPacketSniffers, 8)
+	require.Len(t, defaultPacketSniffers, 9)
 	require.Len(t, initiation, 148)
 
 	var metadata adapter.InboundContext

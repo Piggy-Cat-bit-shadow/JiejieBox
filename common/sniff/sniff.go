@@ -106,10 +106,14 @@ var DefaultStreamSniffers = []StreamSniffer{
 // Order is load-bearing, not cosmetic: PeekPacket returns on the first sniffer that claims the
 // packet, so a weak sniffer placed early steals traffic from a stronger one placed later.
 //
-// WireGuard sits immediately before UTP because UTP is the weakest check in this list - it reads
-// two nibbles out of the first byte and an extension chain that is usually empty. UTP now also
-// rejects canonical WireGuard handshake initiation shapes (01 00 00 00, 148 bytes or the 1348-byte
-// hybrid/retry shape), and WireGuard remains before it as defense in depth and to name the protocol.
+// WireGuard sits immediately before TailscaleDisco and UTP because UTP is the weakest check in
+// this list - it reads two nibbles out of the first byte and an extension chain that is usually
+// empty. UTP now also rejects canonical WireGuard handshake initiation shapes (01 00 00 00,
+// 148 bytes or the 1348-byte hybrid/retry shape), and WireGuard remains before it as defense in
+// depth and to name the protocol. TailscaleDisco uses the distinct magic prefix "TS💬" and also
+// accepts the Tailscale peer-relay GENEVE wrapper; it follows WireGuard (the relay protocol
+// identifiers are distinct) and precedes UTP so its longer structured prefix is not claimed by
+// the weak two-nibble heuristic.
 // WireGuard is not promoted above QUIC or STUN: those match fixed multi-byte constants (QUIC's
 // version and connection-id layout, STUN's 0x2112A442 magic cookie) and cannot match a WireGuard
 // header, so moving WireGuard past them would only add ways for the two to fight. Everything after
@@ -121,6 +125,7 @@ var DefaultPacketSniffers = []PacketSniffer{
 	QUICClientHello,
 	STUNMessage,
 	WireGuard,
+	TailscaleDisco,
 	UTP,
 	UDPTracker,
 	DTLSRecord,

@@ -532,6 +532,8 @@ func (r *RuleActionSniff) build() error {
 			// WireGuard is selectable on its own so a config can ask for the classification
 			// without also enabling the BitTorrent sniffers it used to be confused with.
 			r.PacketSniffers = append(r.PacketSniffers, sniff.WireGuard)
+		case C.ProtocolTailscaleDisco:
+			r.PacketSniffers = append(r.PacketSniffers, sniff.TailscaleDisco)
 		case C.ProtocolBitTorrent:
 			// WireGuard is registered unconditionally ahead of UTP here, not only when the config
 			// also names "wireguard". The loop walks SnifferNames in the order the user wrote, so

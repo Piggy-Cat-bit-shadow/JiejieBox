@@ -25,7 +25,7 @@ import (
 //
 // Packet:
 //
-//	DomainNameQuery, QUICClientHello, STUNMessage, WireGuard, UTP, UDPTracker, DTLSRecord, NTP
+//	DomainNameQuery, QUICClientHello, STUNMessage, WireGuard, TailscaleDisco, UTP, UDPTracker, DTLSRecord, NTP
 //
 // The one collision that has actually bitten is WireGuard against uTP: a handshake initiation
 // starts 01 00 00 00 and is 148 bytes, which the weak uTP heuristic used to claim. Canonical uTP
@@ -51,6 +51,7 @@ func TestDefaultSnifferOrderIsTheContract(t *testing.T) {
 		sniff.QUICClientHello,
 		sniff.STUNMessage,
 		sniff.WireGuard,
+		sniff.TailscaleDisco,
 		sniff.UTP,
 		sniff.UDPTracker,
 		sniff.DTLSRecord,
