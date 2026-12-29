@@ -137,6 +137,14 @@
 - **保留PENDING9**：Android auto-redirect bypass route文件/实现缺；direct frame TUN/FrameTun缺；external wintun.dll要求缺（仍embedded）；network header []byte slice view未证；Windows NativeTun BatchRead缺；WaitWriteInboundBuffers/blocking memory API缺；ForwardLoopback缺；with_external_wintun缺；WatchUDPEgress缺。其余sing-tun行未审。
 - **计数：UP-01 793 = PENDING336 / COVERED397 / NEEDS_CANDIDATE30 / NA20 / DEFERRED6 / REDESIGN1 / PARTIAL3。** HD/PT/B324/B325不变；full UP/final OPEN，无设备/Release。
 
+### 1.17 Round98 依赖仓UP-01增量核销（sing-tun 6 COVERED；sing-shadowsocks2 11 COVERED/1保留冲突）
+
+- 只读报告 `r3/RECONCILE-SINGTUN-R98-r262.md` 与 `r3/RECONCILE-SS2-R98-r244.md/json`。sing-tun R97已审24条后剩26，本轮再审12；sing-shadowsocks2全部12审完。
+- **sing-tun COVERED6**：UDP multicast条件、flow inspector、unrecoverable read exit、Windows firewall CI、gtcpip helpers、checksum optimization。KEEP_PENDING6：integration diagnostics suite、SACK/CPU cycle helper、in-place TUN addr/route更新、BufferProfile markers、hairpin droppedHairpinFrames、darwin packet-test proof；sing-tun余14条仍unaudited。
+- **sing-shadowsocks2 COVERED11**：read waiters、remove stack buffer(make slices)、unwrap4in6、conn interface embed、Init commit已消费、多条dependency bumps由当前更高版本覆盖、gci Makefile byte-identical canonical。
+- **sing-shadowsocks2关键保留**：`U-sing-shadowsocks2-46f0d2cda3d6` Propagate non-replay packet read errors **KEEP_PENDING**。当前有效pin526e5ea332fa不包含该修复；none/AEAD/shadowstream仍对parse/decrypt错误loop/reset/release，AEAD2022除terminal错误外仍retry，无ErrPacketIdNotUnique专用branch；diff显示新增invalid_packet_drop_test四文件并重新引入这些循环，与已COVERED的52ade8ab7e95 drop/retry策略冲突。不得按newer pin自动关闭；需owner明确接受later policy supersede或重应用46f0错误传播。
+- **计数：UP-01 793 = PENDING319 / COVERED414 / NEEDS_CANDIDATE30 / NA20 / DEFERRED6 / REDESIGN1 / PARTIAL3。** HD/PT/B324/B325不变；full UP/final OPEN，无设备/Release。
+
 ## 2. 历史清理快照与当前 R3 现场
 
 ### 2.0 R3 WP-00 当前现场（唯一有效的当前接续快照）
