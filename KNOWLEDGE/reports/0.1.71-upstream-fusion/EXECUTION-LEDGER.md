@@ -231,6 +231,12 @@
 - **12条→COVERED/TRIAGE_COVERED__CURRENT_SOURCE_EVIDENCE**：Tailcat support、NAT/L3 recovery dependency bumps由更新sing-tun、LazyConn dependency bumps更新pins、endpoint local flows两旧提交、neighbor table ENOBUFS rebuild/debounced overrun reload stronger；Reduce NAT exhaustion/L3 recovery newer sing-tun、idle connection management SetKeepIdleConnections/RetireSuspect/on-demand resume tests、duplicate idle patch、process search multi-value ProcessPaths/PackageNames across OS+owner tests、duplicate process search。
 - **计数：UP-01 793 = PENDING133 / COVERED589 / NEEDS_CANDIDATE30 / NA31 / DEFERRED6 / REDESIGN1 / PARTIAL3。** HD/PT/B324/B325/ss2-46f0冲突不变；full UP/final OPEN，无设备/Release。
 
+### 1.30 Round111 historical-only JiejieBox尾4条核销（4 COVERED；historical-only审计清零）
+
+- r227只读报告 `r3/RECONCILE-JJB-R111-r227.md/json`：`1b5147d1f080`、`9c1fa5a61956`、`805852a33d6d`、`17e950e74cc0` 为同一26-file idle connection management feature四分支版本，全部COVERED source/config/runtime-wiring bounded。
+- 当前20da有OnDemand option及docs/schema on_demand、WG/OpenVPN/OpenConnect/Tailscale endpoint实现、AnyTLS/keeper SetKeepIdleConnections/route reference walk/apply、WG transport SetIdle、Tailscale atomic idleRequested/suspendPending（更强）及evolved tests；临时idleFlushed被后续提交移除不构成缺失。
+- **计数：UP-01 793 = PENDING129 / COVERED593 / NEEDS_CANDIDATE30 / NA31 / DEFERRED6 / REDESIGN1 / PARTIAL3。** HD/PT/B324/B325/ss2-46f0冲突不变；historical-only JiejieBox候选已无未审，余PENDING主要是已审实质缺口/owner决定或他仓/sing-tun已审保留。full UP/final OPEN，无设备/Release。
+
 ## 2. 历史清理快照与当前 R3 现场
 
 ### 2.0 R3 WP-00 当前现场（唯一有效的当前接续快照）
