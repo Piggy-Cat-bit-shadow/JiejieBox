@@ -183,6 +183,13 @@
 - **保留PENDING**：tun inconsistent DNS mode without auto_route旧bug/hunks未映射；parallel dial stagger实现/符号未找到。其余119条historical-only仍unaudited。
 - **计数：UP-01 793 = PENDING225 / COVERED497 / NEEDS_CANDIDATE30 / NA31 / DEFERRED6 / REDESIGN1 / PARTIAL3。** HD/PT/B324/B325/ss2-46f0冲突不变；full UP/final OPEN，无设备/Release。
 
+### 1.23 Round104 historical-only JiejieBox增量核销（16 COVERED；2 kept pending+99未审）
+
+- 只读报告 `r3/RECONCILE-JJB-R104-r227.md/json`与`...r244.md/json`。r227审10(8COVERED/1pending/1unaudited)，r244审10全COVERED；两报告重叠`10cbb54ff4c8`、`08eeb394dbde`仅计一次。
+- **16条→COVERED/TRIAGE_COVERED__CURRENT_SOURCE_EVIDENCE**：LazyConn dependency upgrades、IKEv2 endpoints/DNS、nested outbound group resolution/interruption、REALITY fallback goroutine、auto-redirect marks newer sing-tun、usage/cache load-failure guards、DNS change network reset、Linux all process paths；Add tailcat、per-user VPN pools/auth、Windows libbox platform support、remove gVisor retired、Add MASQUE、Android auto redirect host support、Windows client builds、forward NAT UDP/fragment均有当前20da源码/tests/pins。
+- **保留PENDING**：QUIC PacketCodec/Brutal raw I/O迁移未证（current sing-quic Nov9早于canonical Nov30，custom paths仍在）；275588f69924仅client gitlink无kernel code未审。其他约99条historical-only仍unaudited。
+- **计数：UP-01 793 = PENDING209 / COVERED513 / NEEDS_CANDIDATE30 / NA31 / DEFERRED6 / REDESIGN1 / PARTIAL3。** HD/PT/B324/B325/ss2-46f0冲突不变；full UP/final OPEN，无设备/Release。
+
 ## 2. 历史清理快照与当前 R3 现场
 
 ### 2.0 R3 WP-00 当前现场（唯一有效的当前接续快照）
