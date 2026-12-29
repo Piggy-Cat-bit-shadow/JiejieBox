@@ -109,6 +109,13 @@
 - **保留PENDING**：sniff override仍在、manager hot-reload removal映射缺、DNS search expansion仍在、net/http H2 transport reorganization需专用映射、parameterized outbound references缺。
 - **计数：UP-01 793 = PENDING389 / COVERED344 / NEEDS_CANDIDATE30 / NA20 / DEFERRED6 / REDESIGN1 / PARTIAL3。** HD/PT/B324/B325不变；full UP/final OPEN，无设备/Release。
 
+### 1.13 Round94 UP-01祖先线索增量核销（15 COVERED；5保留PENDING）
+
+- 只读报告 `r3/RECONCILE-ANCESTOR-R94-r227.md/json`与`...r244.md/json`；r227审10(8COVERED/2PENDING)，r244审10(7COVERED/3PENDING)，无重叠。
+- **15条→COVERED/TRIAGE_COVERED__CURRENT_SOURCE_EVIDENCE**：MASQUE、Go TUN stack、tailcat、process search、idle connections、HTTP proxy rewrite、iOS mmap rule-sets、iOS pause cleanup；新版gVisor retired同源证据、external UI ZIP traversal安全、USB/IP hotplug及device release更新pin、logger retention、macOS auto route更新pin、remote API grpc.WithDisableServiceConfig。
+- **保留PENDING**：F5 SAML optional prompt/gateway generalization仍缺；Tailscale UDP egress perf等价未证；HTTP transport cleanup仍保留white-box helpers与fallback路径；roothide arm64e已构建但root release upload未接；旧docs/app翻译树迁移无映射。
+- **计数：UP-01 793 = PENDING374 / COVERED359 / NEEDS_CANDIDATE30 / NA20 / DEFERRED6 / REDESIGN1 / PARTIAL3。** HD/PT/B324/B325不变；full UP/final OPEN，无设备/Release。
+
 ## 2. 历史清理快照与当前 R3 现场
 
 ### 2.0 R3 WP-00 当前现场（唯一有效的当前接续快照）
