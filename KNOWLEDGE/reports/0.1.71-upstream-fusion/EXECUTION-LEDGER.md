@@ -101,6 +101,14 @@
 - **保留PENDING**：sing-wireguard/tailscale迁移缺、Tailscale sniffer缺、H2/H3 connection rotation缺、Naive rotation interval缺、H2 tunnel rewrite缺；test replace仍存在、DEFAULT_BUILD_TAGS_OTHERS仍http2legacy、process casefold缺、重复rotation，旧50docs路径需owner supersession/NA。
 - **计数：UP-01 793 = PENDING404 / COVERED333 / NEEDS_CANDIDATE30 / NA16 / DEFERRED6 / REDESIGN1 / PARTIAL3。** HD/PT/B324/B325不变；full UP/final OPEN，无设备/Release。
 
+### 1.12 Round93 UP-01祖先线索增量核销（11 COVERED +4 NA；5保留PENDING）
+
+- 只读报告 `r3/RECONCILE-ANCESTOR-R93-r247.md/json`与`...r262.md`；r247审10(9COVERED/1PENDING)，r262审10(2COVERED/4NA/4PENDING)。余218条未审线索仍PENDING。
+- **11条→COVERED/TRIAGE_COVERED__CURRENT_SOURCE_EVIDENCE**：Tailscale v1.106.1/1.106.3 lineage、Go1.26/base deps及Go1.27.4 superseded、plural Listable arrays、route/DNS action unknown-field拒绝、standalone API deprecation warnings、migrate AnyTLS newer fork、Linux all process sharers、gateway MAC matching、H3 version fallback tests、tailssh v1.106.1同步被newer fork包含。
+- **4条→NOT_APPLICABLE**：旧docs/changelog路径迁出（App Store docs、package install translations、sponsorship/TestFlight docs、version bump changelog）。
+- **保留PENDING**：sniff override仍在、manager hot-reload removal映射缺、DNS search expansion仍在、net/http H2 transport reorganization需专用映射、parameterized outbound references缺。
+- **计数：UP-01 793 = PENDING389 / COVERED344 / NEEDS_CANDIDATE30 / NA20 / DEFERRED6 / REDESIGN1 / PARTIAL3。** HD/PT/B324/B325不变；full UP/final OPEN，无设备/Release。
+
 ## 2. 历史清理快照与当前 R3 现场
 
 ### 2.0 R3 WP-00 当前现场（唯一有效的当前接续快照）
