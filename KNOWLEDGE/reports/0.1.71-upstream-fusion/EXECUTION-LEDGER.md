@@ -237,6 +237,12 @@
 - 当前20da有OnDemand option及docs/schema on_demand、WG/OpenVPN/OpenConnect/Tailscale endpoint实现、AnyTLS/keeper SetKeepIdleConnections/route reference walk/apply、WG transport SetIdle、Tailscale atomic idleRequested/suspendPending（更强）及evolved tests；临时idleFlushed被后续提交移除不构成缺失。
 - **计数：UP-01 793 = PENDING129 / COVERED593 / NEEDS_CANDIDATE30 / NA31 / DEFERRED6 / REDESIGN1 / PARTIAL3。** HD/PT/B324/B325/ss2-46f0冲突不变；historical-only JiejieBox候选已无未审，余PENDING主要是已审实质缺口/owner决定或他仓/sing-tun已审保留。full UP/final OPEN，无设备/Release。
 
+### 1.31 Round112 PENDING缺口登记回填（不改decision/status/计数）
+
+- r227只读汇总 `r3/RECONCILE-PENDING-GAPS-R112-r227.json/.md`：当前PENDING129，其中127已有既有审计结论（123 KEEP_PENDING+4 KEEP_PENDING_PARTIAL），仅2明确unaudited：`U-JiejieBox-b6687472371b` version bump、`U-JiejieBox-275588f69924` gitlink-only Hide local Tailscale status。
+- 主窗口把127条既有gap/reason/report_paths回填至TSV next_action（以“Round112已审保留[...]”标识），**不改变任何decision/status/owner/计数**；75条有结构化gap，52条Markdown-only沿用原表结论并诚实标注，不编造细节。后续不再对这些已审保留项重复开展同证据调查；需实现或owner决定者按gap处理。
+- **计数不变：UP-01 793 = PENDING129 / COVERED593 / NEEDS_CANDIDATE30 / NA31 / DEFERRED6 / REDESIGN1 / PARTIAL3。** HD/PT/B324/B325/ss2-46f0冲突不变；full UP/final OPEN，无设备/Release。
+
 ## 2. 历史清理快照与当前 R3 现场
 
 ### 2.0 R3 WP-00 当前现场（唯一有效的当前接续快照）
