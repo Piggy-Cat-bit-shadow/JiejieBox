@@ -46,8 +46,8 @@
 
 - 三组只读报告 `r3/RECONCILE-UP-TITLE-R83-r244.md`、`r3/RECONCILE-UP-TITLE-R83-r262.md`、`r3/RECONCILE-UP-TITLE-R83-r247.md/json` 对38条与既有COVERED同repo+同标题但patch-id不同的PENDING行逐ID核对，不以标题/ancestry自动核销。
 - **37条→COVERED/TRIAGE_COVERED__CURRENT_SOURCE_EVIDENCE**：AnyTLS close-idle6、deadline4、UDP6；proxy handling1；HTTP/2 extended CONNECT1；SOCKS UDP/HTTP cleanup1；TCP dispatch1；daemon stream subscriptions1；min_streams4；per-destination backpressure4；protocol validation核心6；VPN interface naming1；libbox pass-by-value/F-Droid1。均复用changed-line multiset/blob exact、effective20da module pin descendants、当前源码+tests及covered-peer等价映射，逐ID理由写入upstream-events.tsv next_action，报告见r3/RECONCILE-UP-TITLE-R83-*。
-- **1条保持PENDING**：`U-JiejieBox-52f9bad034d2` broad protocol input validation20源文件，18处hunks missing/reworked且旧文件路径移动；ancestry不足，保留PENDING，须逐hunk映射或证明superseded。
-- **计数：UP-01 793 = PENDING495 / COVERED249 / NEEDS_CANDIDATE30 / NA9 / DEFERRED6 / REDESIGN1 / PARTIAL3。** HD/PT不变；未新增验收键、无设备/发布声明，full UP-01/final仍OPEN。B324 Android pin与B325 Windows C# producer阻塞不变。B315 fb9f CI test-only与B312 20da SSH stderrFD核心前置已发布，仍不含设备运行/Release。
+- **R84补核：** `U-JiejieBox-52f9bad034d2` 的18处hunks已由r247逐hunk映射至当前20da等价/更强实现（r3/RECONCILE-UP-52F9-R84.md/json），转为COVERED；不使用ancestry代替行为映射。
+- **Round84更新：52f9的18处缺口经逐hunk映射全部归属当前20da等价/更强实现，52f9→COVERED；计数 UP-01 793 = PENDING494 / COVERED250 / NEEDS_CANDIDATE30 / NA9 / DEFERRED6 / REDESIGN1 / PARTIAL3。** HD/PT不变；未新增验收键、无设备/发布声明，full UP-01/final仍OPEN。B324 Android pin与B325 Windows C# producer阻塞不变。B315 fb9f CI test-only与B312 20da SSH stderrFD核心前置已发布，仍不含设备运行/Release。
 
 ## 2. 历史清理快照与当前 R3 现场
 
