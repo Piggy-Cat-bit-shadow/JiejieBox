@@ -237,6 +237,12 @@
 - 当前20da有OnDemand option及docs/schema on_demand、WG/OpenVPN/OpenConnect/Tailscale endpoint实现、AnyTLS/keeper SetKeepIdleConnections/route reference walk/apply、WG transport SetIdle、Tailscale atomic idleRequested/suspendPending（更强）及evolved tests；临时idleFlushed被后续提交移除不构成缺失。
 - **计数：UP-01 793 = PENDING129 / COVERED593 / NEEDS_CANDIDATE30 / NA31 / DEFERRED6 / REDESIGN1 / PARTIAL3。** HD/PT/B324/B325/ss2-46f0冲突不变；historical-only JiejieBox候选已无未审，余PENDING主要是已审实质缺口/owner决定或他仓/sing-tun已审保留。full UP/final OPEN，无设备/Release。
 
+### 1.63 遗漏审后续本地专项：真实HTTP/3请求流探针测到per-stream cap1024静默drop；M09/M10/M14可执行面分拣
+
+- **M05真实HTTP/3探针(r262，源码/产品未改)：** 精确缓存quic-go/http3 c3023；新test-only探针在真实TLS/QUIC UDP loopback上以http3.Server/Transport.NewClientConn/OpenRequestStream实际status200 CONNECT connect-udp，EnableDatagrams/ExtendedConnect生效；Windows Go1.27.5 rc0 shell13.3s/pkg10.928s/top10.84s四子测通过。Paced256×1000B交付256/256 send p99 47.1µs/app delivery p99 163.08ms(短本地run含pacing非SLO)；暂停peer UDP reads250ms并发128×1100B，观察60 calls blocked/再250ms后55仍blocked，resume后128/128 nil交付128、queues/drops0，p99调用265.73ms；whole-process GC live heap before1,144,480B→during1,344,920B，包含TLS/QUIC/H3/test非泄漏证明。
+- **关键边界发现：** slow-app burst512×1000B实际H3 per-stream queue observed512(cap1024)，延迟读后512/512交付、missing0/queue0；1200×1000B时queue达cap1024、server/client core drops0、app仅交付1024=1,024,000B，**176条在app处missing**，read drain后queue0。pinned `stateTrackingStream.enqueueDatagram`在超过1024时静默不enqueue且无per-stream dropped counter；实测为应用读暂停导致H3 per-stream bounded queue drop，不是wire loss。短单次host probe未定新产品缺陷或补丁，M05仍不称full closed；与旧HTTP-layer64/quic recv128/send32指标族不可混同。报告r3/TASKBOOK-M05-HTTP3-REQUEST-STREAM-r262.md shad6c9af9…/json9715ccf9…。
+- **M09/M10/M14本地可行性(r244)：** M09已有270行/6 arms250k-1M旧基线合成证据且route/rule自dba未变，长时驻留需小时级soak/OS冷cache/真实数据/独立审，15min无高价值新增，无新缺陷；M10新只读29缓存manifest清点：全部29有native库缓存，10有archive-byte manifest(B159),**19无expected archive-byte manifest**，缓存存在≠字节provenance，属外部toolchain/供应链证据缺口非损坏证据；M14 Windows Swift6.3.3是x86_64-msvc，无xcodebuild/AppleSDK不能编译Apple Libbox Swift/NE，真实Apple toolchain/设备分面只记录。报告r3/TASKBOOK-M09-M10-M14-LOCAL-GAP-TRIAGE-r244.md sha778e3ac7…/json8c0ee022…，M10 gap清单sha b2b26f70…。未改任务键计数、未Release。
+
 ### 1.62 Round124 Desktop Go工具链消费修复发布(fac746)与任务遗漏补证进展
 
 - **当前发布：** Codex batch164 对精确候选 fac746413ab9e36a39ad58d9d1b574a7c402c7b6 给 Technical PASS + Publication PASS（范围仅Desktop工具链/根仓daemon构建消费）；lead fresh refs/ancestry后 normal FF testing 9faa→fac746413ab9e36a39ad58d9d1b574a7c402c7b6。新触发的CI当刻queued/in_progress，不提前称绿，须继续回读Verify和pin-evidence。
