@@ -123,6 +123,13 @@
 - **保留PENDING**：两个client gitlink release-pin bumps映射不足；remove gVisor当前go.mod仍有indirect+replace；WG resumeErr仍存在；Edge fingerprints仍在modernFingerprints；Tailscale/Tailcat UDP cleanup later timeout等价未证；Tailscale idle UDP timeout字段存在但endpoint传播赋值未见；systemd root仍未实施。
 - **计数：UP-01 793 = PENDING363 / COVERED370 / NEEDS_CANDIDATE30 / NA20 / DEFERRED6 / REDESIGN1 / PARTIAL3。** HD/PT/B324/B325不变；full UP/final OPEN，无设备/Release。
 
+### 1.15 Round96 UP-01祖先线索增量核销（12 COVERED；6保留PENDING，1未审）
+
+- 只读报告 `r3/RECONCILE-ANCESTOR-R96-r227.md/json`与`...r244.md/json`。r227排除R86–R95后仅余8条JiejieBox候选：审7(3COVERED/4PENDING)，version bump b6687472371b未审保留PENDING；r244审10(9COVERED/1PENDING)。无covered重叠。
+- **12条→COVERED/TRIAGE_COVERED__CURRENT_SOURCE_EVIDENCE**：unified VPN status/auth、live config/per-peer MTU+rollback/PathMTU tests、Android auto-redirect platform FDs/NFQueue+B307/B308扩展；TLS cert SHA256 pinning、Naive preamble newer pin、docs move旧targets absent、H2 reuse/reset Go1.27 http2legacy tags、Tailscale UDP timeout endpoint.NewPacketConn wrapping、migration links anchors、lifecycle scoped cleanup、Tailscale peer relay newer pin、quic hidden-socket buffer newer fork。
+- **保留PENDING**：NetBird absent；DERP options partial；peer/exit selectors absent；route-only DNS absent；docs empty HTTPS/SVCB FakeIP recommendation旧docs路径缺失待映射/NA；version bump b668未审。r227称其排除后8候选中仅这1未审；其他族仍须逐条而非按ancestry。
+- **计数：UP-01 793 = PENDING351 / COVERED382 / NEEDS_CANDIDATE30 / NA20 / DEFERRED6 / REDESIGN1 / PARTIAL3。** HD/PT/B324/B325不变；full UP/final OPEN，无设备/Release。
+
 ## 2. 历史清理快照与当前 R3 现场
 
 ### 2.0 R3 WP-00 当前现场（唯一有效的当前接续快照）
