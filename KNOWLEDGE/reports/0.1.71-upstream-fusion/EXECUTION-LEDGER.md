@@ -237,6 +237,13 @@
 - 当前20da有OnDemand option及docs/schema on_demand、WG/OpenVPN/OpenConnect/Tailscale endpoint实现、AnyTLS/keeper SetKeepIdleConnections/route reference walk/apply、WG transport SetIdle、Tailscale atomic idleRequested/suspendPending（更强）及evolved tests；临时idleFlushed被后续提交移除不构成缺失。
 - **计数：UP-01 793 = PENDING129 / COVERED593 / NEEDS_CANDIDATE30 / NA31 / DEFERRED6 / REDESIGN1 / PARTIAL3。** HD/PT/B324/B325/ss2-46f0冲突不变；historical-only JiejieBox候选已无未审，余PENDING主要是已审实质缺口/owner决定或他仓/sing-tun已审保留。full UP/final OPEN，无设备/Release。
 
+### 1.61 Round124 Codex任务遗漏审(batch162/163)：专项成果已有、任务级闭环仍缺；补M12/M16本地证据并修复primary checkout
+
+- **重要纠正：** Codex batch162 holistic audit认为没有新的可复现产品缺陷需要补丁，但**拒绝full taskbook acceptance/Release**并纠正“本地可做工作已完成”的范围说法；按用户要求batch163只审任务遗漏，明确结论“有遗漏，两本任务书的本地可执行工作仍未完成”。专项已验成果保留，不把scoped结果当全键完成。
+- **任务遗漏要点：** ①原目标来源任务未完整回填到27主键/24 DBG：原509上游当前范围仍有72待判定+30待候选(另37历史待判定)，R2-64中33发布有残余/25等价/6政策或接口决定，123/47/88/26+13/100+23来源映射仍有缺主键/低置信/无最终处置；此前后只报UP总数掩盖了当前来源待办。②跨仓Desktop/Windows/Dashboard、正式维护线与实际消费者在9faa的最终签收缺；Android b117仍在功能分支/main仍ed0a需保留/迁移决定。③DBG-23最终新上下文独立Debug未执行，旧连续性审停在2e28。④PT-01提案未正式转处置；多个M键仍有本地专项/组合缺口（M05实际QUIC发送队列/背压/GC/p99、M16 late callback/timer/lease/pool/sweep/native账、M09长驻留、M10余19模块、M01/02/03/07/11/12/15组合、M14 SwiftFFI可本机构建面等）。⑤REL/KB/最终发布与审批未做。完整逐键/来源遗漏清单见codex/FRESH-R3-BATCH163-TASK-OMISSION-REVIEW-LAST.md；HD历史上游差异按用户低价值口径不强零。
+- **本轮补证/本地修复：** M12原15受影响反例在sing-tun43645上已Windows Go1.27.5 **15/15 PASS**和WSL Go1.27.5 **15/15 PASS**（r262报告a1e32df6…）；M16弱引用真实StartedService强制30轮/120代/150边界与自然20轮/80代/100边界，最终Instance/Box live0/dup0/violation0，无产品缺陷（r244报告68f7036f…，late callback/lease/pool/native仍缺）。r247安全修复primary：仅unset陈旧`core.worktree=/mnt/...`、非force更新旧submodules、ff-only primary testing f8edf→9faa、递归update submodule；现普通Git works，primary HEAD/local testing/origin testing全9faa且tracked/untracked clean，apple b678/android b117/desktop08c744/dashboard a342/windows c22ddaic等checkouts与source-lock一致；保留ignored build/caches/sing-box.exe，无reset/clean/force/stash-drop；移除WIN01 detached worktree后worktrees101→100，remote heads146/local212。报告3ef3924b…+备份19文件。
+- **状态：** 当前可确认的是专项成果取得，任务级闭环未完成；下一优先是来源任务差集回填、跨仓最终消费核验、可做本地专项组合/最终独立Debug，再由用户决定政策/接口与Release。other真机/officialAndroid producer只记录，不伪报，不tag/Release。
+
 ### 1.60 WIN-01特权主机矩阵补证：High Integrity管理员 ping/ReadICMP全绿；winipcfg变更测试仍缺专用可丢弃adapter
 
 - **权限实证：** 当前会话 `DESKTOP-0F552P6\Jie`，BUILTIN\Administrators enabled/owner，High Mandatory Level S-1-16-12288，SeDebug/SeImpersonate/SeCreateGlobal enabled；`net session` rc0（此前medium rc2）。在当前testing `9faa61318ce62e52c9cf2f5f9426fc6dfe8de3fc` fresh detached worktree跑Go1.27.5 win/amd64 pinned sing-tun43645edd2cf3，只读loopback测试。
