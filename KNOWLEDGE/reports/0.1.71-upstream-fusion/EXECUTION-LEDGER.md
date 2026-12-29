@@ -57,6 +57,13 @@
 - **5条保持PENDING**：`35232d2e1ef8` http2client package存在但无消费者；`1cf19ba385e5` OpenConnect form/native collections映射缺口；`0fef74b06fc0` h2c removal仅部分；`4890364d6f88` Go1.26 lint仅配置残片；`69a243837a7b` quic-go v0.66未消费(当前pin v0.61.1-c3023)。
 - **计数：UP-01 793 = PENDING478 / COVERED265 / NEEDS_CANDIDATE30 / NA10 / DEFERRED6 / REDESIGN1 / PARTIAL3。** HD/PT不变；B324/B325阻塞不变；full UP/final OPEN，无设备/Release。
 
+### 1.6 Round87 UP-01祖先线索增量核销（15 COVERED；2保留PENDING）
+
+- 只读报告 `r3/RECONCILE-ANCESTOR-R87-r227.md/json`与`...r244.md`；两组重叠`4db4ea92d6c5`仅计一次。
+- **15条→COVERED/TRIAGE_COVERED__CURRENT_SOURCE_EVIDENCE**：DNS search sharing、Tailscale reauth、unused listener DialContext removed、HTTP/1 rejection reasons、AnyTLS deadline under write lock、endpoint local flows→TUN、unused DNS expansion removed、MASQUE inbound backpressure；Windows multi-user libbox、unified connections Query/search、Windows platform support、52-language localization、Go1.26 baseline、Go1.27.5 sibling pin、Dec28 newer dependency fixes。逐ID current20da源码/测试/pin证据；ancestry只辅助。
+- **保留PENDING**：`6868bc8019f8` Wintun-from-app-directory（20da无with_external_wintun，现sing-tun内嵌DLL，无等价证明）；`e8c5123f3b87` docs-site build/publish speedup（旧20路径不在当前docs树，待owner判定superseded/NA）。
+- **计数：UP-01 793 = PENDING463 / COVERED280 / NEEDS_CANDIDATE30 / NA10 / DEFERRED6 / REDESIGN1 / PARTIAL3。** HD/PT/B324/B325不变；full UP/final OPEN，无设备/Release。
+
 ## 2. 历史清理快照与当前 R3 现场
 
 ### 2.0 R3 WP-00 当前现场（唯一有效的当前接续快照）
