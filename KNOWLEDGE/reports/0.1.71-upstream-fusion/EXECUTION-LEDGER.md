@@ -145,6 +145,14 @@
 - **sing-shadowsocks2关键保留**：`U-sing-shadowsocks2-46f0d2cda3d6` Propagate non-replay packet read errors **KEEP_PENDING**。当前有效pin526e5ea332fa不包含该修复；none/AEAD/shadowstream仍对parse/decrypt错误loop/reset/release，AEAD2022除terminal错误外仍retry，无ErrPacketIdNotUnique专用branch；diff显示新增invalid_packet_drop_test四文件并重新引入这些循环，与已COVERED的52ade8ab7e95 drop/retry策略冲突。不得按newer pin自动关闭；需owner明确接受later policy supersede或重应用46f0错误传播。
 - **计数：UP-01 793 = PENDING319 / COVERED414 / NEEDS_CANDIDATE30 / NA20 / DEFERRED6 / REDESIGN1 / PARTIAL3。** HD/PT/B324/B325不变；full UP/final OPEN，无设备/Release。
 
+### 1.18 Round99 依赖仓UP-01增量核销（sing-tun余14审完+小依赖9审）
+
+- 只读报告 `r3/RECONCILE-SINGTUN-R99-r227.md/json`与`r3/RECONCILE-SMALLDEPS-R99-r247.md/json`。
+- **sing-tun余14条全部审计：13 COVERED /1 KEEP_PENDING**（Android static bypass routes缺）。COVERED：integration-test改进、userspace UDP/qdisc、lint cleanup、auto-redirect family address sets/DNS rewrite、Go stack、interface routes/memory buffers/batched UDP、go memory refactor、Go stack fixes(CUBIC/ACK/BBR)、OpenUDPSession、RoutedPort、poller/Ethernet/virtio、per-destination OutboundQueue、forward NAT UDP mapping/fragment。加R97/R98后sing-tun50行已全部审计，共34 COVERED、16保留PENDING。
+- **小依赖9审：6 COVERED/3 KEEP_PENDING**。COVERED：sing-vmess Vision closed state(newer consumed fork)、VMess mux close on stream end、ws custom Host header、sing stalled bidirectional relay、sing-ffi stdlib overlays、USBIP explicit device keys/snapshot(newer fork)。
+- **保留PENDING**：sing-vmess Vision bidirectional splice缺、sing filemanager WriteFileAtomic缺、USBIP empty initial device list notification未证；bbolt7条实际已非PENDING(0 pending)。其余fswatch/ws/sing/cronet-go/sing-ikev2等未审保留PENDING。
+- **计数：UP-01 793 = PENDING300 / COVERED433 / NEEDS_CANDIDATE30 / NA20 / DEFERRED6 / REDESIGN1 / PARTIAL3。** HD/PT/B324/B325不变；full UP/final OPEN，无设备/Release。
+
 ## 2. 历史清理快照与当前 R3 现场
 
 ### 2.0 R3 WP-00 当前现场（唯一有效的当前接续快照）
