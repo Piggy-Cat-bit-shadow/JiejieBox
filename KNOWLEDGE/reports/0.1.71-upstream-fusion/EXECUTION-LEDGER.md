@@ -153,6 +153,14 @@
 - **保留PENDING**：sing-vmess Vision bidirectional splice缺、sing filemanager WriteFileAtomic缺、USBIP empty initial device list notification未证；bbolt7条实际已非PENDING(0 pending)。其余fswatch/ws/sing/cronet-go/sing-ikev2等未审保留PENDING。
 - **计数：UP-01 793 = PENDING300 / COVERED433 / NEEDS_CANDIDATE30 / NA20 / DEFERRED6 / REDESIGN1 / PARTIAL3。** HD/PT/B324/B325不变；full UP/final OPEN，无设备/Release。
 
+### 1.19 Round100 小依赖与Windows/Desktop pinned-client增量核销（7 COVERED +5 NA；14保留PENDING）
+
+- 只读报告 `r3/RECONCILE-SMALLDEPS-R100-r244.md/json`与`r3/RECONCILE-CLIENTPINS-R100-r262.md`。r244纠正R99“bbolt零pending”误述：TSV实际7条仍PENDING且本轮全部审。
+- **COVERED7**：bbolt module rename及module_rename.py；fswatch root有效选择x/sys v0.50.0/go1.26；ws Host-header test/behavior；Go1.27.5 fuzztest 386 GOMAXPROCS guard；cronet-go Windows unzip CI等价修复；Windows pinned Installer immediate update/uninstall exit（SFW.nsi重试消息+CloseApplication更强流程）。
+- **NOT_APPLICABLE5**：bbolt纯format、旧go-directive downgrade、非运行时文件删除、maintainer remove-unused script；fswatch旧lint action依赖仓自用workflow。
+- **保留PENDING14**：bbolt Stats仍未移除；fswatch根未选x/sys v0.51；cloudflared closure propagation旧pin未含；Windows其余7条（beta6/Wintun bundle/async SSH/Taildrop pull/undo history/F5 SAML/unified VPN endpoint）不在current pin c22dda；Desktop4条（Linux graphics/audio deps、version bumps、Electron45 drop32-bit）不在current pin08c7444b。
+- **计数：UP-01 793 = PENDING288 / COVERED440 / NEEDS_CANDIDATE30 / NA25 / DEFERRED6 / REDESIGN1 / PARTIAL3。** HD/PT/B324/B325/ss2-46f0冲突不变；full UP/final OPEN，无设备/Release。
+
 ## 2. 历史清理快照与当前 R3 现场
 
 ### 2.0 R3 WP-00 当前现场（唯一有效的当前接续快照）
