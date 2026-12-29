@@ -71,6 +71,14 @@
 - **新增保留PENDING**：`5fec816f2588` net/http H2 client统一接线；`a236f2c5bce3` IKEv2 endpoints/status/API/DNS；`65a820c80422` QUIC codec/Brutal API家族映射；`12b74e1fb222` systemd root服务（当前仍capability-based非root）。r247超时未审3条`d988b676a46a` gVisor fallback、`0c6b29bb955a` remove tproxy mark、`dbc7a42e7b32` forward NAT保留PENDING，不冒称已审。
 - **计数：UP-01 793 = PENDING448 / COVERED295 / NEEDS_CANDIDATE30 / NA10 / DEFERRED6 / REDESIGN1 / PARTIAL3。** HD/PT/B324/B325不变；full UP/final OPEN，无设备/Release。
 
+### 1.8 Round89 UP-01祖先线索增量核销（12 COVERED +1 NA；6保留PENDING）
+
+- 只读报告 `r3/RECONCILE-ANCESTOR-R89-r247.md/json`与`...r262.md`；r247审9(7COVERED/2PENDING含R88余3)，r262审10(5COVERED/1NA/4PENDING)，无重叠ID。
+- **12条→COVERED/TRIAGE_COVERED__CURRENT_SOURCE_EVIDENCE**：forward NAT UDP mapping/fragments、failed-dial leak cleanup、gRPC lite empty-message reads、generated TLS IP SANs、TCP NAT retention(newer pin)、USB pending cancel/shared detach、WireGuard listen port(newer pin)；multi_queue stack message、Gemfury删除、protocol tests删除、Fumadocs迁移superseded、Go1.26.12由1.27.5 superseded。
+- **1条→NOT_APPLICABLE**：`U-JiejieBox-3d24cbcfedca` USB/IP docs-only目标路径在docs迁移后不存在，无行为patch。
+- **保留PENDING**：gVisor fallback（当前明确fail-closed并测试断言never fallback，需产品supersession决定）；remove tproxy mark（当前仍暴露/使用）；bug templates/policies不匹配；lint code cleanups缺失；systemd root未实施；drop32-bit无证据。
+- **计数：UP-01 793 = PENDING435 / COVERED307 / NEEDS_CANDIDATE30 / NA11 / DEFERRED6 / REDESIGN1 / PARTIAL3。** HD/PT/B324/B325不变；full UP/final OPEN，无设备/Release。
+
 ## 2. 历史清理快照与当前 R3 现场
 
 ### 2.0 R3 WP-00 当前现场（唯一有效的当前接续快照）
