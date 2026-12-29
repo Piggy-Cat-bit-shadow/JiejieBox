@@ -64,6 +64,13 @@
 - **保留PENDING**：`6868bc8019f8` Wintun-from-app-directory（20da无with_external_wintun，现sing-tun内嵌DLL，无等价证明）；`e8c5123f3b87` docs-site build/publish speedup（旧20路径不在当前docs树，待owner判定superseded/NA）。
 - **计数：UP-01 793 = PENDING463 / COVERED280 / NEEDS_CANDIDATE30 / NA10 / DEFERRED6 / REDESIGN1 / PARTIAL3。** HD/PT/B324/B325不变；full UP/final OPEN，无设备/Release。
 
+### 1.7 Round88 UP-01祖先线索增量核销（15 COVERED；新增4保留PENDING）
+
+- 只读报告 `r3/RECONCILE-ANCESTOR-R88-r247.md/json`与`...r244.md`；两组合计19审计、15 COVERED、4 KEEP_PENDING，无重叠ID。
+- **15条→COVERED/TRIAGE_COVERED__CURRENT_SOURCE_EVIDENCE**：H2 servers、JudgeFlow socketpair、ICMP direct control、fallback_delay兼容、route address sets、DNS rule items、Prefixable ip_cidr；Windows client switch、VPN recovery、Naive self tests、sing-ffi migration、LazyConn deps、FakeIP batch persistence、tailssh sync、Xcode cache removal。当前20da源码/测试/pin证据，ancestry只辅助。
+- **新增保留PENDING**：`5fec816f2588` net/http H2 client统一接线；`a236f2c5bce3` IKEv2 endpoints/status/API/DNS；`65a820c80422` QUIC codec/Brutal API家族映射；`12b74e1fb222` systemd root服务（当前仍capability-based非root）。r247超时未审3条`d988b676a46a` gVisor fallback、`0c6b29bb955a` remove tproxy mark、`dbc7a42e7b32` forward NAT保留PENDING，不冒称已审。
+- **计数：UP-01 793 = PENDING448 / COVERED295 / NEEDS_CANDIDATE30 / NA10 / DEFERRED6 / REDESIGN1 / PARTIAL3。** HD/PT/B324/B325不变；full UP/final OPEN，无设备/Release。
+
 ## 2. 历史清理快照与当前 R3 现场
 
 ### 2.0 R3 WP-00 当前现场（唯一有效的当前接续快照）
