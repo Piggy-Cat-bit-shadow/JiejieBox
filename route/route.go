@@ -236,7 +236,7 @@ func (r *Router) routeConnection(ctx context.Context, conn net.Conn, metadata ad
 		buf.ReleaseMulti(buffers)
 		return err
 	}
-	applyRouteOnlyDestinationAddresses(chain[len(chain)-1], &metadata)
+	finalizeRouteOnlyRouteDecision(chain, dialOwner, &metadata)
 	for _, buffer := range slices.Backward(buffers) {
 		conn = bufio.NewCachedConn(conn, buffer)
 	}
@@ -363,14 +363,7 @@ func resolveOutbound(outbound adapter.Outbound, metadata *adapter.InboundContext
 }
 
 func outboundRequiresIP(outbound adapter.Outbound, metadata *adapter.InboundContext) bool {
-	switch outbound := outbound.(type) {
-	case adapter.FlowOutbound:
-		return true
-	case adapter.IPOnlyOutbound:
-		return outbound.IPOnly(metadata)
-	default:
-		return false
-	}
+	return adapter.OutboundRequiresIP(outbound, metadata)
 }
 
 // applyRouteOnlyDestinationAddresses discards route-only dial candidates once the final outbound
@@ -379,6 +372,15 @@ func outboundRequiresIP(outbound adapter.Outbound, metadata *adapter.InboundCont
 func applyRouteOnlyDestinationAddresses(outbound adapter.Outbound, metadata *adapter.InboundContext) {
 	if metadata.DestinationAddressesRouteOnly && !outboundRequiresIP(outbound, metadata) {
 		metadata.DestinationAddresses = nil
+	}
+}
+
+// finalizeRouteOnlyRouteDecision applies preview finalization only when no failover owner will
+// choose the actual leaf. With an owner, the candidate pool must remain intact for the per-attempt
+// decision inside the group; the previewed primary's capabilities say nothing about its alternate.
+func finalizeRouteOnlyRouteDecision(chain []adapter.Outbound, dialOwner adapter.FailoverOutboundGroup, metadata *adapter.InboundContext) {
+	if dialOwner == nil {
+		applyRouteOnlyDestinationAddresses(chain[len(chain)-1], metadata)
 	}
 }
 

@@ -40,6 +40,20 @@ type IPOnlyOutbound interface {
 	IPOnly(metadata *InboundContext) bool
 }
 
+// OutboundRequiresIP reports whether this final outbound must receive IP addresses rather than a
+// domain for this flow. A FlowOutbound owns the whole flow and therefore takes precedence over the
+// per-network IPOnly capability.
+func OutboundRequiresIP(outbound Outbound, metadata *InboundContext) bool {
+	switch outbound := outbound.(type) {
+	case FlowOutbound:
+		return true
+	case IPOnlyOutbound:
+		return outbound.IPOnly(metadata)
+	default:
+		return false
+	}
+}
+
 // ConnectionCopyTuner is an OPTIONAL capability an outbound may implement to tune
 // how the route layer copies bytes for connections through it.
 //
