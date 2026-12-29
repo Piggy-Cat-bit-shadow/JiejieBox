@@ -6,6 +6,7 @@ import (
 	"net/netip"
 	"sync"
 	"testing"
+	"time"
 
 	"github.com/sagernet/sing-box/adapter"
 	"github.com/sagernet/sing-box/log"
@@ -188,6 +189,98 @@ func TestRouteOnlySameTagReplacementUsesLeasedCapabilityDiagnostic(t *testing.T)
 				require.Equal(t, []M.Socksaddr{originalDestination}, replacement.dials,
 					"diagnostic dial of an actual domain-capable replacement uses the original FQDN")
 				require.Empty(t, result.DestinationAddresses)
+			}
+		})
+	}
+}
+
+type routeOnlyGuardReplacementOutbound struct {
+	*guardGenerationOutbound
+	ipOnly bool
+	mu     sync.Mutex
+	got    []adapter.InboundContext
+}
+
+func (o *routeOnlyGuardReplacementOutbound) IPOnly(*adapter.InboundContext) bool { return o.ipOnly }
+
+func (o *routeOnlyGuardReplacementOutbound) NewPacketConnection(ctx context.Context, conn N.PacketConn, metadata adapter.InboundContext, onClose N.CloseHandlerFunc) {
+	o.mu.Lock()
+	o.got = append(o.got, metadata)
+	o.mu.Unlock()
+	o.guardGenerationOutbound.NewPacketConnection(ctx, conn, metadata, onClose)
+}
+
+func (o *routeOnlyGuardReplacementOutbound) recordedOnly(t *testing.T) adapter.InboundContext {
+	t.Helper()
+	o.mu.Lock()
+	defer o.mu.Unlock()
+	require.Len(t, o.got, 1, "the leased replacement must own exactly one packet session")
+	return o.got[0]
+}
+
+// TestRouteOnlyUoTDatagramGuardUsesLeasedReplacement pins B2. A route-only
+// replace-between-lease initial binding must not pin the per-datagram UoT guard to the retired
+// generation. The real packet entry is handed a UoT per-datagram client; actual datagrams must
+// pass the guard, reach the leased replacement's real UDP receiver, and observe metadata finalized
+// for the replacement's capability.
+func TestRouteOnlyUoTDatagramGuardUsesLeasedReplacement(t *testing.T) {
+	candidate := netip.MustParseAddr("203.0.113.90")
+	for _, testCase := range routeOnlyReplacementCases[:2] {
+		t.Run(testCase.name, func(t *testing.T) {
+			oldReceiver, oldCount := guardStartUDPReceiver(t)
+			newReceiver, newCount := guardStartUDPReceiver(t)
+			oldOutbound := &routeOnlyGuardReplacementOutbound{
+				guardGenerationOutbound: &guardGenerationOutbound{tag: "proxy", target: oldReceiver.LocalAddr().(*net.UDPAddr)},
+				ipOnly:                  testCase.oldIPOnly,
+			}
+			replacement := &routeOnlyGuardReplacementOutbound{
+				guardGenerationOutbound: &guardGenerationOutbound{tag: "proxy", target: newReceiver.LocalAddr().(*net.UDPAddr)},
+				ipOnly:                  testCase.newIPOnly,
+			}
+			manager := &routeOnlyReplacementLeaseManager{
+				stubOutboundManager: &stubOutboundManager{
+					byTag: map[string]adapter.Outbound{"proxy": oldOutbound},
+					def:   oldOutbound,
+				},
+				old:         oldOutbound,
+				replacement: replacement,
+			}
+			resolver := &f2Resolver{addresses: []netip.Addr{candidate}}
+			router := f2Router(t, resolver, &f2Outbound{tag: "proxy"}, f2RouteOnlyResolveRule(t), f2RouteRule(t, "proxy"))
+			router.outbound = manager
+
+			metadata := f2Metadata(N.NetworkUDP)
+			metadata.UoTDatagramDestinations = true
+			client := newGuardFakeIPClientConn()
+			routeDone := make(chan error, 1)
+			go func() {
+				routeDone <- f2RoutePacketConnection(router, client, metadata)
+			}()
+			t.Cleanup(func() { _ = client.Close() })
+
+			// The initial packet session is established after the lease replacement. Its
+			// per-datagram destination goes through the real UoT guard and then the leased receiver.
+			client.uploads <- M.ParseSocksaddr(f2TargetName + ":53")
+			client.payloads <- []byte("route-only-uot-after-lease-replacement")
+			guardWaitReceiverCount(t, newCount, 1)
+			require.Zero(t, oldCount.Load(), "the retired generation must not receive the UoT datagram")
+			got := replacement.recordedOnly(t)
+			require.True(t, got.UoTDatagramDestinations)
+			require.Equal(t, f2TargetName, got.Destination.Fqdn)
+			require.True(t, got.DestinationAddressesRouteOnly)
+			if testCase.wantCandidates {
+				require.Equal(t, []netip.Addr{candidate}, got.DestinationAddresses,
+					"an IP-only leased replacement's guard/session metadata needs the route-only IP")
+			} else {
+				require.Empty(t, got.DestinationAddresses,
+					"a domain-capable leased replacement's guard/session metadata keeps the original FQDN only")
+			}
+			_ = client.Close()
+			select {
+			case err := <-routeDone:
+				require.NoError(t, err)
+			case <-time.After(5 * time.Second):
+				t.Fatal("packet route did not stop after the client closed")
 			}
 		})
 	}

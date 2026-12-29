@@ -255,8 +255,6 @@ func (r *Router) routeConnection(ctx context.Context, conn net.Conn, metadata ad
 	// Ordering is the contract: trackers and the connection manager are handed this metadata
 	// immediately below, so the class has to be final by then. Resolving afterwards would leave
 	// every consumer of OutboundChain looking at an unclassified flow.
-	metadata.TrafficClass = resolveTrafficClass(chain, r.trafficClassPolicies)
-	metadata.OutboundChain = chain
 	outbound := chain[len(chain)-1]
 	// Pin the leaf for the whole hand-off before publishing metadata to trackers or the connection
 	// manager. The chain was resolved BEFORE this point, so a provider refresh may already have
@@ -281,7 +279,14 @@ func (r *Router) routeConnection(ctx context.Context, conn net.Conn, metadata ad
 		}
 	}
 	defer releaseOutbound()
+	if outbound != chain[len(chain)-1] {
+		effectiveChain := append([]adapter.Outbound(nil), chain...)
+		effectiveChain[len(effectiveChain)-1] = outbound
+		chain = effectiveChain
+	}
 	finalizeRouteOnlyHandoff(dialOwner, outbound, &metadata)
+	metadata.TrafficClass = resolveTrafficClass(chain, r.trafficClassPolicies)
+	metadata.OutboundChain = chain
 	// Before the trackers and before the connection manager: a flow through an on-demand tunnel is
 	// what makes that tunnel "active" for the device-pause verdict, and this is where its payload is
 	// both visible and attributable. See route/traffic_activity.go.
@@ -571,8 +576,6 @@ func (r *Router) routePacketConnection(ctx context.Context, conn N.PacketConn, m
 	// Ordering is the contract: trackers and the connection manager are handed this metadata
 	// immediately below, so the class has to be final by then. Resolving afterwards would leave
 	// every consumer of OutboundChain looking at an unclassified flow.
-	metadata.TrafficClass = resolveTrafficClass(chain, r.trafficClassPolicies)
-	metadata.OutboundChain = chain
 	outbound := chain[len(chain)-1]
 	releaseOutbound, leased := r.acquireOutbound(outbound)
 	if !leased {
@@ -591,7 +594,14 @@ func (r *Router) routePacketConnection(ctx context.Context, conn N.PacketConn, m
 		}
 	}
 	defer releaseOutbound()
+	if outbound != chain[len(chain)-1] {
+		effectiveChain := append([]adapter.Outbound(nil), chain...)
+		effectiveChain[len(effectiveChain)-1] = outbound
+		chain = effectiveChain
+	}
 	applyRouteOnlyDestinationAddresses(outbound, &metadata)
+	metadata.TrafficClass = resolveTrafficClass(chain, r.trafficClassPolicies)
+	metadata.OutboundChain = chain
 	// A packet session is authorised once, from its session destination. Some
 	// transports (notably the non-connect forms of UoT v1 and v2) then carry a
 	// DIFFERENT destination on every datagram, so the session decision does not
