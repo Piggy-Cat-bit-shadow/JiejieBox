@@ -1174,10 +1174,17 @@ func (g *LoadBalance) dialMember(ctx context.Context, member adapter.Outbound, m
 	// IP. They must not be finalized from the group's previewed primary: a failover alternate can
 	// have a different capability. Decide for THIS resolved leaf without mutating the shared
 	// metadata/candidate slice used by the primary and its alternate.
-	options := adapter.FailoverDialOptionsFromContext(ctx)
 	if metadata != nil && metadata.DestinationAddressesRouteOnly && !adapter.OutboundRequiresIP(leaf, metadata) {
-		options.DestinationAddresses = nil
+		// The candidate list is route-only evidence for this domain-capable leaf. The IP-list
+		// dial APIs reject an empty candidate list with a non-IP destination, even when the
+		// carried strategy/interface/fallback fields are nonzero. The ordinary non-failover
+		// route path also calls DialContext directly after route-only candidates are cleared;
+		// those fields only govern IP candidate scheduling, so bypass the carrier for this
+		// domain attempt instead of passing an invalid empty list to a parallel/serial API.
+		conn, err := leaf.DialContext(ctx, network, destination)
+		return conn, leaf, err
 	}
+	options := adapter.FailoverDialOptionsFromContext(ctx)
 	// The per-flow dial configuration from `route_options` travels in the context, because a typed assertion on
 	// the failover shim's embedded `adapter.Outbound` hides the parallel surface, and this leaf call used to be
 	// where those four options died:
