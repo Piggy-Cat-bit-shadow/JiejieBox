@@ -3492,23 +3492,13 @@
     },
     {
       "repo": "github.com/Piggy-Cat-bit-shadow/sing-usbip",
-      "branch": "v171/b264-usbip-15aa-backport",
-      "tip": "4ed0bbb28871bfc5077e5f4095b951362e8be5c0",
-      "pin": "4ed0bbb28871",
-      "relation": "identical",
-      "policy": "update",
-      "observed_at": "2026-12-28",
-      "note": "2026-12-28 B264 bounded owner-fork backport for U-sing-usbip-15aa21b7d738: original official require retained; owner fork branch tip exact4ed0bbb, direct child current official pin7b255b498dca. Two Darwin files iousbhost_sdk.h/usbhost_darwin.m +70/-21 blobs equal canonical15aa21b7d738, patches separable from incompatible546702 refactor. r262 author/r227 independent source PASS: Windows/Linux module tests/vet, darwin/arm64 CGO0 build only; no macOS SDK/cgo/IOUSBHost runtime. JiejieBox go replace proxy versionv0.0.0-20261228162803-4ed0bbb28871 Sum h1:E6XQ1Mzv8Z9Nik/Tw7m5DkWdMwTWaMsbVjTlk/Wr2+k= GoModSum h1:ADAZZU85MnM91XNhd2TdZRTaIbA7RjTZuQ1KCHcUbNg=; root/test modverify/tidy-diff0 and with_usbip consumer compile adapter/service/daemon/libbox PASS. No Release."
-    },
-    {
-      "repo": "github.com/Piggy-Cat-bit-shadow/sing-usbip",
       "branch": "v171/b341-usbip-empty-initial",
       "tip": "45cf17b55ae536bd46398f9679ce0d47c25293a7",
       "pin": "45cf17b55ae5",
       "relation": "identical",
       "policy": "update",
       "observed_at": "2026-12-29",
-      "note": "2026-12-29 B341 root pin consumption candidate on testing52bc8bc62d8b7ae7c455fe1d63d5cd9f60eeb1c3: reviewed fork branch v171/b341-usbip-empty-initial tip45cf17b55ae536bd46398f9679ce0d47c25293a7, direct child of pinned4ed0bbb28871. Canonical8c7044b630de95f92af64034f2a345d17ebe62af is the exact remote_client.go +3/-2 nil-vs-empty initial snapshot notification; fork adds pure state/net.Pipe regression tests. Codex batch132 Technical PASS exact45cf; r262 source review full production file equals canonical. Fork r3/B341-USBIP-EMPTY-INITIAL: full/focused Windows and WSL race tests, vet PASS. Root consumption via Go direct VCS pseudo-version v0.0.0-20261229113928-45cf17b55ae5 Sum h1:HkJor/jyE2AW9/8sX75kmeIHNPT7xV+swlL/AwjYzhg= GoModSum h1:ADAZZU85MnM91XNhd2TdZRTaIbA7RjTZuQ1KCHcUbNg=. Root/test tidy, modverify, with_usbip compile/vet and USBIP consumer tests PASS Windows+WSL; no live USB hardware/device. Candidate awaits separate exact review; no Release."
+      "note": "2026-12-28 B264 bounded owner-fork backport for U-sing-usbip-15aa21b7d738: original official require retained; owner fork branch tip exact4ed0bbb, direct child current official pin7b255b498dca. Two Darwin files iousbhost_sdk.h/usbhost_darwin.m +70/-21 blobs equal canonical15aa21b7d738, patches separable from incompatible546702 refactor. r262 author/r227 independent source PASS: Windows/Linux module tests/vet, darwin/arm64 CGO0 build only; no macOS SDK/cgo/IOUSBHost runtime. JiejieBox go replace proxy versionv0.0.0-20261228162803-4ed0bbb28871 Sum h1:E6XQ1Mzv8Z9Nik/Tw7m5DkWdMwTWaMsbVjTlk/Wr2+k= GoModSum h1:ADAZZU85MnM91XNhd2TdZRTaIbA7RjTZuQ1KCHcUbNg=; root/test modverify/tidy-diff0 and with_usbip consumer compile adapter/service/daemon/libbox PASS. No Release. 2026-12-29 B341 root pin consumption candidate on testing52bc8bc62d8b7ae7c455fe1d63d5cd9f60eeb1c3: reviewed fork branch v171/b341-usbip-empty-initial tip45cf17b55ae536bd46398f9679ce0d47c25293a7, direct child of pinned4ed0bbb28871. Canonical8c7044b630de95f92af64034f2a345d17ebe62af is the exact remote_client.go +3/-2 nil-vs-empty initial snapshot notification; fork adds pure state/net.Pipe regression tests. Codex batch132 Technical PASS exact45cf; r262 source review full production file equals canonical. Fork r3/B341-USBIP-EMPTY-INITIAL: full/focused Windows and WSL race tests, vet PASS. Root consumption via Go direct VCS pseudo-version v0.0.0-20261229113928-45cf17b55ae5 Sum h1:HkJor/jyE2AW9/8sX75kmeIHNPT7xV+swlL/AwjYzhg= GoModSum h1:ADAZZU85MnM91XNhd2TdZRTaIbA7RjTZuQ1KCHcUbNg=. Root/test tidy, modverify, with_usbip compile/vet and USBIP consumer tests PASS Windows+WSL; no live USB hardware/device. Candidate awaits separate exact review; no Release."
     }
   ],
   "not_covered": [
