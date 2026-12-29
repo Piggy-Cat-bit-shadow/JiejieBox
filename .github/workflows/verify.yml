@@ -171,10 +171,13 @@ jobs:
         # need no device, privilege or external network.
         # `./common/lxready` is the pure in-memory bring-up window: a fake clock and fake tunnel
         # only, no device, privilege or network.
+        # `./common/badhttp` exercises the HTTP/2 server helper over ephemeral localhost listeners:
+        # HTTP/1.1 upgrade rejection, h2c prior knowledge and protocol flags need no device,
+        # privilege or external network.
         run: |
           set -euo pipefail
           go test -count=1 \
-            ./common/artifact ./common/badh2 ./common/badversion ./common/bufgeom \
+            ./common/artifact ./common/badh2 ./common/badhttp ./common/badversion ./common/bufgeom \
             ./common/buildgate ./common/certificate ./common/configtx \
             ./common/convertor/adguard ./common/geosite ./common/interrupt ./common/ipset \
             ./common/lxready ./common/networkquality ./common/quicpolicy ./common/receivebudget ./common/redir \
