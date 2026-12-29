@@ -88,18 +88,62 @@ func TestSniffWireGuardInitiationIsNotBitTorrent(t *testing.T) {
 	require.NotEqual(t, C.ProtocolBitTorrent, pipelineMetadata.Protocol)
 }
 
-// TestSniffUTPAloneStillClaimsWireGuardInitiation records why the ordering above is load-bearing.
-//
-// If this test ever fails, uTP was tightened and WireGuard no longer needs to precede it; the
-// sniffer itself stays valuable (it names the protocol instead of leaving it to the next weak
-// matcher), but the ordering comment in route.go and this expectation must be revisited rather
-// than silently left stale.
-func TestSniffUTPAloneStillClaimsWireGuardInitiation(t *testing.T) {
+// TestSniffUTPRejectsWireGuardInitiation pins the canonical uTP guard that tightened the old
+// WireGuard-initiation false positive. WireGuard still precedes uTP as defense in depth and to
+// name the protocol, but UTP must no longer claim the canonical initiation shape by itself.
+func TestSniffUTPRejectsWireGuardInitiation(t *testing.T) {
 	t.Parallel()
 
 	var metadata adapter.InboundContext
-	require.NoError(t, sniff.UTP(context.Background(), &metadata, wireGuardMessage(1, 148)))
-	require.Equal(t, C.ProtocolBitTorrent, metadata.Protocol)
+	require.ErrorIs(t, sniff.UTP(context.Background(), &metadata, wireGuardMessage(1, 148)), os.ErrInvalid)
+	require.Empty(t, metadata.Protocol)
+}
+
+// TestSniffUTPCanonicalWireGuardInitiationGuard pins the exact canonical shape boundary: classic
+// and hybrid initiations are rejected, the hybrid handshake-retry bit is masked, and only the
+// exact sizes are covered. Response and cookie types never pass the uTP version check; ordinary
+// BitTorrent-shaped packets must still be accepted by UTP.
+func TestSniffUTPCanonicalWireGuardInitiationGuard(t *testing.T) {
+	t.Parallel()
+
+	hybrid := wireGuardMessage(1, 1348)
+	hybridRetry := wireGuardMessage(1, 1348)
+	hybridRetry[3] = 0x80 // WireGuard handshake retry bit (1 << 31, little-endian)
+	ordinary148 := wireGuardMessage(1, 148)
+	ordinary148[3] = 0x41
+
+	cases := []struct {
+		name     string
+		packet   []byte
+		wantErr  bool
+		protocol string
+	}{
+		{"classic initiation", wireGuardMessage(1, 148), true, ""},
+		{"hybrid initiation", hybrid, true, ""},
+		{"hybrid initiation retry bit", hybridRetry, true, ""},
+		{"classic one byte short", wireGuardMessage(1, 147), false, C.ProtocolBitTorrent},
+		{"classic one byte long", wireGuardMessage(1, 149), false, C.ProtocolBitTorrent},
+		{"hybrid one byte short", wireGuardMessage(1, 1347), false, C.ProtocolBitTorrent},
+		{"hybrid one byte long", wireGuardMessage(1, 1349), false, C.ProtocolBitTorrent},
+		{"response is not uTP", wireGuardMessage(2, 92), true, ""},
+		{"cookie reply is not uTP", wireGuardMessage(3, 64), true, ""},
+		{"transport is not uTP", wireGuardMessage(4, 32), true, ""},
+		{"ordinary 148-byte uTP", ordinary148, false, C.ProtocolBitTorrent},
+	}
+	for _, testCase := range cases {
+		t.Run(testCase.name, func(t *testing.T) {
+			t.Parallel()
+			var metadata adapter.InboundContext
+			err := sniff.UTP(context.Background(), &metadata, testCase.packet)
+			if testCase.wantErr {
+				require.ErrorIs(t, err, os.ErrInvalid)
+				require.Empty(t, metadata.Protocol)
+			} else {
+				require.NoError(t, err)
+				require.Equal(t, testCase.protocol, metadata.Protocol)
+			}
+		})
+	}
 }
 
 // TestSniffWireGuardMessageTypes covers every message shape the protocol defines.
@@ -435,31 +479,17 @@ func ambiguousInitiation(seed uint32) []byte {
 	return packet
 }
 
-// TestSniffWireGuardUTPAmbiguityIsStructural is the deterministic proof that the residual
-// WireGuard/uTP collision cannot be narrowed without giving up real WireGuard detection.
+// TestSniffWireGuardUTPGuardAndOrdering verifies the canonical uTP initiation guard plus the
+// fork's retained WireGuard-first pipeline ordering.
 //
-// Classification: PROVEN-INHERENT-AMBIGUITY.
-//
-// # Why every candidate narrowing fails
-//
-//   - Tightening uTP cannot help, because uTP is not the sniffer that decides. WireGuard runs first -
-//     it must, because every real initiation is a legal uTP packet - and the ambiguous packet
-//     already satisfies WireGuard's check, so a stricter uTP verdict is never consulted.
-//   - Reordering cannot help for the same reason read the other way. uTP's constraints live in bytes
-//     0-19 and the extension chain; the ambiguous packet and a genuine initiation differ only in
-//     bytes 4-147, and uTP has no cross-field invariant there. A rule strict enough to reject the
-//     ambiguous packet therefore rejects genuine initiations as well, and then a uTP-first pipeline
-//     misclassifies every WireGuard handshake as BitTorrent.
-//   - Additional WireGuard consistency cannot help, because there is no consistent field left. Bytes
-//     4-7 are a random sender index and bytes 8-147 are an ephemeral public key, three AEAD
-//     ciphertexts and two keyed MACs, all uniformly random from outside. mac2 is all-zero only until
-//     the responder demands a cookie, so requiring it either way drops real handshakes.
-//
-// The tie-break the pipeline does make - WireGuard before uTP - is therefore not arbitrary: among
-// datagrams that satisfy both, the WireGuard reading explains all of them, while the uTP reading
-// additionally requires the datagram to be exactly 148 bytes with a zero connection id. The residual
-// is two orders of magnitude rarer than the handshakes a different order would stop seeing.
-func TestSniffWireGuardUTPAmbiguityIsStructural(t *testing.T) {
+// A zero-connection-id 148-byte shape (01 00 00 00 followed by a legal WireGuard body) was
+// formerly claimed by UTP and only resolved by ordering. The canonical UTP guard now rejects the
+// exact classic/hybrid initiation shapes, so both sniffer orders classify the zero-id shape as
+// WireGuard (UTP refuses, WireGuard claims). A nonzero connection id changes bytes 2-4 of the
+// mandatory WireGuard reserved field: the guard no longer matches and UTP still detects genuine
+// BitTorrent-shaped data. Keeping WireGuard ahead of UTP remains defense in depth and preserves
+// the stronger structural classification for non-canonical-but-valid WireGuard messages.
+func TestSniffWireGuardUTPGuardAndOrdering(t *testing.T) {
 	t.Parallel()
 
 	// More than one filler, because a single lucky byte string would be an anecdote. The claim is
@@ -475,22 +505,21 @@ func TestSniffWireGuardUTPAmbiguityIsStructural(t *testing.T) {
 		require.NoError(t, sniff.WireGuard(context.Background(), &wireGuardMetadata, packet), "seed %d", seed)
 		require.Equal(t, C.ProtocolWireGuard, wireGuardMetadata.Protocol)
 
-		// The uTP reading of the SAME bytes, spelled out field by field so that "this is a genuine
-		// uTP packet" is checked rather than asserted. These are the only constraints uTP has.
+		// These are the field constraints uTP would see and accept absent the canonical guard.
 		require.GreaterOrEqual(t, len(packet), 20, "uTP header")
 		require.Equal(t, byte(1), packet[0]&0x0F, "uTP version")
 		require.Equal(t, byte(0), packet[0]>>4, "uTP ST_DATA type")
 		require.Equal(t, byte(0), packet[1], "uTP empty extension chain")
 		require.Equal(t, uint16(0), binary.BigEndian.Uint16(packet[2:4]), "uTP connection id")
 
+		// The canonical guard rejects the WireGuard initiation prefix before the uTP field
+		// validation can claim it.
 		var utpMetadata adapter.InboundContext
-		require.NoError(t, sniff.UTP(context.Background(), &utpMetadata, packet), "seed %d", seed)
-		require.Equal(t, C.ProtocolBitTorrent, utpMetadata.Protocol)
+		require.ErrorIs(t, sniff.UTP(context.Background(), &utpMetadata, packet), os.ErrInvalid, "seed %d", seed)
+		require.Empty(t, utpMetadata.Protocol)
 	}
 
-	// The pipeline resolves the ambiguity by ORDER, not by structure. Both orders are given the
-	// identical bytes here, so the two results together are the proof: if structure could separate
-	// the readings, one of the sniffers would have to refuse.
+	// Because UTP now refuses this initiation prefix, both pipeline orders agree on WireGuard.
 	packet := ambiguousInitiation(1)
 
 	var wireGuardFirst adapter.InboundContext
@@ -505,7 +534,7 @@ func TestSniffWireGuardUTPAmbiguityIsStructural(t *testing.T) {
 		context.Background(), &utpFirst, packet,
 		sniff.UTP, sniff.WireGuard, sniff.UDPTracker,
 	))
-	require.Equal(t, C.ProtocolBitTorrent, utpFirst.Protocol)
+	require.Equal(t, C.ProtocolWireGuard, utpFirst.Protocol)
 
 	// The residual is exactly the two connection-id bytes, and nothing else. Every other value turns
 	// the uTP reading into a packet WireGuard must refuse, because WireGuard requires all three
@@ -529,7 +558,7 @@ func TestSniffWireGuardUTPAmbiguityIsStructural(t *testing.T) {
 		}
 	}
 
-	t.Log("classification: PROVEN-INHERENT-AMBIGUITY - a zero uTP connection id and an empty " +
-		"extension chain are byte-identical to a WireGuard type-1 header, and no structural rule can " +
-		"separate them without also rejecting genuine handshake initiations")
+	t.Log("classification: CANONICAL-UTP-GUARD - UTP rejects canonical WireGuard initiation " +
+		"shape; WireGuard-first ordering is retained as defense in depth; nonzero connection ids " +
+		"remain BitTorrent")
 }

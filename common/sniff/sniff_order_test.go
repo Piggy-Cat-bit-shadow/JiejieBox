@@ -28,9 +28,9 @@ import (
 //	DomainNameQuery, QUICClientHello, STUNMessage, WireGuard, UTP, UDPTracker, DTLSRecord, NTP
 //
 // The one collision that has actually bitten is WireGuard against uTP: a handshake initiation
-// starts 01 00 00 00 and is 148 bytes, which is a legal uTP ST_DATA packet as far as that heuristic
-// is concerned, so WireGuard has to come first. wireguard_test.go proves the ambiguity is structural
-// and TestPacketSnifferPrecedenceCollisions fails if the order is undone.
+// starts 01 00 00 00 and is 148 bytes, which the weak uTP heuristic used to claim. Canonical uTP
+// now rejects those initiation shapes, while WireGuard remains ahead as defense in depth and to
+// name the protocol; TestPacketSnifferPrecedenceCollisions pins both facts.
 func TestDefaultSnifferOrderIsTheContract(t *testing.T) {
 	t.Parallel()
 	streamOrder := []sniff.StreamSniffer{

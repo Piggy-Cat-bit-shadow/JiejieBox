@@ -3,6 +3,7 @@ package sniff_test
 import (
 	"context"
 	"encoding/binary"
+	"os"
 	"testing"
 
 	"github.com/sagernet/sing-box/adapter"
@@ -65,19 +66,17 @@ func bytesOfValue(value byte, length int) []byte {
 func TestPacketSnifferPrecedenceCollisions(t *testing.T) {
 	t.Parallel()
 
-	// WireGuard vs uTP. A handshake initiation starts 01 00 00 00, is 148 bytes long, and is a
-	// legal uTP ST_DATA packet as far as that heuristic is concerned, so the two readings cannot be
-	// separated structurally - wireguard_test.go proves that field by field. What separates them is
-	// this order, which is why the case fails if WireGuard is ever moved after UTP.
+	// WireGuard vs uTP. A canonical handshake initiation starts 01 00 00 00 and is 148 bytes long,
+	// which the weak uTP heuristic used to claim. The canonical uTP guard now rejects that prefix,
+	// while WireGuard remains ahead of uTP as defense in depth and to name the protocol.
 	initiation := wireGuardMessage(1, 148)
-	require.NoError(t, sniff.UTP(context.Background(), &adapter.InboundContext{}, initiation),
-		"uTP no longer claims a handshake initiation, so the ordering this case protects is untested")
+	require.ErrorIs(t, sniff.UTP(context.Background(), &adapter.InboundContext{}, initiation), os.ErrInvalid,
+		"the canonical uTP guard must reject a handshake initiation")
 	metadata, err := sniffPacket(t, initiation)
 	require.NoError(t, err)
 	require.Equal(t, C.ProtocolWireGuard, metadata.Protocol)
 
-	// Every other WireGuard message shape has the same problem one message later, so the whole
-	// family is checked rather than just the initiation.
+	// The remaining WireGuard shapes are also checked through the full packet plan.
 	for _, message := range []struct {
 		name        string
 		messageType byte

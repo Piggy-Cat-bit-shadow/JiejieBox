@@ -28,12 +28,12 @@ const (
 // WireGuard detects a plain WireGuard message from its header alone.
 //
 // This sniffer exists to stop a concrete false positive, not to fingerprint WireGuard traffic.
-// A handshake initiation begins 01 00 00 00 and is 148 bytes long, which is a shape the uTP
-// heuristic in UTP accepts unconditionally: uTP reads its version from the low nibble of the
-// first byte (0x01 -> version 1, type 0), reads its extension chain from the second byte (0x00,
-// an empty chain) and then claims the packet for BitTorrent without ever looking at the rest.
-// Because UTP is a weak length-and-two-nibbles check, anything that is structurally stronger must
-// be tried first; see defaultPacketSniffers for where this sits and why.
+// A classic handshake initiation begins 01 00 00 00 and is 148 bytes long (the hybrid initiation
+// is 1348 bytes, optionally carrying the handshake retry bit). uTP's weak heuristic reads version
+// 1 / type 0 and an empty extension chain from the same prefix and could claim such a packet for
+// BitTorrent. UTP now carries the canonical WireGuard initiation-shape guard (constants in
+// bittorrent.go), so it rejects those prefixes too; this structural sniffer remains ahead of UTP
+// in defaultPacketSniffers as defense in depth and to name the protocol explicitly.
 //
 // The check is deliberately structural and cannot be otherwise: WireGuard payloads are encrypted
 // and authenticated, so there is no magic value, no plaintext field and no length-independent
@@ -41,35 +41,11 @@ const (
 // about the header, and the reserved bytes are the only part of that header with no degrees of
 // freedom to guess at.
 //
-// # The residual, and why it is not a gap
-//
-// A 148-byte uTP ST_DATA packet whose extension byte is 0 and whose connection id is 0x0000 is
-// still claimed as WireGuard: it begins 01 00 00 00, exactly a handshake initiation's type byte
-// and mandatory zero reserved field, and it has exactly the initiation's length. That is roughly a
-// 1-in-2^16 coincidence on top of a 148-byte datagram, and it is classified
-// PROVEN-INHERENT-AMBIGUITY rather than left as an open risk; the proof is
-// TestSniffWireGuardUTPAmbiguityIsStructural, and the shape of it is worth stating here because it
-// is what rules out every proposed narrowing:
-//
-//   - WireGuard's whole check lives in bytes 0-3 and the total length. Bytes 4-147 are a random
-//     sender index, an ephemeral public key, three AEAD ciphertexts and two keyed MACs, all
-//     uniformly random from outside. There is no consistency to demand of them that a real
-//     initiation also supplies. The one candidate, mac2, is all-zero only until the responder
-//     demands a cookie, so requiring it either way drops real handshakes.
-//   - uTP's whole check lives in bytes 0-19 and the extension chain, and those bytes are what the
-//     two protocols disagree about LEAST: uTP reads bytes 1-3 as an empty extension chain and
-//     connection id 0, which is precisely WireGuard's zero reserved field. uTP imposes no
-//     cross-field invariant on bytes 4-19, and it cannot acquire one that separates the two,
-//     because a genuine initiation puts random bytes there while a genuine uTP ST_DATA sender can
-//     put anything there it likes. A rule that rejects the ambiguous packet therefore rejects real
-//     initiations too, which is the trade this sniffer must not make.
-//   - Ordering cannot help either. WireGuard must run before uTP, because every real initiation is
-//     also a legal uTP packet; the preference for the WireGuard reading is not arbitrary, it is the
-//     better explanation of the same bytes - the WireGuard reading explains all of them, while the
-//     uTP reading additionally needs the datagram to be 148 bytes with a zero connection id.
-//
-// The alternative to accepting this residual is losing WireGuard detection for a uTP false positive
-// that is two orders of magnitude rarer than the handshakes it would stop being seen.
+// A 148-byte uTP ST_DATA packet with a non-zero connection id remains BitTorrent: its first four
+// bytes are not the initiation type plus mandatory zero reserved field, the uTP guard does not
+// apply, and this parser rejects it on the reserved bytes. The formerly ambiguous zero-connection-
+// id shape is intentionally settled by the canonical uTP guard in favor of the WireGuard reading,
+// and keeping this parser first preserves the stronger structural classification as well.
 func WireGuard(_ context.Context, metadata *adapter.InboundContext, packet []byte) error {
 	// Four bytes are needed even to name the type; a shorter datagram cannot be WireGuard, and
 	// indexing packet[1:4] below would panic on it.

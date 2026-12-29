@@ -107,14 +107,15 @@ var DefaultStreamSniffers = []StreamSniffer{
 // packet, so a weak sniffer placed early steals traffic from a stronger one placed later.
 //
 // WireGuard sits immediately before UTP because UTP is the weakest check in this list - it reads
-// two nibbles out of the first byte and an extension chain that is usually empty - and it was
-// claiming WireGuard handshake initiations, which start 01 00 00 00 and are 148 bytes. WireGuard
-// is not promoted above QUIC or STUN: those match fixed multi-byte constants (QUIC's version and
-// connection-id layout, STUN's 0x2112A442 magic cookie) and cannot match a WireGuard header, so
-// moving WireGuard past them would only add ways for the two to fight. Everything after UTP is
-// untouched, and the first bytes the later sniffers require (0x00 for the UDP tracker, 0x14-0x19
-// for DTLS, and an NTP version field WireGuard's low type byte cannot produce) are disjoint from
-// WireGuard's type values, so the insertion changes nothing for them.
+// two nibbles out of the first byte and an extension chain that is usually empty. UTP now also
+// rejects canonical WireGuard handshake initiation shapes (01 00 00 00, 148 bytes or the 1348-byte
+// hybrid/retry shape), and WireGuard remains before it as defense in depth and to name the protocol.
+// WireGuard is not promoted above QUIC or STUN: those match fixed multi-byte constants (QUIC's
+// version and connection-id layout, STUN's 0x2112A442 magic cookie) and cannot match a WireGuard
+// header, so moving WireGuard past them would only add ways for the two to fight. Everything after
+// UTP is untouched, and the first bytes the later sniffers require (0x00 for the UDP tracker,
+// 0x14-0x19 for DTLS, and an NTP version field WireGuard's low type byte cannot produce) are
+// disjoint from WireGuard's type values, so the insertion changes nothing for them.
 var DefaultPacketSniffers = []PacketSniffer{
 	DomainNameQuery,
 	QUICClientHello,

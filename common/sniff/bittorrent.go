@@ -16,6 +16,11 @@ const (
 	trackerConnectFlag    = 0
 	trackerProtocolID     = 0x41727101980
 	trackerConnectMinSize = 16
+
+	wireGuardInitiationType       = 1
+	wireGuardInitiationSize       = 148
+	wireGuardHybridInitiationSize = 1348
+	wireGuardHandshakeRetryMask   = 1 << 31
 )
 
 // BitTorrent detects if the stream is a BitTorrent connection.
@@ -56,6 +61,12 @@ func BitTorrent(_ context.Context, metadata *adapter.InboundContext, reader io.R
 func UTP(_ context.Context, metadata *adapter.InboundContext, packet []byte) error {
 	// A valid uTP packet must be at least 20 bytes long.
 	if len(packet) < 20 {
+		return os.ErrInvalid
+	}
+
+	messageType := binary.LittleEndian.Uint32(packet)
+	if len(packet) == wireGuardInitiationSize && messageType == wireGuardInitiationType ||
+		len(packet) == wireGuardHybridInitiationSize && messageType&^wireGuardHandshakeRetryMask == wireGuardInitiationType {
 		return os.ErrInvalid
 	}
 

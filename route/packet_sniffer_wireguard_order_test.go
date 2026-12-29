@@ -29,9 +29,9 @@ func wireGuardSnifferTestInitiation() []byte {
 // than a copy of it.
 //
 // This is the end-to-end pipeline the route layer runs on every datagram, so it is the only
-// assertion that can catch a future edit that reorders defaultPacketSniffers or drops WireGuard
-// from it. PeekPacket returns on the first match, which makes the outcome a direct read-out of
-// the ordering: with WireGuard absent the same packet comes back as BitTorrent.
+// assertion that can catch a future edit that drops WireGuard from the default list. WireGuard
+// remains before UTP as defense in depth and to name the protocol; canonical UTP also rejects the
+// initiation shape now, so the control without WireGuard must not fall back to BitTorrent either.
 func TestDefaultPacketSniffersClassifyWireGuardBeforeUTP(t *testing.T) {
 	t.Parallel()
 
@@ -44,9 +44,9 @@ func TestDefaultPacketSniffersClassifyWireGuardBeforeUTP(t *testing.T) {
 	require.Equal(t, C.ProtocolWireGuard, metadata.Protocol)
 	require.NotEqual(t, C.ProtocolBitTorrent, metadata.Protocol)
 
-	// The control: without WireGuard in the list the very same packet is BitTorrent, which is the
-	// pre-fix behaviour and the reason the new entry has to come first. The entry is identified by
-	// function pointer because PacketSniffer is one opaque func type with no comparable name.
+	// The control: without WireGuard in the list, canonical uTP still refuses the initiation shape
+	// rather than restoring the old BitTorrent false positive. The entry is identified by function
+	// pointer because PacketSniffer is one opaque func type with no comparable name.
 	wireGuardPointer := reflect.ValueOf(sniff.WireGuard).Pointer()
 	withoutWireGuard := make([]sniff.PacketSniffer, 0, len(defaultPacketSniffers))
 	for _, sniffer := range defaultPacketSniffers {
@@ -57,8 +57,8 @@ func TestDefaultPacketSniffersClassifyWireGuardBeforeUTP(t *testing.T) {
 	}
 	require.Len(t, withoutWireGuard, len(defaultPacketSniffers)-1)
 	var controlMetadata adapter.InboundContext
-	require.NoError(t, sniff.PeekPacket(context.Background(), &controlMetadata, initiation, withoutWireGuard...))
-	require.Equal(t, C.ProtocolBitTorrent, controlMetadata.Protocol)
+	require.Error(t, sniff.PeekPacket(context.Background(), &controlMetadata, initiation, withoutWireGuard...))
+	require.Empty(t, controlMetadata.Protocol)
 }
 
 // TestDefaultPacketSniffersStillClassifyBitTorrent guards the other direction of the LX 078 fix.
