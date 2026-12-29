@@ -116,6 +116,13 @@
 - **保留PENDING**：F5 SAML optional prompt/gateway generalization仍缺；Tailscale UDP egress perf等价未证；HTTP transport cleanup仍保留white-box helpers与fallback路径；roothide arm64e已构建但root release upload未接；旧docs/app翻译树迁移无映射。
 - **计数：UP-01 793 = PENDING374 / COVERED359 / NEEDS_CANDIDATE30 / NA20 / DEFERRED6 / REDESIGN1 / PARTIAL3。** HD/PT/B324/B325不变；full UP/final OPEN，无设备/Release。
 
+### 1.14 Round95 UP-01祖先线索增量核销（11 COVERED；8保留PENDING）
+
+- 只读报告 `r3/RECONCILE-ANCESTOR-R95-r262.md`与`...r247.md/json`；r262审10(4COVERED/6PENDING)，r247审9(7COVERED/2PENDING)，无重叠。
+- **11条→COVERED/TRIAGE_COVERED__CURRENT_SOURCE_EVIDENCE**：Tailscale v1.106.1/Go1.26 Base由当前更新pin覆盖、unreachable OpenConnect restart与ineffective Reality ALPN override代码路径已不存在；cloudflared truncated stream cancellation、edge rotation由更新pin包含、migrate AnyTLS更新fork、JSON schema IP/prefix validation、Apple local DNS mdnsResponder兼容、release mDNSResponder shared queries、Tailscale peer relay socket control更新pin。
+- **保留PENDING**：两个client gitlink release-pin bumps映射不足；remove gVisor当前go.mod仍有indirect+replace；WG resumeErr仍存在；Edge fingerprints仍在modernFingerprints；Tailscale/Tailcat UDP cleanup later timeout等价未证；Tailscale idle UDP timeout字段存在但endpoint传播赋值未见；systemd root仍未实施。
+- **计数：UP-01 793 = PENDING363 / COVERED370 / NEEDS_CANDIDATE30 / NA20 / DEFERRED6 / REDESIGN1 / PARTIAL3。** HD/PT/B324/B325不变；full UP/final OPEN，无设备/Release。
+
 ## 2. 历史清理快照与当前 R3 现场
 
 ### 2.0 R3 WP-00 当前现场（唯一有效的当前接续快照）
