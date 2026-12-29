@@ -168,6 +168,13 @@
 - **Apple COVERED12**：当前b6781677 pin内版本1.14.12覆盖target1.14.11/1.14.10、processPaths XPC、Libbox local package/value types、VPNEndpoint/Status/Browser、filterConnectionsNow、F5 optional finalURL flow、dashboard cards、Tailscale reauth UI、auto-redirect stub等。**保持PENDING7**：部分version targets（1.14.14/13/11）、pull Taildrop、52-locale/docs、manual linking cleanup、isStatic USBIP gate、实际beta.1非beta.6等。
 - **计数：UP-01 793 = PENDING262 / COVERED463 / NEEDS_CANDIDATE30 / NA28 / DEFERRED6 / REDESIGN1 / PARTIAL3。** HD/PT/B324/B325/ss2-46f0冲突不变；source-bounded no runtime/Apple build/device/Release。
 
+### 1.21 Round102 JiejieBox未审PENDING（含historical-only）增量核销（18 COVERED +1 NA；未审余留）
+
+- 只读报告 `r3/RECONCILE-JJB-R102-r227.md/json`与`...r244.md/json`；r227审10 historical-only，r244审10新行；重叠`0a03261e7922`只计一次。R102后大量JiejieBox PENDING仍未审。
+- **18条→COVERED/TRIAGE_COVERED__CURRENT_SOURCE_EVIDENCE**：OpenConnect Fortinet tables、min_streams/h2mux、SS2 cipher probing、VLESS Vision splice、OpenVPN interactive auth由更新fork pin覆盖；sniff resource exhaustion/multi-record、SSH handshake timeout、REALITY client version(later26.3.27)、buffered cache writes、DNS server/search rule items；Go1.27.4/Tailscale v1.106.1/v1.106.3 newer pins、scope cleanup expected close outcomes更强、auto-redirect older Linux newer sing-tun、Add tailcat、Add MASQUE、VLESS Vision splice更新pin。
+- **1条→NOT_APPLICABLE**：`U-JiejieBox-7054cac51244` upstream1.14.3 bump/old gitlinks由current fork0.1.70及newer client gitlinks supersede。
+- **计数：UP-01 793 = PENDING243 / COVERED481 / NEEDS_CANDIDATE30 / NA29 / DEFERRED6 / REDESIGN1 / PARTIAL3。** HD/PT/B324/B325/ss2-46f0冲突不变；full UP/final OPEN，无设备/Release。
+
 ## 2. 历史清理快照与当前 R3 现场
 
 ### 2.0 R3 WP-00 当前现场（唯一有效的当前接续快照）
