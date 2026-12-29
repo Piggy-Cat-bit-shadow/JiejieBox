@@ -285,16 +285,6 @@ func NewClientEndpoint(ctx context.Context, router adapter.Router, logger log.Co
 	headers := options.Headers.Build()
 	authority := headers.Get("Host")
 	headers.Del("Host")
-	if authority == "" {
-		server := options.ServerOptions.Build()
-		authority = server.String()
-		if server.Port == 443 {
-			authority = server.AddrString()
-			if server.IsIPv6() {
-				authority = "[" + authority + "]"
-			}
-		}
-	}
 	// The dialer the HTTP client uses, and the handshake hook.
 	//
 	// Both are derived from the bootstrap state above and are only substituted when a

@@ -23,9 +23,43 @@ func TestDERPMeshHost(t *testing.T) {
 	}
 	for _, testCase := range testCases {
 		t.Run(testCase.name, func(t *testing.T) {
-			if got := derpMeshHost(testCase.hostname, testCase.port); got != testCase.want {
+			if got := derpMeshHost(testCase.hostname, testCase.port, 443); got != testCase.want {
 				t.Fatalf("derpMeshHost(%q, %d) = %q, want %q", testCase.hostname, testCase.port, got, testCase.want)
 			}
 		})
+	}
+}
+
+func TestDERPMeshHostnamePriority(t *testing.T) {
+	for _, testCase := range []struct {
+		name          string
+		serverHost    string
+		serverAddress string
+		tlsServerName string
+		want          string
+	}{
+		{"explicit host wins", "host.example", "server.example", "sni.example", "host.example"},
+		{"TLS server name beats server address", "", "server.example", "sni.example", "sni.example"},
+		{"server address fallback", "", "server.example", "", "server.example"},
+		{"explicit host does not care about empty TLS name", "host.example", "server.example", "", "host.example"},
+	} {
+		t.Run(testCase.name, func(t *testing.T) {
+			if got := derpMeshHostname(testCase.serverHost, testCase.serverAddress, testCase.tlsServerName); got != testCase.want {
+				t.Fatalf("derpMeshHostname(%q, %q, %q) = %q, want %q",
+					testCase.serverHost, testCase.serverAddress, testCase.tlsServerName, got, testCase.want)
+			}
+		})
+	}
+}
+
+func TestDERPMeshHostDefaultPortByScheme(t *testing.T) {
+	if got := derpMeshHost("derp.example", 443, 443); got != "derp.example" {
+		t.Fatalf("TLS default port 443: got %q", got)
+	}
+	if got := derpMeshHost("derp.example", 443, 0); got != "derp.example:443" {
+		t.Fatalf("plaintext explicit port 443: got %q", got)
+	}
+	if got := derpMeshHost("derp.example", 80, 0); got != "derp.example:80" {
+		t.Fatalf("plaintext explicit port 80 without a default: got %q", got)
 	}
 }

@@ -357,12 +357,7 @@ func (d *Service) startMeshWithHost(ctx context.Context, derpServer *derpserver.
 	if err != nil {
 		return err
 	}
-	var hostname string
-	if server.Host != "" {
-		hostname = server.Host
-	} else {
-		hostname = server.Server
-	}
+	hostname := derpMeshHostname(server.Host, server.Server, "")
 	var stdConfig *tls.STDConfig
 	if server.TLS != nil && server.TLS.Enabled {
 		tlsConfig, err := tls.NewClient(d.ctx, d.logger, hostname, *server.TLS)
@@ -373,11 +368,16 @@ func (d *Service) startMeshWithHost(ctx context.Context, derpServer *derpserver.
 		if err != nil {
 			return err
 		}
+		hostname = derpMeshHostname(server.Host, server.Server, tlsConfig.ServerName())
 	}
 	logf := func(format string, args ...any) {
 		d.logger.Debug(F.ToString("mesh(", hostname, "): ", fmt.Sprintf(format, args...)))
 	}
-	meshHost := derpMeshHost(hostname, server.ServerPort)
+	var defaultPort uint16
+	if stdConfig != nil {
+		defaultPort = 443
+	}
+	meshHost := derpMeshHost(hostname, server.ServerPort, defaultPort)
 	var serverURL string
 	if stdConfig != nil {
 		serverURL = "https://" + meshHost + "/derp"
@@ -673,15 +673,17 @@ func (d *Service) References() ([]string, []string) {
 	return append(references, d.verifyClientEndpoint...), nil
 }
 
-// derpMeshHost renders the mesh peer URL host. A non-default port needs the address spelling;
-// otherwise an IPv6 literal must be bracketed while a domain or IPv4 literal is left alone.
-func derpMeshHost(hostname string, port uint16) string {
-	address := M.ParseSocksaddrHostPort(hostname, port)
-	if port != 0 && port != 443 {
-		return address.String()
+func derpMeshHostname(serverHost, serverAddress, tlsServerName string) string {
+	if serverHost != "" {
+		return serverHost
 	}
-	if address.IsIPv6() {
-		return "[" + address.AddrString() + "]"
+	if tlsServerName != "" {
+		return tlsServerName
 	}
-	return address.AddrString()
+	return serverAddress
+}
+
+// derpMeshHost renders the mesh peer URL host using the scheme's default port.
+func derpMeshHost(hostname string, port uint16, defaultPort uint16) string {
+	return badhttp.FormatHostPort(hostname, port, defaultPort)
 }

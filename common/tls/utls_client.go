@@ -210,14 +210,9 @@ func newUTLSClient(ctx context.Context, logger logger.ContextLogger, serverAddre
 	if options.ECH != nil && options.ECH.Enabled && (options.UTLS == nil || !utlsFingerprintSupportsECH(options.UTLS.Fingerprint)) {
 		return nil, E.New("the selected uTLS fingerprint does not support ECH")
 	}
-	var serverName string
-	if options.ServerName != "" {
-		serverName = options.ServerName
-	} else if serverAddress != "" {
-		serverName = serverAddress
-	}
-	if serverName == "" && !options.Insecure && !allowEmptyServerName {
-		return nil, errMissingServerName
+	serverName, err := resolveServerName(serverAddress, options, allowEmptyServerName)
+	if err != nil {
+		return nil, err
 	}
 
 	var tlsConfig utls.Config

@@ -19,6 +19,21 @@ func URLSetPath(u *url.URL, p string) error
 //go:linkname ParseBasicAuth net/http.parseBasicAuth
 func ParseBasicAuth(auth string) (username, password string, valid bool)
 
+func FormatHost(host string) string {
+	return FormatHostPort(host, 0, 0)
+}
+
+func FormatHostPort(host string, port uint16, defaultPort uint16) string {
+	address := M.ParseSocksaddrHostPort(host, port).Unwrap()
+	if port != 0 && port != defaultPort {
+		return address.String()
+	}
+	if address.IsIPv6() {
+		return "[" + address.AddrString() + "]"
+	}
+	return address.AddrString()
+}
+
 // SourceAddress returns the peer address of the request.
 //
 // It deliberately does NOT consult X-Forwarded-For. See PeerAddress.

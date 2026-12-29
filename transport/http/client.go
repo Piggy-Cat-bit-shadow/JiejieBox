@@ -281,6 +281,17 @@ func NewClientWithTLS(ctx context.Context, logger logger.ContextLogger, outbound
 	options.quicWindows, options.hasQUICWindows = quicpolicy.FromContext(ctx)
 	options.RawDialer = outboundDialer
 	options.Server = serverOptions.Build()
+	if options.Authority == "" {
+		var defaultPort uint16 = 80
+		if tlsOptions.Enabled {
+			defaultPort = 443
+		}
+		host := options.Server.AddrString()
+		if tlsOptions.Enabled && tlsOptions.ServerName != "" {
+			host = tlsOptions.ServerName
+		}
+		options.Authority = badhttp.FormatHostPort(host, options.Server.Port, defaultPort)
+	}
 	options.lifecycleLogger = logger
 	client, err := NewClient(options)
 	if err != nil {
