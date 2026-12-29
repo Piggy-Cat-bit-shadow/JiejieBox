@@ -52,6 +52,14 @@ import (
 // the policy, so there is no address this process may dial for it.
 var errDialCandidateRefused = E.New("every resolved dial candidate is refused by the route policy")
 
+var _ adapter.DialCandidateAdmitter = (*Router)(nil)
+
+// AdmitDialCandidates exposes the existing mandatory policy admission to a failover owner that
+// resolves an actual leaf per attempt. The caller passes a per-attempt metadata copy.
+func (r *Router) AdmitDialCandidates(ctx context.Context, metadata *adapter.InboundContext, flowOutbound string) error {
+	return r.admitDialCandidates(ctx, metadata, flowOutbound)
+}
+
 // admitDialCandidates removes the candidates the policy does not allow this flow to dial, and fails
 // closed when that leaves nothing.
 //

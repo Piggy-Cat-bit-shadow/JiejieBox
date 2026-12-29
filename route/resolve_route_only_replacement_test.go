@@ -9,12 +9,16 @@ import (
 	"time"
 
 	"github.com/sagernet/sing-box/adapter"
+	boxdialer "github.com/sagernet/sing-box/common/dialer"
+	"github.com/sagernet/sing-box/common/urltest"
 	"github.com/sagernet/sing-box/log"
 	"github.com/sagernet/sing-box/option"
+	"github.com/sagernet/sing-box/protocol/group"
 	R "github.com/sagernet/sing-box/route/rule"
 	"github.com/sagernet/sing/common/json/badoption"
 	M "github.com/sagernet/sing/common/metadata"
 	N "github.com/sagernet/sing/common/network"
+	"github.com/sagernet/sing/service"
 
 	"github.com/stretchr/testify/require"
 )
@@ -282,6 +286,162 @@ func TestRouteOnlyUoTDatagramGuardUsesLeasedReplacement(t *testing.T) {
 			case <-time.After(5 * time.Second):
 				t.Fatal("packet route did not stop after the client closed")
 			}
+		})
+	}
+}
+
+func TestRouteOnlyHandoffAdmissionFollowsLeasedLeafCapability(t *testing.T) {
+	rejected := netip.MustParseAddr("10.9.8.7")
+	permitted := netip.MustParseAddr("203.0.113.9")
+	for _, testCase := range []struct {
+		name           string
+		ipOnly         bool
+		routeOnly      bool
+		resolved       []netip.Addr
+		wantErr        bool
+		wantCandidates []netip.Addr
+	}{
+		{name: "route-only domain leaf ignores refused candidates it will not dial", ipOnly: false, routeOnly: true, resolved: []netip.Addr{rejected}, wantErr: false},
+		{name: "route-only IP-only leaf fails closed on refused candidates", ipOnly: true, routeOnly: true, resolved: []netip.Addr{rejected}, wantErr: true},
+		{name: "route-only IP-only leaf dials only admitted candidate", ipOnly: true, routeOnly: true, resolved: []netip.Addr{rejected, permitted}, wantErr: false, wantCandidates: []netip.Addr{permitted}},
+		{name: "route-only IP-only leaf keeps all admitted candidates", ipOnly: true, routeOnly: true, resolved: []netip.Addr{permitted}, wantErr: false, wantCandidates: []netip.Addr{permitted}},
+		{name: "ordinary resolution domain leaf still mandates candidate admission", ipOnly: false, routeOnly: false, resolved: []netip.Addr{rejected}, wantErr: true},
+	} {
+		for _, network := range []string{N.NetworkTCP, N.NetworkUDP} {
+			t.Run(testCase.name+"/"+network, func(t *testing.T) {
+				leaf := &routeOnlyLeaseOutbound{f2Outbound: &f2Outbound{tag: "proxy"}, ipOnly: testCase.ipOnly}
+				resolver := &f2Resolver{addresses: testCase.resolved}
+				resolveRule := f2RouteOnlyResolveRule(t)
+				if !testCase.routeOnly {
+					resolveRule = f2ResolveRule(t, false)
+				}
+				// The rejecting rule runs BEFORE resolve, exactly as in the existing F2 admission
+				// tests: it cannot decide the domain flow, only a candidate offered for dialing.
+				router := f2Router(t, resolver, leaf.f2Outbound, f2RejectAddresses(t), resolveRule, f2RouteRule(t, "proxy"))
+				router.outbound = &stubOutboundManager{
+					byTag: map[string]adapter.Outbound{"proxy": leaf},
+					def:   leaf,
+				}
+
+				var err error
+				if network == N.NetworkTCP {
+					err = f2RouteConnection(router, &f2CountingConn{}, f2Metadata(network))
+				} else {
+					err = f2RoutePacketConnection(router, &plainPacketConn{}, f2Metadata(network))
+				}
+				if testCase.wantErr {
+					require.Error(t, err)
+					require.Zero(t, leaf.f2Outbound.receivedCount(), "a refused dial candidate list must fail closed")
+					return
+				}
+				require.NoError(t, err)
+				got := leaf.f2Outbound.only(t)
+				require.Equal(t, f2TargetName, got.Destination.Fqdn)
+				require.Equal(t, testCase.wantCandidates, got.DestinationAddresses)
+				require.Equal(t, testCase.routeOnly, got.DestinationAddressesRouteOnly)
+			})
+		}
+	}
+}
+
+func newRouteOnlyAdmissionLoadBalance(t *testing.T, router adapter.Router, options option.LoadBalanceOutboundOptions, members ...adapter.Outbound) adapter.Outbound {
+	t.Helper()
+	ctx := service.ContextWithPtr(context.Background(), urltest.NewHistoryStorage())
+	manager := &routeGroupManager{members: make(map[string]adapter.Outbound, len(members))}
+	tags := make([]string, 0, len(members))
+	for _, member := range members {
+		manager.members[member.Tag()] = member
+		tags = append(tags, member.Tag())
+	}
+	if len(options.Outbounds) == 0 {
+		options.Outbounds = tags
+	}
+	ctx = service.ContextWith[adapter.OutboundManager](ctx, manager)
+	created, err := group.NewLoadBalance(ctx, router, log.NewNOPFactory().NewLogger("loadbalance"), "lb", options)
+	require.NoError(t, err)
+	loadBalance, ok := created.(*group.LoadBalance)
+	require.True(t, ok)
+	require.NoError(t, loadBalance.Start(adapter.StartStateStart, &adapter.Scope{}))
+	t.Cleanup(func() { require.NoError(t, loadBalance.Close()) })
+	return created
+}
+
+// TestRouteOnlyFailoverAdmissionFollowsActualLeafCapability pins the B141 follow-up for
+// failover-owned flows. The group holds a real router implementing DialCandidateAdmitter.
+// Route-only candidates are admitted per actual attempt: a domain-capable primary whose
+// candidates are refused still hands off the FQDN; an IP-only primary fails closed when its
+// dial-eligible candidates are refused and receives only permitted candidates when mixed.
+func TestRouteOnlyFailoverAdmissionFollowsActualLeafCapability(t *testing.T) {
+	rejected := netip.MustParseAddr("10.9.8.7")
+	permitted := netip.MustParseAddr("203.0.113.9")
+	for _, testCase := range []struct {
+		name           string
+		ipOnly         bool
+		candidates     []netip.Addr
+		wantErr        bool
+		wantCandidates []netip.Addr
+	}{
+		{name: "domain-capable primary ignores refused candidates", ipOnly: false, candidates: []netip.Addr{rejected}},
+		{name: "IP-only primary fails closed on refused candidates", ipOnly: true, candidates: []netip.Addr{rejected}, wantErr: true},
+		{name: "IP-only primary receives only admitted candidate", ipOnly: true, candidates: []netip.Addr{rejected, permitted}, wantCandidates: []netip.Addr{permitted}},
+		{name: "IP-only primary receives admitted candidates", ipOnly: true, candidates: []netip.Addr{permitted}, wantCandidates: []netip.Addr{permitted}},
+	} {
+		t.Run(testCase.name, func(t *testing.T) {
+			primary := &routeOnlyCapableMember{
+				routeRecordingOutbound: newRouteRecordingOutbound("primary"),
+				ipOnly:                 testCase.ipOnly,
+			}
+			alternate := &routeOnlyCapableMember{
+				routeRecordingOutbound: newRouteRecordingOutbound("alternate"),
+				ipOnly:                 testCase.ipOnly,
+			}
+			router := f2Router(t, &f2Resolver{}, &f2Outbound{tag: "lb"},
+				f2RejectAddresses(t),
+				f2RouteRule(t, "lb"),
+			)
+			groupOutbound := newRouteOnlyAdmissionLoadBalance(t, router, option.LoadBalanceOutboundOptions{
+				Strategy: "round_robin",
+				Failover: true,
+			}, primary, alternate)
+			metadata := f2Metadata(N.NetworkTCP)
+			metadata.DestinationAddresses = append([]netip.Addr(nil), testCase.candidates...)
+			metadata.DestinationAddressesRouteOnly = true
+			metadata.RouteOutbound = "lb"
+
+			chain, owner, err := routeDialDecision(groupOutbound, &metadata, N.NetworkTCP)
+			require.NoError(t, err)
+			require.NotNil(t, owner)
+			require.Equal(t, "primary", chain[len(chain)-1].Tag())
+			finalizeRouteOnlyHandoff(owner, chain[len(chain)-1], &metadata)
+			require.Equal(t, testCase.candidates, metadata.DestinationAddresses,
+				"shared failover pool is not mutated by admission or preview")
+
+			parallel, ok := routeDialer(chain[len(chain)-1], owner, &metadata).(boxdialer.ParallelNetworkDialer)
+			require.True(t, ok)
+			conn, err := parallel.DialParallelNetwork(context.Background(), N.NetworkTCP, metadata.Destination,
+				metadata.DestinationAddresses, nil, nil, nil, 0)
+			if testCase.wantErr {
+				require.Error(t, err)
+				require.Zero(t, primary.dialCount(), "mandatory admission refusal fails closed with no dial")
+				require.Zero(t, alternate.dialCount())
+			} else {
+				require.NoError(t, err)
+				require.NotNil(t, conn)
+				require.NoError(t, conn.Close())
+				require.Len(t, primary.attempts, 1)
+				if testCase.ipOnly {
+					require.Equal(t, "parallel", primary.attempts[0].method)
+					require.Equal(t, testCase.wantCandidates, primary.attempts[0].destinationAddresses,
+						"only candidates admitted for this actual attempt reach its dialer")
+				} else {
+					require.Equal(t, "context", primary.attempts[0].method)
+					require.Equal(t, metadata.Destination, primary.attempts[0].destination)
+					require.Empty(t, primary.attempts[0].destinationAddresses)
+				}
+			}
+			require.Equal(t, testCase.candidates, metadata.DestinationAddresses,
+				"shared pool remains unchanged after per-attempt admission")
+			require.True(t, metadata.DestinationAddressesRouteOnly)
 		})
 	}
 }

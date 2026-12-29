@@ -1185,6 +1185,26 @@ func (g *LoadBalance) dialMember(ctx context.Context, member adapter.Outbound, m
 		return conn, leaf, err
 	}
 	options := adapter.FailoverDialOptionsFromContext(ctx)
+	// Admission is per actual attempt, after the leased-leaf capability decision above. A
+	// domain-capable leaf whose route-only list was cleared never reaches this block: no address is
+	// eligible to dial, so policy must not reject the flow for candidates that leaf will not use.
+	// Every candidate this attempt CAN pass to an IP-list dialer is admitted on a per-attempt
+	// metadata copy; the shared route-only pool remains untouched for the primary/alternate.
+	if len(options.DestinationAddresses) > 0 && metadata != nil {
+		if admitter, ok := g.router.(adapter.DialCandidateAdmitter); ok {
+			attemptMetadata := *metadata
+			attemptMetadata.DestinationAddresses = append(attemptMetadata.DestinationAddresses[:0:0], options.DestinationAddresses...)
+			flowOutbound := metadata.RouteOutbound
+			if flowOutbound == "" {
+				flowOutbound = g.Tag()
+			}
+			err = admitter.AdmitDialCandidates(ctx, &attemptMetadata, flowOutbound)
+			if err != nil {
+				return nil, leaf, err
+			}
+			options.DestinationAddresses = attemptMetadata.DestinationAddresses
+		}
+	}
 	// The per-flow dial configuration from `route_options` travels in the context, because a typed assertion on
 	// the failover shim's embedded `adapter.Outbound` hides the parallel surface, and this leaf call used to be
 	// where those four options died:

@@ -49,6 +49,13 @@ type FailoverDialOptions struct {
 	FallbackDelay time.Duration
 }
 
+// DialCandidateAdmitter is implemented by a router that can enforce route policy on the resolved
+// address candidates a failover attempt is actually about to dial. It is optional on Router so
+// minimal test/runtime implementations remain valid; production routing implements it.
+type DialCandidateAdmitter interface {
+	AdmitDialCandidates(ctx context.Context, metadata *InboundContext, flowOutbound string) error
+}
+
 // IsZero reports whether no option was supplied at all.
 func (o FailoverDialOptions) IsZero() bool {
 	return len(o.DestinationAddresses) == 0 && o.NetworkStrategy == nil && len(o.NetworkType) == 0 &&

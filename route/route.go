@@ -243,13 +243,6 @@ func (r *Router) routeConnection(ctx context.Context, conn net.Conn, metadata ad
 		metadata.RouteRule = selectedRule.String()
 	}
 	metadata.RouteOutbound = selectedOutbound.Tag()
-	// The dial candidates were published by a resolve action and are about to become network
-	// operations. Judge each of them against THIS flow's selected outbound first: a candidate the
-	// policy would send elsewhere, or refuse, must never reach the dialer (F-2). A refusal here
-	// leaves nothing to dial, so it fails closed rather than falling back to the destination.
-	if candidateErr := r.admitDialCandidates(ctx, &metadata, selectedOutbound.Tag()); candidateErr != nil {
-		return candidateErr
-	}
 	// Resolve the class BEFORE the chain is published.
 	//
 	// Ordering is the contract: trackers and the connection manager are handed this metadata
@@ -287,6 +280,14 @@ func (r *Router) routeConnection(ctx context.Context, conn net.Conn, metadata ad
 	finalizeRouteOnlyHandoff(dialOwner, outbound, &metadata)
 	metadata.TrafficClass = resolveTrafficClass(chain, r.trafficClassPolicies)
 	metadata.OutboundChain = chain
+	if dialOwner == nil {
+		// Non-failover: the final leased leaf has already discarded route-only candidates it will
+		// not dial. Admit exactly what remains dial-eligible, after finalization (F-2 mandatory
+		// policy check); a domain-capable leaf whose list was cleared therefore hands off the FQDN.
+		if candidateErr := r.admitDialCandidates(ctx, &metadata, selectedOutbound.Tag()); candidateErr != nil {
+			return candidateErr
+		}
+	}
 	// Before the trackers and before the connection manager: a flow through an on-demand tunnel is
 	// what makes that tunnel "active" for the device-pause verdict, and this is where its payload is
 	// both visible and attributable. See route/traffic_activity.go.
@@ -565,12 +566,6 @@ func (r *Router) routePacketConnection(ctx context.Context, conn N.PacketConn, m
 		metadata.RouteRule = selectedRule.String()
 	}
 	metadata.RouteOutbound = selectedOutbound.Tag()
-	// Same arbitration as the stream path, and it covers BOTH packet dial sites at once: the
-	// connected one (NewPacketConnection -> DialSerialNetwork) and the listening one
-	// (NewPacketConnection -> ListenSerialNetworkPacket) consume the same candidate list.
-	if candidateErr := r.admitDialCandidates(ctx, &metadata, selectedOutbound.Tag()); candidateErr != nil {
-		return candidateErr
-	}
 	// Resolve the class BEFORE the chain is published.
 	//
 	// Ordering is the contract: trackers and the connection manager are handed this metadata
@@ -602,6 +597,12 @@ func (r *Router) routePacketConnection(ctx context.Context, conn N.PacketConn, m
 	applyRouteOnlyDestinationAddresses(outbound, &metadata)
 	metadata.TrafficClass = resolveTrafficClass(chain, r.trafficClassPolicies)
 	metadata.OutboundChain = chain
+	// Mandatory policy admission runs on the actual leased leaf's final dial-eligible list. A
+	// domain-capable leaf whose route-only candidates were cleared no longer rejects the flow for
+	// addresses it will not dial; retained IP candidates still fail closed when policy refuses.
+	if candidateErr := r.admitDialCandidates(ctx, &metadata, selectedOutbound.Tag()); candidateErr != nil {
+		return candidateErr
+	}
 	// A packet session is authorised once, from its session destination. Some
 	// transports (notably the non-connect forms of UoT v1 and v2) then carry a
 	// DIFFERENT destination on every datagram, so the session decision does not
