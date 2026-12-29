@@ -189,12 +189,14 @@ func pingFrame() []byte {
 	return frame.Bytes()
 }
 
-// TestH2TunnelCloseWithUnreadBodyIsBoundedBehindABlockedWriter verifies the fixed behavior.
+// TestH2TunnelCloseWithUnreadBodyIsBoundedBehindABlockedWriter verifies profile-dependent behavior.
 //
 // The peer sends unread DATA and stops reading while an upload occupies the HTTP/2 writer.
-// With the reviewed x/net fork, response-body Close returns within one second without closing
-// the shared ClientConn; once the peer resumes, the blocked write can finish. This replaces the
-// old characterization that expected Close to remain blocked behind the writer.
+// On pre-1.27 Go or when the shipped profiles request http2legacy, the reviewed x/net fork
+// returns response-body Close within one second without closing the shared ClientConn; once the
+// peer resumes, the blocked write can finish. Go 1.27 without http2legacy selects the unpatched
+// stdlib wrapper, so that profile retains the old characterization that Close stays blocked until
+// the peer resumes. Both profiles still require the shared socket to remain open during the stall.
 func TestH2TunnelCloseWithUnreadBodyIsBoundedBehindABlockedWriter(t *testing.T) {
 	t.Parallel()
 
@@ -266,11 +268,21 @@ func TestH2TunnelCloseWithUnreadBodyIsBoundedBehindABlockedWriter(t *testing.T) 
 	closeDone := make(chan error, 1)
 	go func() { closeDone <- streamConn.Close() }()
 
-	select {
-	case closeErr := <-closeDone:
-		require.NoError(t, closeErr)
-	case <-time.After(time.Second):
-		t.Fatal("Close did not return promptly with unread payload and a write-blocked peer; the unread-credit path is still waiting on cc.wmu")
+	if m15UnreadCloseBounded {
+		select {
+		case closeErr := <-closeDone:
+			require.NoError(t, closeErr)
+		case <-time.After(time.Second):
+			t.Fatal("Close did not return promptly with unread payload and a write-blocked peer; the unread-credit path is still waiting on cc.wmu")
+		}
+	} else {
+		select {
+		case closeErr := <-closeDone:
+			require.NoError(t, closeErr)
+			t.Fatal("Close returned under go1.27 without http2legacy while the peer was stalled with unread bytes; the default profile is expected to use the unpatched stdlib wrapper")
+		case <-time.After(time.Second):
+			// Expected for the unpatched default profile: Close waits on cc.wmu until the peer resumes.
+		}
 	}
 
 	// Bounded Close must not have been bought by closing the shared ClientConn/socket underneath
@@ -284,6 +296,14 @@ func TestH2TunnelCloseWithUnreadBodyIsBoundedBehindABlockedWriter(t *testing.T) 
 	// Release the peer: the parked request write returns an error, and the consumed x/net worker
 	// can perform its normal fatal cleanup. The tunnel wrapper reports this as net.ErrClosed.
 	_ = fakeConn.Close()
+	if !m15UnreadCloseBounded {
+		select {
+		case closeErr := <-closeDone:
+			require.NoError(t, closeErr)
+		case <-time.After(5 * time.Second):
+			t.Fatal("Close did not return after the peer released cc.wmu under the unpatched default profile")
+		}
+	}
 	select {
 	case writeErr := <-writeDone:
 		require.Error(t, writeErr)
