@@ -447,7 +447,7 @@ replace github.com/sagernet/wireguard-go => github.com/Piggy-Cat-bit-shadow/wire
 // through its own kqueue + recvmsg_x loop and never calls BatchRead/BatchWrite; those four arrays
 // are now built on first use (33,280 B at the NE MTU of 4064). The system and mixed stacks still
 // call them, so the machinery stays - only the eager allocation goes.
-replace github.com/sagernet/sing-tun => github.com/Piggy-Cat-bit-shadow/sing-tun v0.9.7-0.20261228173315-19b27f0944f1
+replace github.com/sagernet/sing-tun => github.com/Piggy-Cat-bit-shadow/sing-tun v0.9.7-0.20261229125027-43645edd2cf3
 
 // Fork: github.com/Piggy-Cat-bit-shadow/sing-usbip (a fork of SagerNet/sing-usbip)
 replace github.com/sagernet/sing-usbip => github.com/Piggy-Cat-bit-shadow/sing-usbip v0.0.0-20261229113928-45cf17b55ae5
