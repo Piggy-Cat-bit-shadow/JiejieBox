@@ -205,6 +205,13 @@
 - **保留PENDING**：`3e42429777ff` concurrent auto-redirect judge限制未应用（current judgeFlowServer每请求unbounded goroutine，无semaphore/worker pool）；其余历史-only未审继续保留。
 - **计数：UP-01 793 = PENDING186 / COVERED536 / NEEDS_CANDIDATE30 / NA31 / DEFERRED6 / REDESIGN1 / PARTIAL3。** HD/PT/B324/B325/ss2-46f0冲突不变；full UP/final OPEN，无设备/Release。
 
+### 1.26 Round107 historical-only JiejieBox增量核销（16 COVERED；4新保留；余52未审）
+
+- 只读报告 `r3/RECONCILE-JJB-R107-r227.md/json`与`...r247.md/json`；r227审10全COVERED，r247审10(6COVERED/4PENDING)，无重叠。
+- **16条→COVERED/TRIAGE_COVERED__CURRENT_SOURCE_EVIDENCE**：TUN TCP/NAT/rp_filter、WireGuard resume/rebind、revert rp_filter、simplify OpenVPN/WG interface、Android hotspot auto-redirect、OpenVZ default iface由更新有效依赖fork；authenticated user propagation、OpenVPN user routing、source-address identity、index allocation out constructors当前source/tests/pins；AnyTLS新fork、三条Add go TUN stack当前sing-tun Go stack/test、两条min_streams/h2mux bounds当前fork。
+- **保留PENDING**：gVisor fallback当前故意fail-closed需owner disposition；unify HTTP/2 client mgmt当前http2client无消费者；async DNS callbacks/native collections缺映射；IKEv2 endpoints/API另一旧别名缺当前符号。余52条historical-only未审。
+- **计数：UP-01 793 = PENDING170 / COVERED552 / NEEDS_CANDIDATE30 / NA31 / DEFERRED6 / REDESIGN1 / PARTIAL3。** HD/PT/B324/B325/ss2-46f0冲突不变；full UP/final OPEN，无设备/Release。
+
 ## 2. 历史清理快照与当前 R3 现场
 
 ### 2.0 R3 WP-00 当前现场（唯一有效的当前接续快照）
