@@ -562,3 +562,245 @@ func TestSniffWireGuardUTPGuardAndOrdering(t *testing.T) {
 		"shape; WireGuard-first ordering is retained as defense in depth; nonzero connection ids " +
 		"remain BitTorrent")
 }
+
+// TestSniffWireGuardHybridHandshakeShapes covers the canonical PQ handshake shapes. The retry bit
+// is the most significant bit of the little-endian type word, which is bit 7 of wire byte 3.
+func TestSniffWireGuardHybridHandshakeShapes(t *testing.T) {
+	t.Parallel()
+
+	hybridInitiationRetry := wireGuardMessage(1, 1348)
+	hybridInitiationRetry[3] = 0x80
+	hybridResponseRetry := wireGuardMessage(2, 1196)
+	hybridResponseRetry[3] = 0x80
+
+	cases := []struct {
+		name   string
+		packet []byte
+	}{
+		{"hybrid initiation", wireGuardMessage(1, 1348)},
+		{"hybrid initiation with retry bit", hybridInitiationRetry},
+		{"hybrid response", wireGuardMessage(2, 1196)},
+		{"hybrid response with retry bit", hybridResponseRetry},
+	}
+	for _, testCase := range cases {
+		t.Run(testCase.name, func(t *testing.T) {
+			t.Parallel()
+			var metadata adapter.InboundContext
+			require.NoError(t, sniff.WireGuard(context.Background(), &metadata, testCase.packet))
+			require.Equal(t, C.ProtocolWireGuard, metadata.Protocol)
+		})
+	}
+}
+
+// TestSniffWireGuardRejectsInvalidHybridHandshakeShapes keeps the hybrid relaxation confined to
+// the retry bit: reserved bytes 1 and 2 and every non-retry bit of byte 3 must remain zero, only
+// the two hybrid sizes may use the retry bit, and adjacent lengths remain invalid.
+func TestSniffWireGuardRejectsInvalidHybridHandshakeShapes(t *testing.T) {
+	t.Parallel()
+
+	withByte := func(messageType byte, length int, index int, value byte) []byte {
+		packet := wireGuardMessage(messageType, length)
+		packet[index] = value
+		return packet
+	}
+	cases := []struct {
+		name   string
+		packet []byte
+	}{
+		{"hybrid initiation reserved byte 1", withByte(1, 1348, 1, 0x01)},
+		{"hybrid initiation reserved byte 2", withByte(1, 1348, 2, 0x01)},
+		{"hybrid initiation non-retry bit 6", withByte(1, 1348, 3, 0x40)},
+		{"hybrid initiation non-retry bit 0", withByte(1, 1348, 3, 0x01)},
+		{"hybrid initiation retry with non-retry bits", withByte(1, 1348, 3, 0xc0)},
+		{"hybrid response reserved byte 1", withByte(2, 1196, 1, 0x01)},
+		{"hybrid response reserved byte 2", withByte(2, 1196, 2, 0x01)},
+		{"hybrid response non-retry bit 6", withByte(2, 1196, 3, 0x40)},
+		{"hybrid response non-retry bit 0", withByte(2, 1196, 3, 0x01)},
+		{"hybrid response retry with non-retry bits", withByte(2, 1196, 3, 0xff)},
+		{"classic initiation retry bit", withByte(1, 148, 3, 0x80)},
+		{"classic response retry bit", withByte(2, 92, 3, 0x80)},
+		{"hybrid initiation one short", wireGuardMessage(1, 1347)},
+		{"hybrid initiation one long", wireGuardMessage(1, 1349)},
+		{"hybrid initiation retry one short", withByte(1, 1347, 3, 0x80)},
+		{"hybrid initiation retry one long", withByte(1, 1349, 3, 0x80)},
+		{"hybrid response one short", wireGuardMessage(2, 1195)},
+		{"hybrid response one long", wireGuardMessage(2, 1197)},
+		{"hybrid response retry one short", withByte(2, 1195, 3, 0x80)},
+		{"hybrid response retry one long", withByte(2, 1197, 3, 0x80)},
+		{"response type at hybrid initiation length", wireGuardMessage(2, 1348)},
+		{"response type with retry at hybrid initiation length", withByte(2, 1348, 3, 0x80)},
+		{"initiation type at hybrid response length", wireGuardMessage(1, 1196)},
+		{"initiation type with retry at hybrid response length", withByte(1, 1196, 3, 0x80)},
+		{"cookie type at hybrid initiation length", wireGuardMessage(3, 1348)},
+		{"cookie type at hybrid response length", wireGuardMessage(3, 1196)},
+	}
+	for _, testCase := range cases {
+		t.Run(testCase.name, func(t *testing.T) {
+			t.Parallel()
+			var metadata adapter.InboundContext
+			err := sniff.WireGuard(context.Background(), &metadata, testCase.packet)
+			require.ErrorIs(t, err, os.ErrInvalid)
+			require.Empty(t, metadata.Protocol)
+		})
+	}
+}
+
+// TestSniffWireGuardRelayedShapes covers Tailscale's GENEVE peer relay for transport and both
+// classic and hybrid handshake messages. The relay is unwrapped before the inner WireGuard shape
+// is validated.
+func TestSniffWireGuardRelayedShapes(t *testing.T) {
+	t.Parallel()
+
+	const geneveProtocolWireGuardTest = 0x7A12
+	relay := func(packet []byte) []byte {
+		return tailscaleRelayMessage(packet, geneveProtocolWireGuardTest, 0)
+	}
+	hybridInitiationRetry := wireGuardMessage(1, 1348)
+	hybridInitiationRetry[3] = 0x80
+	hybridResponseRetry := wireGuardMessage(2, 1196)
+	hybridResponseRetry[3] = 0x80
+
+	cases := []struct {
+		name   string
+		packet []byte
+	}{
+		{"relayed transport at floor", relay(wireGuardMessage(4, 32))},
+		{"relayed transport with payload", relay(wireGuardMessage(4, 1420))},
+		{"relayed classic initiation", relay(wireGuardMessage(1, 148))},
+		{"relayed classic response", relay(wireGuardMessage(2, 92))},
+		{"relayed cookie reply", relay(wireGuardMessage(3, 64))},
+		{"relayed hybrid initiation", relay(wireGuardMessage(1, 1348))},
+		{"relayed hybrid initiation with retry bit", relay(hybridInitiationRetry)},
+		{"relayed hybrid response", relay(wireGuardMessage(2, 1196))},
+		{"relayed hybrid response with retry bit", relay(hybridResponseRetry)},
+	}
+	for _, testCase := range cases {
+		t.Run(testCase.name, func(t *testing.T) {
+			t.Parallel()
+			var metadata adapter.InboundContext
+			require.NoError(t, sniff.WireGuard(context.Background(), &metadata, testCase.packet))
+			require.Equal(t, C.ProtocolWireGuard, metadata.Protocol)
+		})
+	}
+}
+
+// TestSniffWireGuardRejectsMalformedRelays covers each GENEVE relay header constraint and invalid
+// inner payloads. A header that fails validation is not stripped, so the whole packet must also
+// fail the plain WireGuard check.
+func TestSniffWireGuardRejectsMalformedRelays(t *testing.T) {
+	t.Parallel()
+
+	const (
+		geneveProtocolWireGuardTest = 0x7A12
+		geneveProtocolDiscoTest     = 0x7A11
+	)
+	relay := func(packet []byte) []byte {
+		return tailscaleRelayMessage(packet, geneveProtocolWireGuardTest, 0)
+	}
+	cases := []struct {
+		name   string
+		packet func() []byte
+	}{
+		{"wrong protocol around transport", func() []byte {
+			return tailscaleRelayMessage(wireGuardMessage(4, 32), geneveProtocolDiscoTest, 0)
+		}},
+		{"wrong protocol around initiation", func() []byte {
+			return tailscaleRelayMessage(wireGuardMessage(1, 148), geneveProtocolDiscoTest, 0)
+		}},
+		{"control flag is not allowed for WireGuard", func() []byte {
+			return tailscaleRelayMessage(wireGuardMessage(4, 32), geneveProtocolWireGuardTest, 0x80)
+		}},
+		{"other nonzero flag", func() []byte {
+			return tailscaleRelayMessage(wireGuardMessage(1, 148), geneveProtocolWireGuardTest, 0x01)
+		}},
+		{"nonzero version", func() []byte {
+			packet := relay(wireGuardMessage(4, 32))
+			packet[0] = 1
+			return packet
+		}},
+		{"nonzero relay reserved byte", func() []byte {
+			packet := relay(wireGuardMessage(4, 32))
+			packet[7] = 1
+			return packet
+		}},
+		{"truncated relay header", func() []byte {
+			return relay(wireGuardMessage(4, 32))[:7]
+		}},
+		{"relay header only", func() []byte {
+			return relay(nil)
+		}},
+		{"inner transport one byte short", func() []byte {
+			return relay(wireGuardMessage(4, 31))
+		}},
+		{"inner transport all zero", func() []byte {
+			return relay(make([]byte, 32))
+		}},
+		{"inner unknown type", func() []byte {
+			return relay(wireGuardMessage(99, 148))
+		}},
+		{"inner invalid hybrid initiation length", func() []byte {
+			return relay(wireGuardMessage(1, 1349))
+		}},
+		{"inner invalid hybrid response reserved byte", func() []byte {
+			packet := wireGuardMessage(2, 1196)
+			packet[3] = 0x40
+			return relay(packet)
+		}},
+	}
+	for _, testCase := range cases {
+		t.Run(testCase.name, func(t *testing.T) {
+			t.Parallel()
+			var metadata adapter.InboundContext
+			err := sniff.WireGuard(context.Background(), &metadata, testCase.packet())
+			require.ErrorIs(t, err, os.ErrInvalid)
+			require.Empty(t, metadata.Protocol)
+		})
+	}
+}
+
+// TestSniffWireGuardHybridUTPFirstAndBitTorrentControl places UTP ahead of WireGuard to prove the
+// hybrid initiations rely on the existing UTP guard and that ordinary nonzero-connection-id uTP
+// packets still reach BitTorrent classification.
+func TestSniffWireGuardHybridUTPFirstAndBitTorrentControl(t *testing.T) {
+	t.Parallel()
+
+	hybridInitiationRetry := wireGuardMessage(1, 1348)
+	hybridInitiationRetry[3] = 0x80
+	relayedHybridInitiation := tailscaleRelayMessage(wireGuardMessage(1, 1348), 0x7A12, 0)
+
+	for _, testCase := range []struct {
+		name   string
+		packet []byte
+	}{
+		{"hybrid initiation", wireGuardMessage(1, 1348)},
+		{"hybrid initiation with retry bit", hybridInitiationRetry},
+		{"relayed hybrid initiation", relayedHybridInitiation},
+	} {
+		t.Run(testCase.name, func(t *testing.T) {
+			t.Parallel()
+			var utpMetadata adapter.InboundContext
+			require.ErrorIs(t, sniff.UTP(context.Background(), &utpMetadata, testCase.packet), os.ErrInvalid)
+			require.Empty(t, utpMetadata.Protocol)
+
+			var metadata adapter.InboundContext
+			require.NoError(t, sniff.PeekPacket(
+				context.Background(), &metadata, testCase.packet,
+				sniff.UTP, sniff.WireGuard, sniff.UDPTracker,
+			))
+			require.Equal(t, C.ProtocolWireGuard, metadata.Protocol)
+		})
+	}
+
+	ordinaryBitTorrent := wireGuardMessage(1, 148)
+	ordinaryBitTorrent[3] = 0x41 // nonzero uTP connection id (0x0041)
+	var wireGuardMetadata adapter.InboundContext
+	require.ErrorIs(t, sniff.WireGuard(context.Background(), &wireGuardMetadata, ordinaryBitTorrent), os.ErrInvalid)
+	require.Empty(t, wireGuardMetadata.Protocol)
+
+	var metadata adapter.InboundContext
+	require.NoError(t, sniff.PeekPacket(
+		context.Background(), &metadata, ordinaryBitTorrent,
+		sniff.UTP, sniff.WireGuard, sniff.UDPTracker,
+	))
+	require.Equal(t, C.ProtocolBitTorrent, metadata.Protocol)
+}

@@ -2,6 +2,7 @@ package sniff
 
 import (
 	"context"
+	"encoding/binary"
 	"os"
 
 	"github.com/sagernet/sing-box/adapter"
@@ -20,20 +21,28 @@ const (
 	wireGuardMessageTypeCookieReply  = 3
 	wireGuardMessageTypeTransport    = 4
 	wireGuardHandshakeInitiationSize = 148
+	wireGuardHybridResponseSize      = 1196
 	wireGuardHandshakeResponseSize   = 92
 	wireGuardCookieReplySize         = 64
 	wireGuardTransportMinSize        = 32
 )
 
-// WireGuard detects a plain WireGuard message from its header alone.
+// WireGuard detects a WireGuard message, including one inside a Tailscale peer relay, from its
+// header alone.
 //
 // This sniffer exists to stop a concrete false positive, not to fingerprint WireGuard traffic.
-// A classic handshake initiation begins 01 00 00 00 and is 148 bytes long (the hybrid initiation
-// is 1348 bytes, optionally carrying the handshake retry bit). uTP's weak heuristic reads version
-// 1 / type 0 and an empty extension chain from the same prefix and could claim such a packet for
-// BitTorrent. UTP now carries the canonical WireGuard initiation-shape guard (constants in
-// bittorrent.go), so it rejects those prefixes too; this structural sniffer remains ahead of UTP
-// in defaultPacketSniffers as defense in depth and to name the protocol explicitly.
+// A classic handshake initiation begins 01 00 00 00 and is 148 bytes long; a hybrid initiation
+// uses the 1348-byte PQ handshake (optionally carrying the handshake retry bit), and a hybrid
+// response uses the corresponding 1196-byte shape. uTP's weak heuristic reads version 1 / type 0
+// and an empty extension chain from the same prefix and could claim such a packet for BitTorrent.
+// UTP carries its own canonical WireGuard initiation-shape guard (constants in bittorrent.go), so
+// it rejects those prefixes too; this structural sniffer remains ahead of UTP in
+// defaultPacketSniffers as defense in depth and to name the protocol explicitly.
+//
+// Tailscale peers may carry WireGuard in a GENEVE relay packet. The canonical
+// unwrapTailscalePeerRelay validates the eight-byte relay header and leaves all inner WireGuard
+// checks below to run on the payload. A GENEVE packet not carrying a valid relay header is still
+// examined only as a plain WireGuard datagram, as in the canonical implementation.
 //
 // The check is deliberately structural and cannot be otherwise: WireGuard payloads are encrypted
 // and authenticated, so there is no magic value, no plaintext field and no length-independent
@@ -41,53 +50,60 @@ const (
 // about the header, and the reserved bytes are the only part of that header with no degrees of
 // freedom to guess at.
 //
+// Only the hybrid sizes permit the handshake retry bit in the most significant bit of the
+// little-endian type word. All other bits of that word must still equal the message type, so the
+// reserved bytes 1 and 2 and every non-retry bit of byte 3 remain strictly zero. Classic, cookie
+// and transport messages require the full type word to match, preserving B327's stricter reserved
+// byte checks.
+//
+// B327 accepted direct transport outside a Tailscale relay; canonical only accepts relayed
+// transport. Direct transport is intentionally retained here as a strict superset (no accepted
+// B327 behavior is removed), while relayed transport and both hybrid handshake shapes are added.
+//
 // A 148-byte uTP ST_DATA packet with a non-zero connection id remains BitTorrent: its first four
 // bytes are not the initiation type plus mandatory zero reserved field, the uTP guard does not
 // apply, and this parser rejects it on the reserved bytes. The formerly ambiguous zero-connection-
 // id shape is intentionally settled by the canonical uTP guard in favor of the WireGuard reading,
 // and keeping this parser first preserves the stronger structural classification as well.
 func WireGuard(_ context.Context, metadata *adapter.InboundContext, packet []byte) error {
-	// Four bytes are needed even to name the type; a shorter datagram cannot be WireGuard, and
-	// indexing packet[1:4] below would panic on it.
-	if len(packet) < 4 {
+	packet, _ = unwrapTailscalePeerRelay(packet, geneveProtocolWireGuard)
+	if !isWireGuardTransport(packet) && !isWireGuardHandshake(packet) {
 		return os.ErrInvalid
 	}
-
-	// The reserved bytes are checked before the type so that a coincidental type byte in payload
-	// data is rejected here rather than after a length comparison. They are always zero on the
-	// wire and are what a sender cannot vary: they turn a 1-in-256 first-byte match into a
-	// 1-in-2^32 one, which is the property that keeps type 4 from swallowing unrelated datagrams.
-	if packet[1] != 0 || packet[2] != 0 || packet[3] != 0 {
-		return os.ErrInvalid
-	}
-
-	// Each type is matched against its exact length. Type 1 is the length that matters for the
-	// uTP bug, but accepting it while leaving 2, 3 and 4 to fall through would let a handshake
-	// response or a cookie reply be claimed by whatever weak sniffer runs next, which is the same
-	// bug one message later.
-	switch packet[0] {
-	case wireGuardMessageTypeInitiation:
-		if len(packet) != wireGuardHandshakeInitiationSize {
-			return os.ErrInvalid
-		}
-	case wireGuardMessageTypeResponse:
-		if len(packet) != wireGuardHandshakeResponseSize {
-			return os.ErrInvalid
-		}
-	case wireGuardMessageTypeCookieReply:
-		if len(packet) != wireGuardCookieReplySize {
-			return os.ErrInvalid
-		}
-	case wireGuardMessageTypeTransport:
-		// Transport data is padded to a 16-byte boundary on the wire, but padding is a property
-		// of a sender, not of the frame, so it is not asserted here. Only the floor is structural.
-		if len(packet) < wireGuardTransportMinSize {
-			return os.ErrInvalid
-		}
-	default:
-		return os.ErrInvalid
-	}
-
 	metadata.Protocol = C.ProtocolWireGuard
 	return nil
+}
+
+// isWireGuardHandshake recognizes the fixed-size handshake messages. Each type is matched
+// against its exact length. Type 1 is the length that matters for the uTP bug, but leaving 2, 3
+// or 4 to fall through would let a handshake response or cookie reply be claimed by whatever weak
+// sniffer runs next, which is the same bug one message later.
+//
+// The hybrid sizes accept the handshake retry bit (bit 31, wire byte 3 bit 7) and otherwise
+// require the exact type word, which keeps the reserved bytes zero. Classic sizes require the
+// exact word, so they do not accept the retry bit.
+func isWireGuardHandshake(packet []byte) bool {
+	switch len(packet) {
+	case wireGuardHandshakeInitiationSize:
+		return binary.LittleEndian.Uint32(packet) == wireGuardMessageTypeInitiation
+	case wireGuardHybridInitiationSize:
+		return binary.LittleEndian.Uint32(packet)&^wireGuardHandshakeRetryMask == wireGuardMessageTypeInitiation
+	case wireGuardHandshakeResponseSize:
+		return binary.LittleEndian.Uint32(packet) == wireGuardMessageTypeResponse
+	case wireGuardHybridResponseSize:
+		return binary.LittleEndian.Uint32(packet)&^wireGuardHandshakeRetryMask == wireGuardMessageTypeResponse
+	case wireGuardCookieReplySize:
+		return binary.LittleEndian.Uint32(packet) == wireGuardMessageTypeCookieReply
+	default:
+		return false
+	}
+}
+
+// isWireGuardTransport matches the full little-endian type word, including its zero reserved
+// bytes, so a coincidental first-byte match is not enough. Transport data is padded to a 16-byte
+// boundary on the wire, but padding is a property of a sender, not of the frame, so only the
+// structural floor is asserted. Direct and Tailscale-relayed transport are both accepted here.
+func isWireGuardTransport(packet []byte) bool {
+	return len(packet) >= wireGuardTransportMinSize &&
+		binary.LittleEndian.Uint32(packet) == wireGuardMessageTypeTransport
 }
