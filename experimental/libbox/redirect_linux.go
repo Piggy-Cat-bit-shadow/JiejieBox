@@ -290,19 +290,57 @@ type judgeFlowServer struct {
 	conn        net.Conn
 	handler     tun.AutoRedirectHandler
 	writeAccess sync.Mutex
+	judgeSlots  chan struct{}
+	closeOnce   sync.Once
+	closeErr    error
+	closed      chan struct{}
+	workers     sync.WaitGroup
+	done        chan struct{}
 }
+
+const autoRedirectJudgeConcurrency = 8
 
 func newJudgeFlowServer(conn net.Conn, handler tun.AutoRedirectHandler) *judgeFlowServer {
 	server := &judgeFlowServer{
-		conn:    conn,
-		handler: handler,
+		conn:       conn,
+		handler:    handler,
+		judgeSlots: make(chan struct{}, autoRedirectJudgeConcurrency),
+		closed:     make(chan struct{}),
+		done:       make(chan struct{}),
 	}
-	go server.loopRead()
+	go func() {
+		server.loopRead()
+		server.workers.Wait()
+		close(server.done)
+	}()
 	return server
 }
 
 func (s *judgeFlowServer) Close() error {
-	return s.conn.Close()
+	s.closeOnce.Do(func() {
+		close(s.closed)
+		s.closeErr = s.conn.Close()
+	})
+	return s.closeErr
+}
+
+func (s *judgeFlowServer) acquireJudgeSlot() bool {
+	select {
+	case s.judgeSlots <- struct{}{}:
+		select {
+		case <-s.closed:
+			<-s.judgeSlots
+			return false
+		default:
+			return true
+		}
+	case <-s.closed:
+		return false
+	}
+}
+
+func (s *judgeFlowServer) releaseJudgeSlot() {
+	<-s.judgeSlots
 }
 
 func (s *judgeFlowServer) loopRead() {
@@ -310,7 +348,7 @@ func (s *judgeFlowServer) loopRead() {
 	for {
 		_, err := io.ReadFull(s.conn, header[:])
 		if err != nil {
-			_ = s.conn.Close()
+			_ = s.Close()
 			return
 		}
 		requestID := binary.BigEndian.Uint64(header[0:8])
@@ -332,7 +370,7 @@ func (s *judgeFlowServer) loopRead() {
 		destination := netip.AddrPortFrom(destinationAddr, binary.BigEndian.Uint16(header[44:46]))
 		packetLen := binary.BigEndian.Uint32(header[46:50])
 		if packetLen > judgeFlowMaxPacketSize {
-			_ = s.conn.Close()
+			_ = s.Close()
 			return
 		}
 		var firstPacket []byte
@@ -340,11 +378,27 @@ func (s *judgeFlowServer) loopRead() {
 			firstPacket = make([]byte, packetLen)
 			_, err = io.ReadFull(s.conn, firstPacket)
 			if err != nil {
-				_ = s.conn.Close()
+				_ = s.Close()
 				return
 			}
 		}
-		go s.handleRequest(requestID, network, source, destination, firstPacket)
+		// Each JudgeFlow call is a synchronous transaction into the app's
+		// binder pool. Bound active calls; the reader waits here when all slots
+		// are occupied, which also stops spawning an unbounded waiter count.
+		if !s.acquireJudgeSlot() {
+			return
+		}
+		s.workers.Add(1)
+		go func(requestID uint64, network uint8, source netip.AddrPort, destination netip.AddrPort, firstPacket []byte) {
+			defer s.workers.Done()
+			defer s.releaseJudgeSlot()
+			select {
+			case <-s.closed:
+				return
+			default:
+			}
+			s.handleRequest(requestID, network, source, destination, firstPacket)
+		}(requestID, network, source, destination, firstPacket)
 	}
 }
 
@@ -357,7 +411,7 @@ func (s *judgeFlowServer) handleRequest(requestID uint64, network uint8, source 
 	_, err := s.conn.Write(response[:])
 	s.writeAccess.Unlock()
 	if err != nil {
-		_ = s.conn.Close()
+		_ = s.Close()
 	}
 }
 
@@ -369,14 +423,19 @@ type judgeFlowClient struct {
 	closed        bool
 	closeErr      error
 	nextID        atomic.Uint64
+	done          chan struct{}
 }
 
 func newJudgeFlowClient(conn net.Conn) *judgeFlowClient {
 	client := &judgeFlowClient{
 		conn:    conn,
 		pending: make(map[uint64]chan tun.FlowAction),
+		done:    make(chan struct{}),
 	}
-	go client.loopRead()
+	go func() {
+		client.loopRead()
+		close(client.done)
+	}()
 	return client
 }
 

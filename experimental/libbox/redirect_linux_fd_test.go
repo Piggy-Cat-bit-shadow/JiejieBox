@@ -12,6 +12,8 @@ import (
 	"encoding/binary"
 	"net"
 	"net/netip"
+	"sync"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -159,5 +161,151 @@ func TestJudgeFlowFDServerRejectsOversizedPacketLength(t *testing.T) {
 	case <-called:
 		t.Fatal("an oversized frame reached the handler")
 	default:
+	}
+}
+
+func TestJudgeFlowFDLimitsConcurrentHandlerCallsAndQueuedRequestsProgress(t *testing.T) {
+	serverConn, clientConn := net.Pipe()
+	started := make(chan struct{}, autoRedirectJudgeConcurrency+2)
+	release := make(chan struct{})
+	var releaseOnce sync.Once
+	releaseAll := func() {
+		releaseOnce.Do(func() { close(release) })
+	}
+	var active atomic.Int32
+	handler := &judgeFlowFDTestHandler{judge: func(uint8, netip.AddrPort, netip.AddrPort, []byte) tun.FlowVerdict {
+		active.Add(1)
+		defer active.Add(-1)
+		started <- struct{}{}
+		<-release
+		return tun.FlowVerdict{Action: tun.ActionAccept}
+	}}
+	server := newJudgeFlowServer(serverConn, handler)
+	client := newJudgeFlowClient(clientConn)
+	t.Cleanup(func() {
+		releaseAll()
+		_ = client.Close()
+		_ = server.Close()
+		select {
+		case <-server.done:
+		case <-time.After(5 * time.Second):
+		}
+	})
+
+	const totalRequests = autoRedirectJudgeConcurrency + 2
+	results := make(chan error, totalRequests)
+	for i := range totalRequests {
+		go func(i int) {
+			_, err := client.JudgeFlow(
+				6,
+				netip.AddrPortFrom(netip.AddrFrom4([4]byte{192, 0, 2, 1}), uint16(3000+i)),
+				netip.MustParseAddrPort("198.51.100.1:443"),
+				nil,
+			)
+			results <- err
+		}(i)
+	}
+	for i := range autoRedirectJudgeConcurrency {
+		select {
+		case <-started:
+		case <-time.After(5 * time.Second):
+			t.Fatalf("only %d of %d judge handlers started", i, autoRedirectJudgeConcurrency)
+		}
+	}
+	select {
+	case <-started:
+		t.Fatal("more judge handlers started than the configured concurrency")
+	case <-time.After(150 * time.Millisecond):
+	}
+	require.Equal(t, int32(autoRedirectJudgeConcurrency), active.Load(),
+		"active JudgeFlow calls must not exceed the fixed bound")
+
+	releaseAll()
+	for range totalRequests {
+		select {
+		case err := <-results:
+			require.NoError(t, err, "queued requests must eventually proceed after slots are released")
+		case <-time.After(5 * time.Second):
+			t.Fatal("a queued judge request did not complete")
+		}
+	}
+	require.NoError(t, client.Close())
+	require.NoError(t, server.Close())
+	select {
+	case <-server.done:
+	case <-time.After(5 * time.Second):
+		t.Fatal("judge server workers did not exit after all requests completed")
+	}
+}
+
+func TestJudgeFlowFDCloseCancelsQueuedRequestsAndWorkersExit(t *testing.T) {
+	serverConn, clientConn := net.Pipe()
+	started := make(chan struct{}, autoRedirectJudgeConcurrency)
+	release := make(chan struct{})
+	var releaseOnce sync.Once
+	releaseAll := func() {
+		releaseOnce.Do(func() { close(release) })
+	}
+	var active atomic.Int32
+	handler := &judgeFlowFDTestHandler{judge: func(uint8, netip.AddrPort, netip.AddrPort, []byte) tun.FlowVerdict {
+		active.Add(1)
+		defer active.Add(-1)
+		started <- struct{}{}
+		<-release
+		return tun.FlowVerdict{Action: tun.ActionAccept}
+	}}
+	server := newJudgeFlowServer(serverConn, handler)
+	client := newJudgeFlowClient(clientConn)
+	t.Cleanup(func() {
+		releaseAll()
+		_ = client.Close()
+		_ = server.Close()
+		select {
+		case <-server.done:
+		case <-time.After(5 * time.Second):
+		}
+	})
+
+	const totalRequests = autoRedirectJudgeConcurrency + 2
+	results := make(chan error, totalRequests)
+	for i := range totalRequests {
+		go func(i int) {
+			_, err := client.JudgeFlow(
+				6,
+				netip.AddrPortFrom(netip.AddrFrom4([4]byte{192, 0, 2, 2}), uint16(4000+i)),
+				netip.MustParseAddrPort("198.51.100.2:8443"),
+				nil,
+			)
+			results <- err
+		}(i)
+	}
+	for i := range autoRedirectJudgeConcurrency {
+		select {
+		case <-started:
+		case <-time.After(5 * time.Second):
+			t.Fatalf("only %d of %d judge handlers started", i, autoRedirectJudgeConcurrency)
+		}
+	}
+	require.Equal(t, int32(autoRedirectJudgeConcurrency), active.Load())
+
+	require.NoError(t, server.Close())
+	for range totalRequests {
+		select {
+		case err := <-results:
+			require.Error(t, err, "closing the judge server must release every waiting caller")
+		case <-time.After(5 * time.Second):
+			t.Fatal("a JudgeFlow caller remained blocked after server Close")
+		}
+	}
+	releaseAll()
+	select {
+	case <-server.done:
+	case <-time.After(5 * time.Second):
+		t.Fatal("judge server workers did not exit after Close and handler release")
+	}
+	select {
+	case <-client.done:
+	case <-time.After(5 * time.Second):
+		t.Fatal("judge flow client reader did not exit after Close")
 	}
 }
