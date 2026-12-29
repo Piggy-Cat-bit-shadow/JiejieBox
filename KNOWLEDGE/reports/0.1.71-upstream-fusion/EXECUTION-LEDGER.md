@@ -219,6 +219,12 @@
 - **保留PENDING**：unify VPN endpoint status/auth仍legacy paths；两条remove gVisor仍indirect同现行**历史口径不一致**（此前部分gVisor retired行已COVERED，需后续统一审阅，不在本轮扩计）；bd654fe冲突未计；其余约22条未审。
 - **计数：UP-01 793 = PENDING156 / COVERED566 / NEEDS_CANDIDATE30 / NA31 / DEFERRED6 / REDESIGN1 / PARTIAL3。** HD/PT/B324/B325/ss2-46f0冲突不变；full UP/final OPEN，无设备/Release。
 
+### 1.28 Round109 gVisor口径统一及historical-only增量核销（11 COVERED）
+
+- **gVisor remove一致性裁决** r227 `r3/RECONCILE-GVISOR-CONSISTENCY-R109-r227.md/json`：7条（已covered ea1d/10b0/7c24保留）加PENDING e707、bd654、bb3e、5f404全转COVERED，revert列表NONE。canonical意图为移除active dependency而非零图引用；当前根go.mod仅gvisor indirect且无replace、根无with_gvisor quoted imports/files、三shipped tags均omit、derp用with_tailscale、旧VPN local stacks absent；有效sing-tun上游gvisor为预期transitive，B319/B321真实AAR provenance和policy tests（TestNoShippedVariantShipsGVisor等）支持。此前R108冲突保留项按此统一核销；gVisor口径审计标记关闭。
+- **r247另审9条** `r3/RECONCILE-JJB-R109-r247.md/json`：7COVERED/2PENDING（不含gVisor）：min_streams/h2mux、OpenVPN/OpenConnect session handling newer pins、WireGuard recovery/retry两个旧提交及测试、forward endpoint local flows、Android auto redirect source contract；保留IKEv2 endpoints/DNS旧别名与async DNS/native collections映射缺口。余16 non-gVisor historical-only未审。
+- **计数：UP-01 793 = PENDING145 / COVERED577 / NEEDS_CANDIDATE30 / NA31 / DEFERRED6 / REDESIGN1 / PARTIAL3。** HD/PT/B324/B325/ss2-46f0冲突不变；full UP/final OPEN，无设备/Release。
+
 ## 2. 历史清理快照与当前 R3 现场
 
 ### 2.0 R3 WP-00 当前现场（唯一有效的当前接续快照）
