@@ -86,6 +86,14 @@
 - **保留PENDING15**包括Windows TLS CloseWrite/Schannel Shutdown、stalled relay23file等价、shared DNS helpers、Taildrop callback pull、shutdown timeout reason、systemd root、ECHPublicName部分、process match casefold、Apple ARM64 overlay、NativeAOT symbols、package-repository workflow、dual-Go CI matrix、modernize fixes、pnpm12 support、macOS USB/IP exclusion等；均列于报告，无充分当前等价证据，不冒称已审/已覆盖。
 - **计数：UP-01 793 = PENDING430 / COVERED312 / NEEDS_CANDIDATE30 / NA11 / DEFERRED6 / REDESIGN1 / PARTIAL3。** HD/PT/B324/B325不变；full UP/final OPEN，无设备/Release。
 
+### 1.10 Round91 UP-01祖先线索增量核销（12 COVERED +5 NA；3保留PENDING）
+
+- 只读报告 `r3/RECONCILE-ANCESTOR-R91-r247.md/json`与`...r262.md`；r247审10(8COVERED/2PENDING)，r262审10(4COVERED/5NA/1PENDING)，无重叠ID；余255条未审线索仍PENDING。
+- **12条→COVERED/TRIAGE_COVERED__CURRENT_SOURCE_EVIDENCE**：TLS auth hot-reload、sing pending deadline timers(newer pin)、Tailscale shutdown deadlock(newer pin)、USB/IP device keys/snapshot(newer pin)、cache-file buffering、IPv6 tcp_multi_path、USB/IP cancelled controls(newer pin)、AnyTLS deadline(newer pin)；naiveproxy newer pin、Windows owner fork/updater、Tailscale v1.106.3 lineage、CCM/OCM removal。
+- **5条→NOT_APPLICABLE**：四条docs-only目标路径在docs迁移后不存在；旧`.github/workflows/test.yml`故意移除后不存在。
+- **保留PENDING**：WireGuard allowed_ips deprecation缺符号；BitTorrent/WG handshake误识别guard未见；uTLS v1.9 alpha当前不同模块/版本lineage无等价证据。
+- **计数：UP-01 793 = PENDING413 / COVERED324 / NEEDS_CANDIDATE30 / NA16 / DEFERRED6 / REDESIGN1 / PARTIAL3。** HD/PT/B324/B325不变；full UP/final OPEN，无设备/Release。
+
 ## 2. 历史清理快照与当前 R3 现场
 
 ### 2.0 R3 WP-00 当前现场（唯一有效的当前接续快照）
