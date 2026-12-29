@@ -212,6 +212,13 @@
 - **保留PENDING**：gVisor fallback当前故意fail-closed需owner disposition；unify HTTP/2 client mgmt当前http2client无消费者；async DNS callbacks/native collections缺映射；IKEv2 endpoints/API另一旧别名缺当前符号。余52条historical-only未审。
 - **计数：UP-01 793 = PENDING170 / COVERED552 / NEEDS_CANDIDATE30 / NA31 / DEFERRED6 / REDESIGN1 / PARTIAL3。** HD/PT/B324/B325/ss2-46f0冲突不变；full UP/final OPEN，无设备/Release。
 
+### 1.27 Round108 historical-only JiejieBox增量核销（14 COVERED；3+保留；gVisor口径待统一）
+
+- 只读报告 `r3/RECONCILE-JJB-R108-r262.md`与`...r244.md/json`；r262审10(7COVERED/3PENDING)，r244审10全COVERED；重叠650d84、55a6ac计一次；bd654fe gVisor r262 KEEP vs r244 COVERED冲突保守保留PENDING，不计。
+- **14条→COVERED/TRIAGE_COVERED__CURRENT_SOURCE_EVIDENCE**：Add tailcat support、Add Windows platform support libbox(当前Windows server/platform paths)、Rewrite HTTP proxy protocol四旧提交当前catalog/inbound/outbound+ownership/deadline/reset tests/badhttp；sniffers clear reverse mapped domain、HTTPS address hints reverse mapping、ECH public name不覆盖mapped domain、mmmapped rule-sets iOS、WireGuard retry network changes、iptables DNS hijack newer sing-tun pin、LazyConn updated pins。
+- **保留PENDING**：unify VPN endpoint status/auth仍legacy paths；两条remove gVisor仍indirect同现行**历史口径不一致**（此前部分gVisor retired行已COVERED，需后续统一审阅，不在本轮扩计）；bd654fe冲突未计；其余约22条未审。
+- **计数：UP-01 793 = PENDING156 / COVERED566 / NEEDS_CANDIDATE30 / NA31 / DEFERRED6 / REDESIGN1 / PARTIAL3。** HD/PT/B324/B325/ss2-46f0冲突不变；full UP/final OPEN，无设备/Release。
+
 ## 2. 历史清理快照与当前 R3 现场
 
 ### 2.0 R3 WP-00 当前现场（唯一有效的当前接续快照）
