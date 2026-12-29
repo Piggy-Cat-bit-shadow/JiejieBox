@@ -59,13 +59,13 @@ func TestProcessNameCaseMatrix(t *testing.T) {
 		{
 			name:       "configured uppercase runtime lowercase",
 			configured: []string{"CURL.EXE"},
-			paths:      []string{`C:\Windows\System32\curl.exe`},
+			paths:      []string{"C:/Windows/System32/curl.exe"},
 			folded:     true,
 		},
 		{
 			name:       "configured lowercase runtime uppercase",
 			configured: []string{"curl.exe"},
-			paths:      []string{`C:\Windows\System32\CURL.EXE`},
+			paths:      []string{"C:/Windows/System32/CURL.EXE"},
 			folded:     true,
 		},
 		{
