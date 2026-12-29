@@ -94,6 +94,13 @@
 - **保留PENDING**：WireGuard allowed_ips deprecation缺符号；BitTorrent/WG handshake误识别guard未见；uTLS v1.9 alpha当前不同模块/版本lineage无等价证据。
 - **计数：UP-01 793 = PENDING413 / COVERED324 / NEEDS_CANDIDATE30 / NA16 / DEFERRED6 / REDESIGN1 / PARTIAL3。** HD/PT/B324/B325不变；full UP/final OPEN，无设备/Release。
 
+### 1.11 Round92 UP-01祖先线索增量核销（9 COVERED；11保留PENDING，1重复不计）
+
+- 只读报告 `r3/RECONCILE-ANCESTOR-R92-r227.md/json`与`...r244.md`；r227审10(5COVERED/5PENDING)，r244审10(4COVERED/6PENDING)。两报告重复提及e2e2a245b1e6仅作pending；无covered重复。
+- **9条→COVERED/TRIAGE_COVERED__CURRENT_SOURCE_EVIDENCE**：SSTP endpoints、CIDR outbound binds、TLS SHA256 certificate pinning、JSON schema IP/prefix validation、Tailscale SSH stderr separation（B31220da真实发布：Stderr/WithStderr+platform FD+tests）；Linux desktop theme crash fix（gitlink08c7444 descends canonical35d68a6）、test module deps sync superseded、gVisor retired且无shipped with_gvisor、Windows FindSocketOwner exact behavior。
+- **保留PENDING**：sing-wireguard/tailscale迁移缺、Tailscale sniffer缺、H2/H3 connection rotation缺、Naive rotation interval缺、H2 tunnel rewrite缺；test replace仍存在、DEFAULT_BUILD_TAGS_OTHERS仍http2legacy、process casefold缺、重复rotation，旧50docs路径需owner supersession/NA。
+- **计数：UP-01 793 = PENDING404 / COVERED333 / NEEDS_CANDIDATE30 / NA16 / DEFERRED6 / REDESIGN1 / PARTIAL3。** HD/PT/B324/B325不变；full UP/final OPEN，无设备/Release。
+
 ## 2. 历史清理快照与当前 R3 现场
 
 ### 2.0 R3 WP-00 当前现场（唯一有效的当前接续快照）
