@@ -237,6 +237,12 @@
 - 当前20da有OnDemand option及docs/schema on_demand、WG/OpenVPN/OpenConnect/Tailscale endpoint实现、AnyTLS/keeper SetKeepIdleConnections/route reference walk/apply、WG transport SetIdle、Tailscale atomic idleRequested/suspendPending（更强）及evolved tests；临时idleFlushed被后续提交移除不构成缺失。
 - **计数：UP-01 793 = PENDING129 / COVERED593 / NEEDS_CANDIDATE30 / NA31 / DEFERRED6 / REDESIGN1 / PARTIAL3。** HD/PT/B324/B325/ss2-46f0冲突不变；historical-only JiejieBox候选已无未审，余PENDING主要是已审实质缺口/owner决定或他仓/sing-tun已审保留。full UP/final OPEN，无设备/Release。
 
+### 1.60 WIN-01特权主机矩阵补证：High Integrity管理员 ping/ReadICMP全绿；winipcfg变更测试仍缺专用可丢弃adapter
+
+- **权限实证：** 当前会话 `DESKTOP-0F552P6\Jie`，BUILTIN\Administrators enabled/owner，High Mandatory Level S-1-16-12288，SeDebug/SeImpersonate/SeCreateGlobal enabled；`net session` rc0（此前medium rc2）。在当前testing `9faa61318ce62e52c9cf2f5f9426fc6dfe8de3fc` fresh detached worktree跑Go1.27.5 win/amd64 pinned sing-tun43645edd2cf3，只读loopback测试。
+- **实际特权PASS：** `TestPing/ipv6/privileged/read-icmp -count=3` **3/3 leaf PASS** pkg0.074s；full `TestPing/(ipv4|ipv6)/privileged` matrix read-icmp/read-ip/write-ip **6/6 leaf PASS** pkg0.075s；`./ping/winicmptest` ancillary PASS、边界16/16 pkg0.084s；`count=20` **20 ancillary +20 boundary parents +320/320 subtests PASS** pkg0.134s。覆盖fits0..16376/oversize16377/32768/65527拒绝/max65535 fits/65534 over-by-one/post-error小回复，无WSAEMSGSIZE。早期medium nonpriv数据保留但不替代本次High-token证据。
+- **winipcfg/边界：** 只读API8项中7 PASS（AdaptersAddresses/IPInterface/IPInterfaces/GetIfRows/UnicastIPAddress/GetRoutes/AnycastIPAddress）；TestGetIfRow失败于需`winipcfg_test`标记adapter的Element not found；TestIPChangeMetric在getTestIPInterface/设置前ENV-blocked FAIL，无网络修改。机器有WLAN/tun0/WSL/loopback但0个`winipcfg_test` adapter；未创建adapter、未跑会改IP/route/DNS/MTU的测试；before/after IPv4接口快照10行equal。代码无缺陷候选/无改动。剩余真实NIC/外部peer/Wintun runtime/专用可丢弃adapter按用户最新口径只记真机/环境阻塞，不再冒充PASS或追处理。报告r3/TASKBOOK-WIN01-PRIVILEGED-MATRIX-r244.md sha0b23e620…；8日志已校验。
+
 ### 1.59 Round123 当前收尾快照：testing9faa CI全绿；cloudflared/M15/CI稳定性已发布，INT/WIN/BR进展与剩余门禁
 
 - **当前正式开发线：** `origin/testing=9faa61318ce62e52c9cf2f5f9426fc6dfe8de3fc`。由 `b494 cloudflared closure → 5bd CI root tidy/ABI gate修 →1511 nested test tidy → cdf6 M15 unread-close fork pin →9faa runtimeoverlay sampling稳定性test-only修`递进；固定Codex各精确SHA双PASS后均由lead fresh refs/ancestry normal FF。`9faa`触发的6个push workflow全部success：Verify52601383376完整steps1–95、Android Core52601383544、Android libbox52601383493、Windows daemon52601383401、Mobile52601383590、Upstream52601383413；不称未触发workflows。
