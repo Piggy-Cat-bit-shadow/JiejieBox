@@ -160,6 +160,12 @@
       "pinned": "45cf17b55ae5",
       "target": "github.com/Piggy-Cat-bit-shadow/sing-usbip",
       "version": "v0.0.0-20261229113928-45cf17b55ae5"
+    },
+    {
+      "module": "github.com/sagernet/sing-cloudflared",
+      "pinned": "5e5d4e97223e",
+      "target": "github.com/Piggy-Cat-bit-shadow/sing-cloudflared",
+      "version": "v0.1.4-0.20261229162152-5e5d4e97223e"
     }
   ],
   "nested": [

@@ -355,3 +355,5 @@ replace github.com/sagernet/sing-ikev2 => github.com/Piggy-Cat-bit-shadow/sing-i
 replace github.com/sagernet/tailscale => github.com/Piggy-Cat-bit-shadow/tailscale v1.106.3-sing-box-1.15-mod.1.0.20261227071001-8b84cd1404c8
 
 replace github.com/sagernet/sing-openconnect => github.com/Piggy-Cat-bit-shadow/sing-openconnect v0.1.1-0.20261228125357-e9d7982ee7ab
+
+replace github.com/sagernet/sing-cloudflared => github.com/Piggy-Cat-bit-shadow/sing-cloudflared v0.1.4-0.20261229162152-5e5d4e97223e
