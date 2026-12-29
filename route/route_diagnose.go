@@ -288,6 +288,11 @@ func (r *Router) DiagnoseRoute(ctx context.Context, request RouteDiagnoseRequest
 			result.Outbound = selectedOutbound.Tag()
 		}
 	}
+	// Preserve the ORIGINALLY SELECTED outbound tag for the entire diagnostic dial. Failover
+	// admission runs per actual leaf inside possibly nested groups; without this, an inner group
+	// falls back to its executing tag and compares candidate policy against the inner tag instead
+	// of the outer outbound this route decision actually selected.
+	metadata.RouteOutbound = selectedOutbound.Tag()
 
 	// The chain resolution and dial ownership are production's own, including a failover-capable
 	// group that owns this flow's dial.

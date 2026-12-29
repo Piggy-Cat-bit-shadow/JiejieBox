@@ -445,3 +445,121 @@ func TestRouteOnlyFailoverAdmissionFollowsActualLeafCapability(t *testing.T) {
 		})
 	}
 }
+
+func newRouteOnlyDiagnosticLoadBalance(t *testing.T, router adapter.Router, tag string, options option.LoadBalanceOutboundOptions, members ...adapter.Outbound) adapter.Outbound {
+	t.Helper()
+	ctx := service.ContextWithPtr(context.Background(), urltest.NewHistoryStorage())
+	manager := &routeGroupManager{members: make(map[string]adapter.Outbound, len(members))}
+	tags := make([]string, 0, len(members))
+	for _, member := range members {
+		manager.members[member.Tag()] = member
+		tags = append(tags, member.Tag())
+	}
+	if len(options.Outbounds) == 0 {
+		options.Outbounds = tags
+	}
+	ctx = service.ContextWith[adapter.OutboundManager](ctx, manager)
+	created, err := group.NewLoadBalance(ctx, router, log.NewNOPFactory().NewLogger("loadbalance"), tag, options)
+	require.NoError(t, err)
+	loadBalance, ok := created.(*group.LoadBalance)
+	require.True(t, ok)
+	require.NoError(t, loadBalance.Start(adapter.StartStateStart, &adapter.Scope{}))
+	t.Cleanup(func() { require.NoError(t, loadBalance.Close()) })
+	return created
+}
+
+// TestDiagnoseRouteNestedFailoverAdmissionUsesSelectedOutboundTag pins batch144. DiagnoseRoute
+// must publish the originally selected OUTER outbound tag before dialling an outer->inner failover
+// group. Without it, inner dialMember falls back to its own tag for candidate admission and rejects
+// a candidate that the real route decision sends to the outer selection.
+func TestDiagnoseRouteNestedFailoverAdmissionUsesSelectedOutboundTag(t *testing.T) {
+	permitted := netip.MustParseAddr("203.0.113.9")
+	rejected := netip.MustParseAddr("10.9.8.7")
+	for _, testCase := range []struct {
+		name               string
+		firstIPOnly        bool
+		firstFails         bool
+		candidates         []netip.Addr
+		wantRejected       bool
+		wantInnerAlternate bool
+	}{
+		{name: "permitted candidate reaches nested IP-only leaf", firstIPOnly: true, candidates: []netip.Addr{permitted}},
+		{name: "refused candidate remains rejected", firstIPOnly: true, candidates: []netip.Addr{rejected}, wantRejected: true},
+		{name: "nested fallback IP-only alternate receives permitted candidate", firstIPOnly: false, firstFails: true, candidates: []netip.Addr{permitted}, wantInnerAlternate: true},
+	} {
+		t.Run(testCase.name, func(t *testing.T) {
+			resolver := &f2Resolver{addresses: testCase.candidates}
+			router := f2Router(t, resolver, &f2Outbound{tag: "outer-lb"},
+				f2RejectAddresses(t),
+				f2RouteOnlyResolveRule(t),
+				f2RouteRule(t, "outer-lb"),
+			)
+			primaryTag := "inner-ip"
+			if testCase.firstFails {
+				primaryTag = "inner-domain"
+			}
+			innerPrimary := &routeOnlyCapableMember{
+				routeRecordingOutbound: newRouteRecordingOutbound(primaryTag),
+				ipOnly:                 testCase.firstIPOnly,
+			}
+			if testCase.firstFails {
+				innerPrimary.setDialError(context.DeadlineExceeded)
+			}
+			innerAlternate := &routeOnlyCapableMember{
+				routeRecordingOutbound: newRouteRecordingOutbound("inner-alt-ip"),
+				ipOnly:                 true,
+			}
+			inner := newRouteOnlyDiagnosticLoadBalance(t, router, "inner-lb", option.LoadBalanceOutboundOptions{
+				Strategy: "round_robin",
+				Failover: true,
+			}, innerPrimary, innerAlternate)
+			outerAlternate := &routeOnlyCapableMember{
+				routeRecordingOutbound: newRouteRecordingOutbound("outer-alt"),
+				ipOnly:                 true,
+			}
+			outer := newRouteOnlyDiagnosticLoadBalance(t, router, "outer-lb", option.LoadBalanceOutboundOptions{
+				Strategy: "round_robin",
+				Failover: true,
+			}, inner, outerAlternate)
+			router.outbound = &stubOutboundManager{
+				byTag: map[string]adapter.Outbound{"outer-lb": outer},
+				def:   outer,
+			}
+
+			result, err := router.DiagnoseRoute(context.Background(), RouteDiagnoseRequest{
+				Network:     N.NetworkTCP,
+				Destination: M.ParseSocksaddr(f2TargetName + ":443"),
+				Domain:      f2TargetName,
+				UserId:      -1,
+			})
+			require.NoError(t, err)
+			require.Equal(t, "outer-lb", result.Outbound)
+			if testCase.wantRejected {
+				require.Error(t, result.DialError)
+				require.Zero(t, innerPrimary.dialCount(), "refused candidate must fail closed before the leaf dial")
+				require.Zero(t, innerAlternate.dialCount())
+				require.Zero(t, outerAlternate.dialCount())
+				return
+			}
+			require.NoError(t, result.DialError)
+			require.Equal(t, testCase.candidates, result.DestinationAddresses)
+			if testCase.wantInnerAlternate {
+				require.Len(t, innerPrimary.attempts, 1)
+				require.Equal(t, "context", innerPrimary.attempts[0].method)
+				require.Len(t, innerAlternate.attempts, 1)
+				attempt := innerAlternate.attempts[0]
+				require.Equal(t, "parallel", attempt.method)
+				require.Equal(t, testCase.candidates, attempt.destinationAddresses,
+					"nested fallback IP-only leaf must receive the permitted candidate")
+			} else {
+				require.Len(t, innerPrimary.attempts, 1)
+				attempt := innerPrimary.attempts[0]
+				require.Equal(t, "parallel", attempt.method)
+				require.Equal(t, testCase.candidates, attempt.destinationAddresses,
+					"nested IP-only leaf must receive the permitted candidate admitted against the outer selected tag")
+				require.Zero(t, innerAlternate.dialCount())
+			}
+			require.Zero(t, outerAlternate.dialCount(), "outer fallback is not needed")
+		})
+	}
+}
