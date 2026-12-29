@@ -813,6 +813,170 @@ func TestWindowsClientRoundtripTLS13(t *testing.T) {
 	<-serverDone
 }
 
+// TestWindowsClientCloseWriteHalfClosesTLSAndReadsResponse drives a real
+// Schannel connection against a standard-library TLS server. The server only
+// writes its response after reading the client's close_notify, so the complete
+// response can arrive only if CloseWrite emitted the shutdown alert without
+// closing the client's read side.
+func TestWindowsClientCloseWriteHalfClosesTLSAndReadsResponse(t *testing.T) {
+	for _, testCase := range []struct {
+		name          string
+		version       uint16
+		optionVersion string
+		requiresTLS13 bool
+	}{
+		{name: "TLS 1.2", version: stdtls.VersionTLS12, optionVersion: "1.2"},
+		{name: "TLS 1.3", version: stdtls.VersionTLS13, optionVersion: "1.3", requiresTLS13: true},
+	} {
+		t.Run(testCase.name, func(t *testing.T) {
+			if testCase.requiresTLS13 && !windowsTLS13Available(t) {
+				t.Log("TLS 1.3 is unavailable on this Windows build; TLS 1.2 covers the real shutdown path")
+				return
+			}
+
+			serverCertificate, serverCertificatePEM := newWindowsTestCertificate(t, "localhost")
+			listener, err := net.Listen("tcp", "127.0.0.1:0")
+			if err != nil {
+				t.Fatal(err)
+			}
+			t.Cleanup(func() { listener.Close() })
+
+			request := []byte("upload payload before half-close")
+			response := []byte("complete response after the server observed EOF")
+			type serverResult struct {
+				request []byte
+				err     error
+			}
+			serverDone := make(chan serverResult, 1)
+			go func() {
+				var result serverResult
+				conn, acceptErr := listener.Accept()
+				if acceptErr != nil {
+					result.err = acceptErr
+					serverDone <- result
+					return
+				}
+				defer conn.Close()
+				_ = conn.SetDeadline(time.Now().Add(windowsTLSTestTimeout))
+
+				tlsConn := stdtls.Server(conn, &stdtls.Config{
+					Certificates: []stdtls.Certificate{serverCertificate},
+					MinVersion:   testCase.version,
+					MaxVersion:   testCase.version,
+				})
+				defer tlsConn.Close()
+				if handshakeErr := tlsConn.Handshake(); handshakeErr != nil {
+					result.err = handshakeErr
+					serverDone <- result
+					return
+				}
+
+				// ReadAll returns at the client's close_notify, before the
+				// underlying connection is closed. Only then write the reply.
+				result.request, result.err = io.ReadAll(tlsConn)
+				if result.err == nil {
+					_, result.err = tlsConn.Write(response)
+				}
+				if result.err == nil {
+					result.err = tlsConn.CloseWrite()
+				}
+				serverDone <- result
+			}()
+
+			clientConn, err := newWindowsTestEngineConn(t, listener.Addr().String(), option.OutboundTLSOptions{
+				Enabled:     true,
+				Engine:      C.TLSEngineWindows,
+				ServerName:  "localhost",
+				MinVersion:  testCase.optionVersion,
+				MaxVersion:  testCase.optionVersion,
+				Certificate: badoption.Listable[string]{serverCertificatePEM},
+			})
+			if err != nil {
+				t.Fatal(err)
+			}
+			defer clientConn.Close()
+			if err = clientConn.SetDeadline(time.Now().Add(windowsTLSTestTimeout)); err != nil {
+				t.Fatal(err)
+			}
+
+			writeCloser, ok := any(clientConn).(N.WriteCloser)
+			if !ok {
+				t.Fatal("windowsTLSConn does not implement N.WriteCloser")
+			}
+			n, err := clientConn.Write(request)
+			if err != nil {
+				t.Fatalf("write request: %v", err)
+			}
+			if n != len(request) {
+				t.Fatalf("wrote %d of %d request bytes", n, len(request))
+			}
+			if err = writeCloser.CloseWrite(); err != nil {
+				t.Fatalf("CloseWrite: %v", err)
+			}
+
+			gotResponse, err := io.ReadAll(clientConn)
+			if err != nil {
+				t.Fatalf("read response after CloseWrite: %v", err)
+			}
+			if !bytes.Equal(gotResponse, response) {
+				t.Fatalf("response after CloseWrite = %q, want %q", gotResponse, response)
+			}
+
+			result := <-serverDone
+			if result.err != nil {
+				t.Fatalf("server: %v", result.err)
+			}
+			if !bytes.Equal(result.request, request) {
+				t.Fatalf("server request = %q, want %q", result.request, request)
+			}
+		})
+	}
+}
+
+func TestWindowsClientCloseWriteAfterCloseReturnsClosed(t *testing.T) {
+	rawConn, peerConn := net.Pipe()
+	defer peerConn.Close()
+
+	clientConn := newTestWindowsTLSConn(rawConn)
+	if err := clientConn.Close(); err != nil {
+		t.Fatal(err)
+	}
+	err := clientConn.CloseWrite()
+	if !errors.Is(err, net.ErrClosed) {
+		t.Fatalf("CloseWrite after Close returned %v, want net.ErrClosed", err)
+	}
+}
+
+// TestWindowsClientOrdinaryFullCloseAndDataFlow is the regression control for
+// adding WriteCloser: ordinary writes, reads and full Close must still behave
+// as before without a half-close ever being requested.
+func TestWindowsClientOrdinaryFullCloseAndDataFlow(t *testing.T) {
+	clientConn, serverDone := startWindowsEchoServer(t, stdtls.VersionTLS12)
+	payload := []byte("ordinary full close and data flow")
+
+	if _, err := clientConn.Write(payload); err != nil {
+		t.Fatalf("write: %v", err)
+	}
+	reply := make([]byte, len(payload))
+	if _, err := io.ReadFull(clientConn, reply); err != nil {
+		t.Fatalf("read: %v", err)
+	}
+	if !bytes.Equal(reply, payload) {
+		t.Fatalf("reply = %q, want %q", reply, payload)
+	}
+	if err := clientConn.Close(); err != nil {
+		t.Fatalf("close: %v", err)
+	}
+	if _, err := clientConn.Read(make([]byte, 1)); !errors.Is(err, net.ErrClosed) {
+		t.Fatalf("read after full Close returned %v, want net.ErrClosed", err)
+	}
+	select {
+	case <-serverDone:
+	case <-time.After(windowsTLSTestTimeout):
+		t.Fatal("server did not observe the full Close")
+	}
+}
+
 func TestWindowsClientReadBuffer(t *testing.T) {
 	payload := []byte("windows tls read buffer payload")
 	clientConn, serverErr := startWindowsPayloadServer(t, stdtls.VersionTLS12, payload)
