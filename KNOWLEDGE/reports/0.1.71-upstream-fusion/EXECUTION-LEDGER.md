@@ -197,6 +197,14 @@
 - **保留PENDING**：d0698c55a8c9 schema IP validation冲突；gVisor仍indirect/replace；own anytls library迁移未做仍external；Android auto-redirect全量映射不足；Go TUN stack foundational跨包变更未映射。r262余81条（扣本轮covered）historical-only未审。
 - **计数：UP-01 793 = PENDING196 / COVERED526 / NEEDS_CANDIDATE30 / NA31 / DEFERRED6 / REDESIGN1 / PARTIAL3。** HD/PT/B324/B325/ss2-46f0冲突不变；full UP/final OPEN，无设备/Release。
 
+### 1.25 Round106 historical-only JiejieBox增量核销及d069冲突裁决（10 COVERED）
+
+- r244新审10：9 COVERED/1PENDING（r3/RECONCILE-JJB-R106-r244.md/json）；r227对R105冲突`d0698c55a8c9`逐hunk+实际生成schema裁决COVERED source/generated-schema bounded（r3/RECONCILE-JJB-d069-R106-r227.md/json）。
+- **9条r244 COVERED**：SSTP endpoints、REALITY configured time/root pool、MLKEM preserving strategy(strip仅classical opt-in/hybrid验证，stronger)、ShadowTLS v2 MLKEM newer pin、Tailcat UDP timeout(default仅udpTimeout==0,longer honored+tests)、FakeIP sync consistency(无Async API,errors propagate/stage flush)、iOS screen state、BSD connected UDP EOF、live tunnel config/per-peer MTU。
+- **d069→COVERED**：当前生成schema patterns与canonical post字节一致，严格IPAddress/IPPrefix/IPAddressOrPrefix字段全保留，bind address仅有意扩为OrPrefix接受CIDR；实际typed `Listable[*Prefixable]`与generator fail-closed未知tags为等价/更强实现形态，伴API-shape qualification，无missing行为；r262不充分等价担忧经逐hunk解决。source/generated bounded，未运行runtime validator/build。
+- **保留PENDING**：`3e42429777ff` concurrent auto-redirect judge限制未应用（current judgeFlowServer每请求unbounded goroutine，无semaphore/worker pool）；其余历史-only未审继续保留。
+- **计数：UP-01 793 = PENDING186 / COVERED536 / NEEDS_CANDIDATE30 / NA31 / DEFERRED6 / REDESIGN1 / PARTIAL3。** HD/PT/B324/B325/ss2-46f0冲突不变；full UP/final OPEN，无设备/Release。
+
 ## 2. 历史清理快照与当前 R3 现场
 
 ### 2.0 R3 WP-00 当前现场（唯一有效的当前接续快照）
