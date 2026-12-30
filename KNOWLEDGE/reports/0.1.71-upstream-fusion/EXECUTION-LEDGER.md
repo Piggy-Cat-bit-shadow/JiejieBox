@@ -237,6 +237,13 @@
 - 当前20da有OnDemand option及docs/schema on_demand、WG/OpenVPN/OpenConnect/Tailscale endpoint实现、AnyTLS/keeper SetKeepIdleConnections/route reference walk/apply、WG transport SetIdle、Tailscale atomic idleRequested/suspendPending（更强）及evolved tests；临时idleFlushed被后续提交移除不构成缺失。
 - **计数：UP-01 793 = PENDING129 / COVERED593 / NEEDS_CANDIDATE30 / NA31 / DEFERRED6 / REDESIGN1 / PARTIAL3。** HD/PT/B324/B325/ss2-46f0冲突不变；historical-only JiejieBox候选已无未审，余PENDING主要是已审实质缺口/owner决定或他仓/sing-tun已审保留。full UP/final OPEN，无设备/Release。
 
+### 1.84 新上下文DBG23第10轮WSL补验：M09 mmap核心测试PASS；M12 TUN fixtures环境权限阻塞
+
+- **环境：** fresh线程01a2c64e round10，在同一exact09f/primary clean；WSL Ubuntu24.04 Linux Go1.27.5 GOMODCACHE=/mnt/d/Go/mod-cache GOPROXY=off，read-only测试不改repo/refs。
+- **M09：** `go test -mod=readonly -count=1 -timeout=120s -run Mmap -v ./common/srs` PASS五个测试：source equivalence、persistent-file lease release、拒绝incompatible fingerprint/format version/overflowing blob table。Concurrent old-reader/reload lifetime仍未独立验证（此前r244百万规则测量是另一bounded证据，不能替代）。
+- **M12：** `-run TestGoMemory`依赖测试命令失败：十个测试包括TestGoMemoryDial/UDP无法创建TUN fixture，`TUNSETIFF: operation not permitted`；环境BLOCKED_BY_ENVIRONMENT非产品PASS或诊断产品缺陷。一笔独立park/wakeup测试PASS；separate `-run Settlement` pinned sing-tun测试通过settlement/idle-reclaim/park。Windows-only read-pool pressure fixture未被Linux结果替代，仍Windows Access denied/未测。
+- **判定：** 未新defect；Final DBG23/full taskbook仍incomplete（TUN integration、Windows pressure、concurrent mmap lifetime、complete diff/original negatives、global resource、native Apple/Cronet均open）。testing09f CI3/3+pin PASS不变；receipt更新本§1.84。后续继续按真实任务/有界独立验证，不做虚假终审/不新治理。
+
 ### 1.83 新上下文DBG23 rounds6–9及累计M01–M16独立抽样矩阵；仍为bounded samples非最终通过
 
 - **Round6 @09f Win Go1.27.5：** M04 common/trafficsched+dialer focused PASS：真实socket零长度datagram+Windows read waiter/batch入口保留/未delegated及upstream writer error的buffer ownership；未证mixed-batch/partial-success/noncontiguous mask。M11 pinned sing-anytls9测试PASS：deadline更新/清零、blocked writer后control frame、sibling继续、idle/retire live writes、publication期间retire、canceled creator+waiters；blocked writer测试观察5s timeout/deadline清零观察socket deadline回零。M06/M08本轮未抽样。report FRESH...ROUND6-LAST。
