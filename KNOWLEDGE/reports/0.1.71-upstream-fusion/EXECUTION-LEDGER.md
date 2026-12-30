@@ -237,6 +237,15 @@
 - 当前20da有OnDemand option及docs/schema on_demand、WG/OpenVPN/OpenConnect/Tailscale endpoint实现、AnyTLS/keeper SetKeepIdleConnections/route reference walk/apply、WG transport SetIdle、Tailscale atomic idleRequested/suspendPending（更强）及evolved tests；临时idleFlushed被后续提交移除不构成缺失。
 - **计数：UP-01 793 = PENDING129 / COVERED593 / NEEDS_CANDIDATE30 / NA31 / DEFERRED6 / REDESIGN1 / PARTIAL3。** HD/PT/B324/B325/ss2-46f0冲突不变；historical-only JiejieBox候选已无未审，余PENDING主要是已审实质缺口/owner决定或他仓/sing-tun已审保留。full UP/final OPEN，无设备/Release。
 
+### 1.99 Batch182高价值优先级/阶段门Codex裁定：有条件同意进入最终独立DBG23与发布就绪评估；HD低值债可披露遗留，不等于全验收/Release
+
+- **用户请求：** 用户认为历史上游同步债可降低要求、低价值可不追，强调两份任务书项目与历史债不是同一层，要求Codex评估高价值项及能否进入下一阶段，若Codex认可即可进入下一阶段；同时追问核心台账非历史债是否收尾完，lead如实答“没有全部收尾完”。fixed Codex batch182读取当前09f/test/pin/ledger/复验证据，给出**有条件同意进入下一阶段**。
+- **裁定要点：** 认同lead优先级判断；现在可以固定`09f46dd3`进入**最终独立Debug（DBG-23）和发布就绪评估**，无需先清零历史债务。**两份任务书整体验收、正式送审通过、Release仍暂缓**；不能据此签收HD-01或DBG-03，也不能称214未评估全低价值。HD-01整体可作为披露遗留项带入下一阶段，原合同仍要求最终处置/差集核对。依据用户最新授权可调执行优先级但不得伪造closure。
+- **HD分类建议：** 保留高价值验证并入项目复验：NEW-P-03半关闭/密文边界、T04请求表容量及关闭后复用、Q05 timer lifetime、RT09 MASQUE换网代际、NEW-F-02 H3恢复拨号许可（现实消费者/资源风险）；E08/NEW-E-04峰值指标只计一项，依赖该值时补真实采样否则明确缺失。可降优先级：U01指定版本重基研究、U10旧缓存方案、T01无明确消费者API、纯版本追平/等价重构/重复历史记录；保留原ID/判断/重开条件，停止主动施工，产品取舍保持待决。
+- **下一阶段(本地高价值)优先：** 1) DBG23完整差异/旧候选负控/当前正控/同族+消费者，前11轮抽样不足签收；2) M16/DBG20最重要本地缺口——在同组20–50轮生命周期内把已有30强制/20自然回收与真实负载租约/连接池/延迟清扫证据接起来，核旧代callback/lease/pool/timer/可观测句柄终态；3) M15回退/代际/关闭、M02共享连接包装、M09并发映射跨reload、M05负载资源；UP-01候选如Cronet轮换/Android IPv6 DNS重定向/Apple扩展清理确认消费路径，不因降低HD优先级而免项目判断；最终核对各仓refs/pins/产物/worktree清理。
+- **外部边界仍披露：** Windows读池压力权限、可丢弃网卡/TUN设备、Apple原生生命周期、Cronet原生、远端长时负载只记录；官方Android producer/binding治理暂缓；M15默认Go1.27 stdlib阻塞继续披露，有界关闭仅采用http2legacy发布配置。
+- **执行结论：** Codex认可进入的是最终独立Debug/发布就绪评估阶段，不是全验收或Release授权。test/final candidate仍09f46dd3 CI3/3+pin PASS；此前blocked rev36的resume工具被拒（requires direct human turn on top-level agent），已如实记录不宣称Paused/Complete。批182报告codex/FRESH-R3-BATCH182-HIGH-VALUE-STAGE-GATE-LAST.md，jsonl/status同stem。
+
 ### 1.98 HD接受流Batch181首次评估DS10至41条：coverage39/253未评估214；target-side failure facts五测试bounded PASS整体PARTIAL信用0
 
 - **发布/回读：** fixed Codex batch181授权修正；LAST sha886eb8d4…6cb6；r247 atomic O_APPEND+fsync写20088B event41，recorded_at2026-12-30T19:55:19+08:00 recorder r247 reviewerfixedBatch181 ACCEPTED validation_onlyfalse prev0040 supersedesnull。live40/392701B→**41条412789B SHA405daed6b2b368e6fa228be845c9f2a6a422c62b61d7bfff430f0130bda92d9f**；prefix40/archive未变；event41 line20088B sha40179ec7…dcf3。r262回读PASS r3/HISTORICAL-DEBT-GOVERNANCE/BATCH181-INDEPENDENT-READBACK-r262.md sha4fd8854c…c780/json81507c11…a8a4；validatorvalidtrue/errors[]。
