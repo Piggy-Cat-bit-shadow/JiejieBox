@@ -316,6 +316,10 @@ type platformInterfaceWrapper struct {
 	iosMemoryFuseGeneration uint64
 	iosMemoryFuseInstance   string
 	iosMemoryFuseHostBound  bool
+	// iosMemoryFusePending is the one irreversible terminal event retained
+	// until the host acknowledges it. Suspension/live reannouncement keeps it
+	// for the same published tunnel; replacement, stop or detach discards it.
+	iosMemoryFusePending *iosMemoryFuseTerminalEvent
 	// autoRedirectPreparer is the explicit Android Root preparation path. It is nil for a client
 	// that has not attached one; the kernel then falls back to the historical boolean query.
 	autoRedirectPreparerAccess sync.Mutex
@@ -370,6 +374,12 @@ func (w *platformInterfaceWrapper) NeighborResolverProcessSearchMode() adapter.P
 	return adapter.ProcessSearchMode(w.neighborResolverSearchMode.Load())
 }
 
+type iosMemoryFuseTerminalEvent struct {
+	generation uint64
+	instance   string
+	footprint  uint64
+}
+
 // setTunFailureReporter attaches the platform's tunnel-failure reporter. It is idempotent and
 // the last reporter wins: a client that rebuilds that object can re-attach it.
 func (w *platformInterfaceWrapper) setTunFailureReporter(reporter TunFailureReporter) {
@@ -396,6 +406,7 @@ func (w *platformInterfaceWrapper) setIOSMemoryFuseReporter(reporter IOSMemoryFu
 			w.iosMemoryFuseGeneration = 0
 			w.iosMemoryFuseInstance = ""
 			w.iosMemoryFuseHostBound = false
+			w.iosMemoryFusePending = nil
 		}
 		w.iosMemoryFuseAccess.Unlock()
 		return
@@ -415,6 +426,7 @@ func (w *platformInterfaceWrapper) setIOSMemoryFuseReporter(reporter IOSMemoryFu
 		w.iosMemoryFuseAccess.Lock()
 		w.iosMemoryFuseGeneration = 0
 		w.iosMemoryFuseInstance = ""
+		w.iosMemoryFusePending = nil
 		w.iosMemoryFuseAccess.Unlock()
 		return
 	}
@@ -427,6 +439,7 @@ func (w *platformInterfaceWrapper) setIOSMemoryFuseReporter(reporter IOSMemoryFu
 		w.iosMemoryFuseAccess.Lock()
 		w.iosMemoryFuseGeneration = 0
 		w.iosMemoryFuseInstance = ""
+		w.iosMemoryFusePending = nil
 		w.iosMemoryFuseAccess.Unlock()
 		return
 	}
@@ -434,6 +447,7 @@ func (w *platformInterfaceWrapper) setIOSMemoryFuseReporter(reporter IOSMemoryFu
 	w.iosMemoryFuseAccess.Lock()
 	w.iosMemoryFuseHostBound = true
 	w.iosMemoryFuseAccess.Unlock()
+	w.deliverPendingIOSMemoryFuseLocked()
 }
 
 var _ adapter.IOSMemoryFusePlatformReporter = (*platformInterfaceWrapper)(nil)
@@ -459,6 +473,7 @@ func (w *platformInterfaceWrapper) BindIOSMemoryFuseGeneration() (uint64, bool) 
 		w.iosMemoryFuseAccess.Lock()
 		w.iosMemoryFuseGeneration = 0
 		w.iosMemoryFuseInstance = ""
+		w.iosMemoryFusePending = nil
 		reporter := w.iosMemoryFuseReporter
 		hostBound := w.iosMemoryFuseHostBound
 		w.iosMemoryFuseHostBound = false
@@ -469,6 +484,10 @@ func (w *platformInterfaceWrapper) BindIOSMemoryFuseGeneration() (uint64, bool) 
 		return 0, false
 	}
 	w.iosMemoryFuseAccess.Lock()
+	if w.iosMemoryFusePending != nil &&
+		(w.iosMemoryFusePending.generation != generation || w.iosMemoryFusePending.instance != instance) {
+		w.iosMemoryFusePending = nil
+	}
 	w.iosMemoryFuseGeneration = generation
 	w.iosMemoryFuseInstance = instance
 	reporter := w.iosMemoryFuseReporter
@@ -480,6 +499,7 @@ func (w *platformInterfaceWrapper) BindIOSMemoryFuseGeneration() (uint64, bool) 
 		w.iosMemoryFuseAccess.Lock()
 		w.iosMemoryFuseHostBound = true
 		w.iosMemoryFuseAccess.Unlock()
+		w.deliverPendingIOSMemoryFuseLocked()
 	}
 	return generation, true
 }
@@ -493,11 +513,66 @@ func (w *platformInterfaceWrapper) ReportIOSMemoryFuse(generation uint64, footpr
 	instance := w.iosMemoryFuseInstance
 	hostBound := w.iosMemoryFuseHostBound
 	w.iosMemoryFuseAccess.Unlock()
-	if reporter == nil || !hostBound || currentGeneration == 0 || generation != currentGeneration ||
+	if reporter == nil || currentGeneration == 0 || generation != currentGeneration ||
 		!w.tunGeneration.stillNames(generation) || w.tunGeneration.currentInstance() != instance {
+		// Detached, replaced or stopped. Never queue an event for a successor.
 		return false
 	}
-	reporter.ReportIOSMemoryFuse(int64(generation), int64(footprintBytes))
+	event := &iosMemoryFuseTerminalEvent{generation: generation, instance: instance, footprint: footprintBytes}
+	if hostBound && reporter.ReportIOSMemoryFuse(int64(generation), int64(footprintBytes)) {
+		w.iosMemoryFuseAccess.Lock()
+		if w.iosMemoryFusePending != nil && w.iosMemoryFusePending.generation == generation &&
+			w.iosMemoryFusePending.instance == instance {
+			w.iosMemoryFusePending = nil
+		}
+		w.iosMemoryFuseAccess.Unlock()
+		return true
+	}
+	// Suspended between CanReport and Report, or the host explicitly rejected
+	// the callback (for example Swift pre-unbound for an apply). The tunnel and
+	// timer binding are still the same published one, so retain this one event
+	// for the retained-apply reannouncement. Replacement/stop won't pass the
+	// validation above and release clears any stored event.
+	w.iosMemoryFuseAccess.Lock()
+	w.iosMemoryFusePending = event
+	w.iosMemoryFuseAccess.Unlock()
+	return false
+}
+
+// deliverPendingIOSMemoryFuseLocked retries the retained terminal event after
+// a positive binding was restored for the same published tunnel. The caller
+// holds iosMemoryFuseHostAccess. Only a true host acknowledgement consumes the
+// event; false leaves it pending for the next retained reannouncement.
+func (w *platformInterfaceWrapper) deliverPendingIOSMemoryFuseLocked() bool {
+	w.iosMemoryFuseAccess.Lock()
+	event := w.iosMemoryFusePending
+	reporter := w.iosMemoryFuseReporter
+	generation := w.iosMemoryFuseGeneration
+	instance := w.iosMemoryFuseInstance
+	hostBound := w.iosMemoryFuseHostBound
+	w.iosMemoryFuseAccess.Unlock()
+	if event == nil {
+		return false
+	}
+	if !hostBound || reporter == nil || generation == 0 || event.generation != generation ||
+		event.instance != instance || !w.tunGeneration.stillNames(generation) ||
+		w.tunGeneration.currentInstance() != instance {
+		// A new successor binding or invalidation supersedes the old event.
+		w.iosMemoryFuseAccess.Lock()
+		if w.iosMemoryFusePending == event {
+			w.iosMemoryFusePending = nil
+		}
+		w.iosMemoryFuseAccess.Unlock()
+		return false
+	}
+	if !reporter.ReportIOSMemoryFuse(int64(event.generation), int64(event.footprint)) {
+		return false
+	}
+	w.iosMemoryFuseAccess.Lock()
+	if w.iosMemoryFusePending == event {
+		w.iosMemoryFusePending = nil
+	}
+	w.iosMemoryFuseAccess.Unlock()
 	return true
 }
 
@@ -515,6 +590,12 @@ func (w *platformInterfaceWrapper) reconcileIOSMemoryFuseBindingAfterTunnelChang
 	w.iosMemoryFuseAccess.Unlock()
 	if generation != 0 && w.tunGeneration.stillNames(generation) &&
 		w.tunGeneration.currentInstance() == instance {
+		w.iosMemoryFuseAccess.Lock()
+		if pending := w.iosMemoryFusePending; pending != nil &&
+			(pending.generation != generation || pending.instance != instance) {
+			w.iosMemoryFusePending = nil
+		}
+		w.iosMemoryFuseAccess.Unlock()
 		return
 	}
 	w.releaseIOSMemoryFuseBindingLocked()
@@ -535,6 +616,7 @@ func (w *platformInterfaceWrapper) releaseIOSMemoryFuseBindingLocked() {
 	w.iosMemoryFuseGeneration = 0
 	w.iosMemoryFuseInstance = ""
 	w.iosMemoryFuseHostBound = false
+	w.iosMemoryFusePending = nil
 	w.iosMemoryFuseAccess.Unlock()
 	if reporter != nil && hostBound {
 		reporter.BindIOSMemoryFuseGeneration(0)
@@ -588,6 +670,7 @@ func (w *platformInterfaceWrapper) reannounceIOSMemoryFuseBinding() bool {
 	w.iosMemoryFuseAccess.Lock()
 	w.iosMemoryFuseHostBound = true
 	w.iosMemoryFuseAccess.Unlock()
+	w.deliverPendingIOSMemoryFuseLocked()
 	return true
 }
 

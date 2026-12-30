@@ -730,7 +730,11 @@ func (s *Service) startTimer() error {
 			timer.finishCrisisShedCover = guard.FinishAuthorityCrisisCoverage
 			// stop() closes new budget admissions inside the same lifecycle boundary, before
 			// it waits for an already-claimed action. Old committed tickets can still Release.
-			timer.stopAuthorization = func() { authority.Stop() }
+			// The fuse callback is synchronous under the timer lock and on the
+			// memory-critical path. It only needs terminal withdrawal; the
+			// diagnostic snapshot Stop returns would clone Limits and Shared
+			// for no consumer.
+			timer.stopAuthorization = authority.StopWithoutSnapshot
 		}
 		// Pressure is published by poll; refresh the guard's applied plan after the timer lock is
 		// released (shed hooks must never run under it). The legacy manual-guard tests keep the

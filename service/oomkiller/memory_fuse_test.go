@@ -14,6 +14,7 @@ type memoryFuseTestReporter struct {
 	calls      int
 	generation uint64
 	footprint  uint64
+	rejectAck  bool
 }
 
 func (r *memoryFuseTestReporter) CanReportIOSMemoryFuse() bool { return r.available && r.bound != 0 }
@@ -30,7 +31,7 @@ func (r *memoryFuseTestReporter) ReportIOSMemoryFuse(generation uint64, footprin
 	r.calls++
 	r.generation = generation
 	r.footprint = footprint
-	return true
+	return !r.rejectAck
 }
 
 func newMemoryFuseTestTimer(mode policyMode) *adaptiveTimer {
@@ -398,5 +399,24 @@ func TestIOSMemoryFuseLightweightTickDisarmsOnStopAndCapabilityLoss(t *testing.T
 	stopped.lightweightMemoryFuseTick(token)
 	if samples != 0 || stopped.memoryFuseReporter.(*memoryFuseTestReporter).calls != 0 {
 		t.Fatal("old lightweight tick ran after stop")
+	}
+}
+
+func TestIOSMemoryFuseUnacknowledgedDeliveryRemainsTerminalWithoutDuplicateEmit(t *testing.T) {
+	fuse := newMemoryFuseTestTimer(policyModeNetworkExtension)
+	reporter := fuse.memoryFuseReporter.(*memoryFuseTestReporter)
+	reporter.rejectAck = true
+	if !fuse.claimIOSMemoryFuse(memorySample{usage: iosMemoryFuseThreshold}) {
+		t.Fatal("unacknowledged callback rolled back terminal claim")
+	}
+	if !fuse.memoryFuseClaimed || !fuse.reclaimStopped || reporter.calls != 1 {
+		t.Fatalf("claimed=%v reclaimStopped=%v reporter attempts=%d", fuse.memoryFuseClaimed, fuse.reclaimStopped, reporter.calls)
+	}
+	// A later sample returns terminal immediately but never retries/reports from
+	// the timer. Retention/retry belongs to the libbox wrapper that owns the
+	// suspended host binding and its acknowledgement.
+	reporter.rejectAck = false
+	if !fuse.claimIOSMemoryFuse(memorySample{usage: 47 << 20}) || reporter.calls != 1 {
+		t.Fatalf("terminal timer re-emitted: calls=%d", reporter.calls)
 	}
 }

@@ -127,7 +127,11 @@ type TunFailureGenerationReporter interface {
 // IOSMemoryFuseReporter is the optional iOS-only physical-footprint fuse bridge.
 // It is deliberately distinct from the tun-failure interfaces. Bind receives
 // the one published tunnel generation Go snapshotted before sampling; zero
-// explicitly unbinds. Report carries that same bound generation and raw bytes.
+// explicitly unbinds. Report carries that same bound generation and raw bytes
+// and returns true only after the host terminal gate has durably accepted the
+// event. Returning false is a rejection (for example Swift unbundled before an
+// apply); the wrapper retains that terminal event for the same live tunnel and
+// retries it after a retained apply rebinds, never for a replacement/stop.
 // Both methods are on this one interface so a generated host proxy cannot
 // satisfy reporting while silently lacking the bind callback.
 //
@@ -139,7 +143,7 @@ type TunFailureGenerationReporter interface {
 // read-only query that does not take the callback serialization.
 type IOSMemoryFuseReporter interface {
 	BindIOSMemoryFuseGeneration(generation int64)
-	ReportIOSMemoryFuse(generation int64, footprintBytes int64)
+	ReportIOSMemoryFuse(generation int64, footprintBytes int64) bool
 }
 
 type AutoRedirectHandler interface {

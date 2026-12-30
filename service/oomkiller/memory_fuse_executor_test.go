@@ -254,3 +254,50 @@ func TestIOSMemoryFuseTerminalDuringInFlightPressureFinishesAndReleases(t *testi
 	timer.runReclaim(&reclaimRequest{kind: reclaimPressure})
 	require.Equal(t, int32(1), pressureActions.Load(), "terminal pressure executor restarted later")
 }
+
+func TestIOSMemoryFuseExtraCrisisSamplingGatedToEnabledIOSPath(t *testing.T) {
+	// Flag-false/non-iOS parity: with no attached reporter the crisis path
+	// keeps its original five readSample calls (entry/cheap/re-measure/reset
+	// accounting). The fuse-only post-cache recheck must not add a sixth call.
+	fixture := newCrisisCheapFixture(t, 46)
+	var samples atomic.Int32
+	originalSample := fixture.sampleFunc
+	fixture.sampleFunc = func() memorySample {
+		samples.Add(1)
+		return originalSample()
+	}
+	fixture.runCrisis(t)
+	require.Equal(t, int32(5), samples.Load(),
+		"disabled iOS NE path performed fuse-only extra crisis sampling")
+	require.Equal(t, int32(1), fixture.resets.Load(), "original crisis reset behavior changed")
+
+	enabled := newCrisisCheapFixture(t, 46)
+	enabled.memoryFuseReporter = &memoryFuseTestReporter{available: false, bound: 7}
+	enabled.memoryFuseGeneration = 7
+	samples.Store(0)
+	originalEnabledSample := enabled.sampleFunc
+	enabled.sampleFunc = func() memorySample {
+		samples.Add(1)
+		return originalEnabledSample()
+	}
+	enabled.runCrisis(t)
+	require.Equal(t, int32(6), samples.Load(),
+		"attached iOS fuse path must perform the extra post-cache crisis fuse sample")
+	require.Equal(t, int32(1), enabled.resets.Load())
+
+	disabled := newMemoryFuseTestTimer(policyModeNetworkExtension)
+	disabled.memoryFuseReporter = nil
+	disabled.memoryFuseGeneration = 7
+	require.False(t, disabled.iosMemoryFuseAttached())
+	require.False(t, disabled.fuseStopsCrisisDecision(memorySample{usage: 47 << 20}))
+	require.False(t, disabled.memoryFuseClaimed)
+
+	nonIOS := newMemoryFuseTestTimer(policyModeMemoryLimit)
+	nonIOS.memoryFuseReporter = &memoryFuseTestReporter{available: true, bound: 7}
+	nonIOS.memoryFuseGeneration = 7
+	require.False(t, nonIOS.iosMemoryFuseAttached())
+	require.False(t, nonIOS.fuseStopsCrisisDecision(memorySample{usage: 47 << 20}),
+		"non-iOS path consulted fuse terminal state")
+	require.False(t, nonIOS.memoryFuseClaimed)
+	require.Zero(t, nonIOS.memoryFuseReporter.(*memoryFuseTestReporter).calls)
+}

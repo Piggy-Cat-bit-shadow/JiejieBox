@@ -10,8 +10,9 @@ import (
 type memoryFusePublishedTun struct{ tun.Tun }
 
 type memoryFuseReporterRecorder struct {
-	events []string
-	onBind func(int64)
+	events       []string
+	onBind       func(int64)
+	rejectReport bool
 }
 
 func (r *memoryFuseReporterRecorder) BindIOSMemoryFuseGeneration(generation int64) {
@@ -21,8 +22,9 @@ func (r *memoryFuseReporterRecorder) BindIOSMemoryFuseGeneration(generation int6
 	}
 }
 
-func (r *memoryFuseReporterRecorder) ReportIOSMemoryFuse(generation int64, footprintBytes int64) {
+func (r *memoryFuseReporterRecorder) ReportIOSMemoryFuse(generation int64, footprintBytes int64) bool {
 	r.events = append(r.events, fmt.Sprintf("report:%d:%d", generation, footprintBytes))
+	return !r.rejectReport
 }
 
 func (r *memoryFuseReporterRecorder) expect(t *testing.T, want ...string) {
@@ -44,7 +46,7 @@ func newMemoryFuseTestWrapper() *platformInterfaceWrapper {
 // only the emit method. It must not satisfy the fuse reporter interface.
 type reportOnlyMemoryFuseReporter struct{}
 
-func (reportOnlyMemoryFuseReporter) ReportIOSMemoryFuse(int64, int64) {}
+func (reportOnlyMemoryFuseReporter) ReportIOSMemoryFuse(int64, int64) bool { return true }
 
 func TestIOSMemoryFuseReporterRequiresBindCapability(t *testing.T) {
 	var reportOnly any = reportOnlyMemoryFuseReporter{}
@@ -161,11 +163,12 @@ func TestIOSMemoryFuseReporterPublicationInvalidationAndLiveReannounce(t *testin
 	if !wrapper.reannounceIOSMemoryFuseBinding() {
 		t.Fatal("live apply did not restore current active binding")
 	}
-	recorder.expect(t, "bind:0", "bind:701")
-	if !wrapper.CanReportIOSMemoryFuse() || !wrapper.ReportIOSMemoryFuse(701, 48<<20) {
+	// The terminal event queued while suspended is acknowledged immediately
+	// after the same generation is rebound, before reannounce returns.
+	recorder.expect(t, "bind:0", "bind:701", "report:701:50331648")
+	if !wrapper.CanReportIOSMemoryFuse() {
 		t.Fatal("same-generation live rebind was not report-capable")
 	}
-	recorder.expect(t, "report:701:50331648")
 
 	// A participating replacement first unbinds the old host and forgets the
 	// old timer identity. Reports carrying it cannot reach the new binding.
@@ -387,4 +390,144 @@ func TestIOSMemoryFuseReporterRetainedReannounceUsesConcurrentSuccessor(t *testi
 		t.Fatal("successor was not report-capable after retained reannounce")
 	}
 	recorder.expect(t, "report:8:50331648")
+}
+
+func TestIOSMemoryFuseTerminalSurvivesClaimToSuspendAndRetainedReannounce(t *testing.T) {
+	wrapper := newMemoryFuseTestWrapper()
+	server := &CommandServer{platformWrapper: wrapper}
+	recorder := &memoryFuseReporterRecorder{}
+	server.SetIOSMemoryFuseReporter(recorder)
+	recorder.expect(t, "bind:0")
+	wrapper.tunGeneration.number = 6
+	wrapper.tunGeneration.publish(&memoryFusePublishedTun{})
+	recorder.expect(t)
+	if generation, ok := wrapper.BindIOSMemoryFuseGeneration(); !ok || generation != 7 {
+		t.Fatalf("bind generation=%d ok=%v", generation, ok)
+	}
+	recorder.expect(t, "bind:0", "bind:7")
+
+	// CanReport was true; an apply suspends the binding before the terminal
+	// Report reaches the wrapper. The event must be retained without a host
+	// report, then delivered once after the retained reannouncement.
+	wrapper.suspendIOSMemoryFuseBinding()
+	recorder.expect(t, "bind:0")
+	if wrapper.ReportIOSMemoryFuse(7, 48<<20) {
+		t.Fatal("suspended binding falsely acknowledged terminal delivery")
+	}
+	recorder.expect(t)
+	wrapper.iosMemoryFuseAccess.Lock()
+	pending := wrapper.iosMemoryFusePending
+	wrapper.iosMemoryFuseAccess.Unlock()
+	if pending == nil || pending.generation != 7 || pending.footprint != 48<<20 {
+		t.Fatalf("terminal event not retained across suspension: %+v", pending)
+	}
+	if !wrapper.reannounceIOSMemoryFuseBinding() {
+		t.Fatal("retained reannounce did not restore binding")
+	}
+	recorder.expect(t, "bind:0", "bind:7", "report:7:50331648")
+	wrapper.iosMemoryFuseAccess.Lock()
+	pending = wrapper.iosMemoryFusePending
+	wrapper.iosMemoryFuseAccess.Unlock()
+	if pending != nil {
+		t.Fatalf("acknowledged terminal event still pending: %+v", pending)
+	}
+	if !wrapper.CanReportIOSMemoryFuse() {
+		t.Fatal("retained reannounce did not restore capability")
+	}
+}
+
+func TestIOSMemoryFuseTerminalSwiftPreUnbindRejectionRetriesOnRetainedApply(t *testing.T) {
+	wrapper := newMemoryFuseTestWrapper()
+	server := &CommandServer{platformWrapper: wrapper}
+	recorder := &memoryFuseReporterRecorder{}
+	server.SetIOSMemoryFuseReporter(recorder)
+	recorder.expect(t, "bind:0")
+	wrapper.tunGeneration.number = 6
+	wrapper.tunGeneration.publish(&memoryFusePublishedTun{})
+	recorder.expect(t)
+	if generation, ok := wrapper.BindIOSMemoryFuseGeneration(); !ok || generation != 7 {
+		t.Fatalf("bind generation=%d ok=%v", generation, ok)
+	}
+	recorder.expect(t, "bind:0", "bind:7")
+
+	// Swift deliberately unbound its terminal gate before Go learned about
+	// apply. The void-era bridge would have counted this as delivered; the
+	// acknowledgement says rejected and preserves the event.
+	recorder.rejectReport = true
+	if wrapper.ReportIOSMemoryFuse(7, 47<<20) {
+		t.Fatal("host rejection was treated as terminal acknowledgement")
+	}
+	recorder.expect(t, "report:7:49283072") // rejected attempt, not an acknowledged delivery
+	recorder.rejectReport = false
+	wrapper.suspendIOSMemoryFuseBinding()
+	recorder.expect(t, "bind:0")
+	if !wrapper.reannounceIOSMemoryFuseBinding() {
+		t.Fatal("retained apply did not rebind")
+	}
+	recorder.expect(t, "bind:0", "bind:7", "report:7:49283072")
+	// A further reannounce must not duplicate the acknowledged terminal event.
+	if !wrapper.reannounceIOSMemoryFuseBinding() {
+		t.Fatal("second retained reannounce failed")
+	}
+	recorder.expect(t, "bind:0", "bind:7")
+}
+
+func TestIOSMemoryFuseTerminalPendingRejectedByReplacementOrStop(t *testing.T) {
+	setup := func(t *testing.T) (*platformInterfaceWrapper, *memoryFuseReporterRecorder) {
+		t.Helper()
+		wrapper := newMemoryFuseTestWrapper()
+		server := &CommandServer{platformWrapper: wrapper}
+		recorder := &memoryFuseReporterRecorder{}
+		server.SetIOSMemoryFuseReporter(recorder)
+		recorder.expect(t, "bind:0")
+		wrapper.tunGeneration.number = 6
+		wrapper.tunGeneration.publish(&memoryFusePublishedTun{})
+		recorder.expect(t)
+		if generation, ok := wrapper.BindIOSMemoryFuseGeneration(); !ok || generation != 7 {
+			t.Fatalf("bind generation=%d ok=%v", generation, ok)
+		}
+		recorder.expect(t, "bind:0", "bind:7")
+		recorder.rejectReport = true
+		if wrapper.ReportIOSMemoryFuse(7, 48<<20) {
+			t.Fatal("pre-unbound report falsely acknowledged")
+		}
+		recorder.expect(t, "report:7:50331648")
+		recorder.rejectReport = false
+		return wrapper, recorder
+	}
+
+	t.Run("publish successor takeover", func(t *testing.T) {
+		wrapper, recorder := setup(t)
+		wrapper.tunGeneration.publish(&memoryFusePublishedTun{})
+		recorder.expect(t, "bind:0") // old host unbound; pending old discarded
+		if generation, ok := wrapper.BindIOSMemoryFuseGeneration(); !ok || generation != 8 {
+			t.Fatalf("successor bind generation=%d ok=%v", generation, ok)
+		}
+		recorder.expect(t, "bind:0", "bind:8")
+		if !wrapper.reannounceIOSMemoryFuseBinding() {
+			t.Fatal("successor binding not restorable")
+		}
+		recorder.expect(t, "bind:0", "bind:8") // no report of old terminal
+		if wrapper.ReportIOSMemoryFuse(7, 48<<20) {
+			t.Fatal("old generation accepted for successor")
+		}
+		recorder.expect(t)
+	})
+
+	t.Run("invalidate stop", func(t *testing.T) {
+		wrapper, recorder := setup(t)
+		wrapper.tunGeneration.invalidate()
+		recorder.expect(t, "bind:0")
+		if wrapper.CanReportIOSMemoryFuse() || wrapper.ReportIOSMemoryFuse(7, 48<<20) {
+			t.Fatal("invalidated tunnel retained fuse capability/event")
+		}
+		recorder.expect(t)
+		if generation, ok := wrapper.BindIOSMemoryFuseGeneration(); ok || generation != 0 {
+			t.Fatalf("invalid tunnel bind generation=%d ok=%v", generation, ok)
+		}
+		if wrapper.reannounceIOSMemoryFuseBinding() {
+			t.Fatal("invalidated tunnel reannounced")
+		}
+		recorder.expect(t)
+	})
 }

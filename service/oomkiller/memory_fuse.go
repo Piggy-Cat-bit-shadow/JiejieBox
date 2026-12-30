@@ -19,6 +19,14 @@ func iosMemoryFuseSampleValid(sample memorySample) bool {
 	return !sample.footprintUnavailable && sample.usage >= iosMemoryFuseThreshold
 }
 
+// iosMemoryFuseAttached is the cheap feature gate for all extra fuse checks.
+// Only an enabled iOS NetworkExtension service installs a reporter and binds a
+// generation before the timer starts. Disabled and non-iOS paths therefore keep
+// their original sampling/reclaim behavior and take no fuse-only locks.
+func (t *adaptiveTimer) iosMemoryFuseAttached() bool {
+	return t.policyMode == policyModeNetworkExtension && t.memoryFuseReporter != nil && t.memoryFuseGeneration != 0
+}
+
 // claimIOSMemoryFuse returns true when the caller must stop immediately: the
 // fuse was already claimed, or this valid sample claimed it. Only the iOS
 // NetworkExtension policy is eligible. The terminal state is never cleared by
@@ -30,9 +38,8 @@ func (t *adaptiveTimer) claimIOSMemoryFuse(sample memorySample) bool {
 // iosMemoryFuseTickEligibleLocked is the complete gate for the separate cheap
 // sampler. It never authorizes a full poll, Director details, hooks or reclaim.
 func (t *adaptiveTimer) iosMemoryFuseTickEligibleLocked() bool {
-	return t.policyMode == policyModeNetworkExtension && t.state == pressureStateTriggered &&
+	return t.iosMemoryFuseAttached() && t.state == pressureStateTriggered &&
 		t.timer != nil && !t.reclaimStopped && !t.memoryFuseClaimed &&
-		t.memoryFuseReporter != nil && t.memoryFuseGeneration != 0 &&
 		t.memoryFuseReporter.CanReportIOSMemoryFuse()
 }
 
@@ -95,7 +102,7 @@ func (t *adaptiveTimer) lightweightMemoryFuseTick(token uint64) {
 }
 
 func (t *adaptiveTimer) claimIOSMemoryFuseWithToken(sample memorySample, tickToken uint64) bool {
-	if t.policyMode != policyModeNetworkExtension {
+	if !t.iosMemoryFuseAttached() {
 		return false
 	}
 	var closeStop chan struct{}
@@ -162,9 +169,11 @@ func (t *adaptiveTimer) claimIOSMemoryFuseWithToken(sample memorySample, tickTok
 	if doClose {
 		t.reclaimStopOnce.Do(func() { close(closeStop) })
 	}
-	// Report only the fixed bound generation and raw footprint. A stale bind
-	// rejects the emit without clearing the already-claimed kernel terminal.
-	reporter.ReportIOSMemoryFuse(generation, sample.usage)
+	// Report only the fixed bound generation and raw footprint. The wrapper
+	// acknowledges true only after the host terminal gate accepts it; false
+	// retains this one event across a suspended/retained apply. A real
+	// replacement or stop rejects it without clearing the kernel terminal.
+	_ = reporter.ReportIOSMemoryFuse(generation, sample.usage)
 	return true
 }
 
@@ -195,6 +204,9 @@ func (t *adaptiveTimer) dropPendingReclaimWithoutDiagnosticsLocked() {
 // may already own its pressureCallbacks token; it only has to abandon the
 // remaining destructive layers and return for normal finish bookkeeping.
 func (t *adaptiveTimer) fuseStopsCrisisDecision(sample memorySample) bool {
+	if !t.iosMemoryFuseAttached() {
+		return false
+	}
 	if t.claimIOSMemoryFuse(sample) {
 		return true
 	}

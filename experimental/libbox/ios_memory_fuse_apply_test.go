@@ -71,3 +71,49 @@ func TestIOSMemoryFuseReporterStaysUnboundAfterFailedApplyLeavingNoService(t *te
 }
 
 const iosMemoryFuseApplyTestBytes uint64 = 48 << 20
+
+func TestIOSMemoryFusePendingTerminalSurvivesFailedRetainedApply(t *testing.T) {
+	server := newTunGenerationServer(t, nil)
+	started := decodeApplyOutcome(t, server.ApplyServiceChangeReport(`{"log":{"level":"error"}}`, OverrideOptions{}))
+	require.True(t, started.OK, started.Error)
+	instance := server.Instance()
+	device := &tunFailureTestDevice{}
+	published := publishTunnel(server, device)
+	recorder := &memoryFuseReporterRecorder{}
+	server.SetIOSMemoryFuseReporter(recorder)
+	recorder.expect(t, "bind:0")
+	wrapper := server.platformWrapper
+	generation, ok := wrapper.BindIOSMemoryFuseGeneration()
+	require.True(t, ok)
+	require.Equal(t, published, generation)
+	recorder.expect(t, "bind:0", fmt.Sprintf("bind:%d", generation))
+
+	// Go passed CanReport, but Swift had already unbound before its apply
+	// attempt. The rejected callback leaves the irreversible event pending.
+	recorder.rejectReport = true
+	require.False(t, wrapper.ReportIOSMemoryFuse(generation, iosMemoryFuseApplyTestBytes))
+	recorder.expect(t, fmt.Sprintf("report:%d:%d", generation, iosMemoryFuseApplyTestBytes))
+	recorder.rejectReport = false
+
+	refused := decodeApplyOutcome(t, server.ApplyServiceChangeReport(`{"log":`, OverrideOptions{}))
+	require.False(t, refused.OK)
+	require.Equal(t, "failed", refused.Status)
+	require.NotNil(t, refused.Report)
+	require.True(t, refused.Report.Retained)
+	require.Same(t, instance, server.Instance())
+	requirePublishedDevice(t, server, device, "retained tunnel still published")
+
+	// Suspend zeroes the host binding but keeps the event; the failed-retained
+	// reannounce restores zero→same generation and finally gets host ACK.
+	recorder.expect(t, "bind:0", "bind:0", fmt.Sprintf("bind:%d", generation),
+		fmt.Sprintf("report:%d:%d", generation, iosMemoryFuseApplyTestBytes))
+	wrapper.iosMemoryFuseAccess.Lock()
+	pending := wrapper.iosMemoryFusePending
+	wrapper.iosMemoryFuseAccess.Unlock()
+	require.Nil(t, pending, "acknowledged terminal event must be consumed")
+	require.True(t, wrapper.CanReportIOSMemoryFuse())
+
+	// Another retained reannounce must not redeliver the acknowledged event.
+	require.True(t, wrapper.reannounceIOSMemoryFuseBinding())
+	recorder.expect(t, "bind:0", fmt.Sprintf("bind:%d", generation))
+}

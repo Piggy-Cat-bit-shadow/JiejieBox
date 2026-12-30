@@ -10,5 +10,10 @@ type IOSMemoryFusePlatformReporter interface {
 	// BindIOSMemoryFuseGeneration snapshots the actual published tunnel
 	// generation for this binding. It returns false when no tunnel is published.
 	BindIOSMemoryFuseGeneration() (uint64, bool)
+	// ReportIOSMemoryFuse invokes the host terminal path with the bound numeric
+	// identity. True means the host terminal gate acknowledged/recorded it.
+	// False leaves the one event pending inside the wrapper for the same tunnel
+	// across a suspended retained apply; the OOM claim remains irreversible and
+	// will not emit a duplicate. Replacement/stop discards the pending event.
 	ReportIOSMemoryFuse(generation uint64, footprintBytes uint64) bool
 }

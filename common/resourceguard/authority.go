@@ -651,15 +651,35 @@ func (a *BudgetAuthority) Stop() BudgetSnapshot {
 	a.mu.Lock()
 	defer a.mu.Unlock()
 	a.ensureLocked()
+	a.stopLocked()
+	return a.snapshot.clone()
+}
+
+// StopWithoutSnapshot performs the same terminal lifecycle withdrawal as Stop
+// without cloning Limits or Shared for a return value that a callers on a
+// latency-sensitive termination path would discard. It takes the same authority
+// lock, is idempotent, increments Version once when closing an active
+// generation, and preserves the existing history. Admission/Commit/Release
+// semantics after return are identical to Stop.
+func (a *BudgetAuthority) StopWithoutSnapshot() {
+	if a == nil {
+		return
+	}
+	a.mu.Lock()
+	defer a.mu.Unlock()
+	a.ensureLocked()
+	a.stopLocked()
+}
+
+func (a *BudgetAuthority) stopLocked() {
 	if a.stopped {
-		return a.snapshot.clone()
+		return
 	}
 	a.stopped = true
 	if a.snapshot.GenerationActive {
 		a.snapshot.GenerationActive = false
 		a.snapshot.Version++
 	}
-	return a.snapshot.clone()
 }
 
 // Stopped reports whether Stop has permanently closed this authority object. A zero-value

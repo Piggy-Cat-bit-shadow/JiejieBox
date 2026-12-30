@@ -2842,11 +2842,13 @@ func (t *adaptiveTimer) runReclaim(request *reclaimRequest) {
 	// The fuse can claim the terminal state while an executor is parked after its
 	// shared-claim grant. Re-open the lifecycle gate immediately before any
 	// notification or owner/GC dispatch; the defer above returns the shared claim.
-	t.access.Lock()
-	stopped = t.reclaimStopped
-	t.access.Unlock()
-	if stopped {
-		return
+	if t.iosMemoryFuseAttached() {
+		t.access.Lock()
+		stopped = t.reclaimStopped
+		t.access.Unlock()
+		if stopped {
+			return
+		}
 	}
 	// The queued executor has acquired the shared claim and crossed the lifecycle boundary. Report
 	// the before-reclaim edge on this goroutine, with t.access released, immediately before the
@@ -2930,7 +2932,7 @@ func (t *adaptiveTimer) runIdleReclaimLocked(request *reclaimRequest) {
 	}
 	// A terminal fuse (which sets reclaimStopped) or a stop that landed while the
 	// request was waiting for the executor must not begin even L1.
-	if t.crisisQueued() {
+	if t.iosMemoryFuseAttached() && t.crisisQueued() {
 		t.abandonZeroIdleRequest(request)
 		return
 	}
@@ -2948,7 +2950,7 @@ func (t *adaptiveTimer) runIdleReclaimLocked(request *reclaimRequest) {
 	// The quiet phase: below the resume line, the runtime layer is the only one that owns the
 	// retention being chased. See quietOpportunityLocked.
 	if request.runtimeOnly {
-		if t.crisisQueued() {
+		if t.iosMemoryFuseAttached() && t.crisisQueued() {
 			t.abandonZeroIdleRequest(request)
 			return
 		}
@@ -2969,7 +2971,7 @@ func (t *adaptiveTimer) runIdleReclaimLocked(request *reclaimRequest) {
 				t.abandonZeroIdleRequest(request)
 				return
 			}
-			if t.crisisQueued() {
+			if t.iosMemoryFuseAttached() && t.crisisQueued() {
 				t.abandonZeroIdleRequest(request)
 				return
 			}
@@ -3220,7 +3222,7 @@ func (t *adaptiveTimer) runIdleReclaimLocked(request *reclaimRequest) {
 			t.abandonZeroIdleRequest(request)
 			return
 		}
-		if t.crisisQueued() {
+		if t.iosMemoryFuseAttached() && t.crisisQueued() {
 			t.abandonZeroIdleRequest(request)
 			return
 		}
@@ -4627,7 +4629,7 @@ func (t *adaptiveTimer) crisisCheapPhaseRevokesWithTrace(request *reclaimRequest
 		return false
 	}
 	before := t.readSample()
-	if t.claimIOSMemoryFuse(before) {
+	if t.iosMemoryFuseAttached() && t.claimIOSMemoryFuse(before) {
 		return false
 	}
 	beforeReading := sampleReading(before)
@@ -4640,7 +4642,7 @@ func (t *adaptiveTimer) crisisCheapPhaseRevokesWithTrace(request *reclaimRequest
 	layers := make([]string, 0, 2)
 	cacheEntries := t.trimCaches(context.Background())
 	layers = append(layers, reclaimLayerCache)
-	if t.claimIOSMemoryFuse(t.readSample()) {
+	if t.iosMemoryFuseAttached() && t.claimIOSMemoryFuse(t.readSample()) {
 		return false
 	}
 	cacheAfterReading := beforeReading
@@ -4659,7 +4661,7 @@ func (t *adaptiveTimer) crisisCheapPhaseRevokesWithTrace(request *reclaimRequest
 	t.freeOSMemoryNowFor("crisis-cheap-phase")
 	layers = append(layers, reclaimLayerRuntime)
 	after := t.readSample()
-	if t.claimIOSMemoryFuse(after) {
+	if t.iosMemoryFuseAttached() && t.claimIOSMemoryFuse(after) {
 		return false
 	}
 	afterReading := sampleReading(after)
