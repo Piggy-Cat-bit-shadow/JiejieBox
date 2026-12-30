@@ -237,6 +237,12 @@
 - 当前20da有OnDemand option及docs/schema on_demand、WG/OpenVPN/OpenConnect/Tailscale endpoint实现、AnyTLS/keeper SetKeepIdleConnections/route reference walk/apply、WG transport SetIdle、Tailscale atomic idleRequested/suspendPending（更强）及evolved tests；临时idleFlushed被后续提交移除不构成缺失。
 - **计数：UP-01 793 = PENDING129 / COVERED593 / NEEDS_CANDIDATE30 / NA31 / DEFERRED6 / REDESIGN1 / PARTIAL3。** HD/PT/B324/B325/ss2-46f0冲突不变；historical-only JiejieBox候选已无未审，余PENDING主要是已审实质缺口/owner决定或他仓/sing-tun已审保留。full UP/final OPEN，无设备/Release。
 
+### 2.03 M16外部owner审计：自timer已排除，弱liveness经独立证实；指向Router/其他中间owner，根因未定且不补丁
+
+- **r244 timer discriminator（最终证据更新）：** r3/TASKBOOK-M16-GLOBAL-RESOURCE-CYCLES-r244.md sha1fb182ab…bc8379 / json sha62e3687a…c522d8；DIAG-TIMERS.log 11044B sha7c18140b…81f50，diag source sha1c9408b…6bf3a。3cycles=9active+9retired成功代：每个active Governor closed=false/state0/idleTimerNil=true/wakeTimerNil=true/idleGen0/wakeGen0/devicePaused=false/networkPaused=false；每个active ReferenceManager closed=false/recheckTimerNil=true/recheckGen1/all deadlines zero。retired nil仍、gen1/1及2仅Close无条件cancel increments。**从未武装这些AfterFunc，故非这些timer closure根因**；archived M16S/T zombie仅通用Go runtime类，不能归因。无gdb/dlv/heapdump viewer，schedtrace无timer count，未获真正pointer-root path。
+- **r227外部owner审计：** r3/M16-EXTERNAL-OWNER-AUDIT-r227.md 11444B shacdcc7c5f…bb81 / json9122B sha04828567…d878；独立在detached copy仅清governor.observers跑3cycles，弱rows cycle1/2/3 captured4/8/12 Inst0 Box0 Gov3/6/9 RM3/6/9；HeapAlloc1,782,160→2,116,152→2,437,360（~329KB/cycle）即使Box全死，Goroutines10/FDs11 constant，pause callbacks0。诊断只强持当前cycle函数内m16cGenStats.Governor局部，函数只return scalar，rows之外无强存；cycle1/2跨两轮GC仍live，证明非自保留。**结论：外部owner→Governor→observers[0] closure→Box，且Governor/RM自身另有外部/中间owner，非诊断假象。**
+- **source narrowed：** 仅production creators box.go424 NewGovernor及747 NewReferenceManager，相关指针字段均Box-scoped，无全局Gov/RM map。route.Router同时持powerGovernor及referenceManager：任何外部/runtime根持有旧Router即可钉住二者（即使两者字段清空）。pause shared callbacks已排；service registry为每Instance cloned ExtendContext非共享默认，但需外部retained clone/context。下一步弱跟踪Router/DNS clients/rules/runtimecoord/registry contexts及实际武装的其他组件AfterFunc receiver。**不应用仅weak observer半截补丁：可释放Box但Gov/RM/heap仍增长。** candidate仍c5bf test-only product09f clean，无产品修复/新发布。
+
 ### 2.02 M16缺陷根因收窄但未钉死：Confirmed Governor.observers→Box强边；Governor/RM另有外部/runtime根，暂不补丁
 
 - **r244更新报告：** r3/TASKBOOK-M16-GLOBAL-RESOURCE-CYCLES-r244.md shaf85b138c…b9474/json7ceea885…8b917（之前版本0fe8…曾用于r227分析，最终版本以f85b…为准）。测试过滤对象仍c5bf test-only product09f。
