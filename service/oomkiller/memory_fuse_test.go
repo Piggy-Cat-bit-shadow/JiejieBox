@@ -15,9 +15,15 @@ type memoryFuseTestReporter struct {
 	generation uint64
 	footprint  uint64
 	rejectAck  bool
+	// undeliverable models temporary apply suspension: installed capability
+	// remains true while the host cannot currently acknowledge a callback.
+	undeliverable bool
 }
 
-func (r *memoryFuseTestReporter) CanReportIOSMemoryFuse() bool { return r.available && r.bound != 0 }
+func (r *memoryFuseTestReporter) CanReportIOSMemoryFuse() bool {
+	return r.available && r.bound != 0 && !r.undeliverable
+}
+func (r *memoryFuseTestReporter) HasIOSMemoryFuseReporter() bool { return r.available && r.bound != 0 }
 func (r *memoryFuseTestReporter) BindIOSMemoryFuseGeneration() (uint64, bool) {
 	if r.bound == 0 {
 		return 0, false
@@ -31,7 +37,7 @@ func (r *memoryFuseTestReporter) ReportIOSMemoryFuse(generation uint64, footprin
 	r.calls++
 	r.generation = generation
 	r.footprint = footprint
-	return !r.rejectAck
+	return !r.rejectAck && !r.undeliverable
 }
 
 func newMemoryFuseTestTimer(mode policyMode) *adaptiveTimer {
@@ -418,5 +424,31 @@ func TestIOSMemoryFuseUnacknowledgedDeliveryRemainsTerminalWithoutDuplicateEmit(
 	reporter.rejectAck = false
 	if !fuse.claimIOSMemoryFuse(memorySample{usage: 47 << 20}) || reporter.calls != 1 {
 		t.Fatalf("terminal timer re-emitted: calls=%d", reporter.calls)
+	}
+}
+
+func TestIOSMemoryFuseSuspendedInstalledReporterStillClaimsSameInstance(t *testing.T) {
+	fuse := newMemoryFuseTestTimer(policyModeNetworkExtension)
+	reporter := fuse.memoryFuseReporter.(*memoryFuseTestReporter)
+	reporter.undeliverable = true
+	if reporter.CanReportIOSMemoryFuse() {
+		t.Fatal("fixture should be temporarily undeliverable")
+	}
+	if !reporter.HasIOSMemoryFuseReporter() || !fuse.iosMemoryFuseAttached() {
+		t.Fatal("temporary undeliverability revoked installed same-instance capability")
+	}
+	if !fuse.claimIOSMemoryFuse(memorySample{usage: iosMemoryFuseThreshold}) {
+		t.Fatal("valid threshold crossing while suspended failed to record terminal claim")
+	}
+	if !fuse.memoryFuseClaimed || !fuse.reclaimStopped || reporter.calls != 1 ||
+		reporter.generation != 7 || reporter.footprint != iosMemoryFuseThreshold {
+		t.Fatalf("claimed=%v stopped=%v calls=%d gen=%d footprint=%d",
+			fuse.memoryFuseClaimed, fuse.reclaimStopped, reporter.calls, reporter.generation, reporter.footprint)
+	}
+	// The footprint falling afterwards cannot clear the pending terminal, and
+	// restoring delivery does not let the timer emit a duplicate.
+	reporter.undeliverable = false
+	if !fuse.claimIOSMemoryFuse(memorySample{usage: 20 << 20}) || reporter.calls != 1 {
+		t.Fatalf("post-drop terminal state/emit changed: calls=%d", reporter.calls)
 	}
 }

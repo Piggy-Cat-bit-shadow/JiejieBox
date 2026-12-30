@@ -9,6 +9,11 @@ import (
 
 type memoryFusePublishedTun struct{ tun.Tun }
 
+type memoryFuseNoopRecorder struct{}
+
+func (memoryFuseNoopRecorder) BindIOSMemoryFuseGeneration(int64)     {}
+func (memoryFuseNoopRecorder) ReportIOSMemoryFuse(int64, int64) bool { return true }
+
 type memoryFuseReporterRecorder struct {
 	events       []string
 	onBind       func(int64)
@@ -218,13 +223,16 @@ func TestIOSMemoryFuseReporterLateAttachmentAfterReannounce(t *testing.T) {
 	if generation, ok := wrapper.BindIOSMemoryFuseGeneration(); !ok || generation != 1 {
 		t.Fatalf("bind without reporter generation=%d ok=%v", generation, ok)
 	}
+	if wrapper.HasIOSMemoryFuseReporter() {
+		t.Fatal("published TUN/generation snapshot without reporter was treated as installed capability")
+	}
 	if wrapper.reannounceIOSMemoryFuseBinding() {
 		t.Fatal("reannounce reported a binding without a reporter")
 	}
 	recorder := &memoryFuseReporterRecorder{}
 	server.SetIOSMemoryFuseReporter(recorder)
 	recorder.expect(t, "bind:0", "bind:1")
-	if !wrapper.CanReportIOSMemoryFuse() || !wrapper.ReportIOSMemoryFuse(1, 48<<20) {
+	if !wrapper.HasIOSMemoryFuseReporter() || !wrapper.CanReportIOSMemoryFuse() || !wrapper.ReportIOSMemoryFuse(1, 48<<20) {
 		t.Fatal("late attachment lost the still-active timer binding")
 	}
 	recorder.expect(t, "report:1:50331648")
@@ -417,19 +425,20 @@ func TestIOSMemoryFuseTerminalSurvivesClaimToSuspendAndRetainedReannounce(t *tes
 	recorder.expect(t)
 	wrapper.iosMemoryFuseAccess.Lock()
 	pending := wrapper.iosMemoryFusePending
+	pendingValid := wrapper.iosMemoryFusePendingValid
 	wrapper.iosMemoryFuseAccess.Unlock()
-	if pending == nil || pending.generation != 7 || pending.footprint != 48<<20 {
-		t.Fatalf("terminal event not retained across suspension: %+v", pending)
+	if !pendingValid || pending.generation != 7 || pending.footprint != 48<<20 {
+		t.Fatalf("terminal event not retained across suspension: valid=%v event=%+v", pendingValid, pending)
 	}
 	if !wrapper.reannounceIOSMemoryFuseBinding() {
 		t.Fatal("retained reannounce did not restore binding")
 	}
 	recorder.expect(t, "bind:0", "bind:7", "report:7:50331648")
 	wrapper.iosMemoryFuseAccess.Lock()
-	pending = wrapper.iosMemoryFusePending
+	pendingValid = wrapper.iosMemoryFusePendingValid
 	wrapper.iosMemoryFuseAccess.Unlock()
-	if pending != nil {
-		t.Fatalf("acknowledged terminal event still pending: %+v", pending)
+	if pendingValid {
+		t.Fatalf("acknowledged terminal event still pending: %+v", wrapper.iosMemoryFusePending)
 	}
 	if !wrapper.CanReportIOSMemoryFuse() {
 		t.Fatal("retained reannounce did not restore capability")
@@ -530,4 +539,36 @@ func TestIOSMemoryFuseTerminalPendingRejectedByReplacementOrStop(t *testing.T) {
 		}
 		recorder.expect(t)
 	})
+}
+
+func TestIOSMemoryFuseReportUsesPreallocatedPendingSlot(t *testing.T) {
+	wrapper := newMemoryFuseTestWrapper()
+	wrapper.tunGeneration.publish(&memoryFusePublishedTun{})
+	wrapper.setIOSMemoryFuseReporter(memoryFuseNoopRecorder{})
+	generation, ok := wrapper.BindIOSMemoryFuseGeneration()
+	if !ok || generation != 1 {
+		t.Fatalf("bind generation=%d ok=%v", generation, ok)
+	}
+	var acknowledged bool
+	immediate := testing.AllocsPerRun(200, func() {
+		acknowledged = wrapper.ReportIOSMemoryFuse(generation, 48<<20)
+	})
+	if !acknowledged || immediate != 0 {
+		t.Fatalf("immediate ACK acknowledged=%v allocs=%v want true/0", acknowledged, immediate)
+	}
+	wrapper.suspendIOSMemoryFuseBinding()
+	var pending bool
+	queued := testing.AllocsPerRun(200, func() {
+		pending = wrapper.ReportIOSMemoryFuse(generation, 48<<20)
+	})
+	if pending || queued != 0 {
+		t.Fatalf("suspended pending store delivered=%v allocs=%v want false/0", pending, queued)
+	}
+	wrapper.iosMemoryFuseAccess.Lock()
+	valid := wrapper.iosMemoryFusePendingValid
+	footprint := wrapper.iosMemoryFusePending.footprint
+	wrapper.iosMemoryFuseAccess.Unlock()
+	if !valid || footprint != 48<<20 {
+		t.Fatalf("preallocated pending slot valid=%v footprint=%d", valid, footprint)
+	}
 }

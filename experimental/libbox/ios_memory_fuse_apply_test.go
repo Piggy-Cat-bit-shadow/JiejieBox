@@ -108,9 +108,9 @@ func TestIOSMemoryFusePendingTerminalSurvivesFailedRetainedApply(t *testing.T) {
 	recorder.expect(t, "bind:0", "bind:0", fmt.Sprintf("bind:%d", generation),
 		fmt.Sprintf("report:%d:%d", generation, iosMemoryFuseApplyTestBytes))
 	wrapper.iosMemoryFuseAccess.Lock()
-	pending := wrapper.iosMemoryFusePending
+	pendingValid := wrapper.iosMemoryFusePendingValid
 	wrapper.iosMemoryFuseAccess.Unlock()
-	require.Nil(t, pending, "acknowledged terminal event must be consumed")
+	require.False(t, pendingValid, "acknowledged terminal event must be consumed")
 	require.True(t, wrapper.CanReportIOSMemoryFuse())
 
 	// Another retained reannounce must not redeliver the acknowledged event.

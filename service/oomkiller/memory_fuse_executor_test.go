@@ -246,6 +246,7 @@ func TestIOSMemoryFuseTerminalDuringInFlightPressureFinishesAndReleases(t *testi
 	}
 	require.Equal(t, int32(1), pressureActions.Load(), "pressure action did not finish exactly once")
 	require.Equal(t, 1, timer.memoryFuseReporter.(*memoryFuseTestReporter).calls)
+	require.Zero(t, fixture.frees, "freeOSMemoryNowFor started after the terminal fuse won during cleanupHook")
 	if !timer.releaseAccess.TryLock() {
 		t.Fatal("pressure action did not release releaseAccess")
 	}
@@ -253,6 +254,7 @@ func TestIOSMemoryFuseTerminalDuringInFlightPressureFinishesAndReleases(t *testi
 	// A later executor attempt observes the terminal state and performs no action.
 	timer.runReclaim(&reclaimRequest{kind: reclaimPressure})
 	require.Equal(t, int32(1), pressureActions.Load(), "terminal pressure executor restarted later")
+	require.Zero(t, fixture.frees, "GC ran after terminal pressure executor attempt")
 }
 
 func TestIOSMemoryFuseExtraCrisisSamplingGatedToEnabledIOSPath(t *testing.T) {
@@ -271,19 +273,25 @@ func TestIOSMemoryFuseExtraCrisisSamplingGatedToEnabledIOSPath(t *testing.T) {
 		"disabled iOS NE path performed fuse-only extra crisis sampling")
 	require.Equal(t, int32(1), fixture.resets.Load(), "original crisis reset behavior changed")
 
-	enabled := newCrisisCheapFixture(t, 46)
-	enabled.memoryFuseReporter = &memoryFuseTestReporter{available: false, bound: 7}
-	enabled.memoryFuseGeneration = 7
+	// A published generation snapshot with no installed reporter is exactly
+	// what startTimer receives from a bare TUN. It must not look attached.
+	snapshotOnly := newCrisisCheapFixture(t, 46)
+	snapshotOnly.memoryFuseReporter = &memoryFuseTestReporter{available: false, bound: 7}
+	snapshotOnly.memoryFuseGeneration = 7
 	samples.Store(0)
-	originalEnabledSample := enabled.sampleFunc
-	enabled.sampleFunc = func() memorySample {
+	originalEnabledSample := snapshotOnly.sampleFunc
+	snapshotOnly.sampleFunc = func() memorySample {
 		samples.Add(1)
 		return originalEnabledSample()
 	}
-	enabled.runCrisis(t)
-	require.Equal(t, int32(6), samples.Load(),
-		"attached iOS fuse path must perform the extra post-cache crisis fuse sample")
-	require.Equal(t, int32(1), enabled.resets.Load())
+	require.False(t, snapshotOnly.iosMemoryFuseAttached())
+	snapshotOnly.runCrisis(t)
+	require.Equal(t, int32(5), samples.Load(),
+		"published TUN with no installed reporter performed fuse-only crisis sampling")
+	require.Equal(t, int32(1), snapshotOnly.resets.Load())
+	// Late registration flips actual capability while retaining the snapshot.
+	snapshotOnly.memoryFuseReporter.(*memoryFuseTestReporter).available = true
+	require.True(t, snapshotOnly.iosMemoryFuseAttached())
 
 	disabled := newMemoryFuseTestTimer(policyModeNetworkExtension)
 	disabled.memoryFuseReporter = nil

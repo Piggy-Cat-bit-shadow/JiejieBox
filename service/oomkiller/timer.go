@@ -5274,11 +5274,20 @@ func (t *adaptiveTimer) releaseMemoryCollecting(collect bool, diagnosticTrigger 
 	if hook := t.cleanupHook; hook != nil {
 		hook()
 	}
+	if t.iosMemoryFuseTerminalClaimed() {
+		return false
+	}
 	if t.cacheFile != nil {
 		t.cacheFile.Flush()
 	}
+	if t.iosMemoryFuseTerminalClaimed() {
+		return false
+	}
 	coverArmed = t.publishReclaimCriticalPressure()
 	badCleanup()
+	if t.iosMemoryFuseTerminalClaimed() {
+		return coverArmed
+	}
 	if collect {
 		t.freeOSMemoryNowFor(diagnosticTrigger)
 	}

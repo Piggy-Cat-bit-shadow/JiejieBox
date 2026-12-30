@@ -7,6 +7,12 @@ package adapter
 // OOM Service lifecycle generation. Implementations reject a stale emit.
 type IOSMemoryFusePlatformReporter interface {
 	CanReportIOSMemoryFuse() bool
+	// HasIOSMemoryFuseReporter reports installed capability plus a valid bound
+	// generation snapshot. Unlike CanReport it remains true while delivery is
+	// temporarily suspended for an apply on the same live tunnel, so sampling
+	// can still record an irreversible terminal claim for later acknowledgement.
+	// It is false for a mere published-TUN/generation snapshot with no reporter.
+	HasIOSMemoryFuseReporter() bool
 	// BindIOSMemoryFuseGeneration snapshots the actual published tunnel
 	// generation for this binding. It returns false when no tunnel is published.
 	BindIOSMemoryFuseGeneration() (uint64, bool)

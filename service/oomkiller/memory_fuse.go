@@ -20,11 +20,23 @@ func iosMemoryFuseSampleValid(sample memorySample) bool {
 }
 
 // iosMemoryFuseAttached is the cheap feature gate for all extra fuse checks.
-// Only an enabled iOS NetworkExtension service installs a reporter and binds a
-// generation before the timer starts. Disabled and non-iOS paths therefore keep
-// their original sampling/reclaim behavior and take no fuse-only locks.
+// Only an enabled iOS NetworkExtension service installs a reporter over a
+// nonzero generation snapshot. A bare published TUN snapshot with no reporter
+// (or a non-iOS policy) therefore keeps original sampling/reclaim behavior and
+// takes no fuse-only locks. Capability remains true while delivery is
+// temporarily suspended on that same bound instance.
 func (t *adaptiveTimer) iosMemoryFuseAttached() bool {
-	return t.policyMode == policyModeNetworkExtension && t.memoryFuseReporter != nil && t.memoryFuseGeneration != 0
+	return t.policyMode == policyModeNetworkExtension && t.memoryFuseReporter != nil && t.memoryFuseGeneration != 0 &&
+		t.memoryFuseReporter.HasIOSMemoryFuseReporter()
+}
+
+// iosMemoryFuseTerminalClaimed is the pressure-cleanup resume fence. It is
+// checked between already-started cleanup actions so a terminal claim made
+// during a hook or cache flush cannot allow the next action or GC to start.
+func (t *adaptiveTimer) iosMemoryFuseTerminalClaimed() bool {
+	t.access.Lock()
+	defer t.access.Unlock()
+	return t.memoryFuseClaimed && t.reclaimStopped
 }
 
 // claimIOSMemoryFuse returns true when the caller must stop immediately: the
@@ -39,8 +51,7 @@ func (t *adaptiveTimer) claimIOSMemoryFuse(sample memorySample) bool {
 // sampler. It never authorizes a full poll, Director details, hooks or reclaim.
 func (t *adaptiveTimer) iosMemoryFuseTickEligibleLocked() bool {
 	return t.iosMemoryFuseAttached() && t.state == pressureStateTriggered &&
-		t.timer != nil && !t.reclaimStopped && !t.memoryFuseClaimed &&
-		t.memoryFuseReporter.CanReportIOSMemoryFuse()
+		t.timer != nil && !t.reclaimStopped && !t.memoryFuseClaimed
 }
 
 func (t *adaptiveTimer) stopIOSMemoryFuseTickLocked() {
@@ -119,7 +130,7 @@ func (t *adaptiveTimer) claimIOSMemoryFuseWithToken(sample memorySample, tickTok
 	}
 	if t.memoryFuseReporter == nil || t.memoryFuseGeneration == 0 ||
 		t.timer == nil || t.reclaimStopped || !iosMemoryFuseSampleValid(sample) ||
-		!t.memoryFuseReporter.CanReportIOSMemoryFuse() {
+		!t.memoryFuseReporter.HasIOSMemoryFuseReporter() {
 		t.access.Unlock()
 		return false
 	}
