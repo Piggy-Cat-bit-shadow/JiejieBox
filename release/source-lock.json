@@ -73,9 +73,9 @@
     },
     {
       "module": "github.com/sagernet/quic-go",
-      "pinned": "b1bb5e8fee66",
+      "pinned": "d2f1ca59c2ca",
       "target": "github.com/Piggy-Cat-bit-shadow/quic-go",
-      "version": "v0.61.1-0.20261230161125-b1bb5e8fee66"
+      "version": "v0.61.1-0.20261230163509-d2f1ca59c2ca"
     },
     {
       "module": "github.com/metacubex/utls",
