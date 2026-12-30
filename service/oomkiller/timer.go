@@ -689,6 +689,11 @@ type adaptiveTimer struct {
 	// beforeCrisisClaimHook is a test-only pause point called at the start of runReclaim for a
 	// crisis request, before the shared claim is acquired. Nil in production.
 	beforeCrisisClaimHook func()
+	// beforeReclaimActionHook is a test-only pause point called after the shared reclaim
+	// claim is acquired and the initial stop check passed, immediately before any
+	// notification or destructive dispatch. A fuse claim made while parked is rechecked
+	// after it returns; nil in production.
+	beforeReclaimActionHook func(reclaimKind)
 	// beforeReclaimClaimHook is a test-only pause point called by reclaimLoop after wake and
 	// before it takes pendingReclaim. The caller must clear the field before returning (under
 	// t.access); it holds the single executor off a just-queued request while a higher-priority
@@ -2831,6 +2836,18 @@ func (t *adaptiveTimer) runReclaim(request *reclaimRequest) {
 	if stopped {
 		return
 	}
+	if hook := t.beforeReclaimActionHook; hook != nil {
+		hook(request.kind)
+	}
+	// The fuse can claim the terminal state while an executor is parked after its
+	// shared-claim grant. Re-open the lifecycle gate immediately before any
+	// notification or owner/GC dispatch; the defer above returns the shared claim.
+	t.access.Lock()
+	stopped = t.reclaimStopped
+	t.access.Unlock()
+	if stopped {
+		return
+	}
 	// The queued executor has acquired the shared claim and crossed the lifecycle boundary. Report
 	// the before-reclaim edge on this goroutine, with t.access released, immediately before the
 	// actual owner/GC work. The callback is a cheap coalesced request and never waits for a
@@ -2911,6 +2928,12 @@ func (t *adaptiveTimer) runIdleReclaimLocked(request *reclaimRequest) {
 		t.abandonZeroIdleRequest(request)
 		return
 	}
+	// A terminal fuse (which sets reclaimStopped) or a stop that landed while the
+	// request was waiting for the executor must not begin even L1.
+	if t.crisisQueued() {
+		t.abandonZeroIdleRequest(request)
+		return
+	}
 	before := t.readFootprint()
 	ctx := context.Background()
 	// cacheEntries stays -1 unless L1 actually ran and reported: "this pass has no cache count" and
@@ -2925,6 +2948,10 @@ func (t *adaptiveTimer) runIdleReclaimLocked(request *reclaimRequest) {
 	// The quiet phase: below the resume line, the runtime layer is the only one that owns the
 	// retention being chased. See quietOpportunityLocked.
 	if request.runtimeOnly {
+		if t.crisisQueued() {
+			t.abandonZeroIdleRequest(request)
+			return
+		}
 		allowed, gate := t.evaluateFreeOSMemoryGate(request.sample, "quiet")
 		if trace != nil {
 			trace.gcGate = gate
@@ -2939,6 +2966,10 @@ func (t *adaptiveTimer) runIdleReclaimLocked(request *reclaimRequest) {
 					trace.outcome = "activity-resumed"
 					t.stageReclaimAttempt(reclaimActionKindIdle, trace, before)
 				}
+				t.abandonZeroIdleRequest(request)
+				return
+			}
+			if t.crisisQueued() {
 				t.abandonZeroIdleRequest(request)
 				return
 			}
@@ -3186,6 +3217,10 @@ func (t *adaptiveTimer) runIdleReclaimLocked(request *reclaimRequest) {
 			} else {
 				t.finishLayeredReclaim(reclaimActionKindIdle, before, after, layeredStage(layers, " (activity resumed)"), cacheEntries)
 			}
+			t.abandonZeroIdleRequest(request)
+			return
+		}
+		if t.crisisQueued() {
 			t.abandonZeroIdleRequest(request)
 			return
 		}

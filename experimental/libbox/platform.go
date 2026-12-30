@@ -130,6 +130,13 @@ type TunFailureGenerationReporter interface {
 // explicitly unbinds. Report carries that same bound generation and raw bytes.
 // Both methods are on this one interface so a generated host proxy cannot
 // satisfy reporting while silently lacking the bind callback.
+//
+// Both callbacks are synchronous and serialized with tunnel publication and
+// each other. They must not reenter reporter registration, Bind/Report, apply
+// or tunnel publish/invalidate on the same wrapper: those mutating entry points
+// take the same non-reentrant serialization and would deadlock. Host callbacks
+// should record/forward the values and return; CanReportIOSMemoryFuse is a
+// read-only query that does not take the callback serialization.
 type IOSMemoryFuseReporter interface {
 	BindIOSMemoryFuseGeneration(generation int64)
 	ReportIOSMemoryFuse(generation int64, footprintBytes int64)
