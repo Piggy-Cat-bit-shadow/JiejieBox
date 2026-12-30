@@ -237,6 +237,13 @@
 - 当前20da有OnDemand option及docs/schema on_demand、WG/OpenVPN/OpenConnect/Tailscale endpoint实现、AnyTLS/keeper SetKeepIdleConnections/route reference walk/apply、WG transport SetIdle、Tailscale atomic idleRequested/suspendPending（更强）及evolved tests；临时idleFlushed被后续提交移除不构成缺失。
 - **计数：UP-01 793 = PENDING129 / COVERED593 / NEEDS_CANDIDATE30 / NA31 / DEFERRED6 / REDESIGN1 / PARTIAL3。** HD/PT/B324/B325/ss2-46f0冲突不变；historical-only JiejieBox候选已无未审，余PENDING主要是已审实质缺口/owner决定或他仓/sing-tun已审保留。full UP/final OPEN，无设备/Release。
 
+### 2.22 M05消费者候选0920c90 Codex batch184 FAIL：REV2 terminal sweep重启idle timer；KB BASELINE消费行未更新；禁止发布，REV3整改
+
+- **Codex batch184 LAST r3/codex/FRESH-R3-BATCH184-M05-CONSUMER-LAST.md：Technical FAIL/Publication WITHHELD仅针对0920；不授权快进。** r262 consumer independent check report r3/M05-CONSUMER-INDEPENDENT-r262.md6615B sha4e299637…29a74/json6793B shaf45dd787…e6dc PASS/findings[]（7files+12/-12、no50fb、root/test resolve rev2、tidy/verify/lock truthful），但Codex独立发现two blockers。
+- **Blocker1：** REV2在连接终止后重新启动server idle timer。RawServerConn.CloseWithError先Stop，随后conn sweep删除最后stream触发onStreamsEmpty→idleTimer.Reset；TrustTunnel实际600s timeout，回调继续持已关闭QUIC conn（server_conn.go62/conn.go225/TrustTunnel service.go67）。Codex临时module副本真实UDP loopback+nonzero IdleTimeout+active Extended CONNECT+server CloseWithError/await handler+idleTimer.Stop检查：旧pin4/4已停止；REV2 3/4仍running（WSLrace3次中2次），stream map确实清空。需在b1bb上新增fork child（不改写历史）：terminal sweep及late stream cleanup均不得重启timer，closed/terminal guard；同时正常连接最后一流结束后仍保持原idle timer行为；补非零timeout显式/底层关闭回归+半关闭/队列清扫/race。
+- **Blocker2：** exact candidate `check-knowledge-facts.py --repo .`失败：source-lock指b1bb但KNOWLEDGE/BASELINE.md当前消费行仍列c3023；Verify会跑。需新fork SHA后重生成root consumer candidate：两模块/lock/观察记录+BASELINE当前消费行，全检查/消费者重跑，保留history新commit送审。
+- **处置：** 0920未push/无发布；r227正做REV3 fork child，r244等新SHA更新root+KB后重审。REV2此前半关闭48B、CancelRead/EOF、16流未排空清空等证据仍成立，但REV3需回归。**testing仍a1b。**
+
 ### 2.21 M05 REV2真实fork b1bb5e8独立对抗审阅PASS：关闭此前P0/P1/P2，Win/WSLrace+70 stress零race；消费者pin准备中
 
 - **REV2提交：** remote real fork github.com/Piggy-Cat-bit-shadow/quic-go branch v171/m05-undrained-close **b1bb5e8fee662ad4847b7b095864f9e9ffad923e**→failed50fb369→real c3023→0614fe22；r227 fast-forward push（no force），remote readback；报告 r3/TASKBOOK-M05-UNDRAINED-CLOSE-REV2-r227.md8268B sha986fc0de…af0fda/json7819B shabdfe1b6d…7e9b8。Production只state_tracking_stream.go/conn.go/client.go。**
