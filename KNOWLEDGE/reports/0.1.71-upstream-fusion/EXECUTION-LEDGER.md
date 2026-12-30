@@ -237,6 +237,13 @@
 - 当前20da有OnDemand option及docs/schema on_demand、WG/OpenVPN/OpenConnect/Tailscale endpoint实现、AnyTLS/keeper SetKeepIdleConnections/route reference walk/apply、WG transport SetIdle、Tailscale atomic idleRequested/suspendPending（更强）及evolved tests；临时idleFlushed被后续提交移除不构成缺失。
 - **计数：UP-01 793 = PENDING129 / COVERED593 / NEEDS_CANDIDATE30 / NA31 / DEFERRED6 / REDESIGN1 / PARTIAL3。** HD/PT/B324/B325/ss2-46f0冲突不变；historical-only JiejieBox候选已无未审，余PENDING主要是已审实质缺口/owner决定或他仓/sing-tun已审保留。full UP/final OPEN，无设备/Release。
 
+### 1.85 新上下文DBG23第11轮WSL root消除M12权限阻塞：TestGoMemory 11/11 PASS；M09两Linux并发/reload测试PASS
+
+- **环境/范围：** fresh线程01a2c64e round11 exact09f/primary clean；WSL Ubuntu24.04 root uid0，Go1.27.5 GOMODCACHE=/mnt/d/Go/mod-cache GOPROXY=off，-mod=readonly -count=1 -timeout120，read-only no repo/ref changes。
+- **M12：** 之前普通用户TUNSETIFF operation not permitted确为环境权限阻塞；root下pinned sing-tun `TestGoMemory` **11个top-level全部PASS**：IPv4/IPv6 TCP dial、UDP cases、MTU changes、park/wakeup、offload vs single-segment；offload fixture观察14 aggregated frames /82。仍仅WSL root Linux host测试，不替代Windows-only read-pool fixture（此前Access denied）或real-device/native。
+- **M09：** 额外Linux `./route/rule`两测试PASS：TestRemoteDerivedE07LiveMappingSurvivesCollect(old mapped matcher across reload+collection, collection after reference dropped)；TestR22LocalRuleSetConcurrentReloadAndMatch(concurrent inline rule matching+reload)。后者是separate concurrency fixture，不等于concurrent mmap lifetime；既有5 mmap核心测试+此二项仍是bounded，不宣称complete mmap race。
+- **边界：** 无新defect；Final DBG23/full taskbook仍incomplete（Windows read-pool pressure仍历史环境blocked未在root Windows重试、完整diff/旧候选负控/global resource/native hardware/cross-platform open）。testing09f CI3/3+pin PASS不变；最新cloud receipt见本§1.85。
+
 ### 1.84 新上下文DBG23第10轮WSL补验：M09 mmap核心测试PASS；M12 TUN fixtures环境权限阻塞
 
 - **环境：** fresh线程01a2c64e round10，在同一exact09f/primary clean；WSL Ubuntu24.04 Linux Go1.27.5 GOMODCACHE=/mnt/d/Go/mod-cache GOPROXY=off，read-only测试不改repo/refs。
