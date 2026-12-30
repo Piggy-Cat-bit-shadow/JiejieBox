@@ -237,6 +237,12 @@
 - 当前20da有OnDemand option及docs/schema on_demand、WG/OpenVPN/OpenConnect/Tailscale endpoint实现、AnyTLS/keeper SetKeepIdleConnections/route reference walk/apply、WG transport SetIdle、Tailscale atomic idleRequested/suspendPending（更强）及evolved tests；临时idleFlushed被后续提交移除不构成缺失。
 - **计数：UP-01 793 = PENDING129 / COVERED593 / NEEDS_CANDIDATE30 / NA31 / DEFERRED6 / REDESIGN1 / PARTIAL3。** HD/PT/B324/B325/ss2-46f0冲突不变；historical-only JiejieBox候选已无未审，余PENDING主要是已审实质缺口/owner决定或他仓/sing-tun已审保留。full UP/final OPEN，无设备/Release。
 
+### 1.81 新上下文DBG23第三轮实际运行STUN/M03/M07 PASS无新缺陷；09f临时分支/worktree清理
+
+- **新上下文复验round3（同fresh线程01a2c64e-…，完整Go1.27.5路径）：**09f clean exact，`go test -mod=readonly -count=1 ./common/stun`（Go默认vet）全包PASS；过滤取消即时返回nilerr/保留binding+mapping/Unknown，严格断言负控通过（拒绝旧弱断言接受的invalid outcomes），Mapping II/III cancel各4trial+Binding cancel+RTO/loss budget均过。它未重跑旧产品候选，因此原始production负控不是该独立上下文重证（旧红有作者日志/Codex复跑）。M03 focused TestM03R2 PASS：ID不复用/耗尽、retire with cancel、close/reset/invalidate；源码核对per-conn ID alloc/retire，未覆盖全部interop/concurrency。M07三组SIP003 focused tests PASS：per-dial EOF ownership/competing WS close-write/peer close-frame，host fixtures范围。**未发现可复现产品缺陷；DBG23/full taskbook仍incomplete**（完整diff/其余原反例/跨平台/global resource尚缺），不声称最终终审。report codex/FRESH-R3-DBG23-INDEPENDENT-ROUND3-LAST.md。
+- **09f合并清理：** remote owner v171/dbg23-stun-tests-r227 equal09f已exact lease删除；local branch/worktree D:/Go/r3-dbg23-stun-tests-30c非force移除/CAS删，inherited proof/other refs untouched。local branches217→216/remote-tracking189→188/refs1193→1191/worktrees103→102；receipt r3/TASKBOOK-BR01-PROBE-ARCHIVE-CLEANUP-30C-r247.md shas8bf6813a…/jsonb461849580…。testing09f不变CI3/3+pinPASS，integration receipt86911abd不变。
+- **后续：**任务整体OPEN未Release；继续按正常工作节奏独立复验/本地剩余，不扩HD治理。
+
 ### 1.80 testing09f最终CI3/3 green+pin PASS；fresh DBG23二轮确认STUN gap resolved但整体仍incomplete
 
 - **当前正式refs：** `origin/testing=09f46dd3a9c0bb761c737d4ceef067bee191ec7a`(parent30c, test-only STUN hardening)，primary/main ff-only至09f clean/submodule unchanged。新CI3/3触发workflow全success：AndroidCore52723850761、Upstreamguard52723850767、Verify52723850766（主verify job163176076237完整到95+race job163176075562成功）。pin evidence PASS：r3/PIN-EVIDENCE-09F.json sha0955bb0f19d65332b96ce57c6daff19cd2bf4dd46037269106432bb121507677，PIN-CHECK-09F.json sha21573fa30b05055487fc079063d087e200d0399478e1699ff14ea4bd78b8fd45，Verify52723850766 covers lock digestcc3a0d718436 problems[]。
