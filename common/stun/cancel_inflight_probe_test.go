@@ -4,7 +4,9 @@ import (
 	"context"
 	"encoding/binary"
 	"errors"
+	"fmt"
 	"net"
+	"sync"
 	"testing"
 	"time"
 )
@@ -99,6 +101,86 @@ func waitInflightEvent(t *testing.T, server *inflightCancelServer, want string) 
 	}
 }
 
+type cancelRunResult struct {
+	result *Result
+	err    error
+}
+
+// legacyWeakFilteringCancelOutcomeAccepted mirrors the original filtering
+// assertion: it checked mapping/filtering fields only when a result was present
+// and never checked err. It is kept test-only as a negative control so the
+// regression that the hardened contract must reject is explicit.
+func legacyWeakFilteringCancelOutcomeAccepted(got cancelRunResult) bool {
+	_ = got.err
+	if got.result != nil {
+		if got.result.NATMapping != NATMappingEndpointIndependent {
+			return false
+		}
+		if got.result.NATFiltering != NATFilteringUnknown {
+			return false
+		}
+	}
+	return true
+}
+
+// validateFilteringCancelOutcome is the hardened result/error contract for a
+// cancel during the bounded silent filtering wait. A cancellation is an expected
+// partial diagnostic outcome, not an error and not a completed classification:
+// the verified mapping and Binding data must survive with no invented filtering.
+func validateFilteringCancelOutcome(got cancelRunResult) error {
+	if got.err != nil {
+		return fmt.Errorf("canceled filtering returned error %v, want nil", got.err)
+	}
+	if got.result == nil {
+		return errors.New("canceled filtering returned nil result, want preserved partial result")
+	}
+	result := got.result
+	if result.NATMapping != NATMappingEndpointIndependent {
+		return fmt.Errorf("completed mapping result changed: got %v, want EndpointIndependent", result.NATMapping)
+	}
+	if result.NATFiltering != NATFilteringUnknown {
+		return fmt.Errorf("canceled filtering reported invented classification %v, want Unknown", result.NATFiltering)
+	}
+	if !result.NATTypeSupported {
+		return errors.New("canceled filtering lost supported NAT-type capability")
+	}
+	if result.ExternalAddr == "" {
+		return errors.New("canceled filtering lost completed Binding external address")
+	}
+	if result.LatencyMs <= 0 {
+		return fmt.Errorf("canceled filtering lost completed Binding latency: %d", result.LatencyMs)
+	}
+	return nil
+}
+
+type filteringCancelProgressRecorder struct {
+	mu          sync.Mutex
+	canceled    bool
+	progresses  []Progress
+	afterCancel []Progress
+}
+
+func (r *filteringCancelProgressRecorder) OnProgress(progress Progress) {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	r.progresses = append(r.progresses, progress)
+	if r.canceled {
+		r.afterCancel = append(r.afterCancel, progress)
+	}
+}
+
+func (r *filteringCancelProgressRecorder) markCanceled() {
+	r.mu.Lock()
+	r.canceled = true
+	r.mu.Unlock()
+}
+
+func (r *filteringCancelProgressRecorder) snapshot() (progresses []Progress, afterCancel []Progress) {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	return append([]Progress(nil), r.progresses...), append([]Progress(nil), r.afterCancel...)
+}
+
 func TestSTUNCancelDuringInitialBindingWait(t *testing.T) {
 	server := startInflightCancelServer(t, inflightCancelConfig{silentBinding: true})
 	ctx, cancel := context.WithCancel(context.Background())
@@ -132,15 +214,12 @@ func TestSTUNCancelDuringSilentFilteringAtWorstRTO(t *testing.T) {
 		firstDelay: 400 * time.Millisecond, restDelay: 400 * time.Millisecond, silentChange: true,
 	})
 	ctx, cancel := context.WithCancel(context.Background())
-	type runResult struct {
-		result *Result
-		err    error
-	}
-	done := make(chan runResult, 1)
+	recorder := &filteringCancelProgressRecorder{}
+	done := make(chan cancelRunResult, 1)
 	started := time.Now()
 	go func() {
-		result, err := Run(Options{Server: server.conn.LocalAddr().String(), Context: ctx})
-		done <- runResult{result: result, err: err}
+		result, err := Run(Options{Server: server.conn.LocalAddr().String(), Context: ctx, OnProgress: recorder.OnProgress})
+		done <- cancelRunResult{result: result, err: err}
 	}()
 	// Binding and mapping responses arrive; the first CHANGE-REQUEST marks the
 	// filtering phase with bounded RTO already at maxRTO.
@@ -148,8 +227,9 @@ func TestSTUNCancelDuringSilentFilteringAtWorstRTO(t *testing.T) {
 	waitInflightEvent(t, server, "binding")
 	waitInflightEvent(t, server, "change")
 	canceledAt := time.Now()
+	recorder.markCanceled()
 	cancel()
-	var got runResult
+	var got cancelRunResult
 	select {
 	case got = <-done:
 	case <-time.After(20 * time.Second):
@@ -160,13 +240,83 @@ func TestSTUNCancelDuringSilentFilteringAtWorstRTO(t *testing.T) {
 	if elapsed > 500*time.Millisecond {
 		t.Fatalf("cancel during worst-RTO silent filtering took %v; expected prompt interruption", elapsed)
 	}
-	if got.result != nil {
-		if got.result.NATMapping != NATMappingEndpointIndependent {
-			t.Fatalf("completed mapping result changed: %v", got.result.NATMapping)
+	if validationErr := validateFilteringCancelOutcome(got); validationErr != nil {
+		t.Fatalf("canceled filtering result contract failed: %v (result=%+v)", validationErr, got.result)
+	}
+	progresses, afterCancel := recorder.snapshot()
+	t.Logf("M16_STUN_CANCEL phase=filtering_worst_rto elapsed=%v result=%+v total=%v progress=%+v after_cancel_progress=%+v", elapsed, got.result, time.Since(started), progresses, afterCancel)
+	if len(progresses) == 0 || progresses[len(progresses)-1].Phase != PhaseNATFiltering {
+		t.Fatalf("canceled filtering progress ended at %+v, want last phase NATFiltering", progresses)
+	}
+	for _, progress := range progresses {
+		if progress.Phase == PhaseDone {
+			t.Fatalf("canceled filtering reported PhaseDone progress: %+v", progresses)
 		}
-		if got.result.NATFiltering != NATFilteringUnknown {
-			t.Fatalf("cancelled filtering reported invented result %v", got.result.NATFiltering)
+	}
+	if len(afterCancel) != 0 {
+		t.Fatalf("OnProgress fired after cancel during filtering: %+v", afterCancel)
+	}
+	completedMappingProgress := false
+	for _, progress := range progresses {
+		if progress.Phase == PhaseNATMapping && progress.NATMapping == NATMappingEndpointIndependent {
+			completedMappingProgress = true
 		}
+	}
+	if !completedMappingProgress {
+		t.Fatalf("no completed EndpointIndependent NATMapping progress was reported before filtering cancellation: %+v", progresses)
+	}
+}
+
+func TestSTUNFilteringCancellationOutcomeAssertionControls(t *testing.T) {
+	errUnexpected := errors.New("unexpected error from canceled filtering")
+	// Each wrong outcome is accepted by the original weak clause because it
+	// either skips field checks on nil result or never inspects err.
+	legacyAcceptedWrong := []struct {
+		name string
+		got  cancelRunResult
+	}{
+		{name: "nil-result-nil-error", got: cancelRunResult{}},
+		{name: "nil-result-with-error", got: cancelRunResult{err: errUnexpected}},
+		{name: "plausible-result-with-error", got: cancelRunResult{
+			result: &Result{NATMapping: NATMappingEndpointIndependent, NATFiltering: NATFilteringUnknown},
+			err:    errUnexpected,
+		}},
+	}
+	for _, testCase := range legacyAcceptedWrong {
+		t.Run(testCase.name, func(t *testing.T) {
+			if !legacyWeakFilteringCancelOutcomeAccepted(testCase.got) {
+				t.Fatalf("control is not an old-weak-assertion acceptance case: %+v", testCase.got)
+			}
+			if validationErr := validateFilteringCancelOutcome(testCase.got); validationErr == nil {
+				t.Fatalf("hardened filtering cancellation contract accepted wrong outcome: %+v", testCase.got)
+			} else {
+				t.Logf("CONTROL_OLD_WEAK_ACCEPTED_WRONG=%s rejected=%v", testCase.name, validationErr)
+			}
+		})
+	}
+	valid := cancelRunResult{result: &Result{
+		ExternalAddr:     "192.0.2.1:40000",
+		LatencyMs:        400,
+		NATMapping:       NATMappingEndpointIndependent,
+		NATFiltering:     NATFilteringUnknown,
+		NATTypeSupported: true,
+	}}
+	if validationErr := validateFilteringCancelOutcome(valid); validationErr != nil {
+		t.Fatalf("hardened filtering cancellation contract rejected valid partial result: %v", validationErr)
+	}
+	for _, invalid := range []struct {
+		name string
+		got  cancelRunResult
+	}{
+		{name: "mapping-lost", got: cancelRunResult{result: &Result{NATMapping: NATMappingUnknown, NATFiltering: NATFilteringUnknown, NATTypeSupported: true, ExternalAddr: "192.0.2.1:40000", LatencyMs: 400}}},
+		{name: "invented-filtering", got: cancelRunResult{result: &Result{NATMapping: NATMappingEndpointIndependent, NATFiltering: NATFilteringEndpointIndependent, NATTypeSupported: true, ExternalAddr: "192.0.2.1:40000", LatencyMs: 400}}},
+		{name: "unsupported-lost", got: cancelRunResult{result: &Result{NATMapping: NATMappingEndpointIndependent, NATFiltering: NATFilteringUnknown, ExternalAddr: "192.0.2.1:40000", LatencyMs: 400}}},
+	} {
+		t.Run(invalid.name, func(t *testing.T) {
+			if validationErr := validateFilteringCancelOutcome(invalid.got); validationErr == nil {
+				t.Fatalf("hardened filtering cancellation contract accepted invalid result: %+v", invalid.got.result)
+			}
+		})
 	}
 }
 
