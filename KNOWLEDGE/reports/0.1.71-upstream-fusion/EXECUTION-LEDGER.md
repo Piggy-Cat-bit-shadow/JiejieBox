@@ -237,6 +237,13 @@
 - 当前20da有OnDemand option及docs/schema on_demand、WG/OpenVPN/OpenConnect/Tailscale endpoint实现、AnyTLS/keeper SetKeepIdleConnections/route reference walk/apply、WG transport SetIdle、Tailscale atomic idleRequested/suspendPending（更强）及evolved tests；临时idleFlushed被后续提交移除不构成缺失。
 - **计数：UP-01 793 = PENDING129 / COVERED593 / NEEDS_CANDIDATE30 / NA31 / DEFERRED6 / REDESIGN1 / PARTIAL3。** HD/PT/B324/B325/ss2-46f0冲突不变；historical-only JiejieBox候选已无未审，余PENDING主要是已审实质缺口/owner决定或他仓/sing-tun已审保留。full UP/final OPEN，无设备/Release。
 
+### 1.86 M15默认Go1.27 H2 unread-body Close残余根因：标准库wmu同步阻塞，无可安全root-local修复；shipped默认tags已有http2legacy bounded路径
+
+- **证据：** r262在exact09f Windows Go1.27.5两focused tests：default no tag rc0 package1.121s，positive blocked-writer/no-unread控制0.00s PASS，但unread-body测试仅1.00s characterization(m15UnreadCloseBounded=false断言Close等满1s后测试释放peer)；`-tags http2legacy`两test均0.00s bounded PASS(m15UnreadCloseBounded=true)。报告r3/TASKBOOK-M15-DEFAULT-H2-CLOSE-RESIDUAL-r262.md sha04c2fda2…/json0d8eb16a…。
+- **根因：** Go1.27 SDK net/http/internal/http2/transport.go2455-2490 transportResponseBody.Close在unread=cs.bufPipe.Len()>0时同步cc.wmu.Lock()返回connection inflow credit；另一tunnel stream大write被不读peer阻塞持有wmu，Close取消不能释放，随后context-aware select到不了。无unread bytes则bounded。clientStreamConn.Close已closed→cancel ctx→writer.Close→reader.Close但无法解锁wmu。无public API可异步返还credit或只中断该锁。
+- **Profiles/affected：** fork x/net b666 build tag `!(go1.27&&!http2legacy)`默认排除patched standalone transport，go1.27 default wrapper选stdlib；`http2legacy`选择fork patched async queueConnFlowCreditLocked/returnConnFlowCredit使Close bounded。普通HTTP proxy CONNECT via transport/http client_h2 roundTripHTTP2→clientStreamConn与extended CONNECT/Capsule MASQUE H2 tunnels可受；H3 separate。**所有release/DEFAULT_BUILD_TAGS*均包含http2legacy，mobile SharedTags tags.go117也包含**，golden tests pin；残余限于manual/custom Go1.27 build手工omit tag，非shipped binary缺陷证据（未实际release binary跑）。
+- **拒绝hacks：** close shared socket/ClientConn伤sibling；goroutine reader.Close+return掩盖等待且goroutine/body仍在wmu后、credit不返还形成leak/starvation；background drain无同步credit；linkname hack不支持。无需root source change；保留default characterization明确，不称full M15。testing09f仍CI3/3+pin PASS；最新cloud receipt见§1.86。
+
 ### 1.85 新上下文DBG23第11轮WSL root消除M12权限阻塞：TestGoMemory 11/11 PASS；M09两Linux并发/reload测试PASS
 
 - **环境/范围：** fresh线程01a2c64e round11 exact09f/primary clean；WSL Ubuntu24.04 root uid0，Go1.27.5 GOMODCACHE=/mnt/d/Go/mod-cache GOPROXY=off，-mod=readonly -count=1 -timeout120，read-only no repo/ref changes。
