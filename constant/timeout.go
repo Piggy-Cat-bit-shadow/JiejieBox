@@ -21,7 +21,6 @@ const (
 	URLTestConcurrencyLimit  = 10
 	StartTimeout             = 10 * time.Second
 	StopTimeout              = 5 * time.Second
-	FatalStopTimeout         = 10 * time.Second
 	TLSFragmentFallbackDelay = 500 * time.Millisecond
 )
 

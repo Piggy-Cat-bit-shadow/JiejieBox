@@ -144,7 +144,7 @@ type StartedService struct {
 	// groupID          int
 	// systemProxyEnabled      bool
 	lifecycleAccess  sync.Mutex
-	leakCheck        leakcheck.Check
+	leakCheck        *leakcheck.Check
 	newLeakReporter  leakcheck.ReporterFactory
 	serviceAccess    sync.RWMutex
 	closed           bool
@@ -318,6 +318,7 @@ type ServiceOptions struct {
 	OOMKillerDisabled bool
 	OOMMemoryLimit    uint64
 	NewLeakReporter   leakcheck.ReporterFactory
+	ServerLeakCheck   *leakcheck.Check
 	// ConfigRecoveryDirectory, when set, enables the last-good configuration transaction (C05):
 	// a successfully started profile is stored there, and a failed start can recover to it.
 	// Empty keeps the daemon stateless, which is what an iOS NetworkExtension needs.
@@ -408,7 +409,7 @@ func NewStartedService(options ServiceOptions) *StartedService {
 		oomKillerEnabled:  options.OOMKillerEnabled,
 		oomKillerDisabled: options.OOMKillerDisabled,
 		oomMemoryLimit:    options.OOMMemoryLimit,
-		newLeakReporter:   options.NewLeakReporter,
+		leakCheck:         options.ServerLeakCheck,
 		recoverToLastGood: options.RecoverToLastGood,
 		// workingDirectory: options.WorkingDirectory,
 		// tempDirectory:    options.TempDirectory,
@@ -423,6 +424,10 @@ func NewStartedService(options ServiceOptions) *StartedService {
 		urlTestSubscriber:         observable.NewSubscriber[struct{}](1),
 		clashModeSubscriber:       observable.NewSubscriber[struct{}](1),
 		notificationSubscriber:    observable.NewSubscriber[*NotificationEvent](notificationQueueSize),
+	}
+	if s.leakCheck == nil {
+		s.leakCheck = new(leakcheck.Check)
+		s.newLeakReporter = options.NewLeakReporter
 	}
 	s.openConfigRecovery(options.ConfigRecoveryDirectory)
 	s.serviceStatusObserver = observable.NewObserver(s.serviceStatusSubscriber, 2)
@@ -903,10 +908,10 @@ func (s *StartedService) applyServiceChange(ctx context.Context, requestID strin
 	}
 	s.serviceAccess.Unlock()
 	if s.newLeakReporter != nil {
-		s.leakCheck.Start()
+		s.leakCheck.Start(s.newLeakReporter)
 		defer func() {
 			if !report.HasRunningService() {
-				s.leakCheck.Finish(leakcheck.ReasonStartError, s.newLeakReporter)
+				s.leakCheck.Finish(leakcheck.ReasonStartError)
 			}
 		}()
 	}
@@ -1224,6 +1229,8 @@ func (s *StartedService) closeInstanceForTeardown(instance *Instance) error {
 	if closeInstance == nil {
 		closeInstance = (*Instance).Close
 	}
+	stop := s.leakCheck.WatchClose()
+	defer stop()
 	err := closeInstance(instance)
 	if s.powerReportRecorder() != nil {
 		s.recordPowerCheckpoint("instance-closed", instance.instanceIdentity, "daemon.StartedService.closeInstanceForTeardown",
@@ -1269,7 +1276,9 @@ func (s *StartedService) CloseService() error {
 	s.updateStatus(ServiceStatus_IDLE)
 	s.serviceAccess.Unlock()
 	runtimeDebug.FreeOSMemory()
-	s.leakCheck.Finish(leakcheck.ReasonStop, s.newLeakReporter)
+	if s.newLeakReporter != nil {
+		s.leakCheck.Finish(leakcheck.ReasonStop)
+	}
 	return closeErr
 }
 

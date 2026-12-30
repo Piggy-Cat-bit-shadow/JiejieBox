@@ -70,7 +70,7 @@ type CommandServer struct {
 	// network manager dedups by it instead of by a wall-clock window, which could swallow a second,
 	// independent sleep. See NetworkManager.SystemResumed.
 	sleepEpisode atomic.Uint64
-	leakCheck    leakcheck.Check
+	leakCheck    *leakcheck.Check
 	// serviceStarted records whether the most recent serialized apply outcome leaves a Box
 	// running, so Close can distinguish an ordinary stop from a start failure. It is not derived
 	// from the returned error: a retained failure is still running and an interrupted start is not.
@@ -108,7 +108,7 @@ type systemResumer interface {
 
 func NewCommandServer(handler CommandServerHandler, platformInterface PlatformInterface) (*CommandServer, error) {
 	var check leakcheck.Check
-	check.Start()
+	check.Start(NewLeakReporter)
 	ctx := baseContext(platformInterface)
 	powerManager := powerreport.NewManager()
 	service.MustRegister[*powerreport.Manager](ctx, powerManager)
@@ -163,7 +163,7 @@ func NewCommandServer(handler CommandServerHandler, platformInterface PlatformIn
 		platformInterface: platformInterface,
 		platformWrapper:   platformWrapper,
 		powerManager:      powerManager,
-		leakCheck:         check,
+		leakCheck:         &check,
 	}
 	server.StartedService = daemon.NewStartedService(daemon.ServiceOptions{
 		Context:           ctx,
@@ -173,6 +173,8 @@ func NewCommandServer(handler CommandServerHandler, platformInterface PlatformIn
 		OOMKillerEnabled:  sOOMKillerEnabled,
 		OOMKillerDisabled: sOOMKillerDisabled,
 		OOMMemoryLimit:    uint64(sOOMMemoryLimit),
+		NewLeakReporter:   NewLeakReporter,
+		ServerLeakCheck:   &check,
 	})
 	oomRecorder := oomkiller.NewRecorder(OOMRecorderOptions(server.StartedService))
 	service.MustRegister[*oomkiller.Recorder](ctx, oomRecorder)
@@ -213,13 +215,14 @@ type commandHandler interface {
 	daemon.ManagedHandler
 }
 
-func newCommandServer(ctx context.Context, handler commandHandler, newLeakReporter leakcheck.ReporterFactory, options ...grpc.ServerOption) *CommandServer {
+func newCommandServer(ctx context.Context, handler commandHandler, check *leakcheck.Check, options ...grpc.ServerOption) *CommandServer {
 	powerManager := powerreport.NewManager()
 	service.MustRegister[*powerreport.Manager](ctx, powerManager)
 	server := &CommandServer{
 		ctx:             ctx,
 		platformWrapper: &platformInterfaceWrapper{powerManager: powerManager},
 		powerManager:    powerManager,
+		leakCheck:       check,
 	}
 	server.StartedService = daemon.NewStartedService(daemon.ServiceOptions{
 		Context:           ctx,
@@ -229,7 +232,8 @@ func newCommandServer(ctx context.Context, handler commandHandler, newLeakReport
 		OOMKillerEnabled:  sOOMKillerEnabled,
 		OOMKillerDisabled: sOOMKillerDisabled,
 		OOMMemoryLimit:    uint64(sOOMMemoryLimit),
-		NewLeakReporter:   newLeakReporter,
+		NewLeakReporter:   NewLeakReporter,
+		ServerLeakCheck:   check,
 	})
 	oomRecorder := oomkiller.NewRecorder(OOMRecorderOptions(server.StartedService))
 	service.MustRegister[*oomkiller.Recorder](ctx, oomRecorder)
@@ -494,6 +498,8 @@ func (s *CommandServer) serve(listener net.Listener) {
 
 func (s *CommandServer) Close() {
 	s.closeOnce.Do(func() {
+		stop := s.leakCheck.WatchClose()
+		defer stop()
 		s.cancelPendingApplies()
 		if s.grpcServer != nil {
 			s.grpcServer.Stop()
@@ -512,11 +518,12 @@ func (s *CommandServer) Close() {
 		s.StartedService.Close()
 		s.oomRecorder.Close()
 		s.powerManager.Close()
+		stop()
 		reason := leakcheck.ReasonStop
 		if !s.serviceStarted.Load() {
 			reason = leakcheck.ReasonStartError
 		}
-		s.leakCheck.Finish(reason, NewLeakReporter)
+		s.leakCheck.Finish(reason)
 	})
 }
 

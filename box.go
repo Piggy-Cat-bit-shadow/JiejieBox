@@ -19,6 +19,7 @@ import (
 	"github.com/sagernet/sing-box/common/certificate"
 	"github.com/sagernet/sing-box/common/dialer"
 	"github.com/sagernet/sing-box/common/httpclient"
+	"github.com/sagernet/sing-box/common/leakcheck"
 	"github.com/sagernet/sing-box/common/netns"
 	"github.com/sagernet/sing-box/common/physicalpath"
 	"github.com/sagernet/sing-box/common/power"
@@ -1391,6 +1392,13 @@ func (s *Box) Close() error {
 	// Idempotent, and safe against a concurrent second call: a repeat Close joins the first one
 	// rather than unregistering a callback that is already gone or walking a half-torn-down scope.
 	s.closeOnce.Do(func() {
+		// A caller blocked in Close is not told why. Arm the bounded close report inside the
+		// once-protected teardown so exactly one real attempt owns the timeout and its cause.
+		stop := func() {}
+		if check := service.PtrFromContext[leakcheck.Check](s.scope.Context()); check != nil {
+			stop = check.WatchClose()
+		}
+		defer stop()
 		// Scope cleanups are isolated and recovered inside adapter.Scope.Close, which reports a
 		// cleanup panic as the same "panic during close: ..." error this recover used to produce and
 		// then lets close() continue to the catalog store. The recover stays as the backstop for a

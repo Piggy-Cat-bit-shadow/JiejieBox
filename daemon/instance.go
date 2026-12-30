@@ -345,6 +345,9 @@ func (s *StartedService) newInstance(ctx context.Context, options option.Options
 		ctx = tun.ContextWithPlatformAutoRedirectToken(ctx, prepareToken)
 	}
 	ctx = deprecated.ContextWithCollector(ctx)
+	if s.leakCheck != nil {
+		ctx = service.ContextWithPtr(ctx, s.leakCheck)
+	}
 	ctx, cancel := context.WithCancel(ctx)
 	artifactReferences := artifact.NewReferenceSet(pinnedReferences, retainedReferences)
 	service.MustRegister[*artifact.ReferenceSet](ctx, artifactReferences)
