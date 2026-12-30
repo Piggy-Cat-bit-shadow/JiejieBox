@@ -24,6 +24,9 @@ type ManagedTransport struct {
 	rebuildAccess sync.Mutex
 	factory       func() (innerTransport, error)
 	cheapRebuild  bool
+	// dialerReferences owns the detour-reference leases created while this transport's shared
+	// dialer was constructed. Reset/rebuild reuse that dialer, so only final close releases them.
+	dialerReferences *adapter.DialerReferenceCollector
 	// closed marks a transport whose Close has run. Without it, close()'s Swap(nil) is
 	// indistinguishable, at the next RoundTrip or Reset, from "nothing has been built yet": the
 	// epoch is rebuilt inside a transport the manager has already released, and nothing ever closes
@@ -241,10 +244,14 @@ func (t *ManagedTransport) close() error {
 	t.rebuildAccess.Lock()
 	epoch := t.epoch.Swap(nil)
 	t.rebuildAccess.Unlock()
+	var closeErr error
 	if epoch != nil {
-		return epoch.transport.Close()
+		closeErr = epoch.transport.Close()
 	}
-	return nil
+	if t.dialerReferences != nil {
+		t.dialerReferences.Release()
+	}
+	return closeErr
 }
 
 var _ adapter.HTTPTransport = (*sharedRef)(nil)

@@ -4,6 +4,7 @@ import (
 	"context"
 	"time"
 
+	"github.com/sagernet/sing-box/adapter"
 	"github.com/sagernet/sing-box/common/dialer"
 	"github.com/sagernet/sing-box/common/quicpolicy"
 	"github.com/sagernet/sing-box/common/resourceguard"
@@ -22,6 +23,10 @@ import (
 // needs: "create, or be refused". A nil hook admits everything, which is what every platform without
 // a process budget gets.
 type creationAdmission func(ctx context.Context, create func(context.Context) error) error
+
+// newDialerReferenceCollector is a seam for the ownership tests. Production always installs the
+// adapter collector; a transport may return only after handing its collector to ManagedTransport.
+var newDialerReferenceCollector = adapter.WithDialerReferenceCollector
 
 // h3AdmissionFromContext returns the hook when the construction context carries a guard.
 func h3AdmissionFromContext(ctx context.Context) creationAdmission {
@@ -46,8 +51,9 @@ func NewTransport(ctx context.Context, logger logger.ContextLogger, tag string, 
 	// HTTP/3 transport this client rebuilds gets the same policy; the factory below closes over it,
 	// so a rebuild after a network change cannot silently fall back to the library defaults.
 	receiveWindows, hasReceiveWindows := quicpolicy.FromContext(ctx)
+	dialerCtx, dialerReferences := newDialerReferenceCollector(ctx)
 	rawDialer, err := dialer.NewWithOptions(dialer.Options{
-		Context:                 ctx,
+		Context:                 dialerCtx,
 		Options:                 options.DialerOptions,
 		RemoteIsDomain:          true,
 		DirectResolver:          options.DirectResolver,
@@ -57,6 +63,7 @@ func NewTransport(ctx context.Context, logger logger.ContextLogger, tag string, 
 		DefaultOutbound:         options.DefaultOutbound,
 	})
 	if err != nil {
+		dialerReferences.Release()
 		return nil, err
 	}
 	headers := options.Headers.Build()
@@ -72,15 +79,17 @@ func NewTransport(ctx context.Context, logger logger.ContextLogger, tag string, 
 	case C.TLSEngineApple:
 		err = validateAppleTransport(ctx, options)
 		if err != nil {
+			dialerReferences.Release()
 			return nil, err
 		}
 		return &ManagedTransport{
-			headers:         headers,
-			host:            host,
-			tag:             tag,
-			detour:          options.Detour,
-			domainResolver:  domainResolver,
-			defaultOutbound: options.DefaultOutbound,
+			headers:          headers,
+			host:             host,
+			tag:              tag,
+			detour:           options.Detour,
+			domainResolver:   domainResolver,
+			defaultOutbound:  options.DefaultOutbound,
+			dialerReferences: dialerReferences,
 			factory: func() (innerTransport, error) {
 				return newAppleTransport(ctx, logger, rawDialer, options)
 			},
@@ -88,6 +97,7 @@ func NewTransport(ctx context.Context, logger logger.ContextLogger, tag string, 
 	case "", C.TLSEngineGo:
 		cheapRebuild = true
 	default:
+		dialerReferences.Release()
 		return nil, E.New("unknown HTTP engine: ", options.Engine)
 	}
 	tlsOptions := common.PtrValueOrDefault(options.TLS)
@@ -99,20 +109,23 @@ func NewTransport(ctx context.Context, logger logger.ContextLogger, tag string, 
 		AllowEmptyServerName: true,
 	})
 	if err != nil {
+		dialerReferences.Release()
 		return nil, err
 	}
 	inner, err := newTransport(rawDialer, baseTLSConfig, options, receiveWindows, hasReceiveWindows, admission)
 	if err != nil {
+		dialerReferences.Release()
 		return nil, err
 	}
 	managedTransport := &ManagedTransport{
-		cheapRebuild:    cheapRebuild,
-		headers:         headers,
-		host:            host,
-		tag:             tag,
-		detour:          options.Detour,
-		domainResolver:  domainResolver,
-		defaultOutbound: options.DefaultOutbound,
+		cheapRebuild:     cheapRebuild,
+		headers:          headers,
+		host:             host,
+		tag:              tag,
+		detour:           options.Detour,
+		domainResolver:   domainResolver,
+		defaultOutbound:  options.DefaultOutbound,
+		dialerReferences: dialerReferences,
 		factory: func() (innerTransport, error) {
 			return newTransport(rawDialer, baseTLSConfig, options, receiveWindows, hasReceiveWindows, admission)
 		},
