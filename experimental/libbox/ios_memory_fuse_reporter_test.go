@@ -11,10 +11,14 @@ type memoryFusePublishedTun struct{ tun.Tun }
 
 type memoryFuseReporterRecorder struct {
 	events []string
+	onBind func(int64)
 }
 
 func (r *memoryFuseReporterRecorder) BindIOSMemoryFuseGeneration(generation int64) {
 	r.events = append(r.events, fmt.Sprintf("bind:%d", generation))
+	if r.onBind != nil {
+		r.onBind(generation)
+	}
 }
 
 func (r *memoryFuseReporterRecorder) ReportIOSMemoryFuse(generation int64, footprintBytes int64) {
@@ -32,6 +36,7 @@ func (r *memoryFuseReporterRecorder) expect(t *testing.T, want ...string) {
 func newMemoryFuseTestWrapper() *platformInterfaceWrapper {
 	wrapper := &platformInterfaceWrapper{}
 	wrapper.tunGeneration.setChanged(wrapper.reconcileIOSMemoryFuseBindingAfterTunnelChange)
+	wrapper.tunGeneration.setChangeGuard(wrapper.lockIOSMemoryFuseHostForTunnelChange)
 	return wrapper
 }
 
@@ -263,4 +268,123 @@ func TestIOSMemoryFuseReporterPublishCallbackDoesNotUnbindSuccessor(t *testing.T
 		t.Fatal("delayed publication notification unbound the valid successor")
 	}
 	recorder.expect(t, "report:12:50331648")
+}
+
+func TestIOSMemoryFuseReporterBindSnapshotOldThenPublishLeavesUnbound(t *testing.T) {
+	wrapper := newMemoryFuseTestWrapper()
+	server := &CommandServer{platformWrapper: wrapper}
+	recorder := &memoryFuseReporterRecorder{}
+	server.SetIOSMemoryFuseReporter(recorder)
+	recorder.expect(t, "bind:0")
+	wrapper.tunGeneration.number = 6
+	wrapper.tunGeneration.publish(&memoryFusePublishedTun{})
+	recorder.expect(t)
+	if generation, ok := wrapper.BindIOSMemoryFuseGeneration(); !ok || generation != 7 {
+		t.Fatalf("initial bind generation=%d ok=%v", generation, ok)
+	}
+	recorder.expect(t, "bind:0", "bind:7")
+
+	entered := make(chan struct{})
+	release := make(chan struct{})
+	blocked := false
+	recorder.onBind = func(generation int64) {
+		if generation == 0 && !blocked {
+			blocked = true
+			close(entered)
+			<-release
+		}
+	}
+	publishAttempt := make(chan struct{}, 1)
+	wrapper.tunGeneration.setChangeGuard(func() func() {
+		select {
+		case publishAttempt <- struct{}{}:
+		default:
+		}
+		return wrapper.lockIOSMemoryFuseHostForTunnelChange()
+	})
+	type bindResult struct {
+		generation uint64
+		ok         bool
+	}
+	bindDone := make(chan bindResult, 1)
+	go func() {
+		generation, ok := wrapper.BindIOSMemoryFuseGeneration()
+		bindDone <- bindResult{generation: generation, ok: ok}
+	}()
+	<-entered // Bind has snapshotted old 7 and is delivering bind(0).
+
+	publishDone := make(chan struct{})
+	go func() {
+		defer close(publishDone)
+		wrapper.tunGeneration.publish(&memoryFusePublishedTun{})
+	}()
+	<-publishAttempt // Publish is waiting on the same serialization as Bind.
+	wrapper.tunGeneration.access.Lock()
+	stillOld := wrapper.tunGeneration.number == 7
+	wrapper.tunGeneration.access.Unlock()
+	if !stillOld {
+		t.Fatal("publication changed the generation while Bind's host callback held the guard")
+	}
+	close(release)
+	bind := <-bindDone
+	if !bind.ok || bind.generation != 7 {
+		t.Fatalf("old snapshot bind generation=%d ok=%v", bind.generation, bind.ok)
+	}
+	<-publishDone
+
+	// Bind(old) linearized before replacement publication; the replacement
+	// then clears the old binding and unbinds it. The completed old snapshot
+	// must not resurrect adaptation to the successor.
+	recorder.expect(t, "bind:0", "bind:7", "bind:0")
+	if wrapper.CanReportIOSMemoryFuse() || wrapper.ReportIOSMemoryFuse(7, 48<<20) {
+		t.Fatal("old snapshot remained report-capable after replacement")
+	}
+	recorder.expect(t)
+	if generation, ok := wrapper.BindIOSMemoryFuseGeneration(); !ok || generation != 8 {
+		t.Fatalf("successor bind generation=%d ok=%v", generation, ok)
+	}
+	recorder.expect(t, "bind:0", "bind:8")
+	if !wrapper.CanReportIOSMemoryFuse() || !wrapper.ReportIOSMemoryFuse(8, 48<<20) {
+		t.Fatal("successor generation was not report-capable")
+	}
+	recorder.expect(t, "report:8:50331648")
+}
+
+func TestIOSMemoryFuseReporterRetainedReannounceUsesConcurrentSuccessor(t *testing.T) {
+	wrapper := newMemoryFuseTestWrapper()
+	server := &CommandServer{platformWrapper: wrapper}
+	recorder := &memoryFuseReporterRecorder{}
+	server.SetIOSMemoryFuseReporter(recorder)
+	recorder.expect(t, "bind:0")
+	wrapper.tunGeneration.number = 6
+	wrapper.tunGeneration.publish(&memoryFusePublishedTun{})
+	recorder.expect(t)
+	if generation, ok := wrapper.BindIOSMemoryFuseGeneration(); !ok || generation != 7 {
+		t.Fatalf("initial bind generation=%d ok=%v", generation, ok)
+	}
+	recorder.expect(t, "bind:0", "bind:7")
+
+	// An apply suspended old7. While it is in flight, a concurrent successor
+	// publishes and its new timer binds 8. A failed-retained reannounce must
+	// restore the current successor binding, never the stale old snapshot.
+	wrapper.suspendIOSMemoryFuseBinding()
+	recorder.expect(t, "bind:0")
+	wrapper.tunGeneration.publish(&memoryFusePublishedTun{})
+	recorder.expect(t)
+	if generation, ok := wrapper.BindIOSMemoryFuseGeneration(); !ok || generation != 8 {
+		t.Fatalf("successor bind generation=%d ok=%v", generation, ok)
+	}
+	recorder.expect(t, "bind:0", "bind:8")
+	if !wrapper.reannounceIOSMemoryFuseBinding() {
+		t.Fatal("retained reannounce did not restore the concurrent successor")
+	}
+	recorder.expect(t, "bind:0", "bind:8")
+	if wrapper.ReportIOSMemoryFuse(7, 48<<20) {
+		t.Fatal("stale old snapshot accepted after successor bind")
+	}
+	recorder.expect(t)
+	if !wrapper.CanReportIOSMemoryFuse() || !wrapper.ReportIOSMemoryFuse(8, 48<<20) {
+		t.Fatal("successor was not report-capable after retained reannounce")
+	}
+	recorder.expect(t, "report:8:50331648")
 }

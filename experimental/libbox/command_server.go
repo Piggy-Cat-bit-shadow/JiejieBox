@@ -190,6 +190,7 @@ func NewCommandServer(handler CommandServerHandler, platformInterface PlatformIn
 	// see tunnelGeneration.
 	server.platformWrapper.tunGeneration.setInstanceIdentity(server.currentInstanceID)
 	server.platformWrapper.tunGeneration.setChanged(server.platformWrapper.reconcileIOSMemoryFuseBindingAfterTunnelChange)
+	server.platformWrapper.tunGeneration.setChangeGuard(server.platformWrapper.lockIOSMemoryFuseHostForTunnelChange)
 	server.managedService = daemon.NewManagedService(daemon.ManagedServiceOptions{
 		Handler:     (*platformHandler)(server),
 		Debug:       sDebug,
@@ -250,6 +251,7 @@ func newCommandServer(ctx context.Context, handler commandHandler, check *leakch
 	// see tunnelGeneration.
 	server.platformWrapper.tunGeneration.setInstanceIdentity(server.currentInstanceID)
 	server.platformWrapper.tunGeneration.setChanged(server.platformWrapper.reconcileIOSMemoryFuseBindingAfterTunnelChange)
+	server.platformWrapper.tunGeneration.setChangeGuard(server.platformWrapper.lockIOSMemoryFuseHostForTunnelChange)
 	server.managedService = daemon.NewManagedService(daemon.ManagedServiceOptions{
 		Handler:     handler,
 		Debug:       sDebug,
@@ -733,6 +735,16 @@ func (s *CommandServer) applyServiceChange(ctx context.Context, requestID string
 	s.serviceStarted.Store(report.HasRunningService())
 	s.retireTunnelGenerationAfterApply(report, previousDevice)
 	if err != nil {
+		// A rejected candidate can leave the old Box/tunnel and its OOM timer
+		// running. The host deliberately unbound at attempt start, so restore
+		// the same still-current active snapshot only when the receipt says
+		// that old service was retained and it is actually still running. A
+		// concurrent successor Bind wins through the wrapper's current
+		// snapshot; a failed rebuild with nothing running stays unbound.
+		if report != nil && report.Retained && report.HasRunningService() &&
+			s.StartedService != nil && s.StartedService.Instance() != nil {
+			s.platformWrapper.reannounceIOSMemoryFuseBinding()
+		}
 		// The report is returned with the error: a failed attempt still has a state worth
 		// reporting (which document runs, whether the previous one was retained, and why).
 		return report, E.Cause(err, "start or reload service")

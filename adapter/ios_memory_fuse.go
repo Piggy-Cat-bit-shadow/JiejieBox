@@ -2,8 +2,9 @@ package adapter
 
 // IOSMemoryFusePlatformReporter is an optional capability implemented by a
 // platform wrapper. It is deliberately separate from PlatformInterface and
-// from the tunnel-failure reporter. Generation is the OOM Service lifecycle
-// generation bound at Start; implementations reject a stale emit.
+// from the tunnel-failure reporter. Bind snapshots the actual published tunnel
+// generation and captures that same identity for emit; Generation is not the
+// OOM Service lifecycle generation. Implementations reject a stale emit.
 type IOSMemoryFusePlatformReporter interface {
 	CanReportIOSMemoryFuse() bool
 	// BindIOSMemoryFuseGeneration snapshots the actual published tunnel

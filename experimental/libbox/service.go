@@ -85,12 +85,17 @@ type tunnelGeneration struct {
 	instance string
 	// changed observes retirement/replacement after the generation lock is released.
 	changed func()
+	// beforeChange optionally serializes a state change with fuse snapshots
+	// and host callbacks. The returned function releases that serialization
+	// before changed runs.
+	beforeChange func() func()
 }
 
 // publish makes device the current generation and returns its number. The device must be the
 // pointer tun.New returned: device identity is an interface comparison, and every device the
 // constructor returns is a pointer, so the comparison is the pointer's identity.
 func (g *tunnelGeneration) publish(device tun.Tun) uint64 {
+	release := g.acquireChangeGuard()
 	instance := g.currentInstance()
 	g.access.Lock()
 	g.number++
@@ -99,6 +104,9 @@ func (g *tunnelGeneration) publish(device tun.Tun) uint64 {
 	g.reported = false
 	number := g.number
 	g.access.Unlock()
+	if release != nil {
+		release()
+	}
 	g.notifyChanged()
 	return number
 }
@@ -129,6 +137,27 @@ func (g *tunnelGeneration) notifyChanged() {
 	}
 }
 
+func (g *tunnelGeneration) setChangeGuard(guard func() func()) {
+	g.access.Lock()
+	g.beforeChange = guard
+	g.access.Unlock()
+}
+
+// acquireChangeGuard takes the wrapper's host-callback serialization before a
+// published generation changes. Bind/Report then either complete against the
+// old published generation or begin against the new one; they cannot snapshot
+// old, have publish take effect, and still deliver an old bind/report in the
+// replacement's window.
+func (g *tunnelGeneration) acquireChangeGuard() func() {
+	g.access.Lock()
+	guard := g.beforeChange
+	g.access.Unlock()
+	if guard == nil {
+		return nil
+	}
+	return guard()
+}
+
 // currentInstance reads the identity of the Box that is serving right now.
 //
 // The reader is invoked OUTSIDE the generation lock: it reads the service's own lifecycle state,
@@ -149,11 +178,15 @@ func (g *tunnelGeneration) currentInstance() string {
 // invalidate clears the current device. It is idempotent and safe before any publish: a stop
 // that never saw a tunnel must not make the next report match.
 func (g *tunnelGeneration) invalidate() {
+	release := g.acquireChangeGuard()
 	g.access.Lock()
 	g.device = nil
 	g.instance = ""
 	changed := g.changed
 	g.access.Unlock()
+	if release != nil {
+		release()
+	}
 	if changed != nil {
 		changed()
 	}
@@ -168,6 +201,7 @@ func (g *tunnelGeneration) invalidateDevice(device tun.Tun) {
 	if device == nil {
 		return
 	}
+	release := g.acquireChangeGuard()
 	g.access.Lock()
 	changed := false
 	if g.device == device {
@@ -176,6 +210,9 @@ func (g *tunnelGeneration) invalidateDevice(device tun.Tun) {
 		changed = true
 	}
 	g.access.Unlock()
+	if release != nil {
+		release()
+	}
 	if changed {
 		g.notifyChanged()
 	}
@@ -483,6 +520,14 @@ func (w *platformInterfaceWrapper) reconcileIOSMemoryFuseBindingAfterTunnelChang
 	w.releaseIOSMemoryFuseBindingLocked()
 }
 
+// lockIOSMemoryFuseHostForTunnelChange is the tunnelGeneration change guard.
+// It uses the same mutex as fuse Bind and Report, and is released before the
+// post-change reconciliation callback runs.
+func (w *platformInterfaceWrapper) lockIOSMemoryFuseHostForTunnelChange() func() {
+	w.iosMemoryFuseHostAccess.Lock()
+	return w.iosMemoryFuseHostAccess.Unlock
+}
+
 func (w *platformInterfaceWrapper) releaseIOSMemoryFuseBindingLocked() {
 	w.iosMemoryFuseAccess.Lock()
 	reporter := w.iosMemoryFuseReporter
@@ -515,9 +560,11 @@ func (w *platformInterfaceWrapper) suspendIOSMemoryFuseBinding() {
 }
 
 // reannounceIOSMemoryFuseBinding re-sends zero and the already-bound
-// generation after a successful apply. Swift deliberately unbinds at every
-// startService attempt; unchanged/applied_live reuse the generation number and
-// do not publish a new device, so no other transition would restore the host.
+// generation after a successful apply or a failed receipt that retained the
+// still-running old service. Swift deliberately unbinds at every startService
+// attempt; unchanged/applied_live and retained failures reuse the generation
+// number and do not publish a new device, so no other transition would restore
+// the host.
 // It never adopts a new published generation or binds without an active timer
 // binding; only BindIOSMemoryFuseGeneration may establish one.
 func (w *platformInterfaceWrapper) reannounceIOSMemoryFuseBinding() bool {
