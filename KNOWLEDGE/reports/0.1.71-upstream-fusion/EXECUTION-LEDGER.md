@@ -237,6 +237,12 @@
 - 当前20da有OnDemand option及docs/schema on_demand、WG/OpenVPN/OpenConnect/Tailscale endpoint实现、AnyTLS/keeper SetKeepIdleConnections/route reference walk/apply、WG transport SetIdle、Tailscale atomic idleRequested/suspendPending（更强）及evolved tests；临时idleFlushed被后续提交移除不构成缺失。
 - **计数：UP-01 793 = PENDING129 / COVERED593 / NEEDS_CANDIDATE30 / NA31 / DEFERRED6 / REDESIGN1 / PARTIAL3。** HD/PT/B324/B325/ss2-46f0冲突不变；historical-only JiejieBox候选已无未审，余PENDING主要是已审实质缺口/owner决定或他仓/sing-tun已审保留。full UP/final OPEN，无设备/Release。
 
+### 1.74 F78D实现发布后canonical正式核销为PUBLISHED_TESTING：UP COVERED633/PENDING89，current388/64
+
+- **正式核销：** 直接用户16:39复工后，lead接受真实已实现发布的U-JiejieBox-f78d3958c630 closure；canonical commit **6ec256cdf25de4f0a38b3c4fde7f78f42dcb8c09**(parent139386079a)仅TSV一行，PENDING_TRIAGE/OPEN→COVERED/**TRIAGE_COVERED__PUBLISHED_TESTING**(只decision/status/candidate/next_action)，TSV after **d39bec65f7834e01e32d14325813970d1f7e17137bd9a10492e29065861a910d**(916,161B)。依据testing30c lineage、batch16761e FAIL→batch168cee PASS→batch16930c PASS、r262独立注入真实hang约5s恰好一份report/错误保留、Windows/WSLrace/PASS、30c CI4/4+pin PASS、ledger139386079a。仅published-testing bounded报告，无native/client/UI/full shutdown key/Release claim。receiptr3/TASKBOOK-SOURCE-REGISTER-BACKFILL-R132-r247.md sha0ec4f378…/jsonc02c378a…。
+- **最新正式计数：** overall793 **COVERED633 / PENDING89 / NEEDS_CANDIDATE30 / NA31 / DEFERRED6 / PARTIAL3 / REDESIGN1**；原509 current **COVERED388 / PENDING64**(其余current buckets same)。HD accepted29/253、PT、R2 counts不动。其它792行字节未改；diffcheck0/793 IDs/18cols。
+- **执行口径：** 用户明确HD需继续做有价值条目、不是完全不管，但不得再扩模型/dossier/新治理体系、不得因历史债务偏离真实任务施工；本轮仅做真实产品修复对应的直接核销，不启动HD重治理。
+
 ### 1.73 当前testing30c：f78d过时census行号docs-only修正发布；CI4/4 success、pin evidence PASS；primary对齐
 
 - **最终发布：** cee6527a的Verify主job失败仅为既有gRPC订阅流ticker文档行号漂移(1412/1943→实际1421/1952，代码+9行)；r244新docs-only child **30c8e0fb806dc8ae99c56d30d1c11e3bdf184162**(parentcee)只改docs/fork/maintenance-loop-census.md rows7/8(+2/-2)，checker/workflow/源码/tests不改，fail-before rc1/pass-after rc0确认28站点全登记(21产品/7工具)。固定Codex batch169 **Tech PASS+Pub PASS** exact30c；lead fresh refs/ancestry normal FF cee→30c。
