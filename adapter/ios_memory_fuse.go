@@ -6,6 +6,8 @@ package adapter
 // generation bound at Start; implementations reject a stale emit.
 type IOSMemoryFusePlatformReporter interface {
 	CanReportIOSMemoryFuse() bool
-	BindIOSMemoryFuseGeneration(generation uint64)
+	// BindIOSMemoryFuseGeneration snapshots the actual published tunnel
+	// generation for this binding. It returns false when no tunnel is published.
+	BindIOSMemoryFuseGeneration() (uint64, bool)
 	ReportIOSMemoryFuse(generation uint64, footprintBytes uint64) bool
 }

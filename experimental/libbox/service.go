@@ -244,6 +244,7 @@ type platformInterfaceWrapper struct {
 	iosMemoryFuseAccess     sync.Mutex
 	iosMemoryFuseReporter   IOSMemoryFuseReporter
 	iosMemoryFuseGeneration uint64
+	iosMemoryFuseInstance   string
 	// autoRedirectPreparer is the explicit Android Root preparation path. It is nil for a client
 	// that has not attached one; the kernel then falls back to the historical boolean query.
 	autoRedirectPreparerAccess sync.Mutex
@@ -325,22 +326,36 @@ var _ adapter.IOSMemoryFusePlatformReporter = (*platformInterfaceWrapper)(nil)
 func (w *platformInterfaceWrapper) CanReportIOSMemoryFuse() bool {
 	w.iosMemoryFuseAccess.Lock()
 	available := w.iosMemoryFuseReporter != nil && w.iosMemoryFuseGeneration != 0
+	generation := w.iosMemoryFuseGeneration
+	instance := w.iosMemoryFuseInstance
 	w.iosMemoryFuseAccess.Unlock()
-	return available
+	return available && w.tunGeneration.stillNames(generation) && w.tunGeneration.currentInstance() == instance
 }
 
-func (w *platformInterfaceWrapper) BindIOSMemoryFuseGeneration(generation uint64) {
+func (w *platformInterfaceWrapper) BindIOSMemoryFuseGeneration() (uint64, bool) {
+	w.tunGeneration.access.Lock()
+	generation := w.tunGeneration.number
+	instance := w.tunGeneration.instance
+	published := w.tunGeneration.device != nil
+	w.tunGeneration.access.Unlock()
+	if !published || generation == 0 {
+		return 0, false
+	}
 	w.iosMemoryFuseAccess.Lock()
 	w.iosMemoryFuseGeneration = generation
+	w.iosMemoryFuseInstance = instance
 	w.iosMemoryFuseAccess.Unlock()
+	return generation, true
 }
 
 func (w *platformInterfaceWrapper) ReportIOSMemoryFuse(generation uint64, footprintBytes uint64) bool {
 	w.iosMemoryFuseAccess.Lock()
 	reporter := w.iosMemoryFuseReporter
 	currentGeneration := w.iosMemoryFuseGeneration
+	instance := w.iosMemoryFuseInstance
 	w.iosMemoryFuseAccess.Unlock()
-	if reporter == nil || currentGeneration == 0 || generation != currentGeneration {
+	if reporter == nil || currentGeneration == 0 || generation != currentGeneration ||
+		!w.tunGeneration.stillNames(generation) || w.tunGeneration.currentInstance() != instance {
 		return false
 	}
 	reporter.ReportIOSMemoryFuse(int64(generation), int64(footprintBytes))

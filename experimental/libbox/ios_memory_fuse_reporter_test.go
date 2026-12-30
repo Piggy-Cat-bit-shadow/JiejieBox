@@ -1,6 +1,12 @@
 package libbox
 
-import "testing"
+import (
+	"testing"
+
+	tun "github.com/sagernet/sing-tun"
+)
+
+type memoryFusePublishedTun struct{ tun.Tun }
 
 type memoryFuseReporterRecorder struct {
 	calls      int
@@ -26,7 +32,11 @@ func TestIOSMemoryFuseReporterRegistrationGenerationAndLifecycle(t *testing.T) {
 	if wrapper.CanReportIOSMemoryFuse() {
 		t.Fatal("reporter without a bound OOM generation must not be capable")
 	}
-	wrapper.BindIOSMemoryFuseGeneration(7)
+	wrapper.tunGeneration.device = &memoryFusePublishedTun{}
+	wrapper.tunGeneration.number = 7
+	if generation, ok := wrapper.BindIOSMemoryFuseGeneration(); !ok || generation != 7 {
+		t.Fatalf("bind did not capture actual published tunnel generation: generation=%d ok=%v", generation, ok)
+	}
 	if !wrapper.CanReportIOSMemoryFuse() {
 		t.Fatal("explicitly registered reporter with bound generation is not capable")
 	}
@@ -45,7 +55,10 @@ func TestIOSMemoryFuseReporterRegistrationGenerationAndLifecycle(t *testing.T) {
 	if !wrapper.ReportIOSMemoryFuse(7, 47<<20) || replacement.calls != 1 || first.calls != 1 || replacement.generation != 7 || replacement.footprint != 47<<20 {
 		t.Fatal("replacement reporter was not used live")
 	}
-	wrapper.BindIOSMemoryFuseGeneration(8)
+	wrapper.tunGeneration.number = 8
+	if generation, ok := wrapper.BindIOSMemoryFuseGeneration(); !ok || generation != 8 {
+		t.Fatalf("rebind generation=%d ok=%v", generation, ok)
+	}
 	if wrapper.ReportIOSMemoryFuse(7, 48<<20) || replacement.calls != 1 {
 		t.Fatal("old generation still emitted after rebind")
 	}

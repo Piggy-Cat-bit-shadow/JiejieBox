@@ -5436,12 +5436,6 @@ func (t *adaptiveTimer) intervalForStateConsumingUrgent(consumeUrgent bool) time
 		t.currentInterval = 0
 		t.forceMinInterval = false
 	}
-	if t.policyMode == policyModeNetworkExtension && t.state == pressureStateTriggered {
-		// iOS NetworkExtension safety sampling floor while Triggered. Once the
-		// state drops below Triggered the ordinary regular ramp resumes.
-		t.currentInterval = t.minInterval
-		return t.currentInterval
-	}
 	t.currentInterval = t.nextRegularInterval(t.currentInterval)
 	return t.currentInterval
 }

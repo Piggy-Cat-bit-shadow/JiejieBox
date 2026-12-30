@@ -16,8 +16,13 @@ type memoryFuseTestReporter struct {
 	footprint  uint64
 }
 
-func (r *memoryFuseTestReporter) CanReportIOSMemoryFuse() bool                  { return r.available && r.bound != 0 }
-func (r *memoryFuseTestReporter) BindIOSMemoryFuseGeneration(generation uint64) { r.bound = generation }
+func (r *memoryFuseTestReporter) CanReportIOSMemoryFuse() bool { return r.available && r.bound != 0 }
+func (r *memoryFuseTestReporter) BindIOSMemoryFuseGeneration() (uint64, bool) {
+	if r.bound == 0 {
+		return 0, false
+	}
+	return r.bound, true
+}
 func (r *memoryFuseTestReporter) ReportIOSMemoryFuse(generation uint64, footprint uint64) bool {
 	if !r.available || r.bound == 0 || generation != r.bound {
 		return false
@@ -211,16 +216,16 @@ func TestIOSMemoryFuseStopRaceNoDeadlock(t *testing.T) {
 func TestIOSMemoryFuseTriggeredCadenceAndRestore(t *testing.T) {
 	fuse := newMemoryFuseTestTimer(policyModeNetworkExtension)
 	fuse.state = pressureStateTriggered
-	if got := fuse.intervalForStateConsumingUrgent(false); got != 100*time.Millisecond {
-		t.Fatalf("iOS NE Triggered interval=%s want100ms", got)
+	if got := fuse.intervalForStateConsumingUrgent(false); got != 2*time.Second {
+		t.Fatalf("regular cadence must stay2s; got%s", got)
 	}
 	fuse.state = pressureStateArmed
-	if got := fuse.intervalForStateConsumingUrgent(false); got != 2*time.Second {
-		t.Fatalf("restored cadence=%s want regular floor2s", got)
+	if got := fuse.intervalForStateConsumingUrgent(false); got != 4*time.Second {
+		t.Fatalf("restored regular ramp=%s want4s after floor2s", got)
 	}
 	other := newMemoryFuseTestTimer(policyModeMemoryLimit)
 	other.state = pressureStateTriggered
-	if got := other.intervalForStateConsumingUrgent(false); got == 100*time.Millisecond {
-		t.Fatal("non-iOS policy acquired iOS Triggered fast cadence")
+	if got := other.intervalForStateConsumingUrgent(false); got != 2*time.Second {
+		t.Fatalf("non-iOS cadence changed:%s", got)
 	}
 }
