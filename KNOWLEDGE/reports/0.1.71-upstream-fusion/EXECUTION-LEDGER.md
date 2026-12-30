@@ -237,6 +237,12 @@
 - 当前20da有OnDemand option及docs/schema on_demand、WG/OpenVPN/OpenConnect/Tailscale endpoint实现、AnyTLS/keeper SetKeepIdleConnections/route reference walk/apply、WG transport SetIdle、Tailscale atomic idleRequested/suspendPending（更强）及evolved tests；临时idleFlushed被后续提交移除不构成缺失。
 - **计数：UP-01 793 = PENDING129 / COVERED593 / NEEDS_CANDIDATE30 / NA31 / DEFERRED6 / REDESIGN1 / PARTIAL3。** HD/PT/B324/B325/ss2-46f0冲突不变；historical-only JiejieBox候选已无未审，余PENDING主要是已审实质缺口/owner决定或他仓/sing-tun已审保留。full UP/final OPEN，无设备/Release。
 
+### 1.89 HD直接验证H-g9-stqmh-Q05：O1关闭/终端错误bounded PASS 103tests Win+WSLrace；O2 AfterFunc lifetime仅PARTIAL static re-anchor
+
+- **范围：** r227 exact09f读现有效pin mieru v3.39.0→fork v3.39.1-0.20261220203228-834596bf16f7（只读modcache），产品/依赖零改动，accepted31/archive不动。报告r3/HD-DIRECT-NEXT2-r227.md sha372993b6…/json80edf8d0…。
+- **Q05-O1 bounded local PASS：** 从09f main module exact replaced import跑pinned package tests：Windows Go1.27.5 `go test -vet=off -count=1 -v -timeout=180s github.com/enfein/mieru/v3/pkg/protocol -run 'Underlay|Close'` **53 top+50sub=103 PASS/0FAIL pkg10.499s rc0**；WSL Linux -race同selector **103 PASS/0FAIL pkg19.673s rc0 zero race**。Dedicated CloseClosesSocketWhileReaderBlocked底层net.Conn closed after Close约512.4µsWin/213.8µsWSLrace；CloseCannotBeOutrunByARearmedDeadline约547µsWin/308.8µsWSLrace；TerminalTimeout/ReadDeadline/TimeoutClassification pass。Limit仅underlying net.Conn.Close timing非直接OS fd复用/长泄漏；pkg/protocol selector非full module/external network/soak。直接standalone module invocation因旧go.mod要求离线缓存缺的protobuf/xcrypto/xsys版本未编译；已成功main-module route用exact effective fork/cached versions，非产品/test失败。
+- **Q05-O2 PARTIAL/OPEN：** 实际pin非测试time.After仅 **5处**(全部pkg/protocol/session.go562/656/907/1799/1866)，不是历史48；每处生命周期/ownership非泄漏证明+dependency-owner disposition未完成，仅static re-anchor不作closed/无defect claim。不自动accepted流credit/完整HD关闭。testing09f CI3/3+pin PASS不变。
+
 ### 1.88 HD下一次直接验证：RT07 bounded local PASS、OB08本地正负控PASS但真实网络leg未跑仍PARTIAL；accepted31不变
 
 - **范围：** r227在exact09f只读测试，无product/test edits/new governance/dossiers/live stream edits。读既有NEXT-VERIFY-12 draft+历史archive253 raw；选两原本OPEN。report r3/HD-DIRECT-NEXT-r227.md shaa47993ab…/json2a58ebb0…。两ID均不在accepted31。
