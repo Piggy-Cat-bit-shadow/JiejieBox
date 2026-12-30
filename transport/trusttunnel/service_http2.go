@@ -742,7 +742,7 @@ func (c *h2ServerConn) armIdleDeadline() {
 	if c.closed.Load() {
 		return
 	}
-	_ = c.conn.SetReadDeadline(time.Now().Add(serverIdleTimeout))
+	_ = c.conn.SetReadDeadline(time.Now().Add(time.Duration(serverIdleTimeout.Load())))
 }
 
 func (c *h2ServerConn) writeGoAway(err error) {

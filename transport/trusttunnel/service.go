@@ -61,10 +61,15 @@ const (
 	serverHeaderTableSize         = 65536
 )
 
-// serverIdleTimeout mirrors the official endpoint's client_listener_timeout_secs. It is a
-// variable only so the shortened-timeout active-idle experiment can set it; production never
-// changes the 600s default.
-var serverIdleTimeout = 600 * time.Second
+// serverIdleTimeout mirrors the official endpoint's client_listener_timeout_secs. Production
+// never changes the 600s default; the shortened-timeout active-idle experiments store a test
+// value atomically. Server goroutines can still be unwinding when a test restores the default,
+// so every reader must use Load rather than reading the shared value unsynchronized.
+var serverIdleTimeout atomic.Int64
+
+func init() {
+	serverIdleTimeout.Store(int64(600 * time.Second))
+}
 
 // Metadata describes one tunnelled connection or UDP flow.
 type Metadata struct {

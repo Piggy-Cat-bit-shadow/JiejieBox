@@ -52,9 +52,9 @@ func (h *activeIdleHandler) NewConnection(ctx context.Context, conn *ServerConn,
 func (h *activeIdleHandler) NewPacketConnection(context.Context, N.PacketConn, Metadata) {}
 
 func TestActiveSilentStreamTimeoutH2VsH3(t *testing.T) {
-	previousTimeout := serverIdleTimeout
-	serverIdleTimeout = 500 * time.Millisecond
-	t.Cleanup(func() { serverIdleTimeout = previousTimeout })
+	previousTimeout := serverIdleTimeout.Load()
+	serverIdleTimeout.Store(int64(500 * time.Millisecond))
+	t.Cleanup(func() { serverIdleTimeout.Store(previousTimeout) })
 
 	t.Run("h2 active stream survives the shortened idle timeout", func(t *testing.T) {
 		handler := newActiveIdleHandler()
@@ -119,9 +119,9 @@ func TestActiveSilentStreamTimeoutH2VsH3(t *testing.T) {
 // packet) terminates an active tunnel. The contrast is TestActiveSilentStreamTimeoutH2VsH3, where
 // only the H3 stream stays packet-silent and is not rescued by a keepalive.
 func TestActiveTrafficSurvivesShortenedServerIdleTimeout(t *testing.T) {
-	previousTimeout := serverIdleTimeout
-	serverIdleTimeout = 500 * time.Millisecond
-	t.Cleanup(func() { serverIdleTimeout = previousTimeout })
+	previousTimeout := serverIdleTimeout.Load()
+	serverIdleTimeout.Store(int64(500 * time.Millisecond))
+	t.Cleanup(func() { serverIdleTimeout.Store(previousTimeout) })
 
 	for _, protocol := range clientProtocols() {
 		protocol := protocol

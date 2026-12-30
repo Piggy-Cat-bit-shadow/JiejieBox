@@ -291,10 +291,11 @@ func (s *Service) ServeQUIC(conn net.PacketConn, tlsConfig aTLS.ServerConfig) er
 	if !common.Contains(tlsConfig.NextProtos(), http3.NextProtoH3) {
 		tlsConfig.SetNextProtos(append(append([]string{}, tlsConfig.NextProtos()...), http3.NextProtoH3))
 	}
+	idleTimeout := time.Duration(serverIdleTimeout.Load())
 	listener, err := qtls.ListenEarly(conn, tlsConfig, &quic.Config{
 		MaxIncomingStreams: serverMaxIncomingStreams,
 		Allow0RTT:          false,
-		MaxIdleTimeout:     serverIdleTimeout,
+		MaxIdleTimeout:     idleTimeout,
 		DisablePathManager: true,
 	})
 	if err != nil {
@@ -302,7 +303,7 @@ func (s *Service) ServeQUIC(conn net.PacketConn, tlsConfig aTLS.ServerConfig) er
 	}
 	server := &http3.Server{
 		Handler:        s,
-		IdleTimeout:    serverIdleTimeout,
+		IdleTimeout:    idleTimeout,
 		MaxHeaderBytes: serverMaxHeaderListSize,
 		ConnContext: func(ctx context.Context, conn *quic.Conn) context.Context {
 			conn.SetCongestionControl(congestionControl(conn))
