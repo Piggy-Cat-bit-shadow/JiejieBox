@@ -237,6 +237,13 @@
 - 当前20da有OnDemand option及docs/schema on_demand、WG/OpenVPN/OpenConnect/Tailscale endpoint实现、AnyTLS/keeper SetKeepIdleConnections/route reference walk/apply、WG transport SetIdle、Tailscale atomic idleRequested/suspendPending（更强）及evolved tests；临时idleFlushed被后续提交移除不构成缺失。
 - **计数：UP-01 793 = PENDING129 / COVERED593 / NEEDS_CANDIDATE30 / NA31 / DEFERRED6 / REDESIGN1 / PARTIAL3。** HD/PT/B324/B325/ss2-46f0冲突不变；historical-only JiejieBox候选已无未审，余PENDING主要是已审实质缺口/owner决定或他仓/sing-tun已审保留。full UP/final OPEN，无设备/Release。
 
+### 1.88 HD下一次直接验证：RT07 bounded local PASS、OB08本地正负控PASS但真实网络leg未跑仍PARTIAL；accepted31不变
+
+- **范围：** r227在exact09f只读测试，无product/test edits/new governance/dossiers/live stream edits。读既有NEXT-VERIFY-12 draft+历史archive253 raw；选两原本OPEN。report r3/HD-DIRECT-NEXT-r227.md shaa47993ab…/json2a58ebb0…。两ID均不在accepted31。
+- **H-g11-dsrt-RT07：** 既有forced health round测试驱动真实LoadBalance.Start URLTest checker/DialWithFailover demotion/真实loopback HTTP204 probe，seeded history使其forced；flows3/probes exactly1/refreshed history publication/within valve window后续demotion探针500ms barrier保持1；另8 busy/coalesce/valve/recheck tests incl QueueBehindRunningCheck/BurstCoalescesToOneQueued/ForcedRecheckQueuedRatherThanDropped/GuardHeldByRealRound/LosingPeriodicGuard/TrafficFailureForcesRecheck/SingleFlightCollapsesBurst/ValveThrottle。13 named tests（含相关）Win Go1.27.5 top PASS0fail pkg0.647s rc0，WSL同13 -race PASS0FAIL pkg1.602s zero DATA RACE。**bounded local PASS**；literal full tagged ./protocol/group/...全包/标签矩阵未跑、HTTP loopback非external/carrier、无soak/perf。不自动入accepted流/不称full row closure。
+- **H-g13-obct-OB08：** 四diagnostic tests本地正负控PASS：DoesNotPenaliseAMember真实LB group nodeA ENETUNREACH diagnostic retries alternate，penalty A0B0 vs普通control A1；DoesNotClearAURLTestSelection真实URLTest gated，marked diagnostic preserves node-a selection/history，ordinary clears and released recheck moves node-b；RecordsTheMemberMove仍记录；MarkerNotSetByAccident。上述13包括四项。**PARTIAL/OPEN**：原验收还要求real-network confirmation once，现有tests用stub/gated outbounds，真实网络leg UNRUN，whole obligation未满足不close。无product defect。
+- 最新testing09f CI3/3+pin PASS不变；accepted31/253/credit3 scoped不变；如后续纳入既有流需按原schema/validator与授权，不在本次擅自添加。
+
 ### 1.87 M12 Windows read-pool fixture主窗口直接重试仍为当前token环境阻塞（非产品失败）
 
 - 在exact09f root module以完整Go1.27.5/GOMODCACHE运行单测`TestTheReadPoolIsReleasedUnderMemoryPressureEvenWhileTrafficContinues`：当前PowerShell token经WindowsIdentity/WindowsPrincipal读回**is_admin=False**，Administrators组deny-only，test fixture初始化read_pool_scenarios_windows_test.go:162 `Access is denied`，0.089s setup failed/test_rc1。独立fresh verifier早先同样失败；WSL root TestGoMemory11/11通过是不同Linux路径不能替代Windows-only fixture，也不能拿上午High-token历史记录冒充当前token通过。保留环境阻塞，不据此判产品失败、不绕权限改产品。09f CI3/3+pin PASS不变。
