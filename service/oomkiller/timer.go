@@ -4189,14 +4189,25 @@ func (t *adaptiveTimer) runPressureReclaim() (coverArmed bool) {
 		t.stageMemoryDiagnostic(MemoryDiagnosticEvent{Kind: MemoryDiagnosticEventGCGate, At: gateDiag.At, GCGate: gateDiag})
 	}
 	before := t.readFootprint()
-	coverArmed = t.releaseMemoryCollecting(collect, "pressure")
+	memoryOutcome := t.releaseMemoryCollecting(collect, "pressure")
+	coverArmed = memoryOutcome.coverArmed
 	after := t.readFootprint()
-	t.notePressureReclaimOutcome(priorGate, runtimeReclaimable, before, after, collect)
+	t.notePressureReclaimOutcome(priorGate, runtimeReclaimable, before, after, memoryOutcome.gcRan)
 	stage := "cache+gc"
 	gcTrigger := "pressure"
 	gcMode := "forced"
 	if !collect {
 		stage = "cache (gc suppressed: no-yield)"
+		gcTrigger = ""
+		gcMode = ""
+	} else if !memoryOutcome.gcRan {
+		// The gate allowed a GC, but a terminal fuse stopped the pass before it
+		// started. Never report the planned forced collection as executed.
+		if memoryOutcome.cacheFlushed || memoryOutcome.jsonCachesCleared {
+			stage = "cache (gc skipped before execution)"
+		} else {
+			stage = "publication (gc skipped before execution)"
+		}
 		gcTrigger = ""
 		gcMode = ""
 	}
@@ -4222,23 +4233,31 @@ func (t *adaptiveTimer) runPressureReclaim() (coverArmed bool) {
 			Name: "pressure-gate", Executed: collect, Outcome: map[bool]string{true: "allowed", false: "suppressed"}[collect],
 			Reason: gateDiag.Reason, BeforeBytes: before.bytes, Measured: before.measured,
 		})
-		cacheFlushed := t.cacheFile != nil
+		cacheFlushed := memoryOutcome.cacheFlushed
 		cacheStep := MemoryDiagnosticReclaimStep{Name: "cache-file-flush", Executed: cacheFlushed, BeforeBytes: before.bytes}
 		if cacheFlushed {
 			cacheStep.Outcome = "ran"
+		} else if t.cacheFile != nil {
+			cacheStep.Outcome = "skipped"
+			cacheStep.Reason = "terminal fuse before cache flush"
 		} else {
 			cacheStep.Outcome = "no-capability"
 			cacheStep.Reason = "cacheFile is nil"
 		}
 		trace.add(cacheStep)
-		runtimeStep := MemoryDiagnosticReclaimStep{Name: reclaimLayerRuntime, Executed: collect, BeforeBytes: before.bytes}
-		if collect {
+		runtimeStep := MemoryDiagnosticReclaimStep{Name: reclaimLayerRuntime, Executed: memoryOutcome.gcRan, BeforeBytes: before.bytes}
+		if memoryOutcome.gcRan {
 			runtimeStep.Outcome = "ran"
 			runtimeStep.AfterBytes = after.bytes
 			runtimeStep.Measured = before.measured && after.measured
-		} else {
+		} else if !collect {
 			runtimeStep.Outcome = "gate-denied"
 			runtimeStep.Reason = gateDiag.Reason
+			runtimeStep.AfterBytes = after.bytes
+			runtimeStep.Measured = before.measured && after.measured
+		} else {
+			runtimeStep.Outcome = "skipped"
+			runtimeStep.Reason = "terminal fuse before GC execution"
 			runtimeStep.AfterBytes = after.bytes
 			runtimeStep.Measured = before.measured && after.measured
 		}
@@ -4253,6 +4272,9 @@ func (t *adaptiveTimer) runPressureReclaim() (coverArmed bool) {
 		}
 		if !collect {
 			trace.stopReason = "pressure-gc-suppressed"
+		} else if !memoryOutcome.gcRan {
+			trace.outcome = "gc-skipped-terminal-fuse"
+			trace.stopReason = "terminal-fuse-before-gc"
 		}
 		t.stageMemoryDiagnostic(MemoryDiagnosticEvent{
 			Kind:     MemoryDiagnosticEventReclaim,
@@ -4449,7 +4471,7 @@ func (t *adaptiveTimer) runCrisisReclaim(request *reclaimRequest) (coveredShed b
 		Name: "release-memory-collect", Executed: true, BeforeBytes: current.usage,
 		Measured: currentReading.measured, Reason: fmt.Sprintf("collectGC=%t", owed == nil),
 	})
-	t.releaseMemoryCollecting(owed == nil, "crisis-reset")
+	memoryOutcome := t.releaseMemoryCollecting(owed == nil, "crisis-reset")
 	// The destructive reset really ran: ReleaseMemory retired the reusable pools,
 	// releaseMemoryCollecting flushed the cache and forced the collection (or a post-close
 	// continuation will). A crisis therefore covers the whole ladder for the empty
@@ -4469,11 +4491,14 @@ func (t *adaptiveTimer) runCrisisReclaim(request *reclaimRequest) (coveredShed b
 	t.logCrisisRecheck("reset", after)
 	crisisGC := ""
 	crisisGCMode := ""
-	if owed == nil {
+	if owed == nil && memoryOutcome.gcRan {
 		crisisGC = "crisis"
 		crisisGCMode = "forced"
 	}
 	finalStage := measuredStage(crisisStage(request), currentReading, afterReading)
+	if owed == nil && !memoryOutcome.gcRan {
+		finalStage = measuredStage(crisisStage(request)+" (gc skipped before execution)", currentReading, afterReading)
+	}
 	t.reclaim.record(reclaimActionRecord{
 		Kind:                reclaimActionKindCrisis,
 		ActionID:            actionID,
@@ -4494,6 +4519,10 @@ func (t *adaptiveTimer) runCrisisReclaim(request *reclaimRequest) (coveredShed b
 		trace.outcome = "crisis-completed"
 		if request.reportOnly {
 			trace.outcome = "report-only-completed"
+		}
+		if owed == nil && !memoryOutcome.gcRan {
+			trace.outcome = "crisis-partial"
+			trace.stopReason = "terminal-fuse-before-gc"
 		}
 		t.stageMemoryDiagnostic(MemoryDiagnosticEvent{
 			Kind:     MemoryDiagnosticEventReclaim,
@@ -5263,7 +5292,14 @@ func (t *adaptiveTimer) publishReclaimCriticalPressure() (coverArmed bool) {
 // references the walk is about to release, and collecting again afterwards would charge one
 // diagnostic action two full GCs. The completion's runtime layer is then the single collection,
 // after L2. Every other caller still collects here, exactly once.
-func (t *adaptiveTimer) releaseMemoryCollecting(collect bool, diagnosticTrigger string) (coverArmed bool) {
+type releaseMemoryOutcome struct {
+	coverArmed        bool
+	cacheFlushed      bool
+	jsonCachesCleared bool
+	gcRan             bool
+}
+
+func (t *adaptiveTimer) releaseMemoryCollecting(collect bool, diagnosticTrigger string) (outcome releaseMemoryOutcome) {
 	// The hook runs BEFORE the destructive work, so a test can hold a callback inside the
 	// in-flight barrier and observe whether stop() waits for it. Placed after the work it would
 	// only prove the work had already happened.
@@ -5275,23 +5311,32 @@ func (t *adaptiveTimer) releaseMemoryCollecting(collect bool, diagnosticTrigger 
 		hook()
 	}
 	if t.iosMemoryFuseTerminalClaimed() {
-		return false
+		return outcome
 	}
 	if t.cacheFile != nil {
 		t.cacheFile.Flush()
+		outcome.cacheFlushed = true
 	}
 	if t.iosMemoryFuseTerminalClaimed() {
-		return false
+		return outcome
 	}
-	coverArmed = t.publishReclaimCriticalPressure()
+	outcome.coverArmed = t.publishReclaimCriticalPressure()
+	// Critical publication can drive afterPressurePublished -> guard.Advance
+	// and a concurrent fuse can win during that callback. Check before the
+	// badlinkname JSON field-cache cleanup as well as before runtime GC.
+	if t.iosMemoryFuseTerminalClaimed() {
+		return outcome
+	}
 	badCleanup()
+	outcome.jsonCachesCleared = true
 	if t.iosMemoryFuseTerminalClaimed() {
-		return coverArmed
+		return outcome
 	}
 	if collect {
 		t.freeOSMemoryNowFor(diagnosticTrigger)
+		outcome.gcRan = true
 	}
-	return coverArmed
+	return outcome
 }
 
 func (s pressureState) memoryPressure() tun.MemoryPressure {

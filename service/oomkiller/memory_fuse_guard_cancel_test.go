@@ -45,6 +45,17 @@ func TestIOSMemoryFuseWinsAfterGuardDefersPressureCleanup(t *testing.T) {
 	require.False(t, snapshot.GenerationActive, "BudgetAuthority was not terminally stopped")
 	require.False(t, snapshot.Valid)
 	require.Equal(t, resourceguard.LevelCritical, fixture.service.guard.Stats().Level)
+	reclaimSnapshot := fixture.service.reclaim.snapshot(fixture.timer.clockNow())
+	var pressureRecord *reclaimActionRecord
+	for index := range reclaimSnapshot.Recent {
+		if reclaimSnapshot.Recent[index].Kind == reclaimActionKindPressure {
+			pressureRecord = &reclaimSnapshot.Recent[index]
+		}
+	}
+	require.NotNil(t, pressureRecord)
+	require.Empty(t, pressureRecord.GCTrigger, "skipped pressure GC recorded pressure trigger")
+	require.Empty(t, pressureRecord.GCMode, "skipped pressure GC recorded forced mode")
+	require.Contains(t, pressureRecord.Stage, "gc skipped before execution")
 	if !timer.releaseAccess.TryLock() {
 		t.Fatal("terminal pressure unwind did not release releaseAccess")
 	}
@@ -66,8 +77,82 @@ func TestNormalUncoveredPressureGuardCleanupStillRunsOnce(t *testing.T) {
 	require.LessOrEqual(t, gcs.Load(), int32(1), "normal pressure GC repeated")
 	require.True(t, fixture.service.authority.Snapshot().GenerationActive, "normal pressure lifecycle was stopped")
 	require.Equal(t, uint64(1), fixture.service.guard.Stats().Transitions)
+	reclaimSnapshot := fixture.service.reclaim.snapshot(fixture.timer.clockNow())
+	var pressureRecord *reclaimActionRecord
+	for index := range reclaimSnapshot.Recent {
+		if reclaimSnapshot.Recent[index].Kind == reclaimActionKindPressure {
+			pressureRecord = &reclaimSnapshot.Recent[index]
+		}
+	}
+	require.NotNil(t, pressureRecord)
+	if gcs.Load() == 1 {
+		require.Equal(t, "pressure", pressureRecord.GCTrigger)
+		require.Equal(t, "forced", pressureRecord.GCMode)
+		require.Contains(t, pressureRecord.Stage, "cache+gc")
+	} else {
+		require.Empty(t, pressureRecord.GCTrigger)
+		require.Empty(t, pressureRecord.GCMode)
+		require.NotContains(t, pressureRecord.Stage, "cache+gc")
+	}
 	if !timer.releaseAccess.TryLock() {
 		t.Fatal("normal pressure unwind did not release releaseAccess")
 	}
 	timer.releaseAccess.Unlock()
+}
+
+func TestIOSMemoryFuseDuringCrisisBeforeGCRecordsActualWorkOnly(t *testing.T) {
+	fixture := newCrisisCheapFixture(t, 45)
+	timer := fixture.adaptiveTimer
+	timer.memoryFuseReporter = &memoryFuseTestReporter{available: true, bound: 7}
+	timer.memoryFuseGeneration = 7
+	entered := make(chan struct{})
+	release := make(chan struct{})
+	timer.cleanupHook = func() {
+		close(entered)
+		<-release
+	}
+	done := make(chan struct{})
+	go func() {
+		defer close(done)
+		timer.runReclaim(&reclaimRequest{
+			kind:        reclaimCrisis,
+			sample:      idleSample(45),
+			connections: 3,
+		})
+	}()
+	select {
+	case <-entered:
+	case <-time.After(2 * time.Second):
+		t.Fatal("crisis reset did not reach cleanupHook before GC")
+	}
+	if fixture.collections.Load() != 1 {
+		t.Fatalf("cheap-phase collections=%d want1 before fuse", fixture.collections.Load())
+	}
+	require.True(t, timer.claimIOSMemoryFuse(memorySample{usage: iosMemoryFuseThreshold}))
+	collectionsAtFuse := fixture.collections.Load()
+	close(release)
+	select {
+	case <-done:
+	case <-time.After(2 * time.Second):
+		t.Fatal("crisis executor did not unwind after fuse")
+	}
+	require.Equal(t, collectionsAtFuse, fixture.collections.Load(), "crisis GC started after terminal fuse")
+	require.Equal(t, int32(1), fixture.resets.Load(), "already-started network reset did not finish once")
+	require.Equal(t, 1, timer.memoryFuseReporter.(*memoryFuseTestReporter).calls)
+	if !timer.releaseAccess.TryLock() {
+		t.Fatal("crisis executor did not release releaseAccess")
+	}
+	timer.releaseAccess.Unlock()
+	snapshot := fixture.observer.snapshot(time.Unix(1700000000, 0))
+	require.NotEmpty(t, snapshot.Recent)
+	var crisisRecord *reclaimActionRecord
+	for index := range snapshot.Recent {
+		if snapshot.Recent[index].Kind == reclaimActionKindCrisis {
+			crisisRecord = &snapshot.Recent[index]
+		}
+	}
+	require.NotNil(t, crisisRecord)
+	require.Empty(t, crisisRecord.GCTrigger, "skipped crisis GC recorded crisis trigger")
+	require.Empty(t, crisisRecord.GCMode, "skipped crisis GC recorded forced mode")
+	require.Contains(t, crisisRecord.Stage, "gc skipped before execution")
 }
