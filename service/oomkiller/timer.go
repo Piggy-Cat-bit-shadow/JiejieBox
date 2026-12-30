@@ -4193,24 +4193,7 @@ func (t *adaptiveTimer) runPressureReclaim() (coverArmed bool) {
 	coverArmed = memoryOutcome.coverArmed
 	after := t.readFootprint()
 	t.notePressureReclaimOutcome(priorGate, runtimeReclaimable, before, after, memoryOutcome.gcRan)
-	stage := "cache+gc"
-	gcTrigger := "pressure"
-	gcMode := "forced"
-	if !collect {
-		stage = "cache (gc suppressed: no-yield)"
-		gcTrigger = ""
-		gcMode = ""
-	} else if !memoryOutcome.gcRan {
-		// The gate allowed a GC, but a terminal fuse stopped the pass before it
-		// started. Never report the planned forced collection as executed.
-		if memoryOutcome.cacheFlushed || memoryOutcome.jsonCachesCleared {
-			stage = "cache (gc skipped before execution)"
-		} else {
-			stage = "publication (gc skipped before execution)"
-		}
-		gcTrigger = ""
-		gcMode = ""
-	}
+	stage, gcTrigger, gcMode := pressureReclaimOutcomeLabels(collect, memoryOutcome)
 	actionID := ""
 	if trace != nil {
 		actionID = trace.actionID
@@ -4250,14 +4233,14 @@ func (t *adaptiveTimer) runPressureReclaim() (coverArmed bool) {
 			runtimeStep.Outcome = "ran"
 			runtimeStep.AfterBytes = after.bytes
 			runtimeStep.Measured = before.measured && after.measured
+		} else if memoryOutcome.terminalSkipped {
+			runtimeStep.Outcome = "skipped"
+			runtimeStep.Reason = "terminal fuse before GC execution"
+			runtimeStep.AfterBytes = after.bytes
+			runtimeStep.Measured = before.measured && after.measured
 		} else if !collect {
 			runtimeStep.Outcome = "gate-denied"
 			runtimeStep.Reason = gateDiag.Reason
-			runtimeStep.AfterBytes = after.bytes
-			runtimeStep.Measured = before.measured && after.measured
-		} else {
-			runtimeStep.Outcome = "skipped"
-			runtimeStep.Reason = "terminal fuse before GC execution"
 			runtimeStep.AfterBytes = after.bytes
 			runtimeStep.Measured = before.measured && after.measured
 		}
@@ -4270,39 +4253,60 @@ func (t *adaptiveTimer) runPressureReclaim() (coverArmed bool) {
 		} else {
 			trace.outcome = "unmeasured"
 		}
-		if !collect {
-			trace.stopReason = "pressure-gc-suppressed"
-		} else if !memoryOutcome.gcRan {
+		if memoryOutcome.terminalSkipped {
 			trace.outcome = "gc-skipped-terminal-fuse"
 			trace.stopReason = "terminal-fuse-before-gc"
+		} else if !collect {
+			trace.stopReason = "pressure-gc-suppressed"
 		}
-		t.stageMemoryDiagnostic(MemoryDiagnosticEvent{
-			Kind:     MemoryDiagnosticEventReclaim,
-			At:       t.clockNow(),
-			ActionID: actionID,
-			Reclaim: &MemoryDiagnosticReclaim{
-				At:                t.clockNow(),
-				Kind:              reclaimActionKindPressure,
-				Variant:           trace.variant,
-				ActionID:          actionID,
-				Source:            "service/oomkiller",
-				Stage:             measuredStage(stage, before, after),
-				BeforeBytes:       before.bytes,
-				AfterBytes:        after.bytes,
-				GainBytes:         droppedBytes(before, after),
-				Measured:          measured,
-				BelowBenefitFloor: measured && droppedBytes(before, after) < defaultIdleBenefitFloor,
-				Mode:              t.policyMode.String(),
-				GCTrigger:         gcTrigger,
-				GCMode:            gcMode,
-				Outcome:           trace.outcome,
-				StopReason:        trace.stopReason,
-				Steps:             trace.steps,
-				GCGate:            trace.gcGate,
-			},
-		})
+		if !t.iosMemoryFuseTerminalClaimed() {
+			t.stageMemoryDiagnostic(MemoryDiagnosticEvent{
+				Kind:     MemoryDiagnosticEventReclaim,
+				At:       t.clockNow(),
+				ActionID: actionID,
+				Reclaim: &MemoryDiagnosticReclaim{
+					At:                t.clockNow(),
+					Kind:              reclaimActionKindPressure,
+					Variant:           trace.variant,
+					ActionID:          actionID,
+					Source:            "service/oomkiller",
+					Stage:             measuredStage(stage, before, after),
+					BeforeBytes:       before.bytes,
+					AfterBytes:        after.bytes,
+					GainBytes:         droppedBytes(before, after),
+					Measured:          measured,
+					BelowBenefitFloor: measured && droppedBytes(before, after) < defaultIdleBenefitFloor,
+					Mode:              t.policyMode.String(),
+					GCTrigger:         gcTrigger,
+					GCMode:            gcMode,
+					Outcome:           trace.outcome,
+					StopReason:        trace.stopReason,
+					Steps:             trace.steps,
+					GCGate:            trace.gcGate,
+				},
+			})
+		}
 	}
 	return coverArmed
+}
+
+// pressureReclaimOutcomeLabels reports only work that actually happened.
+// Terminal interruption takes precedence over the normal gate-denied narrative,
+// including a collect=false pass stopped before cache cleanup started.
+func pressureReclaimOutcomeLabels(collect bool, outcome releaseMemoryOutcome) (stage, gcTrigger, gcMode string) {
+	stage, gcTrigger, gcMode = "cache+gc", "pressure", "forced"
+	if outcome.terminalSkipped {
+		if outcome.cacheFlushed || outcome.jsonCachesCleared {
+			stage = "cache (gc skipped before execution)"
+		} else {
+			stage = "publication (gc skipped before execution)"
+		}
+		return stage, "", ""
+	}
+	if !collect {
+		return "cache (gc suppressed: no-yield)", "", ""
+	}
+	return stage, gcTrigger, gcMode
 }
 
 // runCrisisReclaim is the destructive reset: ReleaseMemory (which retires the network) followed by
@@ -4499,6 +4503,9 @@ func (t *adaptiveTimer) runCrisisReclaim(request *reclaimRequest) (coveredShed b
 	if owed == nil && !memoryOutcome.gcRan {
 		finalStage = measuredStage(crisisStage(request)+" (gc skipped before execution)", currentReading, afterReading)
 	}
+	if memoryOutcome.terminalSkipped && owed != nil {
+		finalStage = measuredStage(crisisStage(request)+" (terminal fuse; continuation tail skipped)", currentReading, afterReading)
+	}
 	t.reclaim.record(reclaimActionRecord{
 		Kind:                reclaimActionKindCrisis,
 		ActionID:            actionID,
@@ -4514,41 +4521,48 @@ func (t *adaptiveTimer) runCrisisReclaim(request *reclaimRequest) (coveredShed b
 		GCTrigger:           crisisGC,
 		GCMode:              crisisGCMode,
 	})
+	terminal := t.iosMemoryFuseTerminalClaimed()
 	if trace != nil && t.memoryDiagnosticsEnabled() {
 		now := t.clockNow()
 		trace.outcome = "crisis-completed"
 		if request.reportOnly {
 			trace.outcome = "report-only-completed"
 		}
-		if owed == nil && !memoryOutcome.gcRan {
+		if memoryOutcome.terminalSkipped {
 			trace.outcome = "crisis-partial"
-			trace.stopReason = "terminal-fuse-before-gc"
+			if owed == nil {
+				trace.stopReason = "terminal-fuse-before-gc"
+			} else {
+				trace.stopReason = "terminal-fuse-before-tail-cleanup"
+			}
 		}
-		t.stageMemoryDiagnostic(MemoryDiagnosticEvent{
-			Kind:     MemoryDiagnosticEventReclaim,
-			At:       now,
-			ActionID: actionID,
-			Reclaim: &MemoryDiagnosticReclaim{
-				At:                  now,
-				Kind:                reclaimActionKindCrisis,
-				Variant:             "crisis",
-				ActionID:            actionID,
-				Source:              "service/oomkiller",
-				Stage:               finalStage,
-				BeforeBytes:         current.usage,
-				AfterBytes:          after.usage,
-				GainBytes:           droppedBytes(currentReading, afterReading),
-				Measured:            currentReading.measured && afterReading.measured,
-				CacheEntriesRemoved: cacheEntries,
-				CacheEntriesKnown:   cacheEntries >= 0,
-				Mode:                t.policyMode.String(),
-				GCTrigger:           crisisGC,
-				GCMode:              crisisGCMode,
-				Outcome:             trace.outcome,
-				StopReason:          trace.stopReason,
-				Steps:               trace.steps,
-			},
-		})
+		if !terminal {
+			t.stageMemoryDiagnostic(MemoryDiagnosticEvent{
+				Kind:     MemoryDiagnosticEventReclaim,
+				At:       now,
+				ActionID: actionID,
+				Reclaim: &MemoryDiagnosticReclaim{
+					At:                  now,
+					Kind:                reclaimActionKindCrisis,
+					Variant:             "crisis",
+					ActionID:            actionID,
+					Source:              "service/oomkiller",
+					Stage:               finalStage,
+					BeforeBytes:         current.usage,
+					AfterBytes:          after.usage,
+					GainBytes:           droppedBytes(currentReading, afterReading),
+					Measured:            currentReading.measured && afterReading.measured,
+					CacheEntriesRemoved: cacheEntries,
+					CacheEntriesKnown:   cacheEntries >= 0,
+					Mode:                t.policyMode.String(),
+					GCTrigger:           crisisGC,
+					GCMode:              crisisGCMode,
+					Outcome:             trace.outcome,
+					StopReason:          trace.stopReason,
+					Steps:               trace.steps,
+				},
+			})
+		}
 	}
 	if t.recorder != nil {
 		// Hand the actual reset decision, its measured after-state and the skip decision to the
@@ -4556,7 +4570,7 @@ func (t *adaptiveTimer) runCrisisReclaim(request *reclaimRequest) (coveredShed b
 		// draft/event/metadata writes and the light snapshot callback - stays off the urgent
 		// executor and post-close obligations continue immediately. Passing value snapshots means
 		// the delayed record still describes the reset that really ran, not later timer state.
-		t.recorder.enqueueResetDiagnostics(request.reason, current, after, request.connections,
+		t.enqueueResetDiagnosticsUnlessTerminal(request.reason, current, after, request.connections,
 			request.reportOnly, t.belowTrigger(after))
 	}
 	if request.reportOnly {
@@ -5297,6 +5311,7 @@ type releaseMemoryOutcome struct {
 	cacheFlushed      bool
 	jsonCachesCleared bool
 	gcRan             bool
+	terminalSkipped   bool
 }
 
 func (t *adaptiveTimer) releaseMemoryCollecting(collect bool, diagnosticTrigger string) (outcome releaseMemoryOutcome) {
@@ -5311,6 +5326,7 @@ func (t *adaptiveTimer) releaseMemoryCollecting(collect bool, diagnosticTrigger 
 		hook()
 	}
 	if t.iosMemoryFuseTerminalClaimed() {
+		outcome.terminalSkipped = true
 		return outcome
 	}
 	if t.cacheFile != nil {
@@ -5318,6 +5334,7 @@ func (t *adaptiveTimer) releaseMemoryCollecting(collect bool, diagnosticTrigger 
 		outcome.cacheFlushed = true
 	}
 	if t.iosMemoryFuseTerminalClaimed() {
+		outcome.terminalSkipped = true
 		return outcome
 	}
 	outcome.coverArmed = t.publishReclaimCriticalPressure()
@@ -5325,11 +5342,12 @@ func (t *adaptiveTimer) releaseMemoryCollecting(collect bool, diagnosticTrigger 
 	// and a concurrent fuse can win during that callback. Check before the
 	// badlinkname JSON field-cache cleanup as well as before runtime GC.
 	if t.iosMemoryFuseTerminalClaimed() {
+		outcome.terminalSkipped = true
 		return outcome
 	}
-	badCleanup()
-	outcome.jsonCachesCleared = true
+	outcome.jsonCachesCleared = badCleanup()
 	if t.iosMemoryFuseTerminalClaimed() {
+		outcome.terminalSkipped = true
 		return outcome
 	}
 	if collect {

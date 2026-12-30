@@ -2,5 +2,4 @@
 
 package oomkiller
 
-func badCleanup() {
-}
+func badCleanup() bool { return false }

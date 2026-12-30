@@ -53,6 +53,22 @@ func (t *adaptiveTimer) completeCrisisShedCoverage(covered bool) {
 	}
 }
 
+// enqueueResetDiagnosticsUnlessTerminal submits the automatic reset diagnostic
+// job only if it linearizes before an irreversible fuse claim. The claim and
+// this check share timer access; enqueue itself is nonblocking. Once terminal,
+// only executor unwind and actual reclaim accounting remain.
+func (t *adaptiveTimer) enqueueResetDiagnosticsUnlessTerminal(reason string, before memorySample, after memorySample, connections int, reportOnly bool, heapDumpSkip bool) bool {
+	if t.recorder == nil {
+		return false
+	}
+	t.access.Lock()
+	defer t.access.Unlock()
+	if t.memoryFuseClaimed && t.reclaimStopped {
+		return false
+	}
+	return t.recorder.enqueueResetDiagnostics(reason, before, after, connections, reportOnly, heapDumpSkip)
+}
+
 // claimIOSMemoryFuse returns true when the caller must stop immediately: the
 // fuse was already claimed, or this valid sample claimed it. Only the iOS
 // NetworkExtension policy is eligible. The terminal state is never cleared by

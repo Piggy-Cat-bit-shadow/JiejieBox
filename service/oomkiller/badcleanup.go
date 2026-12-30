@@ -13,7 +13,8 @@ var jsonFieldCache sync.Map
 //go:linkname contextJSONFieldCache github.com/sagernet/sing/common/json/internal/contextjson.fieldCache
 var contextJSONFieldCache sync.Map
 
-func badCleanup() {
+func badCleanup() bool {
 	jsonFieldCache.Clear()
 	contextJSONFieldCache.Clear()
+	return true
 }

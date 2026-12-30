@@ -70,6 +70,7 @@ func TestIOSMemoryFuseWinsBeforeBadCleanupPreservesJSONFieldCaches(t *testing.T)
 	require.Empty(t, pressureRecord.GCTrigger)
 	require.Empty(t, pressureRecord.GCMode)
 	require.Contains(t, pressureRecord.Stage, "gc skipped before execution")
+	require.True(t, badCleanup(), "real badlinkname cleanup must report actual JSON cache work")
 	if !timer.releaseAccess.TryLock() {
 		t.Fatal("terminal pressure executor did not release releaseAccess")
 	}
