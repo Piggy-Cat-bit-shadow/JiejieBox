@@ -237,6 +237,13 @@
 - 当前20da有OnDemand option及docs/schema on_demand、WG/OpenVPN/OpenConnect/Tailscale endpoint实现、AnyTLS/keeper SetKeepIdleConnections/route reference walk/apply、WG transport SetIdle、Tailscale atomic idleRequested/suspendPending（更强）及evolved tests；临时idleFlushed被后续提交移除不构成缺失。
 - **计数：UP-01 793 = PENDING129 / COVERED593 / NEEDS_CANDIDATE30 / NA31 / DEFERRED6 / REDESIGN1 / PARTIAL3。** HD/PT/B324/B325/ss2-46f0冲突不变；historical-only JiejieBox候选已无未审，余PENDING主要是已审实质缺口/owner决定或他仓/sing-tun已审保留。full UP/final OPEN，无设备/Release。
 
+### 1.91 HD接受流Batch174首次评估NEW-P-04至34条：coverage32/253、未评估221，新增信用仍0
+
+- **授权/追加：** fixed Codex batch174授权一条首次评估并修正；LAST sha4afe6f6b…3ad26。r247一次atomic O_APPEND+fsync写10908B event34；实际recorded_at2026-12-30T18:56:24+08:00(OS完成18:56:34)，recorder r3-r247，reviewer fixed Codex thread·Batch174，validation_only=false；supersedes=null previous0033，archive原ID此前无accepted/effective obligation refs。报告r3/HD-DIRECT-NEXT3-r227.md sha0b0b78d2…/json9f1e4043…。
+- **live/readback：** before33条262933B shafdfcdfa0…08a19d→after **34条273841B SHA622cc9caeaa9493122103a2a06cf7aa22eb4ce36808a83a4dd5e41e9097b9bc6**；前33原始前缀未变，archive252027B sha322b32ef…893a未变。event34 HD-ADJ-20261230-0034 line10908B sha883d880e…ccc5。独立r262回读PASS report r3/HISTORICAL-DEBT-GOVERNANCE/BATCH174-INDEPENDENT-READBACK-r262.md sha6a6f54a9…/jsondf2831c5…；validator actual live validtrue/errors[]。
+- **限定内容：** H-g2-p-NEW-P-04 docs-only，W4A3-NEWP04-O1 VERIFICATION/OPEN/NONE、event IMPLEMENTED_UNVERIFIED/closure NONE。VALID=当前09f docs/coupling/ISSUES.md AddSession行76/133/135及ISSUE-LEDGER F-07b一致：attach half closed in pin via baseUnderlay.AddSession closeMutex, not current defect; fix0d02f3f6 ancestor, docs unchanged HEAD, actual checked-in check-knowledge-facts gate PASS rc0。准确限定保留：**F-07b retained item is creation single-flight；正文另注明客户端收到attach拒绝后不会重试**，不只写single-flight。NONE residual=历史W7 ad hoc相对链接脚本身份未明确/未识别未跑，只跑现有gate，非独立穷尽every-link；docs-only无Go/runtime tests。无closure/credit。
+- **最新HD正式counts：** accepted assessments **34/253**；effective coverage **32/253**，untriaged **221**，reopen2；obligations48；claims73 **VALID32/PARTIAL9/STALE4/NONE28**；obligation封顶 FIXED3/OPEN26/PENDING19；credits仍原FIXED_VERIFIED3 scoped，本次新增0。仅既有v1流/schema；无新治理。UP634/89/candidate29与testing09f CI/pin不变，整体taskbook/Release仍OPEN。
+
 ### 1.90 HD接受流经Batch173授权首次评估两条至33条：RT07/Q05覆盖31/253，新增信用0
 
 - **授权/追加：** fixed Codex batch173授权两条首次评估并限定修正；LAST sha dfbe8151…1f241。r247一次atomic O_APPEND+fsync写23711B payload到既有live stream；实际recorded_at2026-12-30T18:49:33+08:00（OS完成18:49:44），recorder r3-r247，reviewer fixed Codex thread·Batch173，validation_only=false。**两条archive原ID在live前31条无任何事件/义务引用，因此正确分类为首次评估supersedes=null，不是同ID重审**；原reopen仍2，archive/other files unchanged。
