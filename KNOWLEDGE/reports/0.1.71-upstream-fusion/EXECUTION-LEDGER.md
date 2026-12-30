@@ -237,6 +237,12 @@
 - 当前20da有OnDemand option及docs/schema on_demand、WG/OpenVPN/OpenConnect/Tailscale endpoint实现、AnyTLS/keeper SetKeepIdleConnections/route reference walk/apply、WG transport SetIdle、Tailscale atomic idleRequested/suspendPending（更强）及evolved tests；临时idleFlushed被后续提交移除不构成缺失。
 - **计数：UP-01 793 = PENDING129 / COVERED593 / NEEDS_CANDIDATE30 / NA31 / DEFERRED6 / REDESIGN1 / PARTIAL3。** HD/PT/B324/B325/ss2-46f0冲突不变；historical-only JiejieBox候选已无未审，余PENDING主要是已审实质缺口/owner决定或他仓/sing-tun已审保留。full UP/final OPEN，无设备/Release。
 
+### 1.80 testing09f最终CI3/3 green+pin PASS；fresh DBG23二轮确认STUN gap resolved但整体仍incomplete
+
+- **当前正式refs：** `origin/testing=09f46dd3a9c0bb761c737d4ceef067bee191ec7a`(parent30c, test-only STUN hardening)，primary/main ff-only至09f clean/submodule unchanged。新CI3/3触发workflow全success：AndroidCore52723850761、Upstreamguard52723850767、Verify52723850766（主verify job163176076237完整到95+race job163176075562成功）。pin evidence PASS：r3/PIN-EVIDENCE-09F.json sha0955bb0f19d65332b96ce57c6daff19cd2bf4dd46037269106432bb121507677，PIN-CHECK-09F.json sha21573fa30b05055487fc079063d087e200d0399478e1699ff14ea4bd78b8fd45，Verify52723850766 covers lock digestcc3a0d718436 problems[]。
+- **fresh DBG23二轮（新线程01a2c64e-…）：** 明说其指出的STUN assertion gap在09f源码上resolved：强制errnil/non-nil partial/保留binding+mapping/Unknown/no completed phase，负控证旧弱断言拒绝；Mapping cancellation测试assert partial语义。但其可用Go是trimmed toolchain无vet，focused STUN/DNS tests在启动前停，因此未独立运行新controls/原timing反例（固定Codex batch172已在完整环境独立跑Win/WSL）。其另抽M03 DNS multiplexer源码：per physical conn查询ID不复用，耗尽会retire；未复现late reply/ sibling结论。二轮仍判DBG23/full taskbook incomplete（broader diff/负控rerun/跨平台/资源等未做），无新product defect。report codex/FRESH-R3-DBG23-INDEPENDENT-ROUND2-LAST.md。
+- **正式边界：** 最新UP canonical不变 COVERED634/PENDING89/NEEDS_CANDIDATE29等；HD accepted31/253覆盖29 distinct/credit3 scoped unchanged。testing09f仅修复回归测试，不改变先前产品行为/来源计数。全任务书验收与Release仍 withheld；后续继续本周期工作节奏，不fab终审/不扩大治理。
+
 ### 1.79 新上下文DBG23初验发现STUN弱断言→test-only加固09f发布；初验未完成不能给全验收
 
 - **新上下文独立DBG23初验（新Codex线程01a2c64e-…，read-only）：** fixed30c/primary clean，未独立复现产品缺陷；但发现material limitation：common/stun/cancel_inflight_probe_test.go过滤取消只在result非nil时断言分类，不要求got.err==nil/预期partial-result，prompt `(nil,unexpected error)`可误过。初验仅bounded source/evidence抽查，没有重跑所有原反例/完整diff DBG01–22/资源全矩阵，自己明确判**DBG-23 incomplete，不能授予完整taskbook/Release**。report codex/FRESH-R3-DBG23-INDEPENDENT-30C-LAST.md/新thread id见status。这是DBG-23初始缺口，不伪称最终独立Debug通过。
