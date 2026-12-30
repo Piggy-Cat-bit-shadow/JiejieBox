@@ -6,6 +6,7 @@ import (
 	"math"
 	"runtime"
 	"strconv"
+	"sync"
 	"sync/atomic"
 	"time"
 
@@ -38,20 +39,42 @@ type Result struct {
 
 type ReporterFactory func() func(Result)
 
+// closeObservation is one bounded close observation shared by every active WatchClose
+// holder in a session. Claims are counted, so a fast inner close cannot stop a timer that
+// still protects a blocked outer close. Each token owns its timer and result: releasing an
+// old token after Finish/Start can only touch that old token, never a newer session's watch.
+type closeObservation struct {
+	session   uint64
+	active    int
+	fired     bool
+	cancelled bool
+	timer     *time.Timer
+	report    func(Result)
+	result    Result
+}
+
 type Check struct {
+	mu            sync.Mutex
 	session       uint64
 	startedAt     time.Time
 	baseline      map[uint64]struct{}
 	newReporter   ReporterFactory
-	closeWatched  bool
+	watch         *closeObservation
 	Configuration []byte
 }
 
 func (c *Check) Start(newReporter ReporterFactory) {
-	if c == nil || c.session != 0 || newReporter == nil {
+	if c == nil {
 		return
 	}
-	c.closeWatched = false
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	if c.session != 0 || newReporter == nil {
+		return
+	}
+	// An observation from an older session still holds its own token and timer. Detaching it
+	// here is intentional; its stop closures must not affect the new session.
+	c.watch = nil
 	c.Configuration = nil
 	c.newReporter = newReporter
 	c.session = currentSession.Add(1)
@@ -67,55 +90,134 @@ func (c *Check) Start(newReporter ReporterFactory) {
 }
 
 func (c *Check) WatchClose() func() {
-	if c == nil || c.session == 0 || c.closeWatched {
+	if c == nil {
 		return func() {}
 	}
-	c.closeWatched = true
-	result := Result{
-		Session:       c.session,
-		Reason:        ReasonCloseTimeout,
-		StartedAt:     c.startedAt,
-		ClosingAt:     time.Now(),
-		Configuration: c.Configuration,
+	c.mu.Lock()
+	if c.session == 0 {
+		c.mu.Unlock()
+		return func() {}
 	}
-	report := c.newReporter()
-	timer := time.AfterFunc(C.StopTimeout, func() {
-		result.CheckedAt = time.Now()
-		result.Stacks = Dump(math.MaxInt)
-		report(result)
-	})
-	return func() {
-		if timer.Stop() {
-			c.closeWatched = false
+	observation := c.watch
+	if observation != nil {
+		if observation.fired {
+			// The session already produced its one timeout report. A later close episode in
+			// the same session must not duplicate it.
+			c.mu.Unlock()
+			return func() {}
 		}
+		observation.active++
+		c.mu.Unlock()
+		return c.closeClaim(observation)
+	}
+	observation = &closeObservation{
+		session: c.session,
+		active:  1,
+		report:  c.newReporter(),
+		result: Result{
+			Session:       c.session,
+			Reason:        ReasonCloseTimeout,
+			StartedAt:     c.startedAt,
+			ClosingAt:     time.Now(),
+			Configuration: c.Configuration,
+		},
+	}
+	c.watch = observation
+	observation.timer = time.AfterFunc(C.StopTimeout, func() {
+		c.closeTimeout(observation)
+	})
+	c.mu.Unlock()
+	return c.closeClaim(observation)
+}
+
+func (c *Check) closeClaim(observation *closeObservation) func() {
+	var once sync.Once
+	return func() {
+		once.Do(func() {
+			c.releaseClose(observation)
+		})
 	}
 }
 
-func (c *Check) Finish(reason string) {
-	if c == nil || c.session == 0 {
+func (c *Check) releaseClose(observation *closeObservation) {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	if observation.active <= 0 {
 		return
 	}
-	check := *c
-	*c = Check{}
-	if check.baseline == nil || check.closeWatched {
+	observation.active--
+	if observation.active > 0 || observation.fired {
+		return
+	}
+	observation.cancelled = true
+	if observation.timer != nil {
+		observation.timer.Stop()
+		observation.timer = nil
+	}
+	if c.watch == observation {
+		c.watch = nil
+	}
+}
+
+func (c *Check) closeTimeout(observation *closeObservation) {
+	c.mu.Lock()
+	if observation.active <= 0 || observation.cancelled || observation.fired {
+		c.mu.Unlock()
+		return
+	}
+	observation.fired = true
+	observation.timer = nil
+	result := observation.result
+	report := observation.report
+	c.mu.Unlock()
+	result.CheckedAt = time.Now()
+	result.Stacks = Dump(math.MaxInt)
+	report(result)
+}
+
+func (c *Check) Finish(reason string) {
+	if c == nil {
+		return
+	}
+	c.mu.Lock()
+	if c.session == 0 {
+		c.mu.Unlock()
+		return
+	}
+	session := c.session
+	startedAt := c.startedAt
+	baseline := c.baseline
+	newReporter := c.newReporter
+	// Finish ends the session's leak baseline immediately, but an observation with an active
+	// claim remains armed: a carrier can call Finish on one path while another carrier is still
+	// blocked in Close. A fired observation also suppresses a second regular leak report.
+	closeObserved := c.watch != nil && (c.watch.active > 0 || c.watch.fired)
+	c.session = 0
+	c.startedAt = time.Time{}
+	c.baseline = nil
+	c.newReporter = nil
+	c.Configuration = nil
+	c.watch = nil
+	c.mu.Unlock()
+	if baseline == nil || closeObserved {
 		return
 	}
 	result := Result{
-		Session:   check.session,
+		Session:   session,
 		Reason:    reason,
-		StartedAt: check.startedAt,
+		StartedAt: startedAt,
 		StoppedAt: time.Now(),
 	}
 	candidates := make(map[uint64]struct{})
 	for id, stack := range stacks(Dump(maxSnapshotSize)) {
-		if _, existed := check.baseline[id]; !existed && !ignore(stack) {
+		if _, existed := baseline[id]; !existed && !ignore(stack) {
 			candidates[id] = struct{}{}
 		}
 	}
 	if len(candidates) == 0 || result.Session != CurrentSession() {
 		return
 	}
-	report := check.newReporter()
+	report := newReporter()
 	time.AfterFunc(C.StopTimeout, func() {
 		result.CheckedAt = time.Now()
 		var leaked [][]byte

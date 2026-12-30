@@ -179,7 +179,7 @@ jobs:
           go test -count=1 \
             ./common/artifact ./common/badh2 ./common/badhttp ./common/badversion ./common/bufgeom \
             ./common/buildgate ./common/certificate ./common/configtx \
-            ./common/convertor/adguard ./common/geosite ./common/interrupt ./common/ipset \
+            ./common/convertor/adguard ./common/geosite ./common/interrupt ./common/ipset ./common/leakcheck \
             ./common/lxready ./common/networkquality ./common/quicpolicy ./common/receivebudget ./common/redir \
             ./common/runtimecoord ./common/sniff ./common/srs ./common/stun ./common/tlsfragment \
             ./common/trafficcontrol ./common/urltest \
