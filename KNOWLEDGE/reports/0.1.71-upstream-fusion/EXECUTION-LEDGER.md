@@ -237,6 +237,13 @@
 - 当前20da有OnDemand option及docs/schema on_demand、WG/OpenVPN/OpenConnect/Tailscale endpoint实现、AnyTLS/keeper SetKeepIdleConnections/route reference walk/apply、WG transport SetIdle、Tailscale atomic idleRequested/suspendPending（更强）及evolved tests；临时idleFlushed被后续提交移除不构成缺失。
 - **计数：UP-01 793 = PENDING129 / COVERED593 / NEEDS_CANDIDATE30 / NA31 / DEFERRED6 / REDESIGN1 / PARTIAL3。** HD/PT/B324/B325/ss2-46f0冲突不变；historical-only JiejieBox候选已无未审，余PENDING主要是已审实质缺口/owner决定或他仓/sing-tun已审保留。full UP/final OPEN，无设备/Release。
 
+### 1.90 HD接受流经Batch173授权首次评估两条至33条：RT07/Q05覆盖31/253，新增信用0
+
+- **授权/追加：** fixed Codex batch173授权两条首次评估并限定修正；LAST sha dfbe8151…1f241。r247一次atomic O_APPEND+fsync写23711B payload到既有live stream；实际recorded_at2026-12-30T18:49:33+08:00（OS完成18:49:44），recorder r3-r247，reviewer fixed Codex thread·Batch173，validation_only=false。**两条archive原ID在live前31条无任何事件/义务引用，因此正确分类为首次评估supersedes=null，不是同ID重审**；原reopen仍2，archive/other files unchanged。
+- **live/readback：** before31条239222B sha8b67eb80…→after **33条262933B SHA fdfcdfa0ec1459051599415814bbe68d6b52f50d5c673e191dd9b19a6e08a19d**；前31原始字节前缀未变，archive252027B sha322b32ef…893a未变。event32 HD-ADJ-20261230-0032 RT07 line8858B sha57ee95ac…bbd6；event33 HD-ADJ-20261230-0033 Q05 line14853B sha7c865a04…bffc。r262独立回读PASS报告r3/HISTORICAL-DEBT-GOVERNANCE/BATCH173-INDEPENDENT-READBACK-r262.md shacf44edaa…/json3717cdae…；actual validator validtrue/errors[]。
+- **限定修正已落地：** RT07仅其九项专项witness9/9 Win+9/9 WSLrace，不把同invocation四OB08测试算proof；真实loopback HTTP204/generate_204 forced-health round+busy coalescing+valve，未跑literal full tagged group suite/tag matrix/external carrier/long soak/throughput。Q05 O1 each platform53top+50sub=103 PASS main-module depgraph selected pkg范围；计时为调用Underlay.Close前至底层连接wrapper进入Close并emit signal的四次亚毫秒观察，**signal在底层Conn.Close前，不能证明OS fd释放/reuse/长期无泄漏**。Q05 O2 historical48/current pin verified5 `time.After` sites session.go562/656/907/1799/1866；per-site timer ownership/lifetime/nonleak pending，PARTIAL/OPEN，不用O1替代。两事件保留IMPLEMENTED_UNVERIFIED、obligations VERIFICATION/OPEN/NONE，event closure NONE。
+- **最新HD正式counts：** accepted assessments **33/253**；effective rows/coverage **31/253**（新增RT07、Q05首次从untriaged纳入），untriaged **222**，reopen2；distinct obligations47；claims71 **VALID31/PARTIAL9/STALE4/NONE27**。closure credits unchanged FIXED_VERIFIED3 scoped，新增0。无新模型/字段/治理；仅既有v1 validator/schema。UP canonical634/89/candidate29 unchanged；testing09f CI/pin unchanged。整体taskbook/Release仍OPEN。
+
 ### 1.89 HD直接验证H-g9-stqmh-Q05：O1关闭/终端错误bounded PASS 103tests Win+WSLrace；O2 AfterFunc lifetime仅PARTIAL static re-anchor
 
 - **范围：** r227 exact09f读现有效pin mieru v3.39.0→fork v3.39.1-0.20261220203228-834596bf16f7（只读modcache），产品/依赖零改动，accepted31/archive不动。报告r3/HD-DIRECT-NEXT2-r227.md sha372993b6…/json80edf8d0…。
