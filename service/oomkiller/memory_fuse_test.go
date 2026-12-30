@@ -229,3 +229,174 @@ func TestIOSMemoryFuseTriggeredCadenceAndRestore(t *testing.T) {
 		t.Fatalf("non-iOS cadence changed:%s", got)
 	}
 }
+
+// armLightweightTestTick installs a stopped timer as the lightweight callback
+// handle. The production timer is a 100ms AfterFunc; tests invoke the callback
+// directly so ordering and absence of full-poll work are deterministic.
+func armLightweightTestTick(fuse *adaptiveTimer) uint64 {
+	fuse.access.Lock()
+	defer fuse.access.Unlock()
+	fuse.memoryFuseTickToken++
+	token := fuse.memoryFuseTickToken
+	stopped := time.NewTimer(time.Hour)
+	stopped.Stop()
+	fuse.memoryFuseTickTimer = stopped
+	return token
+}
+
+func TestIOSMemoryFuseLightweightTickGating(t *testing.T) {
+	newTriggered := func() *adaptiveTimer {
+		fuse := newMemoryFuseTestTimer(policyModeNetworkExtension)
+		fuse.state = pressureStateTriggered
+		return fuse
+	}
+	checkUnarmed := func(name string, fuse *adaptiveTimer) {
+		t.Helper()
+		fuse.access.Lock()
+		fuse.syncIOSMemoryFuseTickLocked()
+		armed := fuse.memoryFuseTickTimer != nil
+		fuse.access.Unlock()
+		if armed {
+			t.Fatalf("%s: lightweight ticker armed", name)
+		}
+	}
+	normal := newMemoryFuseTestTimer(policyModeNetworkExtension)
+	checkUnarmed("normal state", normal)
+	checkUnarmed("non-NE policy", func() *adaptiveTimer {
+		fuse := newMemoryFuseTestTimer(policyModeMemoryLimit)
+		fuse.state = pressureStateTriggered
+		return fuse
+	}())
+	checkUnarmed("missing reporter", func() *adaptiveTimer {
+		fuse := newTriggered()
+		fuse.memoryFuseReporter = nil
+		return fuse
+	}())
+	checkUnarmed("reporter unavailable", func() *adaptiveTimer {
+		fuse := newTriggered()
+		fuse.memoryFuseReporter.(*memoryFuseTestReporter).available = false
+		return fuse
+	}())
+	checkUnarmed("no bound generation", func() *adaptiveTimer {
+		fuse := newTriggered()
+		fuse.memoryFuseGeneration = 0
+		return fuse
+	}())
+
+	eligible := newTriggered()
+	eligible.access.Lock()
+	eligible.syncIOSMemoryFuseTickLocked()
+	armed := eligible.memoryFuseTickTimer
+	eligible.access.Unlock()
+	if armed == nil {
+		t.Fatal("eligible NE Triggered reporter-backed timer did not arm lightweight tick")
+	}
+	eligible.access.Lock()
+	eligible.stopIOSMemoryFuseTickLocked()
+	eligible.access.Unlock()
+}
+
+func TestIOSMemoryFuseLightweightTickOnlySamplesAndClaims(t *testing.T) {
+	fuse := newMemoryFuseTestTimer(policyModeNetworkExtension)
+	fuse.state = pressureStateTriggered
+	samples := 0
+	fullPollWork := 0
+	usage := iosMemoryFuseThreshold - 1
+	fuse.sampleFunc = func() memorySample {
+		samples++
+		return memorySample{usage: usage}
+	}
+	fuse.afterSampleHook = func() { fullPollWork++ }
+	reporter := fuse.memoryFuseReporter.(*memoryFuseTestReporter)
+
+	token := armLightweightTestTick(fuse)
+	fuse.lightweightMemoryFuseTick(token)
+	if samples != 1 || fullPollWork != 0 || reporter.calls != 0 || fuse.memoryFuseClaimed {
+		t.Fatalf("low lightweight tick samples=%d fullPollWork=%d reports=%d claimed=%v",
+			samples, fullPollWork, reporter.calls, fuse.memoryFuseClaimed)
+	}
+	fuse.access.Lock()
+	if fuse.memoryFuseTickTimer == nil || fuse.memoryFuseTickToken != token {
+		fuse.access.Unlock()
+		t.Fatal("non-terminal lightweight sample did not rearm same lightweight ticker")
+	}
+	fuse.stopIOSMemoryFuseTickLocked()
+	fuse.access.Unlock()
+
+	// Invalid footprint is still only the cheap sample+claim path.
+	usage = iosMemoryFuseThreshold
+	fuse.sampleFunc = func() memorySample {
+		samples++
+		return memorySample{usage: usage, footprintUnavailable: true}
+	}
+	token = armLightweightTestTick(fuse)
+	fuse.lightweightMemoryFuseTick(token)
+	if reporter.calls != 0 || fuse.memoryFuseClaimed || fullPollWork != 0 {
+		t.Fatal("invalid footprint terminalized or invoked full poll work")
+	}
+	fuse.access.Lock()
+	fuse.stopIOSMemoryFuseTickLocked()
+	fuse.access.Unlock()
+
+	// A valid high sample reaches the terminal decision and numeric report
+	// without ever invoking poll's afterSampleHook or any Director detail read.
+	fuse.sampleFunc = func() memorySample {
+		samples++
+		return memorySample{usage: iosMemoryFuseThreshold}
+	}
+	before := samples
+	token = armLightweightTestTick(fuse)
+	fuse.lightweightMemoryFuseTick(token)
+	if samples != before+1 || fullPollWork != 0 || reporter.calls != 1 ||
+		!fuse.memoryFuseClaimed || !fuse.reclaimStopped || reporter.generation != 7 ||
+		reporter.footprint != iosMemoryFuseThreshold {
+		t.Fatalf("high lightweight tick samplesDelta=%d fullPollWork=%d reports=%d claimed=%v generation=%d footprint=%d",
+			samples-before, fullPollWork, reporter.calls, fuse.memoryFuseClaimed, reporter.generation, reporter.footprint)
+	}
+	fuse.access.Lock()
+	disarmed := fuse.memoryFuseTickTimer == nil && fuse.memoryFuseTickToken != token
+	fuse.access.Unlock()
+	if !disarmed {
+		t.Fatal("terminal lightweight claim did not disarm ticker")
+	}
+	fuse.lightweightMemoryFuseTick(token)
+	if samples != before+1 || fullPollWork != 0 || reporter.calls != 1 {
+		t.Fatal("stale lightweight callback sampled/reported after terminal claim")
+	}
+}
+
+func TestIOSMemoryFuseLightweightTickDisarmsOnStopAndCapabilityLoss(t *testing.T) {
+	lost := newMemoryFuseTestTimer(policyModeNetworkExtension)
+	lost.state = pressureStateTriggered
+	samples := 0
+	lost.sampleFunc = func() memorySample { samples++; return memorySample{usage: iosMemoryFuseThreshold} }
+	token := armLightweightTestTick(lost)
+	lost.memoryFuseReporter.(*memoryFuseTestReporter).available = false
+	lost.lightweightMemoryFuseTick(token)
+	lost.access.Lock()
+	if lost.memoryFuseTickTimer != nil || lost.memoryFuseTickToken == token || lost.memoryFuseClaimed {
+		lost.access.Unlock()
+		t.Fatal("lost reporter capability did not disarm lightweight tick")
+	}
+	lost.access.Unlock()
+	if samples != 0 || lost.memoryFuseReporter.(*memoryFuseTestReporter).calls != 0 {
+		t.Fatal("callback sampled or reported after capability loss")
+	}
+
+	stopped := newMemoryFuseTestTimer(policyModeNetworkExtension)
+	stopped.state = pressureStateTriggered
+	samples = 0
+	stopped.sampleFunc = func() memorySample { samples++; return memorySample{usage: iosMemoryFuseThreshold} }
+	token = armLightweightTestTick(stopped)
+	stopped.stop()
+	stopped.access.Lock()
+	disarmed := stopped.memoryFuseTickTimer == nil && stopped.memoryFuseTickToken != token
+	stopped.access.Unlock()
+	if !disarmed {
+		t.Fatal("stop did not disarm lightweight ticker")
+	}
+	stopped.lightweightMemoryFuseTick(token)
+	if samples != 0 || stopped.memoryFuseReporter.(*memoryFuseTestReporter).calls != 0 {
+		t.Fatal("old lightweight tick ran after stop")
+	}
+}

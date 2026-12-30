@@ -553,9 +553,13 @@ type adaptiveTimer struct {
 	// Optional generation-bound native reporter bound before the timer starts.
 	memoryFuseReporter   adapter.IOSMemoryFusePlatformReporter
 	memoryFuseGeneration uint64
-	reclaimStopOnce      sync.Once
-	pendingReclaim       *reclaimRequest
-	inFlightReclaim      reclaimKind
+	// Separate cheap Triggered sampler. Its token invalidates a firing callback
+	// across stop/claim/rearm; it is never the regular poll timer.
+	memoryFuseTickTimer *time.Timer
+	memoryFuseTickToken uint64
+	reclaimStopOnce     sync.Once
+	pendingReclaim      *reclaimRequest
+	inFlightReclaim     reclaimKind
 	// inFlightDirectorOrdinary marks the current reclaimDirector action as the ordinary
 	// layered candidate itself. It is set/cleared under t.access with inFlightReclaim so the
 	// pending-evidence predicate can distinguish own ordinary busy (must not retain/record the
@@ -1170,6 +1174,7 @@ func (t *adaptiveTimer) stop() timerState {
 		t.timer.Stop()
 		t.timer = nil
 	}
+	t.stopIOSMemoryFuseTickLocked()
 	t.reclaimStopped = true
 	t.clearOrdinaryEvidenceLocked()
 	// Stop is terminal for this timer/instance: the crisis-rebound latch must not survive as
@@ -1675,6 +1680,7 @@ func (t *adaptiveTimer) poll() {
 			tunGateRelease = observation.Generation
 		}
 	}
+	t.syncIOSMemoryFuseTickLocked()
 	t.access.Unlock()
 	// Diagnostics delivery runs here, after t.access is released and before the poll's lifecycle
 	// barrier is Done, so a stop cannot return while an old timer is still inside the sink.

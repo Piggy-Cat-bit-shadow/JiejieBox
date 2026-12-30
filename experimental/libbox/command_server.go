@@ -189,6 +189,7 @@ func NewCommandServer(handler CommandServerHandler, platformInterface PlatformIn
 	// a rebuild must retire them. This reader is how the generation knows which Box is serving;
 	// see tunnelGeneration.
 	server.platformWrapper.tunGeneration.setInstanceIdentity(server.currentInstanceID)
+	server.platformWrapper.tunGeneration.setChanged(server.platformWrapper.reconcileIOSMemoryFuseBindingAfterTunnelChange)
 	server.managedService = daemon.NewManagedService(daemon.ManagedServiceOptions{
 		Handler:     (*platformHandler)(server),
 		Debug:       sDebug,
@@ -248,6 +249,7 @@ func newCommandServer(ctx context.Context, handler commandHandler, check *leakch
 	// a rebuild must retire them. This reader is how the generation knows which Box is serving;
 	// see tunnelGeneration.
 	server.platformWrapper.tunGeneration.setInstanceIdentity(server.currentInstanceID)
+	server.platformWrapper.tunGeneration.setChanged(server.platformWrapper.reconcileIOSMemoryFuseBindingAfterTunnelChange)
 	server.managedService = daemon.NewManagedService(daemon.ManagedServiceOptions{
 		Handler:     handler,
 		Debug:       sDebug,
@@ -703,6 +705,10 @@ func (s *CommandServer) cancelPendingApplies() {
 
 // applyServiceChange is the one implementation behind the exported entry points.
 func (s *CommandServer) applyServiceChange(ctx context.Context, requestID string, configContent string, options OverrideOptions) (*daemon.ServiceChangeReport, error) {
+	// The host unbinds before each startService attempt. Mirror that at the
+	// public apply boundary so sampling cannot claim and then lose its only
+	// report while the host is deliberately unbound.
+	s.platformWrapper.suspendIOSMemoryFuseBinding()
 	// A configuration apply does NOT retire the published TUN generation up front.
 	//
 	// The daemon decides, from its plan and before it touches the Box, whether this attempt applies
@@ -734,6 +740,10 @@ func (s *CommandServer) applyServiceChange(ctx context.Context, requestID string
 	// The window is closed again: whatever the platform reported while there was no Box is applied to
 	// the Box that now exists. See rememberDeviceLevel.
 	s.restoreDeviceLevel()
+	// A successful unchanged/applied_live apply reuses the published generation
+	// and does not run publish, while the host unbound at attempt start. Restore
+	// the zero-then-generation sequence for the still-active timer binding only.
+	s.platformWrapper.reannounceIOSMemoryFuseBinding()
 	return report, nil
 }
 

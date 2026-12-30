@@ -124,11 +124,14 @@ type TunFailureGenerationReporter interface {
 	ReportTunFailure(generation int64, reason string)
 }
 
-// IOSMemoryFuseReporter is the optional iOS-only hard-fuse terminal reporter.
-// It is deliberately distinct from the tun-failure interfaces: only the bound
-// OOM service generation and the raw physical footprint in bytes are carried,
-// and no reason string, reclaim command or extra callback surface is added.
+// IOSMemoryFuseReporter is the optional iOS-only physical-footprint fuse bridge.
+// It is deliberately distinct from the tun-failure interfaces. Bind receives
+// the one published tunnel generation Go snapshotted before sampling; zero
+// explicitly unbinds. Report carries that same bound generation and raw bytes.
+// Both methods are on this one interface so a generated host proxy cannot
+// satisfy reporting while silently lacking the bind callback.
 type IOSMemoryFuseReporter interface {
+	BindIOSMemoryFuseGeneration(generation int64)
 	ReportIOSMemoryFuse(generation int64, footprintBytes int64)
 }
 

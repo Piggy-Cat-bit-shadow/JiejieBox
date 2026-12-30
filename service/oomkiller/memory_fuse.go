@@ -2,9 +2,14 @@ package oomkiller
 
 import (
 	"errors"
+	"time"
 )
 
 const iosMemoryFuseThreshold uint64 = 46 * 1024 * 1024
+
+// iosMemoryFuseTickInterval is the lightweight occupancy cadence while an iOS
+// NetworkExtension timer is Triggered and the bound reporter is capable.
+const iosMemoryFuseTickInterval = 100 * time.Millisecond
 
 // ErrIOSMemoryFuseTriggered is the fixed identity for the irreversible iOS
 // NetworkExtension physical-footprint fuse. It is not a configurable policy.
@@ -19,12 +24,88 @@ func iosMemoryFuseSampleValid(sample memorySample) bool {
 // NetworkExtension policy is eligible. The terminal state is never cleared by
 // a later lower sample or by normal stop().
 func (t *adaptiveTimer) claimIOSMemoryFuse(sample memorySample) bool {
+	return t.claimIOSMemoryFuseWithToken(sample, 0)
+}
+
+// iosMemoryFuseTickEligibleLocked is the complete gate for the separate cheap
+// sampler. It never authorizes a full poll, Director details, hooks or reclaim.
+func (t *adaptiveTimer) iosMemoryFuseTickEligibleLocked() bool {
+	return t.policyMode == policyModeNetworkExtension && t.state == pressureStateTriggered &&
+		t.timer != nil && !t.reclaimStopped && !t.memoryFuseClaimed &&
+		t.memoryFuseReporter != nil && t.memoryFuseGeneration != 0 &&
+		t.memoryFuseReporter.CanReportIOSMemoryFuse()
+}
+
+func (t *adaptiveTimer) stopIOSMemoryFuseTickLocked() {
+	if t.memoryFuseTickTimer != nil {
+		t.memoryFuseTickTimer.Stop()
+		t.memoryFuseTickTimer = nil
+		t.memoryFuseTickToken++
+	}
+}
+
+// syncIOSMemoryFuseTickLocked is called after a full poll has finalized its
+// pressure state (the growth predictor may have escalated it). The regular
+// poll cadence remains whatever that poll computed; this only adds a distinct
+// timer for the one eligible band.
+func (t *adaptiveTimer) syncIOSMemoryFuseTickLocked() {
+	if !t.iosMemoryFuseTickEligibleLocked() {
+		t.stopIOSMemoryFuseTickLocked()
+		return
+	}
+	if t.memoryFuseTickTimer != nil {
+		return
+	}
+	t.memoryFuseTickToken++
+	token := t.memoryFuseTickToken
+	t.memoryFuseTickTimer = time.AfterFunc(iosMemoryFuseTickInterval, func() {
+		t.lightweightMemoryFuseTick(token)
+	})
+}
+
+// lightweightMemoryFuseTick performs exactly one occupancy read and terminal
+// decision. It has no call on the full poll path: no afterSampleHook, counters,
+// Director detail reads, diagnostics, publish, or reclaim. A non-terminal
+// sample only re-arms this same lightweight timer.
+func (t *adaptiveTimer) lightweightMemoryFuseTick(token uint64) {
+	t.access.Lock()
+	if token == 0 || token != t.memoryFuseTickToken || t.memoryFuseTickTimer == nil {
+		t.access.Unlock()
+		return
+	}
+	if !t.iosMemoryFuseTickEligibleLocked() {
+		t.stopIOSMemoryFuseTickLocked()
+		t.access.Unlock()
+		return
+	}
+	t.access.Unlock()
+	sample := t.readSample()
+	if t.claimIOSMemoryFuseWithToken(sample, token) {
+		return
+	}
+	t.access.Lock()
+	if token == t.memoryFuseTickToken && t.memoryFuseTickTimer != nil {
+		if t.iosMemoryFuseTickEligibleLocked() {
+			t.memoryFuseTickTimer.Reset(iosMemoryFuseTickInterval)
+		} else {
+			t.stopIOSMemoryFuseTickLocked()
+		}
+	}
+	t.access.Unlock()
+}
+
+func (t *adaptiveTimer) claimIOSMemoryFuseWithToken(sample memorySample, tickToken uint64) bool {
 	if t.policyMode != policyModeNetworkExtension {
 		return false
 	}
 	var closeStop chan struct{}
 	var doClose bool
 	t.access.Lock()
+	if tickToken != 0 && (tickToken != t.memoryFuseTickToken || t.memoryFuseTickTimer == nil ||
+		!t.iosMemoryFuseTickEligibleLocked()) {
+		t.access.Unlock()
+		return false
+	}
 	if t.memoryFuseClaimed {
 		t.access.Unlock()
 		return true
@@ -40,6 +121,7 @@ func (t *adaptiveTimer) claimIOSMemoryFuse(sample memorySample) bool {
 	// waiting for callbacks/executor can deadlock and is the normal close path's job.
 	t.reclaimStopped = true
 	t.timer.Stop()
+	t.stopIOSMemoryFuseTickLocked()
 	t.forceMinInterval = false
 	t.pendingPressureBaseline = false
 	t.pendingPressureBaselineSeq = 0
