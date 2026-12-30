@@ -40,6 +40,10 @@ func (t *adaptiveTimer) claimIOSMemoryFuse(sample memorySample) bool {
 	// waiting for callbacks/executor can deadlock and is the normal close path's job.
 	t.reclaimStopped = true
 	t.timer.Stop()
+	t.forceMinInterval = false
+	t.pendingPressureBaseline = false
+	t.pendingPressureBaselineSeq = 0
+	t.regularCadenceReset.Store(false)
 	t.clearOrdinaryEvidenceLocked()
 	t.dropPendingReclaimWithoutDiagnosticsLocked()
 	t.postCloseRequested = false

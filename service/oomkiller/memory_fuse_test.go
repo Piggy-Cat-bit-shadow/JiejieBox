@@ -1,6 +1,7 @@
 package oomkiller
 
 import (
+	"sync"
 	"testing"
 	"time"
 
@@ -84,6 +85,9 @@ func TestIOSMemoryFuseThresholdAndIrreversibility(t *testing.T) {
 		if !fuse.memoryFuseClaimed || !fuse.reclaimStopped {
 			t.Fatalf("usage=%d terminal state cleared", usage)
 		}
+		if reporter.calls != 1 {
+			t.Fatalf("usage=%d terminal emitted again: calls=%d", usage, reporter.calls)
+		}
 	}
 }
 
@@ -104,6 +108,103 @@ func TestIOSMemoryFusePressureAndPendingQueue(t *testing.T) {
 	case <-waitDone:
 	case <-time.After(time.Second):
 		t.Fatal("pending pressure token was not released")
+	}
+}
+
+func TestIOSMemoryFuseConcurrentClaimExactlyOnce(t *testing.T) {
+	fuse := newMemoryFuseTestTimer(policyModeNetworkExtension)
+	var wg sync.WaitGroup
+	wins := make(chan bool, 16)
+	for i := 0; i < 16; i++ {
+		wg.Add(1)
+		go func() {
+			defer wg.Done()
+			wins <- fuse.claimIOSMemoryFuse(memorySample{usage: iosMemoryFuseThreshold})
+		}()
+	}
+	wg.Wait()
+	close(wins)
+	for won := range wins {
+		if !won {
+			t.Fatal("a concurrent caller neither claimed nor observed terminal")
+		}
+	}
+	reporter := fuse.memoryFuseReporter.(*memoryFuseTestReporter)
+	if reporter.calls != 1 || !fuse.memoryFuseClaimed {
+		t.Fatalf("concurrent claims=%d terminal=%v", reporter.calls, fuse.memoryFuseClaimed)
+	}
+}
+
+func TestIOSMemoryFuseOngoingCrisisReturnsWithoutWaiting(t *testing.T) {
+	fuse := newMemoryFuseTestTimer(policyModeNetworkExtension)
+	fuse.inFlightReclaim = reclaimCrisis
+	fuse.crisisInFlight = true
+	fuse.pressureCallbacks.Add(1)
+	fuse.releaseAccess.Lock() // an executor already in its destructive section holds this
+	done := make(chan bool, 1)
+	go func() { done <- fuse.claimIOSMemoryFuse(memorySample{usage: iosMemoryFuseThreshold}) }()
+	select {
+	case claimed := <-done:
+		if !claimed {
+			t.Fatal("ongoing crisis claim failed")
+		}
+	case <-time.After(time.Second):
+		t.Fatal("fuse claim deadlocked behind in-flight crisis/releaseAccess")
+	}
+	fuse.releaseAccess.Unlock()
+	fuse.pressureCallbacks.Done()
+}
+
+func TestIOSMemoryFuseDropsEveryPendingKindWithoutDiagnostics(t *testing.T) {
+	kinds := []reclaimKind{reclaimIdle, reclaimPostClose, reclaimPressure, reclaimCrisis, reclaimDirector, reclaimDirectorRestore}
+	for _, kind := range kinds {
+		fuse := newMemoryFuseTestTimer(policyModeNetworkExtension)
+		fuse.pendingReclaim = &reclaimRequest{kind: kind}
+		fuse.postCloseRequested = true
+		fuse.pendingPressureBaseline = true
+		fuse.pressureCallbacks.Add(1)
+		if !fuse.claimIOSMemoryFuse(memorySample{usage: iosMemoryFuseThreshold}) || fuse.pendingReclaim != nil ||
+			fuse.postCloseRequested || fuse.pendingPressureBaseline || !fuse.reclaimStopped {
+			t.Fatalf("kind=%v pending not fully dropped after fuse", kind)
+		}
+		done := make(chan struct{})
+		go func() { fuse.pressureCallbacks.Wait(); close(done) }()
+		select {
+		case <-done:
+		case <-time.After(time.Second):
+			t.Fatalf("kind=%v callback token leaked", kind)
+		}
+		if fuse.memoryFuseReporter.(*memoryFuseTestReporter).calls != 1 {
+			t.Fatalf("kind=%v expected exactly one terminal emit", kind)
+		}
+	}
+}
+
+func TestIOSMemoryFuseStopRaceNoDeadlock(t *testing.T) {
+	for iteration := 0; iteration < 20; iteration++ {
+		fuse := newMemoryFuseTestTimer(policyModeNetworkExtension)
+		start := make(chan struct{})
+		var wg sync.WaitGroup
+		var claimed bool
+		wg.Add(2)
+		go func() { defer wg.Done(); <-start; _ = fuse.stop() }()
+		go func() {
+			defer wg.Done()
+			<-start
+			claimed = fuse.claimIOSMemoryFuse(memorySample{usage: iosMemoryFuseThreshold})
+		}()
+		close(start)
+		done := make(chan struct{})
+		go func() { wg.Wait(); close(done) }()
+		select {
+		case <-done:
+		case <-time.After(2 * time.Second):
+			t.Fatalf("iteration %d stop/claim deadlocked", iteration)
+		}
+		calls := fuse.memoryFuseReporter.(*memoryFuseTestReporter).calls
+		if (claimed && calls != 1) || (!claimed && calls != 0) {
+			t.Fatalf("iteration %d claimed=%v reporter calls=%d", iteration, claimed, calls)
+		}
 	}
 }
 
