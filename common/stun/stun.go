@@ -346,10 +346,26 @@ func responseTimeout(latency time.Duration) time.Duration {
 	return min(maxRTO, max(minRTO, 3*latency))
 }
 
-func roundTrip(conn net.PacketConn, addr net.Addr, txID TransactionID, attrs []stunAttribute, rto time.Duration) (*parsedResponse, time.Duration, error) {
+func roundTrip(ctx context.Context, conn net.PacketConn, addr net.Addr, txID TransactionID, attrs []stunAttribute, rto time.Duration) (*parsedResponse, time.Duration, error) {
+	if err := ctx.Err(); err != nil {
+		return nil, 0, err
+	}
 	request := buildBindingRequest(txID, attrs...)
 	currentRTO := rto
 	retransmitCount := 0
+
+	cancelDone := make(chan struct{})
+	stopCancel := context.AfterFunc(ctx, func() {
+		// The cancel callback interrupts a blocked UDP read without closing the
+		// shared socket. Deadlines are reset explicitly for every wait below.
+		_ = conn.SetReadDeadline(time.Now())
+		close(cancelDone)
+	})
+	defer func() {
+		if !stopCancel() {
+			<-cancelDone
+		}
+	}()
 
 	sendTime := time.Now()
 	_, err := conn.WriteTo(request, addr)
@@ -359,13 +375,24 @@ func roundTrip(conn net.PacketConn, addr net.Addr, txID TransactionID, attrs []s
 
 	buf := make([]byte, 1024)
 	for {
+		if err = ctx.Err(); err != nil {
+			return nil, 0, err
+		}
 		err = conn.SetReadDeadline(sendTime.Add(currentRTO))
 		if err != nil {
 			return nil, 0, E.Cause(err, "set read deadline")
 		}
+		// A cancel between the first check and SetReadDeadline may already have
+		// installed the immediate deadline; re-check before parking on ReadFrom.
+		if err = ctx.Err(); err != nil {
+			return nil, 0, err
+		}
 
 		n, _, readErr := conn.ReadFrom(buf)
 		if readErr != nil {
+			if err = ctx.Err(); err != nil {
+				return nil, 0, err
+			}
 			if E.IsTimeout(readErr) && retransmitCount < maxRetransmit {
 				retransmitCount++
 				currentRTO *= 2
@@ -462,7 +489,7 @@ func Run(options Options) (*Result, error) {
 	reportProgress(Progress{Phase: PhaseBinding})
 
 	txID := newTransactionID()
-	resp, latency, err := roundTrip(packetConn, serverAddr, txID, nil, rto)
+	resp, latency, err := roundTrip(ctx, packetConn, serverAddr, txID, nil, rto)
 	if err != nil {
 		return nil, E.Cause(err, "binding request")
 	}
@@ -514,7 +541,7 @@ func Run(options Options) (*Result, error) {
 	// tests use the warm latency instead of the cold first sample.
 	warmLatency := latency
 	result.NATMapping = detectNATMapping(
-		packetConn, serverSocksaddr.Port, externalAddr, otherAddr, rto, &warmLatency,
+		ctx, packetConn, serverSocksaddr.Port, externalAddr, otherAddr, rto, &warmLatency,
 	)
 	rto = responseTimeout(warmLatency)
 
@@ -539,7 +566,11 @@ func Run(options Options) (*Result, error) {
 		NATMapping:   result.NATMapping,
 	})
 
-	result.NATFiltering = detectNATFiltering(packetConn, serverAddr, rto)
+	var filteringCanceled bool
+	result.NATFiltering, filteringCanceled = detectNATFiltering(ctx, packetConn, serverAddr, rto)
+	if filteringCanceled {
+		return result, nil
+	}
 
 	reportProgress(Progress{
 		Phase:        PhaseDone,
@@ -553,6 +584,7 @@ func Run(options Options) (*Result, error) {
 }
 
 func detectNATMapping(
+	ctx context.Context,
 	conn net.PacketConn,
 	serverPort uint16,
 	externalAddr netip.AddrPort,
@@ -565,7 +597,7 @@ func detectNATMapping(
 		netip.AddrPortFrom(otherAddr.Addr(), serverPort),
 	)
 	txID2 := newTransactionID()
-	resp2, latency2, err := roundTrip(conn, testIIAddr, txID2, nil, rto)
+	resp2, latency2, err := roundTrip(ctx, conn, testIIAddr, txID2, nil, rto)
 	if err != nil {
 		return NATMappingUnknown
 	}
@@ -583,7 +615,7 @@ func detectNATMapping(
 	// Mapping Test III: Send to other_ip:other_port
 	testIIIAddr := net.UDPAddrFromAddrPort(otherAddr)
 	txID3 := newTransactionID()
-	resp3, latency3, err := roundTrip(conn, testIIIAddr, txID3, nil, rto)
+	resp3, latency3, err := roundTrip(ctx, conn, testIIIAddr, txID3, nil, rto)
 	if err != nil {
 		return NATMappingUnknown
 	}
@@ -601,27 +633,34 @@ func detectNATMapping(
 }
 
 func detectNATFiltering(
+	ctx context.Context,
 	conn net.PacketConn,
 	serverAddr net.Addr,
 	rto time.Duration,
-) NATFiltering {
+) (NATFiltering, bool) {
 	// Filtering Test II: Request response from different IP and port
 	txID := newTransactionID()
-	_, _, err := roundTrip(conn, serverAddr, txID,
+	_, _, err := roundTrip(ctx, conn, serverAddr, txID,
 		[]stunAttribute{changeRequestAttr(changeIP | changePort)}, rto)
+	if ctx.Err() != nil {
+		return NATFilteringUnknown, true
+	}
 	if err == nil {
-		return NATFilteringEndpointIndependent
+		return NATFilteringEndpointIndependent, false
 	}
 
 	// Filtering Test III: Request response from different port only
 	txID = newTransactionID()
-	_, _, err = roundTrip(conn, serverAddr, txID,
+	_, _, err = roundTrip(ctx, conn, serverAddr, txID,
 		[]stunAttribute{changeRequestAttr(changePort)}, rto)
+	if ctx.Err() != nil {
+		return NATFilteringUnknown, true
+	}
 	if err == nil {
-		return NATFilteringAddressDependent
+		return NATFilteringAddressDependent, false
 	}
 
-	return NATFilteringAddressAndPortDependent
+	return NATFilteringAddressAndPortDependent, false
 }
 
 func paddingLen(n int) int {
