@@ -237,6 +237,11 @@
 - 当前20da有OnDemand option及docs/schema on_demand、WG/OpenVPN/OpenConnect/Tailscale endpoint实现、AnyTLS/keeper SetKeepIdleConnections/route reference walk/apply、WG transport SetIdle、Tailscale atomic idleRequested/suspendPending（更强）及evolved tests；临时idleFlushed被后续提交移除不构成缺失。
 - **计数：UP-01 793 = PENDING129 / COVERED593 / NEEDS_CANDIDATE30 / NA31 / DEFERRED6 / REDESIGN1 / PARTIAL3。** HD/PT/B324/B325/ss2-46f0冲突不变；historical-only JiejieBox候选已无未审，余PENDING主要是已审实质缺口/owner决定或他仓/sing-tun已审保留。full UP/final OPEN，无设备/Release。
 
+### 2.37 本轮已合并M05候选worktree/local branch清理完成；iOS staged与证据/pinned fork保留
+
+- **清理对象与校验：** primary JiejieBox HEAD561c81f0…；四个本会话候选均先git status porcelain空、HEAD为primary祖先(exit0)，再`git worktree remove`（非force）和`git branch -d`（非-D）：r3-m05-consumer-candidate-r244→7067bdc4（M05 REV3 consumer）、r3-m05-ledger-fix→1ebb62ef（维护台账修复）、r3-m05-trusttunnel-test-race-r244→9dd7561f（TrustTunnel atomic race修）、r3-m05-goaway-pin-r244→561c81f0（GOAWAY pin/current testing）。四branch均已安全删除，worktree list匹配为空，primary status仍clean。
+- **保留项：** iOS staged worktree D:/Go/r3-ios-memory-fuse-r227 HEAD eaa1cc10与D:/Go/r262-ios-memory-fuse HEAD2b6c8294保持（未合并/未启用/等待原生门禁）；证据归档/报告保留；远端fork pinned refs（v171/m05-undrained-close→d2f、v171/m05-goaway-test-race→d709）及台账收据branch保留，不能当临时分支删除。未动用户/protected旧worktrees或其他平台分支。All global task still OPEN/no Release。
+
 ### 2.36 主线561最终8/8 CI success+严格pin PASS；HD Batch196已入账43条；M05 wider WSL race全绿
 
 - **主线最终收口：** testing **561c81f0e98aeb56ffa98bb2f3e7905bd97f1597**；触发8 workflows全completed/success：Verify **52826279474** attempt1 main+race jobs success、Maintenance ledger52826279489、Android libbox52826279589、guard52826279431、linux-netns52826279491、Releasecontract52826279436、AndroidCore52826279459、Mobilecontract52826279529。官方pin evidence：`r3/PIN-EVIDENCE-561.json`9916B sha**1b9dde603db87ca2f5d1d92179da53494af855483ef1649c33ddff9467031921**（log396B sha7e8b9d5c…875c）；严格`PIN-CHECK-561.json`104865B sha**b6dbdae81635c214236a13b4d8d0a573255228192eb465a98d55e702e9ea1867**（log105080B shaf3173410…fa15），**PASS strict lockdigest78529649e25ad38402baa44e1768784e18be8ea611dd0a51101590ab27c91343 problems[] covering52826279474**。Primary同步/最终state在lead收口。GOAWAY fork test-only d709+pin修正已完整发布收口；M05 broader回归先前两既有race（root TrustTunnel atomics已由9dd修、fork GOAWAY test由d709修）均解决；不声称full M05/device/Release。
