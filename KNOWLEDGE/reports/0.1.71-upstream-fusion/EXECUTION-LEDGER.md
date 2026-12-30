@@ -237,6 +237,13 @@
 - 当前20da有OnDemand option及docs/schema on_demand、WG/OpenVPN/OpenConnect/Tailscale endpoint实现、AnyTLS/keeper SetKeepIdleConnections/route reference walk/apply、WG transport SetIdle、Tailscale atomic idleRequested/suspendPending（更强）及evolved tests；临时idleFlushed被后续提交移除不构成缺失。
 - **计数：UP-01 793 = PENDING129 / COVERED593 / NEEDS_CANDIDATE30 / NA31 / DEFERRED6 / REDESIGN1 / PARTIAL3。** HD/PT/B324/B325/ss2-46f0冲突不变；historical-only JiejieBox候选已无未审，余PENDING主要是已审实质缺口/owner决定或他仓/sing-tun已审保留。full UP/final OPEN，无设备/Release。
 
+### 1.67 Round126 既有canonical来源登记正式回填6条静态源码COVERED：UP-01 COVERED613→619 / PENDING109→103
+
+- **正式登记生效：** lead明确授权既有canonical `KNOWLEDGE/reports/0.1.71-upstream-fusion/registers/upstream-events.tsv` 写入权限；r247局部commit b396ebf44aee1e2b46706593402017ac5bd3effa(parenta6d80c71)仅改既有6行+6/-6。before sha d263add5…ba64(906,825B)→after sha935c4068…57c5(908,785B)，blob6e27c46d…c822。取消先前“proposals only/未改计数”的快照，以该正式登记为准；备份/收据r3/TASKBOOK-SOURCE-REGISTER-BACKFILL-R125-r247.md shab105c76e…/jsona9563eaa…。
+- **6条PENDING_TRIAGE→COVERED(TRIAGE_COVERED__CURRENT_SOURCE_EVIDENCE)，仅静态源码证据级、无runtime/full-key升级：** U-JiejieBox-a236f2c5bce3 IKEv2 endpoints/DNS；U-sing-box-for-apple-de1699bc03fa static USB/IP readOnly；U-sing-box-for-apple-4aab2c4799e6 localization；U-sing-tun-9e3917252ed9 redirect route bypass；U-sing-tun-21f516e8bcf6 forwardPacket header views；U-sing-tun-83f19e1fc8bd generalized Android redirect/tests(无Android runtime)。其余787行字节不变；793行/唯一ID/18列parse通过、diffcheck0。其它9条pending15仍待证。
+- **正式计数：** UP-01 total793 **COVERED619 / PENDING103 / NEEDS_CANDIDATE30 / NA31 / DEFERRED6 / PARTIAL3 / REDESIGN1**。原509当前范围 **COVERED386 / PENDING66 / candidate30 / NA18 / defer5 / partial3 / shelved1**；纯historical pending37不变(66+37=103)。HD29/253、PT/R2等其它计数本轮不变。
+- **尚未写入：** migration22既有键归属、related47 d208等派生B09/B10 map为generator-owned只读快照，本轮未改；提案仍留报告待生成器规范lane。State仅更新最新登记计数/回执；原full taskbook acceptance、DBG23、REL/KB/Release仍开放，未伪称结案。
+
 ### 1.66 Round125 遗漏审后续：来源映射/确认反例复验实证，提案尚待主账回填
 
 - **来源状态基线：** testing71a5b707、primary71a clean、6/6 CI+pin evidence PASS；本轮不改产品源码。以下均read-only proposals，未改寄存器/验收键状态或升级full UP/HD/Release。
