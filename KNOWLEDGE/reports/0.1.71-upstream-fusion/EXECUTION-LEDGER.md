@@ -237,6 +237,10 @@
 - 当前20da有OnDemand option及docs/schema on_demand、WG/OpenVPN/OpenConnect/Tailscale endpoint实现、AnyTLS/keeper SetKeepIdleConnections/route reference walk/apply、WG transport SetIdle、Tailscale atomic idleRequested/suspendPending（更强）及evolved tests；临时idleFlushed被后续提交移除不构成缺失。
 - **计数：UP-01 793 = PENDING129 / COVERED593 / NEEDS_CANDIDATE30 / NA31 / DEFERRED6 / REDESIGN1 / PARTIAL3。** HD/PT/B324/B325/ss2-46f0冲突不变；historical-only JiejieBox候选已无未审，余PENDING主要是已审实质缺口/owner决定或他仓/sing-tun已审保留。full UP/final OPEN，无设备/Release。
 
+### 1.87 M12 Windows read-pool fixture主窗口直接重试仍为当前token环境阻塞（非产品失败）
+
+- 在exact09f root module以完整Go1.27.5/GOMODCACHE运行单测`TestTheReadPoolIsReleasedUnderMemoryPressureEvenWhileTrafficContinues`：当前PowerShell token经WindowsIdentity/WindowsPrincipal读回**is_admin=False**，Administrators组deny-only，test fixture初始化read_pool_scenarios_windows_test.go:162 `Access is denied`，0.089s setup failed/test_rc1。独立fresh verifier早先同样失败；WSL root TestGoMemory11/11通过是不同Linux路径不能替代Windows-only fixture，也不能拿上午High-token历史记录冒充当前token通过。保留环境阻塞，不据此判产品失败、不绕权限改产品。09f CI3/3+pin PASS不变。
+
 ### 1.86 M15默认Go1.27 H2 unread-body Close残余根因：标准库wmu同步阻塞，无可安全root-local修复；shipped默认tags已有http2legacy bounded路径
 
 - **证据：** r262在exact09f Windows Go1.27.5两focused tests：default no tag rc0 package1.121s，positive blocked-writer/no-unread控制0.00s PASS，但unread-body测试仅1.00s characterization(m15UnreadCloseBounded=false断言Close等满1s后测试释放peer)；`-tags http2legacy`两test均0.00s bounded PASS(m15UnreadCloseBounded=true)。报告r3/TASKBOOK-M15-DEFAULT-H2-CLOSE-RESIDUAL-r262.md sha04c2fda2…/json0d8eb16a…。
