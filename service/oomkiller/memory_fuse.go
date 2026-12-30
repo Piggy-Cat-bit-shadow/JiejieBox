@@ -29,7 +29,9 @@ func (t *adaptiveTimer) claimIOSMemoryFuse(sample memorySample) bool {
 		t.access.Unlock()
 		return true
 	}
-	if t.timer == nil || t.reclaimStopped || !iosMemoryFuseSampleValid(sample) {
+	if t.memoryFuseReporter == nil || t.memoryFuseGeneration == 0 ||
+		t.timer == nil || t.reclaimStopped || !iosMemoryFuseSampleValid(sample) ||
+		!t.memoryFuseReporter.CanReportIOSMemoryFuse() {
 		t.access.Unlock()
 		return false
 	}
@@ -68,10 +70,15 @@ func (t *adaptiveTimer) claimIOSMemoryFuse(sample memorySample) bool {
 	t.memoryDirectorTUNCancelPendingValid = false
 	closeStop = t.reclaimStop
 	doClose = t.reclaimStarted
+	reporter := t.memoryFuseReporter
+	generation := t.memoryFuseGeneration
 	t.access.Unlock()
 	if doClose {
 		t.reclaimStopOnce.Do(func() { close(closeStop) })
 	}
+	// Report only the fixed bound generation and raw footprint. A stale bind
+	// rejects the emit without clearing the already-claimed kernel terminal.
+	reporter.ReportIOSMemoryFuse(generation, sample.usage)
 	return true
 }
 

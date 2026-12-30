@@ -7,8 +7,28 @@ import (
 	"github.com/sagernet/sing-box/log"
 )
 
+type memoryFuseTestReporter struct {
+	available  bool
+	bound      uint64
+	calls      int
+	generation uint64
+	footprint  uint64
+}
+
+func (r *memoryFuseTestReporter) CanReportIOSMemoryFuse() bool                  { return r.available && r.bound != 0 }
+func (r *memoryFuseTestReporter) BindIOSMemoryFuseGeneration(generation uint64) { r.bound = generation }
+func (r *memoryFuseTestReporter) ReportIOSMemoryFuse(generation uint64, footprint uint64) bool {
+	if !r.available || r.bound == 0 || generation != r.bound {
+		return false
+	}
+	r.calls++
+	r.generation = generation
+	r.footprint = footprint
+	return true
+}
+
 func newMemoryFuseTestTimer(mode policyMode) *adaptiveTimer {
-	return &adaptiveTimer{
+	fuse := &adaptiveTimer{
 		timerConfig: timerConfig{
 			policyMode:         mode,
 			memoryLimit:        DefaultAppleNetworkExtensionMemoryLimit,
@@ -19,6 +39,11 @@ func newMemoryFuseTestTimer(mode policyMode) *adaptiveTimer {
 		},
 		timer: time.NewTimer(time.Hour),
 	}
+	if mode == policyModeNetworkExtension {
+		fuse.memoryFuseReporter = &memoryFuseTestReporter{available: true, bound: 7}
+		fuse.memoryFuseGeneration = 7
+	}
+	return fuse
 }
 
 func TestIOSMemoryFuseThresholdAndIrreversibility(t *testing.T) {
@@ -35,6 +60,11 @@ func TestIOSMemoryFuseThresholdAndIrreversibility(t *testing.T) {
 	if (newMemoryFuseTestTimer(policyModeNetworkExtension)).claimIOSMemoryFuse(memorySample{usage: iosMemoryFuseThreshold, footprintUnavailable: true}) {
 		t.Fatal("invalid footprint sample triggered fuse")
 	}
+	missing := newMemoryFuseTestTimer(policyModeNetworkExtension)
+	missing.memoryFuseReporter = nil
+	if missing.claimIOSMemoryFuse(memorySample{usage: iosMemoryFuseThreshold}) || missing.memoryFuseClaimed {
+		t.Fatal("missing reporter must not claim the terminal fuse")
+	}
 	for _, usage := range []uint64{iosMemoryFuseThreshold, 47 * mib} {
 		fuse := newMemoryFuseTestTimer(policyModeNetworkExtension)
 		if !fuse.claimIOSMemoryFuse(memorySample{usage: usage}) {
@@ -42,6 +72,10 @@ func TestIOSMemoryFuseThresholdAndIrreversibility(t *testing.T) {
 		}
 		if !fuse.memoryFuseClaimed || !fuse.reclaimStopped {
 			t.Fatalf("usage=%d terminal state not set", usage)
+		}
+		reporter := fuse.memoryFuseReporter.(*memoryFuseTestReporter)
+		if reporter.calls != 1 || reporter.generation != 7 || reporter.footprint != usage {
+			t.Fatalf("usage=%d reporter calls=%d generation=%d footprint=%d", usage, reporter.calls, reporter.generation, reporter.footprint)
 		}
 		// A later low or invalid sample cannot clear the claim.
 		if !fuse.claimIOSMemoryFuse(memorySample{usage: 1}) || !fuse.claimIOSMemoryFuse(memorySample{footprintUnavailable: true}) {

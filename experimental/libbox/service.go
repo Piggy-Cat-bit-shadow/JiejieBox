@@ -237,6 +237,13 @@ type platformInterfaceWrapper struct {
 	// a callback that is delayed past a replacement still carries the old number and the platform
 	// can drop it. It takes precedence over tunReporter when both are attached.
 	tunGenerationReporter TunFailureGenerationReporter
+	// iosMemoryFuseAccess guards the optional iOS hard-fuse reporter and the
+	// OOM-service generation bound to it. It is independent from tunReporter.
+	// The lock covers only pointer/number copies and is never held across the
+	// host callback.
+	iosMemoryFuseAccess     sync.Mutex
+	iosMemoryFuseReporter   IOSMemoryFuseReporter
+	iosMemoryFuseGeneration uint64
 	// autoRedirectPreparer is the explicit Android Root preparation path. It is nil for a client
 	// that has not attached one; the kernel then falls back to the historical boolean query.
 	autoRedirectPreparerAccess sync.Mutex
@@ -305,6 +312,39 @@ func (w *platformInterfaceWrapper) setTunFailureGenerationReporter(reporter TunF
 	w.tunReporterAccess.Lock()
 	w.tunGenerationReporter = reporter
 	w.tunReporterAccess.Unlock()
+}
+
+func (w *platformInterfaceWrapper) setIOSMemoryFuseReporter(reporter IOSMemoryFuseReporter) {
+	w.iosMemoryFuseAccess.Lock()
+	w.iosMemoryFuseReporter = reporter
+	w.iosMemoryFuseAccess.Unlock()
+}
+
+var _ adapter.IOSMemoryFusePlatformReporter = (*platformInterfaceWrapper)(nil)
+
+func (w *platformInterfaceWrapper) CanReportIOSMemoryFuse() bool {
+	w.iosMemoryFuseAccess.Lock()
+	available := w.iosMemoryFuseReporter != nil && w.iosMemoryFuseGeneration != 0
+	w.iosMemoryFuseAccess.Unlock()
+	return available
+}
+
+func (w *platformInterfaceWrapper) BindIOSMemoryFuseGeneration(generation uint64) {
+	w.iosMemoryFuseAccess.Lock()
+	w.iosMemoryFuseGeneration = generation
+	w.iosMemoryFuseAccess.Unlock()
+}
+
+func (w *platformInterfaceWrapper) ReportIOSMemoryFuse(generation uint64, footprintBytes uint64) bool {
+	w.iosMemoryFuseAccess.Lock()
+	reporter := w.iosMemoryFuseReporter
+	currentGeneration := w.iosMemoryFuseGeneration
+	w.iosMemoryFuseAccess.Unlock()
+	if reporter == nil || currentGeneration == 0 || generation != currentGeneration {
+		return false
+	}
+	reporter.ReportIOSMemoryFuse(int64(generation), int64(footprintBytes))
+	return true
 }
 
 // setAutoRedirectPreparer attaches the explicit Android Root preparation path. It is idempotent;

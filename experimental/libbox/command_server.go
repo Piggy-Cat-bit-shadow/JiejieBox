@@ -126,6 +126,9 @@ func NewCommandServer(handler CommandServerHandler, platformInterface PlatformIn
 	} else if reporter, isReporter := platformInterface.(TunFailureReporter); isReporter {
 		platformWrapper.setTunFailureReporter(reporter)
 	}
+	if memoryFuseReporter, isReporter := platformInterface.(IOSMemoryFuseReporter); isReporter {
+		platformWrapper.setIOSMemoryFuseReporter(memoryFuseReporter)
+	}
 	// A Go embedder that implements the preparation on the value it passes can be wired here. A
 	// bound client cannot rely on this assertion, so it attaches the preparer explicitly with
 	// SetPlatformAutoRedirectPreparer.
@@ -400,6 +403,14 @@ func (s *CommandServer) SetTunFailureGenerationReporter(reporter TunFailureGener
 // unchanged. Go embedders can call it on their CommandServer as well.
 func (s *CommandServer) SetPlatformProcessSearchCapability(connectionOwnerMode int32, neighborResolverMode int32) {
 	s.platformWrapper.setPlatformProcessSearchCapability(connectionOwnerMode, neighborResolverMode)
+}
+
+// SetIOSMemoryFuseReporter explicitly attaches the optional iOS physical
+// footprint hard-fuse reporter. It must be called before Start for the normal
+// platform launch order; last attachment wins and nil detaches it. It is
+// independent of the tun-failure reporters and never changes PlatformInterface.
+func (s *CommandServer) SetIOSMemoryFuseReporter(reporter IOSMemoryFuseReporter) {
+	s.platformWrapper.setIOSMemoryFuseReporter(reporter)
 }
 
 // CurrentTunnelGeneration returns the number of the tunnel generation libbox last published.

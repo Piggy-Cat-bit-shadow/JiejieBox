@@ -550,9 +550,12 @@ type adaptiveTimer struct {
 	// memoryFuseClaimed is the irreversible iOS NetworkExtension physical-footprint
 	// safety fuse. It is set once under access; no sample can clear it.
 	memoryFuseClaimed bool
-	reclaimStopOnce   sync.Once
-	pendingReclaim    *reclaimRequest
-	inFlightReclaim   reclaimKind
+	// Optional generation-bound native reporter bound before the timer starts.
+	memoryFuseReporter   adapter.IOSMemoryFusePlatformReporter
+	memoryFuseGeneration uint64
+	reclaimStopOnce      sync.Once
+	pendingReclaim       *reclaimRequest
+	inFlightReclaim      reclaimKind
 	// inFlightDirectorOrdinary marks the current reclaimDirector action as the ordinary
 	// layered candidate itself. It is set/cleared under t.access with inFlightReclaim so the
 	// pending-evidence predicate can distinguish own ordinary busy (must not retain/record the

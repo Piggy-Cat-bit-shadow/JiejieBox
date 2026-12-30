@@ -662,6 +662,11 @@ func (s *Service) startTimer() error {
 	}
 	timer := newAdaptiveTimer(s.logger, s.network, s.connections, service.FromContext[adapter.CacheFile](s.ctx), s.recorder, &s.pressure, s.timerConfig)
 	timer.memoryDirectorLifecycleGeneration = s.lifecycleGeneration
+	if reporter, ok := service.FromContext[adapter.PlatformInterface](s.ctx).(adapter.IOSMemoryFusePlatformReporter); ok {
+		timer.memoryFuseReporter = reporter
+		timer.memoryFuseGeneration = s.lifecycleGeneration
+		reporter.BindIOSMemoryFuseGeneration(s.lifecycleGeneration)
+	}
 	// The timer reads the Service-owned atomic hook pointer directly. Recording-state rewiring and
 	// timer start/stop can then race without copying stale callbacks into a new timer.
 	timer.powerReport = &s.powerReportHooks

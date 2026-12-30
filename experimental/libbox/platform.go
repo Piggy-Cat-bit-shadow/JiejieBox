@@ -124,6 +124,14 @@ type TunFailureGenerationReporter interface {
 	ReportTunFailure(generation int64, reason string)
 }
 
+// IOSMemoryFuseReporter is the optional iOS-only hard-fuse terminal reporter.
+// It is deliberately distinct from the tun-failure interfaces: only the bound
+// OOM service generation and the raw physical footprint in bytes are carried,
+// and no reason string, reclaim command or extra callback surface is added.
+type IOSMemoryFuseReporter interface {
+	ReportIOSMemoryFuse(generation int64, footprintBytes int64)
+}
+
 type AutoRedirectHandler interface {
 	JudgeFlowFileDescriptor() (int32, error)
 	RedirectListenerFileDescriptor() (int32, error)
