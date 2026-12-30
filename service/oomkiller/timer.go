@@ -542,14 +542,17 @@ type adaptiveTimer struct {
 	// releaseAccess. Polls only observe and queue; the worker performs. Crisis outranks pressure,
 	// pressure outranks idle, and a more urgent pending request replaces a less urgent one so a
 	// burst of notifications cannot build a queue of stale resets.
-	reclaimWake     chan struct{}
-	reclaimStop     chan struct{}
-	reclaimExited   chan struct{}
-	reclaimStarted  bool
-	reclaimStopped  bool
-	reclaimStopOnce sync.Once
-	pendingReclaim  *reclaimRequest
-	inFlightReclaim reclaimKind
+	reclaimWake    chan struct{}
+	reclaimStop    chan struct{}
+	reclaimExited  chan struct{}
+	reclaimStarted bool
+	reclaimStopped bool
+	// memoryFuseClaimed is the irreversible iOS NetworkExtension physical-footprint
+	// safety fuse. It is set once under access; no sample can clear it.
+	memoryFuseClaimed bool
+	reclaimStopOnce   sync.Once
+	pendingReclaim    *reclaimRequest
+	inFlightReclaim   reclaimKind
 	// inFlightDirectorOrdinary marks the current reclaimDirector action as the ordinary
 	// layered candidate itself. It is set/cleared under t.access with inFlightReclaim so the
 	// pending-evidence predicate can distinguish own ordinary busy (must not retain/record the
@@ -1305,6 +1308,9 @@ func (t *adaptiveTimer) poll() {
 	// than moving the state backwards.
 	observation := t.observationSeq.Add(1)
 	sample := t.readSample()
+	if t.claimIOSMemoryFuse(sample) {
+		return
+	}
 	observedAt := t.clockNow()
 	if hook := t.afterSampleHook; hook != nil {
 		hook()
@@ -4281,6 +4287,9 @@ func (t *adaptiveTimer) runCrisisReclaim(request *reclaimRequest) (coveredShed b
 	}
 
 	current := t.readSample()
+	if t.fuseStopsCrisisDecision(current) {
+		return false
+	}
 	currentReading := sampleReading(current)
 	t.logCrisisRecheck("entry", current)
 	if trace != nil {
@@ -4379,6 +4388,9 @@ func (t *adaptiveTimer) runCrisisReclaim(request *reclaimRequest) (coveredShed b
 		}
 		return false
 	} else {
+		if t.fuseStopsCrisisDecision(memorySample{}) {
+			return false
+		}
 		t.logCrisisDecision(request, current, ", resetting network")
 		t.releaseNetworkMemory(context.Background())
 		trace.add(MemoryDiagnosticReclaimStep{Name: "network-reset", Executed: true, Outcome: "ran", BeforeBytes: current.usage, Measured: currentReading.measured})
@@ -4571,6 +4583,9 @@ func (t *adaptiveTimer) crisisCheapPhaseRevokesWithTrace(request *reclaimRequest
 		return false
 	}
 	before := t.readSample()
+	if t.claimIOSMemoryFuse(before) {
+		return false
+	}
 	beforeReading := sampleReading(before)
 	// Past the budget there is nothing to learn: the line that ends the process has been
 	// crossed, and the destructive pass is owed regardless of what a trim would return.
@@ -4581,6 +4596,9 @@ func (t *adaptiveTimer) crisisCheapPhaseRevokesWithTrace(request *reclaimRequest
 	layers := make([]string, 0, 2)
 	cacheEntries := t.trimCaches(context.Background())
 	layers = append(layers, reclaimLayerCache)
+	if t.claimIOSMemoryFuse(t.readSample()) {
+		return false
+	}
 	cacheAfterReading := beforeReading
 	if trace != nil {
 		cacheAfterReading = t.readFootprint()
@@ -4597,6 +4615,9 @@ func (t *adaptiveTimer) crisisCheapPhaseRevokesWithTrace(request *reclaimRequest
 	t.freeOSMemoryNowFor("crisis-cheap-phase")
 	layers = append(layers, reclaimLayerRuntime)
 	after := t.readSample()
+	if t.claimIOSMemoryFuse(after) {
+		return false
+	}
 	afterReading := sampleReading(after)
 	if trace != nil {
 		trace.add(MemoryDiagnosticReclaimStep{
@@ -5411,6 +5432,12 @@ func (t *adaptiveTimer) intervalForStateConsumingUrgent(consumeUrgent bool) time
 	if consumeUrgent && (t.regularCadenceReset.Swap(false) || t.forceMinInterval) {
 		t.currentInterval = 0
 		t.forceMinInterval = false
+	}
+	if t.policyMode == policyModeNetworkExtension && t.state == pressureStateTriggered {
+		// iOS NetworkExtension safety sampling floor while Triggered. Once the
+		// state drops below Triggered the ordinary regular ramp resumes.
+		t.currentInterval = t.minInterval
+		return t.currentInterval
 	}
 	t.currentInterval = t.nextRegularInterval(t.currentInterval)
 	return t.currentInterval

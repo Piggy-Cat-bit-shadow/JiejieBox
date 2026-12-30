@@ -56,6 +56,9 @@ func (t *adaptiveTimer) notifyPressureWithDiagnostics(sample memorySample) {
 }
 
 func (t *adaptiveTimer) notifyPressureInternal(sample *memorySample) {
+	if sample != nil && t.claimIOSMemoryFuse(*sample) {
+		return
+	}
 	t.access.Lock()
 
 	// Read the active state and decide under the same lock, so Close cannot stop the timer
@@ -98,6 +101,9 @@ func (t *adaptiveTimer) notifyPressureInternal(sample *memorySample) {
 // ordering can be tested without a Darwin build. The urgent notification is submitted first;
 // pressure evidence and its snapshot are then handed to the recorder's bounded worker.
 func (s *Service) handleMemoryPressure(sample memorySample) {
+	if timer := s.adaptiveTimer.Load(); timer != nil && timer.claimIOSMemoryFuse(sample) {
+		return
+	}
 	s.logger.Warn("memory pressure: critical, usage: ", byteformats.FormatMemoryBytes(sample.usage))
 	if timer := s.adaptiveTimer.Load(); timer != nil {
 		timer.notifyPressureWithDiagnostics(sample)
