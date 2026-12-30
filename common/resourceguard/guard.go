@@ -218,6 +218,10 @@ type Guard struct {
 	crisisShedFinished bool
 	crisisShedCovered  bool
 	crisisShedDeferred bool
+	// crisisShedCancelled is terminal for this Guard lifecycle. An iOS memory
+	// fuse sets it so neither deferred FinishAuthorityCrisisCoverage nor a
+	// runShed already handed the edge can start new idle-owner cleanup.
+	crisisShedCancelled bool
 	// reclaim is the shared serialisation point between runShed and the other reclaim executor
 	// (the OOM killer's idle/crisis ladder). See ReclaimClaim and Guard.ReclaimClaim.
 	reclaim ReclaimClaim
@@ -635,8 +639,17 @@ func (g *Guard) runShed() {
 	copy(hooks, g.shedHooks)
 	g.shedAccess.Unlock()
 	for _, hook := range hooks {
+		if g.crisisShedRunCancelled() {
+			return
+		}
 		hook()
 	}
+}
+
+func (g *Guard) crisisShedRunCancelled() bool {
+	g.criticalShedMu.Lock()
+	defer g.criticalShedMu.Unlock()
+	return g.crisisShedCancelled
 }
 
 // BeginAuthorityCrisisCoverage arms the one-edge handshake for an authority-mode Critical edge
@@ -661,6 +674,33 @@ func (g *Guard) BeginAuthorityCrisisCoverage() {
 	g.criticalShedMu.Unlock()
 }
 
+// CancelAuthorityCrisisCoverage is the terminal iOS physical-memory fuse
+// withdrawal. It suppresses not-yet-started idle-owner hooks on immediate,
+// deferred and delayed-Advance paths while still completing the one-edge
+// coverage state. Shared ReclaimClaim handling stays normal: the timer's
+// executor defer releases it before coverage completion, and runShed returns
+// without taking/starting hooks when cancelled. Already-running hooks are
+// in-flight work and are allowed to finish. Cancellation is terminal for this
+// Guard lifecycle; a successor uses a fresh Guard.
+func (g *Guard) CancelAuthorityCrisisCoverage() {
+	if g == nil || g.authority == nil {
+		return
+	}
+	g.criticalShedMu.Lock()
+	g.crisisShedCancelled = true
+	if g.crisisShedArmed {
+		// Delayed Advance will consume a finished, suppressed outcome.
+		g.crisisShedFinished = true
+		g.crisisShedCovered = false
+		g.crisisShedDeferred = false
+	} else {
+		g.crisisShedDeferred = false
+		g.crisisShedFinished = false
+		g.crisisShedCovered = false
+	}
+	g.criticalShedMu.Unlock()
+}
+
 // takeAuthorityCrisisShedCover is called by advanceAuthority on a non-Critical -> Critical
 // transition, after g.access is released. It consumes the armed cover once:
 //   - no cover: the caller runs runShed as before;
@@ -674,6 +714,12 @@ func (g *Guard) takeAuthorityCrisisShedCover() bool {
 		return false
 	}
 	g.crisisShedArmed = false
+	if g.crisisShedCancelled {
+		g.crisisShedDeferred = false
+		g.crisisShedFinished = false
+		g.crisisShedCovered = false
+		return true
+	}
 	if !g.crisisShedFinished {
 		g.crisisShedDeferred = true
 		return true

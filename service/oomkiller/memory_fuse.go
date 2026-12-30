@@ -39,6 +39,20 @@ func (t *adaptiveTimer) iosMemoryFuseTerminalClaimed() bool {
 	return t.memoryFuseClaimed && t.reclaimStopped
 }
 
+// completeCrisisShedCoverage finishes or terminal-cancels an authority-mode
+// Critical-edge cover. Shared-claim release and executor unwind stay owned by
+// the normal caller; this only chooses whether not-yet-started Guard idle-owner
+// hooks are still owed.
+func (t *adaptiveTimer) completeCrisisShedCoverage(covered bool) {
+	if t.iosMemoryFuseTerminalClaimed() && t.cancelCrisisShedCover != nil {
+		t.cancelCrisisShedCover()
+		return
+	}
+	if finish := t.finishCrisisShedCover; finish != nil {
+		finish(covered)
+	}
+}
+
 // claimIOSMemoryFuse returns true when the caller must stop immediately: the
 // fuse was already claimed, or this valid sample claimed it. Only the iOS
 // NetworkExtension policy is eligible. The terminal state is never cleared by
@@ -155,6 +169,12 @@ func (t *adaptiveTimer) claimIOSMemoryFuseWithToken(sample memorySample, tickTok
 	t.postCloseFollowUpUsed = nil
 	if t.stopAuthorization != nil {
 		t.stopAuthorization()
+	}
+	// Terminal fuse wins over any not-yet-started Guard cleanup deferred by the
+	// Critical publication that preceded this reclaim pass. Record the
+	// cancellation before the executor releases its shared claim/unwinds.
+	if t.cancelCrisisShedCover != nil {
+		t.cancelCrisisShedCover()
 	}
 	if t.memoryDirectorDNSGate != nil {
 		t.memoryDirectorDNSGate.Revoke()

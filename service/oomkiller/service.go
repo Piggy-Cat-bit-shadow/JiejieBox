@@ -728,6 +728,7 @@ func (s *Service) startTimer() error {
 			// and reports covered=false, since that pass does not own the idle-owner layer.
 			timer.beginCrisisShedCover = guard.BeginAuthorityCrisisCoverage
 			timer.finishCrisisShedCover = guard.FinishAuthorityCrisisCoverage
+			timer.cancelCrisisShedCover = guard.CancelAuthorityCrisisCoverage
 			// stop() closes new budget admissions inside the same lifecycle boundary, before
 			// it waits for an already-claimed action. Old committed tickets can still Release.
 			// The fuse callback is synchronous under the timer lock and on the

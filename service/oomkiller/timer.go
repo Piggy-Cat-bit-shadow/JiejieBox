@@ -686,6 +686,10 @@ type adaptiveTimer struct {
 	// crisis actually reached its network reset. nil for legacy guards and bare timer fixtures.
 	beginCrisisShedCover  func()
 	finishCrisisShedCover func(covered bool)
+	// cancelCrisisShedCover is terminal fuse withdrawal for the same edge: it
+	// cancels not-yet-started Guard idle-owner hooks while coverage completion
+	// and shared-claim release retain their normal unwind.
+	cancelCrisisShedCover func()
 	// beforeCrisisClaimHook is a test-only pause point called at the start of runReclaim for a
 	// crisis request, before the shared claim is acquired. Nil in production.
 	beforeCrisisClaimHook func()
@@ -1737,9 +1741,7 @@ func (t *adaptiveTimer) poll() {
 		// Defensive: the eligibility checks above mirror submitCrisisLocked's own early-return
 		// conditions while holding t.access, so this is not expected. If it ever happens, record
 		// a non-covered outcome; the Guard will run its hooks on the Critical transition.
-		if finish := t.finishCrisisShedCover; finish != nil {
-			finish(false)
-		}
+		t.completeCrisisShedCoverage(false)
 	}
 	if hook := t.afterPressurePublished; hook != nil {
 		hook()
@@ -2821,9 +2823,7 @@ func (t *adaptiveTimer) runReclaim(request *reclaimRequest) {
 		// Guard's skipped hooks with runShed's normal TryClaim, which must find the claim free.
 		release()
 		if authorityCoverPending && completed {
-			if finish := t.finishCrisisShedCover; finish != nil {
-				finish(coveredShed)
-			}
+			t.completeCrisisShedCoverage(coveredShed)
 		}
 	}()
 	// A cancellation can race the claim handoff: stop() sets reclaimStopped under access before it
