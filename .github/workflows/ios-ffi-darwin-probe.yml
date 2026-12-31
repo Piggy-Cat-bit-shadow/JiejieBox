@@ -8,8 +8,9 @@ name: Darwin FFI lifetime probe (sing-ffi beta7 vs beta8)
 # beta8 is the fix side: the generated synchronous _dispatch wraps its body in
 # autoreleasepool. beta7 is the baseline: the same generated call has no local
 # pool. scripts/ci/test-ffi-darwin-lifetime.sh asserts beta8 passes every
-# semantic/lifetime check (including a 60000-call/60-batch curve guard and a
-# real Go worker-goroutine NSError loop) while beta7 exits non-zero with
+# semantic/lifetime check (including the pre-registered 120000-call/480-sample
+# dense curve gate with 250-call spacing, the old 1000-call coarse comparison,
+# and a real Go worker-goroutine NSError loop) while beta7 exits non-zero with
 # sustained-live TrackedBox objects and growing live malloc use. It also runs
 # the official beta8 Darwin-only TestSwiftPackage for generated Catalog async
 # callbacks/cancellation/callback release. No release, approval, push or
@@ -40,12 +41,12 @@ on:
       iterations:
         description: Measured NSError calls per version (must be divisible by batches)
         required: false
-        default: '60000'
+        default: '120000'
         type: string
       batches:
-        description: Number of post-warmup measurement samples per version
+        description: Number of post-warmup dense measurement samples per version (120000/480 = 250 calls per sample)
         required: false
-        default: '60'
+        default: '480'
         type: string
       worker_calls:
         description: NSError calls in the separate Go worker-goroutine lifetime loop

@@ -55,23 +55,37 @@ The same Swift harness and same generated fixture are used for both versions:
    `ffi_*_callback_release`, generated method `-1`) is exercised by every call.
    The async-only `-2` cancel path is covered by the official beta8
    `TestSwiftPackage` below, not by this small sync fixture.
-5. Main-thread initiated lifetime: warm up 30,000 calls, then make **60,000**
-   NSError calls in **60** batches inside **one** explicit outer `autoreleasepool`
-   (so beta7 cannot be masked by a probe-owned pool). After every 1,000 calls
-   print raw `malloc_zone_statistics(malloc_default_zone())` `blocks_in_use` /
-   `size_in_use`, the `TrackedBox` deinit delta and the missing-deinit count.
+5. Main-thread initiated lifetime (pre-registered discriminating experiment):
+   warm up 30,000 calls, then make **120,000** NSError calls at **250-call**
+   spacing (**480** dense samples) inside **one** explicit outer `autoreleasepool`.
+   The warning is cleared and the sample array preallocated before the loop; no
+   logging or array growth happens during measurement. RAW is printed only after
+   the pool drains, and `deinit_missing` per batch is `calls so far - deinit_delta`
+   (not the total). The outer pool is never drained early and nothing is purged.
 6. Real Go worker goroutine callbacks: `callFromWorker` success and NSError
    semantics must pass (same returned bytes / `Not implemented` error), then an
    independent 2,000-call NSError loop measures `TrackedBox` deinit on the
    goroutine started by Go. beta8 must deinit them inside the call; beta7 must
    leave them alive inside the loop (`worker_deinit_ok=0`). This is separate from
    the Swift-initiated synchronous main loop.
-7. Full-curve guard: the unchanged least-squares slope must pass, **and** the
-   sawtooth peaks must not keep climbing. With two or more completed release
-   cycles the harness applies the same per-call thresholds to the least-squares
-   slope of the cycle peaks; with fewer cycles it compares the maxima of the two
-   halves, allowing the same threshold times the second-half call span. Raw
-   batches, `PEAK` lines, `CURVE` and `WORKER` lines are always printed.
+7. Curve guard (dense is the gate): the unchanged least-squares thresholds
+   (`0.05` blocks/call, `16` B/call) must pass on the dense overall slope. The
+   corrected cycle detector walks the raw dense samples in a descending state:
+   a meaningful drop (>=5 % of the previous sample and >=64 blocks) records the
+   candidate peak and enters descending; further drops only update the trough
+   and never record an intermediate fall point as a new peak. A meaningful rise
+   from the trough (>5 % of the trough and >=64 blocks) confirms the next cycle
+   and records the completed trough. With >=2 completed cycles the same per-call
+   limits gate the least-squares slopes of cycle peaks and (when >=2 exist)
+   troughs; with fewer cycles the dense first/second-half maxima rule uses the
+   same threshold × second-half calls. No tolerance was added.
+8. Dense-vs-coarse comparison: a coarse subsample is derived by taking every
+   fourth dense sample (250 × 4 = 1000 calls, the former sampling interval;
+   120 samples over 120,000 calls). The same corrected detector and slopes are
+   computed and printed for both (`sampling=dense` and `sampling=coarse`:
+   `PEAK`, `TROUGH`, `OVERALL`, `CURVE` lines); only dense gates.
+9. `AFTER_POOL` records malloc `blocks_in_use`/`size_in_use` and deinit counts
+   immediately before and after the single outer pool drains.
 
 After that A/B probe, the script runs the official beta8 Darwin-only
 `TestSwiftPackage` from the untouched Go module cache in a temporary writable
@@ -84,22 +98,25 @@ shim. Consumers of the probe workflow therefore need the upstream test to pass.
 
 | check | beta8 pass rule | beta7 expected failure |
 | --- | --- | --- |
-| `TrackedBox` deinit | `deinit_missing <= measured/1000` (0.1 %) of 60,000 | `deinit_missing > 0` at end of measured loop, and `deinit_after_pool > deinit_delta` (objects released only when the outer pool drains) |
-| malloc blocks | least-squares slope over post-warmup samples `<= 0.05` blocks/call | slope `> 0` |
-| malloc size | slope `<= 16` bytes/call | slope `> 0` |
-| curve guard | completed cycle-peak slope `<=` the same limits, or second-half max growth `<=` the same per-call limit × second-half calls | beta7 must fail the main lifetime flags |
+| `TrackedBox` deinit | `deinit_missing <= measured/1000` (0.1 %) of 120,000 | `deinit_missing > 0` at end of measured loop, and `deinit_after_pool > deinit_delta` |
+| dense overall malloc blocks | least-squares slope over 480 samples `<= 0.05` blocks/call | slope `> 0` |
+| dense overall malloc size | slope `<= 16` bytes/call | slope `> 0` |
+| dense curve | cycle peak slope `<=` same limits, and trough slope `<=` same limits when >=2 confirmed troughs; else dense half-maxima | `curve_ok=0` |
 | Go worker lifetime | `worker_deinit_missing <= 0.1 %` of 2,000 | `worker_deinit_ok=0` |
 
-The first Darwin calibration run (warmup 2,000) showed beta8 deinitialized all
-20,000 measured boxes while `malloc_zone_statistics` still followed a
-rising-and-resetting allocator/pool cache (blocks 7,097→45,707 by batch 18, then
-8,201 by batch 20). The 30,000-warmup calibration (run 53044483868) also had a
-clear sawtooth: beta8 blocks 26,648 at batch 1 → 40,473 at batch 8 → 5,905 at
-batch 9 → 27,929 at batch 20, with deinit 20,000/20,000; its overall slope was
-negative only because the release fell inside the measured window. That is why
-the default is now 60,000 calls / 60 batches and a curve guard is applied in
-addition to the unchanged slope thresholds. Raw samples are always printed; any
-threshold change must be justified from them, not from making a red run green.
+Historical calibration (kept for the record): the first warmup-2,000 run passed
+deinit 20,000/20,000 but failed the overall slope (7,097→45,707 blocks by batch
+18, then 8,201 by batch 20). The warmup-30,000 / 60,000-call runs
+`53044483868` and later v2 runs `53045889396` / `53049294657` showed the same
+periodic sawtooth and prompt deinit/worker completion. At 1000-call sampling the
+corrected true peaks were `[41738, 40970, 41994]` and `[40766, 41790, 42814]`
+with troughs `[6894, 7946, 6922]` and `[8095, 6462, 7743]`; overall slopes were
+about −0.030 blocks/call and the corrected peak-block slopes +0.00735 /
++0.05389 blocks/call. The second was just over 0.05 with a ±1024-block sampling
+phase (half a 1000-call step). The old detector also wrongly counted the
+mid-fall sample 37652 as a peak, producing 0.09821. Consult-003 did not accept a
+1024/50KB tolerance; it pre-registered this single 120000-call / 480-sample
+experiment at the unchanged thresholds to decide the peak-sampling question.
 
 `FFI_DARWIN_WARMUP`, `FFI_DARWIN_ITERATIONS`, `FFI_DARWIN_BATCHES` and
 `FFI_DARWIN_WORKER_CALLS` override the defaults (also exposed as workflow_dispatch
@@ -107,11 +124,12 @@ inputs; the `workflow_call` path uses the script defaults).
 
 Exit codes of the Swift harness: `0` all pass; `2` semantics pass but
 lifetime/curve assertions fail (what beta7 must produce); `3` a returned
-value/error contract failed. The shell script accepts only beta8 exit 0 with all
-checks true, and beta7 exit 2 with `semantic_ok=1 deinit_ok=0 malloc_ok=0` plus
-`worker_deinit_ok=0`, positive growth and sustained-live numbers. If beta7
-unexpectedly passes or shows no difference, the script fails instead of claiming
-the fix was demonstrated.
+value/error contract failed. The shell accepts only beta8 exit 0 with
+`PROBE_VERDICT ... semantic_ok=1 deinit_ok=1 malloc_ok=1 curve_ok=1 worker_deinit_ok=1`
+plus a passing dense `CURVE`, and the coarse `CURVE`, `AFTER_POOL` and `WORKER`
+markers; beta7 exit 2 with `semantic_ok=1 deinit_ok=0 malloc_ok=0 curve_ok=0
+worker_deinit_ok=0` plus positive growth and sustained-live numbers. If beta7
+unexpectedly passes or shows no difference, the script fails.
 
 ## Artifacts
 
@@ -128,10 +146,11 @@ the workflow was dispatched on.
 The script requires macOS + Xcode. This branch was prepared on Windows: fixture
 Go build, generator load/generate for both versions, bash syntax, YAML parse,
 Swift parse and a shimmed `swiftc -typecheck` of the harness against both
-generated modules were checked locally; the Darwin generate/build/run, the real
-malloc curve and the upstream `TestSwiftPackage` await/cancel runtime remain for
-the macOS workflow. The 60,000-call curve guard and worker path are new and not
-yet validated by a Darwin run.
+generated modules were checked locally, together with a Python mirror of the
+corrected detector on both real RAW artifacts and synthetic descending / repeated
+cycle / sustained-growth controls (evidence under `verify\ffi-darwin\v3\`).
+The actual 120000-call Darwin run, real malloc dense/coarse curves, after-pool
+stats, worker path and upstream `TestSwiftPackage` remain for the macOS workflow.
 
 The earlier minimal fixture with only `Call` generated Swift byte-identical to
 the reviewed ffi-lane artifacts (beta8 `C2F0F359…`, beta7 `3F28A606…`, 1 vs 0

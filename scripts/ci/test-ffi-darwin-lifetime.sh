@@ -23,16 +23,23 @@
 # TrackedBox must deinit inside the call on beta8. This is separate from the
 # Swift-initiated synchronous measurement.
 #
+# The pre-registered discriminating experiment is the default: 30000 warmup,
+# 120000 measured calls at 250-call spacing (480 preallocated dense samples,
+# printed only after the single outer pool drains). The unchanged least-squares
+# thresholds (0.05 blocks/call, 16 B/call) gate the dense overall slope and the
+# corrected descending-state cycle peak/trough slopes; a derived 1000-call
+# coarse subsample (every 4th dense sample) is printed and computed only for
+# comparison. deinit/worker criteria are unchanged; no purge or early drain.
+#
 # beta8 (fix) must exit 0: NSError text/bytes unchanged, TrackedBox deinit delta
-# covers the measured calls, post-warmup live malloc blocks/bytes pass the
-# unchanged least-squares slope thresholds (0.05 blocks/call, 16 B/call), the
-# curve guard shows no rising cycle peaks / second-half maxima, and the Go worker
-# NSError loop deinits promptly.
+# covers the measured calls, dense overall/peak/trough curve checks pass, and the
+# Go worker NSError loop deinits promptly.
 # beta7 (baseline) must exit 2: semantics still pass, but TrackedBox objects stay
-# alive inside the single outer probe pool and live malloc use grows; the worker
-# lifetime loop also fails. This script treats beta7's non-zero exit as success
-# ONLY when those markers and positive growth/sustained-live values are all
-# present; a beta7 pass or an unrelated failure is a script failure.
+# alive inside the single outer probe pool, live malloc use grows, the dense
+# curve fails and the worker lifetime loop fails. This script treats beta7's
+# non-zero exit as success ONLY when those markers and positive growth /
+# sustained-live values are all present; a beta7 pass or an unrelated failure is
+# a script failure.
 #
 # After the main A/B probe, the official beta8 Darwin-only TestSwiftPackage from
 # the untouched module cache is run in a temporary writable copy. It generates
@@ -46,8 +53,8 @@
 # Environment overrides:
 #   FFI_DARWIN_OUT             artifact/log dir (default <repo>/build/ffi-darwin-lifetime)
 #   FFI_DARWIN_WARMUP          warmup NSError calls (default 30000)
-#   FFI_DARWIN_ITERATIONS      measured NSError calls (default 60000)
-#   FFI_DARWIN_BATCHES         measured batches/samples (default 60)
+#   FFI_DARWIN_ITERATIONS      measured NSError calls (default 120000)
+#   FFI_DARWIN_BATCHES         measured dense batches/samples (default 480)
 #   FFI_DARWIN_WORKER_CALLS    Go worker-goroutine NSError lifetime calls (default 2000)
 set -euo pipefail
 
@@ -55,8 +62,8 @@ ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd)"
 FIXTURE="$ROOT/scripts/ci/testdata/ffi-darwin-lifetime"
 OUT="${FFI_DARWIN_OUT:-$ROOT/build/ffi-darwin-lifetime}"
 WARMUP="${FFI_DARWIN_WARMUP:-30000}"
-ITERATIONS="${FFI_DARWIN_ITERATIONS:-60000}"
-BATCHES="${FFI_DARWIN_BATCHES:-60}"
+ITERATIONS="${FFI_DARWIN_ITERATIONS:-120000}"
+BATCHES="${FFI_DARWIN_BATCHES:-480}"
 WORKER_CALLS="${FFI_DARWIN_WORKER_CALLS:-2000}"
 
 BETA7_SUM='h1:qcwF39YiijtvslnHBylCHoFuiVrH/9jx+8/lavTfn4U='
@@ -94,7 +101,7 @@ trap 'rm -rf "$work"' EXIT
   echo "== host arch: $(uname -m) (go GOARCH=$arch, target=macos/$arch)"
   echo "== swift: $(swift --version 2>&1 | tr '\n' ' ')"
   echo "== go: $(go version)"
-  echo "== warmup=$WARMUP measured=$ITERATIONS batches=$BATCHES worker_lifetime=$WORKER_CALLS"
+  echo "== warmup=$WARMUP measured=$ITERATIONS batches=$BATCHES calls_per_sample=$((ITERATIONS / BATCHES)) worker_lifetime=$WORKER_CALLS"
   echo "== fixture: $FIXTURE"
 } | tee "$OUT/environment.log"
 
@@ -192,8 +199,12 @@ b8_rc="$(cat "$OUT/beta8-exit-code.txt")"
 [ "$b8_rc" -eq 0 ] || fail "beta8 probe exited $b8_rc, expected 0; see $OUT/beta8-probe.log"
 grep -Fq 'PROBE_VERDICT label=beta8 verdict=PASS semantic_ok=1 deinit_ok=1 malloc_ok=1 curve_ok=1 worker_deinit_ok=1 ' "$OUT/beta8-probe.log" \
   || fail "beta8 did not report semantic_ok=1 deinit_ok=1 malloc_ok=1 curve_ok=1 worker_deinit_ok=1 (see $OUT/beta8-probe.log)"
-grep -Fq 'CURVE label=beta8 curve_ok=1 ' "$OUT/beta8-probe.log" \
-  || fail "beta8 did not report a passing curve guard (see $OUT/beta8-probe.log)"
+grep -Fq 'CURVE label=beta8 sampling=dense curve_ok=1 ' "$OUT/beta8-probe.log" \
+  || fail "beta8 did not report a passing dense curve guard (see $OUT/beta8-probe.log)"
+grep -Fq 'CURVE label=beta8 sampling=coarse ' "$OUT/beta8-probe.log" \
+  || fail "beta8 did not report the coarse subsample comparison (see $OUT/beta8-probe.log)"
+grep -Fq 'AFTER_POOL label=beta8 ' "$OUT/beta8-probe.log" \
+  || fail "beta8 did not report malloc use after the outer pool drained (see $OUT/beta8-probe.log)"
 grep -Fq 'WORKER label=beta8 path=go_worker_goroutine ' "$OUT/beta8-probe.log" \
   || fail "beta8 did not report the Go worker-goroutine NSError lifetime loop (see $OUT/beta8-probe.log)"
 
@@ -209,10 +220,8 @@ awk -v missing="$b8_missing" -v expected="$b8_expected" 'BEGIN { exit !(missing 
 # ---- beta7 (official baseline): must reproduce the lifetime failure --------
 b7_rc="$(cat "$OUT/beta7-exit-code.txt")"
 [ "$b7_rc" -eq 2 ] || fail "beta7 baseline exited $b7_rc, expected 2 (semantics pass, lifetime assertions fail); expected-failure evidence was NOT established"
-grep -Fq 'PROBE_VERDICT label=beta7 verdict=FAIL semantic_ok=1 deinit_ok=0 malloc_ok=0 ' "$OUT/beta7-probe.log" \
-  || fail "beta7 did not report the expected lifetime failure semantic_ok=1 deinit_ok=0 malloc_ok=0 (see $OUT/beta7-probe.log)"
-grep -Fq ' worker_deinit_ok=0 ' "$OUT/beta7-probe.log" \
-  || fail "beta7 did not reproduce the expected failure of the Go worker-goroutine NSError lifetime loop (see $OUT/beta7-probe.log)"
+grep -Fq 'PROBE_VERDICT label=beta7 verdict=FAIL semantic_ok=1 deinit_ok=0 malloc_ok=0 curve_ok=0 worker_deinit_ok=0 ' "$OUT/beta7-probe.log" \
+  || fail "beta7 did not report the expected failure semantic_ok=1 deinit_ok=0 malloc_ok=0 curve_ok=0 worker_deinit_ok=0 (see $OUT/beta7-probe.log)"
 
 b7_line="$(grep -F 'PROBE_VERDICT label=beta7 ' "$OUT/beta7-probe.log" | tail -n 1)"
 b7_delta="$(verdict_field deinit_delta "$b7_line")"
@@ -232,7 +241,7 @@ awk -v delta="$b7_delta" -v expected="$b7_expected" -v after="$b7_after" -v bs="
 run_beta8_upstream_swiftpackage
 
 {
-  echo "PASS beta8: official v0.1.0-beta.8 generated DispatchProbe passed the strict lifetime probe (exit 0)"
+  echo "PASS beta8: official v0.1.0-beta.8 generated DispatchProbe passed the strict dense lifetime/curve/worker probe (exit 0)"
   echo "PASS beta7: official v0.1.0-beta.7 generated DispatchProbe reproduced the expected lifetime failure (exit 2): deinit_delta=$b7_delta/$b7_expected after_outer_pool=$b7_after blocks_slope=$b7_blocks_slope size_slope=$b7_size_slope"
   echo "PASS beta8 async/release: official Darwin-only TestSwiftPackage (generated Catalog await callbacks/cancellation/callback release)"
   echo "DARWIN_FFI_LIFETIME_PROBE_OK"
