@@ -3302,7 +3302,7 @@
     },
     {
       "repo": "Piggy-Cat-bit-shadow/sing-tun",
-      "branch": "v172/m05-udpnat-burst",
+      "branch": "dev",
       "tip": "ee382fbcf9bcd088cef9024dc104479a2489d37d",
       "pin": "ee382fbcf9bc",
       "relation": "identical",
@@ -3373,11 +3373,11 @@
     {
       "repo": "Piggy-Cat-bit-shadow/sing-shadowsocks2",
       "branch": "dev",
-      "tip": "0683bfcbab713ebe537c1ddb25d931ab952e6aef",
+      "tip": "526e5ea332fadf5477a7e5369bf559c28771f4df",
       "pin": "526e5ea332fa",
-      "relation": "ahead",
+      "relation": "identical",
       "policy": "update",
-      "observed_at": "2026-12-28",
+      "observed_at": "2027-01-01",
       "note": "2026-12-27 S69-2 sing-shadowsocks2 Shadowsocks-2022 padding zero-fill candidate 217b1c9f4048 (v0.0.0-20261227082918-217b1c9f4048) on fork branch v171/up-69-ss2-padding, direct child of fork dev 0683bfcbab713ebe537c1ddb25d931ab952e6aef (remote dev observed still 0683bfcbab71 and the pin one commit ahead; relation ahead). shadowaead_2022/method.go TCP writeRequest and UDP WritePacket now zero-fill padding via common.Must(...WriteZeroN(paddingLen)) instead of Extend, avoiding stale bytes from pooled storage; adds 449-line poisoned-buffer regression tests. Scope is only this Shadowsocks 2022 padding zero-fill; full #69/UP-01 remains OPEN and real-peer interop was not tested. Root/test pin metadata synchronized for one combined S69-2 Fusion Package review; current testing d50787f6575b3b3fb274732172000d4b7bf82b8f has not consumed this pin; exact authorization pending. No release. 2026-12-28 B234 invalid packet drop candidate526e5ea332fa (v0.0.0-20261228121025-526e5ea332fa), direct child of fork pin217b1c9f4048 on branch v171/b234-ss2-invalid-drop: canonical52ade8ab7e95 missing loops across none/AEAD/shadowstream/2022 ReadPacket/WaitReadPacket, retry all nonnil errors except terminal ErrTooManyServerSessions; fork wrappers retained and2022 readPacket duplicate/window/session semantics unchanged; four new tests593lines. Independent r262 PASS exact526e: focused9, full module/race/vet/gofmt, base217b newtests all9 fail; no live UDP e2e/fuzz/Windows/ARM. Root/test consumes pin; malformed-only peer may retry until transport/deadline canonical; no release."
     },
     {
@@ -3472,12 +3472,12 @@
     },
     {
       "repo": "Piggy-Cat-bit-shadow/tailscale",
-      "branch": "v171/b245-tailscale-emptyhost",
+      "branch": "dev",
       "tip": "8b84cd1404c8b38013df094a0a95f3193b6d3061",
       "pin": "8b84cd1404c8",
       "relation": "identical",
       "policy": "update",
-      "observed_at": "2026-12-28",
+      "observed_at": "2027-01-01",
       "note": "2026-12-28 B245 netcheck empty-HostName missing-family guard: first fork replace of upstream-only github.com/sagernet/tailscale mod.1; fork commit8b84cd1404c8 direct child of ebd0640814fe, branch v171/b245-tailscale-emptyhost tip exactly matches pin. Production netcheck.go +3 canonical4fb5ace guard after proto switch; new deterministic netcheck_dns_test.go +129 fake resolver. Independent r205 module tests baseline exact source+test red for empty host absent family; guard3top/6sub, full netcheck package, vet/gofmt PASS; no live DNS/DERP. Root/test replace with official require retained; release source-lock/dependencies records added; no release."
     },
     {
