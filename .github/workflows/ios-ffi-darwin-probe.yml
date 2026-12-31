@@ -8,8 +8,11 @@ name: Darwin FFI lifetime probe (sing-ffi beta7 vs beta8)
 # beta8 is the fix side: the generated synchronous _dispatch wraps its body in
 # autoreleasepool. beta7 is the baseline: the same generated call has no local
 # pool. scripts/ci/test-ffi-darwin-lifetime.sh asserts beta8 passes every
-# semantic/lifetime check while beta7 exits non-zero with sustained-live
-# TrackedBox objects and growing live malloc use. No release, approval, push or
+# semantic/lifetime check (including a 60000-call/60-batch curve guard and a
+# real Go worker-goroutine NSError loop) while beta7 exits non-zero with
+# sustained-live TrackedBox objects and growing live malloc use. It also runs
+# the official beta8 Darwin-only TestSwiftPackage for generated Catalog async
+# callbacks/cancellation/callback release. No release, approval, push or
 # device/signing step is involved; this workflow only runs the probe.
 #
 # The macOS runner is selected exactly as in native-macos.yml/client-macos.yml:
@@ -37,12 +40,17 @@ on:
       iterations:
         description: Measured NSError calls per version (must be divisible by batches)
         required: false
-        default: '20000'
+        default: '60000'
         type: string
       batches:
         description: Number of post-warmup measurement samples per version
         required: false
-        default: '20'
+        default: '60'
+        type: string
+      worker_calls:
+        description: NSError calls in the separate Go worker-goroutine lifetime loop
+        required: false
+        default: '2000'
         type: string
 
 permissions:
@@ -71,7 +79,7 @@ jobs:
     name: generated DispatchProbe NSError lifetime (beta7 baseline vs beta8 fix)
     needs: select-runner
     runs-on: ${{ fromJSON(needs.select-runner.outputs.runner) }}
-    timeout-minutes: 45
+    timeout-minutes: 60
     steps:
       - uses: actions/checkout@v5
         with:
@@ -90,6 +98,7 @@ jobs:
           FFI_DARWIN_WARMUP: ${{ inputs.warmup }}
           FFI_DARWIN_ITERATIONS: ${{ inputs.iterations }}
           FFI_DARWIN_BATCHES: ${{ inputs.batches }}
+          FFI_DARWIN_WORKER_CALLS: ${{ inputs.worker_calls }}
         run: |
           set -euo pipefail
           mkdir -p build/ffi-darwin-lifetime

@@ -17,31 +17,47 @@
 # error text "Not implemented". Success bytes, plain Swift error, cancellation and
 # deadline are checked once before warmup.
 #
+# It also exercises the same generated callback bridge from a real Go worker
+# goroutine (`callFromWorker`, started by CallFromWorker in dispatchprobe.go):
+# success/NSError semantics plus an independent small NSError lifetime loop whose
+# TrackedBox must deinit inside the call on beta8. This is separate from the
+# Swift-initiated synchronous measurement.
+#
 # beta8 (fix) must exit 0: NSError text/bytes unchanged, TrackedBox deinit delta
-# covers the measured calls, and post-warmup live malloc blocks/bytes do not grow
-# linearly (slope thresholds printed by the harness).
+# covers the measured calls, post-warmup live malloc blocks/bytes pass the
+# unchanged least-squares slope thresholds (0.05 blocks/call, 16 B/call), the
+# curve guard shows no rising cycle peaks / second-half maxima, and the Go worker
+# NSError loop deinits promptly.
 # beta7 (baseline) must exit 2: semantics still pass, but TrackedBox objects stay
-# alive inside the single outer probe pool and live malloc use grows linearly.
-# This script treats beta7's non-zero exit as success ONLY when those markers and
-# positive growth/sustained-live values are all present; a beta7 pass or an
-# unrelated failure is a script failure, never a substituted assertion.
+# alive inside the single outer probe pool and live malloc use grows; the worker
+# lifetime loop also fails. This script treats beta7's non-zero exit as success
+# ONLY when those markers and positive growth/sustained-live values are all
+# present; a beta7 pass or an unrelated failure is a script failure.
+#
+# After the main A/B probe, the official beta8 Darwin-only TestSwiftPackage from
+# the untouched module cache is run in a temporary writable copy. It generates
+# the Catalog fixture and runs its real SwiftPM consumer (await callbacks,
+# cancellation, store/resolver lifetime and callback release). This is a real
+# generated async gate, not a source grep or a Windows shim.
 #
 # Not run on Windows/Linux: it requires macOS, Xcode (xcrun/xcodebuild) and Swift.
 # No Xcode project, signing identity, device, push, dispatch or release is used.
 #
 # Environment overrides:
-#   FFI_DARWIN_OUT         artifact/log dir (default <repo>/build/ffi-darwin-lifetime)
-#   FFI_DARWIN_WARMUP      warmup NSError calls (default 30000)
-#   FFI_DARWIN_ITERATIONS  measured NSError calls (default 20000)
-#   FFI_DARWIN_BATCHES     measured batches/samples (default 20)
+#   FFI_DARWIN_OUT             artifact/log dir (default <repo>/build/ffi-darwin-lifetime)
+#   FFI_DARWIN_WARMUP          warmup NSError calls (default 30000)
+#   FFI_DARWIN_ITERATIONS      measured NSError calls (default 60000)
+#   FFI_DARWIN_BATCHES         measured batches/samples (default 60)
+#   FFI_DARWIN_WORKER_CALLS    Go worker-goroutine NSError lifetime calls (default 2000)
 set -euo pipefail
 
 ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd)"
 FIXTURE="$ROOT/scripts/ci/testdata/ffi-darwin-lifetime"
 OUT="${FFI_DARWIN_OUT:-$ROOT/build/ffi-darwin-lifetime}"
 WARMUP="${FFI_DARWIN_WARMUP:-30000}"
-ITERATIONS="${FFI_DARWIN_ITERATIONS:-20000}"
-BATCHES="${FFI_DARWIN_BATCHES:-20}"
+ITERATIONS="${FFI_DARWIN_ITERATIONS:-60000}"
+BATCHES="${FFI_DARWIN_BATCHES:-60}"
+WORKER_CALLS="${FFI_DARWIN_WORKER_CALLS:-2000}"
 
 BETA7_SUM='h1:qcwF39YiijtvslnHBylCHoFuiVrH/9jx+8/lavTfn4U='
 BETA8_SUM='h1:bN/TDh7gG0dGpPyV4qVhSKGEkHY+gYvYNSnVFHjAxgk='
@@ -56,11 +72,11 @@ fail() {
 for tool in go swift xcrun xcodebuild; do
   command -v "$tool" >/dev/null 2>&1 || fail "required tool is not on PATH: $tool"
 done
-case "$WARMUP$ITERATIONS$BATCHES" in
-  ''|*[!0-9]*) fail "FFI_DARWIN_WARMUP, FFI_DARWIN_ITERATIONS and FFI_DARWIN_BATCHES must be non-negative integers" ;;
+case "$WARMUP$ITERATIONS$BATCHES$WORKER_CALLS" in
+  ''|*[!0-9]*) fail "FFI_DARWIN_WARMUP, FFI_DARWIN_ITERATIONS, FFI_DARWIN_BATCHES and FFI_DARWIN_WORKER_CALLS must be non-negative integers" ;;
 esac
 [ "$ITERATIONS" -gt 0 ] || fail "FFI_DARWIN_ITERATIONS must be positive"
-[ "$BATCHES" -gt 0 ] || fail "FFI_DARWIN_BATCHES must be positive"
+[ "$BATCHES" -ge 2 ] || fail "FFI_DARWIN_BATCHES must be at least 2 so the curve guard can compare halves"
 [ $((ITERATIONS % BATCHES)) -eq 0 ] || fail "FFI_DARWIN_ITERATIONS must be divisible by FFI_DARWIN_BATCHES"
 
 arch="$(go env GOARCH)"
@@ -78,7 +94,7 @@ trap 'rm -rf "$work"' EXIT
   echo "== host arch: $(uname -m) (go GOARCH=$arch, target=macos/$arch)"
   echo "== swift: $(swift --version 2>&1 | tr '\n' ' ')"
   echo "== go: $(go version)"
-  echo "== warmup=$WARMUP measured=$ITERATIONS batches=$BATCHES"
+  echo "== warmup=$WARMUP measured=$ITERATIONS batches=$BATCHES worker_lifetime=$WORKER_CALLS"
   echo "== fixture: $FIXTURE"
 } | tee "$OUT/environment.log"
 
@@ -128,12 +144,44 @@ run_version() {
   echo "== building and running the Swift lifecycle harness against $label generated DispatchProbe"
   set +e
   swift run --package-path "$base/fixture/consumer" -c release DarwinLifetimeProbe \
-    "$label" "$WARMUP" "$ITERATIONS" "$BATCHES" > "$probe_log" 2>&1
+    "$label" "$WARMUP" "$ITERATIONS" "$BATCHES" "$WORKER_CALLS" > "$probe_log" 2>&1
   local rc=$?
   set -e
   cat "$probe_log"
   printf '%s\n' "$rc" > "$OUT/$label-exit-code.txt"
   return 0
+}
+
+# Official beta8 Darwin-only TestSwiftPackage: real generated Catalog package and
+# its real SwiftPM consumer (await async callbacks, cancellation, callback
+# release). Run from a writable temp copy of the untouched module cache; only the
+# temp copy's target list is adapted on an amd64 host (upstream declares arm64).
+run_beta8_upstream_swiftpackage() {
+  local log="$OUT/upstream-swiftpackage-beta8.log"
+  local upstream="$work/upstream-beta8"
+  local modcache upstream_src
+
+  modcache="$(go env GOMODCACHE)"
+  upstream_src="$modcache/github.com/sagernet/sing-ffi@v0.1.0-beta.8"
+  [ -d "$upstream_src" ] || fail "official beta8 module is not in the Go module cache at $upstream_src"
+  cp -R "$upstream_src" "$upstream"
+  chmod -R u+w "$upstream"
+  if [ "$arch" = "amd64" ]; then
+    sed -i '' 's|"macos/arm64"|"macos/amd64"|' "$upstream/cmd/sing-ffi/testdata/ffi.json"
+  fi
+
+  echo "== running official beta8 Darwin TestSwiftPackage (generated Catalog async callbacks/cancel/release)"
+  set +e
+  (
+    cd "$upstream"
+    GOWORK=off go test ./cmd/sing-ffi -run '^TestSwiftPackage$' -count=1 -v
+  ) > "$log" 2>&1
+  local rc=$?
+  set -e
+  cat "$log"
+  [ "$rc" -eq 0 ] || fail "official beta8 TestSwiftPackage (generated Catalog async callbacks/cancel/release) failed rc=$rc; see $log"
+  grep -Fq -- '--- PASS: TestSwiftPackage' "$log" || fail "official beta8 TestSwiftPackage did not report PASS; see $log"
+  echo "PASS beta8 upstream TestSwiftPackage: generated Catalog async callbacks/cancel/release (Darwin-only upstream test)"
 }
 
 run_version beta8 v0.1.0-beta.8 "$BETA8_SUM"
@@ -142,8 +190,12 @@ run_version beta7 v0.1.0-beta.7 "$BETA7_SUM"
 # ---- beta8 (official fix): strict pass -------------------------------------
 b8_rc="$(cat "$OUT/beta8-exit-code.txt")"
 [ "$b8_rc" -eq 0 ] || fail "beta8 probe exited $b8_rc, expected 0; see $OUT/beta8-probe.log"
-grep -Fq 'PROBE_VERDICT label=beta8 verdict=PASS semantic_ok=1 deinit_ok=1 malloc_ok=1 ' "$OUT/beta8-probe.log" \
-  || fail "beta8 did not report semantic_ok=1 deinit_ok=1 malloc_ok=1 (see $OUT/beta8-probe.log)"
+grep -Fq 'PROBE_VERDICT label=beta8 verdict=PASS semantic_ok=1 deinit_ok=1 malloc_ok=1 curve_ok=1 worker_deinit_ok=1 ' "$OUT/beta8-probe.log" \
+  || fail "beta8 did not report semantic_ok=1 deinit_ok=1 malloc_ok=1 curve_ok=1 worker_deinit_ok=1 (see $OUT/beta8-probe.log)"
+grep -Fq 'CURVE label=beta8 curve_ok=1 ' "$OUT/beta8-probe.log" \
+  || fail "beta8 did not report a passing curve guard (see $OUT/beta8-probe.log)"
+grep -Fq 'WORKER label=beta8 path=go_worker_goroutine ' "$OUT/beta8-probe.log" \
+  || fail "beta8 did not report the Go worker-goroutine NSError lifetime loop (see $OUT/beta8-probe.log)"
 
 verdict_field() {
   printf '%s\n' "$2" | tr ' ' '\n' | awk -F= -v key="$1" '$1 == key { print $2; exit }'
@@ -159,6 +211,8 @@ b7_rc="$(cat "$OUT/beta7-exit-code.txt")"
 [ "$b7_rc" -eq 2 ] || fail "beta7 baseline exited $b7_rc, expected 2 (semantics pass, lifetime assertions fail); expected-failure evidence was NOT established"
 grep -Fq 'PROBE_VERDICT label=beta7 verdict=FAIL semantic_ok=1 deinit_ok=0 malloc_ok=0 ' "$OUT/beta7-probe.log" \
   || fail "beta7 did not report the expected lifetime failure semantic_ok=1 deinit_ok=0 malloc_ok=0 (see $OUT/beta7-probe.log)"
+grep -Fq ' worker_deinit_ok=0 ' "$OUT/beta7-probe.log" \
+  || fail "beta7 did not reproduce the expected failure of the Go worker-goroutine NSError lifetime loop (see $OUT/beta7-probe.log)"
 
 b7_line="$(grep -F 'PROBE_VERDICT label=beta7 ' "$OUT/beta7-probe.log" | tail -n 1)"
 b7_delta="$(verdict_field deinit_delta "$b7_line")"
@@ -174,8 +228,12 @@ awk -v delta="$b7_delta" -v expected="$b7_expected" -v after="$b7_after" -v bs="
   exit 0
 }' || fail "beta7 reported FAIL but did not show sustained-live TrackedBoxes plus growing malloc use (deinit_delta=$b7_delta expected=$b7_expected after_pool=$b7_after blocks_slope=$b7_blocks_slope size_slope=$b7_size_slope)"
 
+# ---- beta8 async generated coverage: official Darwin-only TestSwiftPackage --
+run_beta8_upstream_swiftpackage
+
 {
   echo "PASS beta8: official v0.1.0-beta.8 generated DispatchProbe passed the strict lifetime probe (exit 0)"
   echo "PASS beta7: official v0.1.0-beta.7 generated DispatchProbe reproduced the expected lifetime failure (exit 2): deinit_delta=$b7_delta/$b7_expected after_outer_pool=$b7_after blocks_slope=$b7_blocks_slope size_slope=$b7_size_slope"
+  echo "PASS beta8 async/release: official Darwin-only TestSwiftPackage (generated Catalog await callbacks/cancellation/callback release)"
   echo "DARWIN_FFI_LIFETIME_PROBE_OK"
 } | tee "$OUT/summary.log"
