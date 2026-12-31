@@ -1,0 +1,15 @@
+{
+  "version": 2,
+  "name": "DispatchProbe",
+  "package": "./dispatchprobe",
+  "variables": {
+    "OUT": "../../../../build/ffi-darwin-lifetime/generated"
+  },
+  "platforms": [
+    {
+      "type": "apple",
+      "targets": ["macos/arm64", "macos/amd64"],
+      "output": "${OUT}/DispatchProbe"
+    }
+  ]
+}

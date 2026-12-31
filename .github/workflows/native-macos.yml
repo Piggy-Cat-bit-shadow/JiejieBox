@@ -39,6 +39,11 @@ concurrency:
   cancel-in-progress: false
 
 jobs:
+  ffi-darwin-lifetime:
+    name: Darwin FFI lifetime probe (sing-ffi beta7 baseline vs beta8 fix)
+    uses: ./.github/workflows/ios-ffi-darwin-probe.yml
+    secrets: inherit
+
   select-runner:
     name: select the macOS runner
     runs-on: ubuntu-latest
