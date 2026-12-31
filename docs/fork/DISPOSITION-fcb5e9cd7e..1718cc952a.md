@@ -50,16 +50,18 @@ ledger written for one range cannot validate a merge that claims another.
 > reverse-applies after later recovery edits but is complete 1/1 added and 1/1 removed, so
 > it is REWRITTEN-EQUIVALENT against `c642a5e9a9` and remains MATCHED-H.
 
+> **2026-12-31 re-measure at `e13bde6780d054fa2e5bd7df03a16b459bba4bf0`**: `dd40ceeab6` (same stable patch as `c18162fd5a` in the next range) no longer reverse-applies after the R212 HTTP forward watcher fix. It carried 9/13 lines and is downgraded to UNVERIFIED. Updated counts: MATCHED-H 16, MATCHED-R 14, FORK-KEPT 1, DEFERRED-PIN-CHAIN 27, UNVERIFIED 127. Other rows and historical notes unchanged.
+
 
 ## Summary
 
 | Category | Count |
 | --- | --- |
-| `MATCHED-H` | 17 |
+| `MATCHED-H` | 16 |
 | `MATCHED-R` | 14 |
 | `FORK-KEPT` | 1 |
 | `DEFERRED-PIN-CHAIN` | 27 |
-| `UNVERIFIED` | 126 |
+| `UNVERIFIED` | 127 |
 
 The counts sum to 185, which is the number of per-commit rows below and the number the
 guard derives from `rev-list --no-merges F0..U0`. There is no `TOTAL` row on purpose:
@@ -242,7 +244,7 @@ the summary is a census of categories, and an extra row would be read as a categ
 | `3dd320d1532e3e720cd67ea044f0e9b40e47d1f4` | Fix libbox log subscription failing before service start | `UNVERIFIED` | UNVERIFIED: carried 26/33 lines on `experimental/libbox/command_client.go` @2613abef4b; no absorbed-lineage counterpart for this patch, so there is no landing commit to cite; needs a behavioural check against the fork's own implementation before this row can be called matched |
 | `4cd23373327fcd29e24300031f53690ecc3d01c1` | Add multi-user service ownership to Windows libbox | `UNVERIFIED` | UNVERIFIED: carried 966/1051 lines on `experimental/desktop/update_windows.go`, `experimental/libbox/command_client_desktop.go`, `experimental/libbox/command_peer_windows.go` @2613abef4b; no absorbed-lineage counterpart for this patch, so there is no landing commit to cite; needs a behavioural check against the fork's own implementation before this row can be called matched |
 | `b501c53765b887446acaf800a6f95b628972d64d` | Switch Windows client builds to sing-box-for-windows | `DEFERRED-PIN-CHAIN` | DEFERRED-PIN-CHAIN: dependency manifests `.github/update_clients.sh`, `.github/workflows/build.yml`, `.gitmodules` @2613abef4b; the pinned revision this commit asks for is not what the tree resolves; moving the pin chain is a separate authorised round; resume when the fork's dependency forks are released at that revision |
-| `dd40ceeab6ee1847a5c56f68b7800c38e772ac94` | Revert HTTP proxy upstream close on client read errors | `MATCHED-H` | STILL-PRESENT: reverse-apply ok on `transport/http/forward.go`, `transport/http/server_h2.go` @2613abef4b; fork=none; pid=0679da533c65 |
+| `dd40ceeab6ee1847a5c56f68b7800c38e772ac94` | Revert HTTP proxy upstream close on client read errors | `UNVERIFIED` | UNVERIFIED: carried 9/13 lines on `transport/http/forward.go`, `transport/http/server_h2.go` @e13bde6780; no absorbed-lineage counterpart for this patch, so there is no landing commit to cite; needs a behavioural check against the fork's own implementation before this row can be called matched |
 | `c9d35c5131b9c1ac070f7370ca43cfeb5ddc7b87` | Fix HTTP/2 proxy forwarding rewriting client header frames | `UNVERIFIED` | UNVERIFIED: carried 2/134 lines on `test/http_h2_test.go`, `transport/http/server_h2.go`, `transport/http/server_h2_scheme.go` @2613abef4b; no absorbed-lineage counterpart for this patch, so there is no landing commit to cite; needs a behavioural check against the fork's own implementation before this row can be called matched |
 | `345c3b5a1a896aaae2e4c008fe418f727d6d5d02` | Remove h2c upgrade support from HTTP/2 servers | `UNVERIFIED` | UNVERIFIED: carried 29/34 lines on `common/badhttp/server.go`, `protocol/hysteria2/realm.go`, `protocol/naive/inbound.go` @2613abef4b; no absorbed-lineage counterpart for this patch, so there is no landing commit to cite; needs a behavioural check against the fork's own implementation before this row can be called matched |
 | `53ca805c8f4e4c5054e9ab6deb3adc2b68f7657e` | Fix HTTP/3 proxy client ignoring the default TLS handshake timeout | `UNVERIFIED` | UNVERIFIED: prior mechanical verdict was REWRITTEN-EQUIVALENT but no rewrite commit and in-tree anchor could be named (rewrite=none); carried 0/0 added lines and 1/1 removed lines on `transport/http/client.go` @2613abef4b; needs a behavioural check before it can be called matched |
