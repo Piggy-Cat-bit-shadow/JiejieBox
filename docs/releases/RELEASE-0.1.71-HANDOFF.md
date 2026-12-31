@@ -54,20 +54,21 @@
 - 最终消费客户端 **`19c37dba2a844ffd539b580cd6627258196dff24`**（C，owner `main` 与候选分支读回一致）；其 V2 父提交 `75b71474689cea10c9d78cbaee92738ed8597a30`，正式版本 `0.1.71`。C 固定内核生产者 `fafa2144…` 官方双 ABI 0.1.71 产出的 AAR/provenance：ARM64 run `52941327102`、x86_64 run `52941333937`，均 attempt 1 success。
 - [binding run `52949261166`](https://github.com/Piggy-Cat-bit-shadow/JiejieBox/actions/runs/52949261166) success，preflight 为 `bound` 并重算 proof。`SELECTOR_PROOF_V2` digest **`8af446786b9811d2e8426211b8fb520de0be8e208864e44ea03037600c80211e`**。**proof artifact 有效，但证据没有写回/采纳到绑定，仓库中记录的 selector proof 仍为 stale**；不能把该 digest 当作已采纳状态。
 - 匹配官方 AAR 后，Gradle 对 `play`、`other`、`otherLegacy` 三个 debug 变体完成 Kotlin 编译、JVM 单元测试与打包；`:app:verifyLibboxProvenance` 成功。三个变体各 266 项：**265 通过、0 失败、1 跳过**，合计 **795 通过、0 失败、3 跳过**，组装 **15 个 debug APK**。跳过的是各变体需要真实内核运行环境的 `RealKernelTrafficTest.realKernelTraffic`，不是通过。
-- 这些只是 **debug 构建 + JVM 测试**。没有执行 instrumentation、真实设备安装/VPNService/内核运行或 Android 发布签名，debug APK 不是正式发布包。
+- **以上仅是本地 Gradle 验证范围：debug 构建 + JVM 测试。** 这组本地结果没有执行 instrumentation、真实设备安装/VPNService 或内核运行，也不产生正式发布包；debug APK 和本地验证不能替代正式签名产物。
+- **正式 SFA 发布作业：** [Kernel release run `52954576714` 的 `sfa / SFA signed APKs` job `163952627334`](https://github.com/Piggy-Cat-bit-shadow/JiejieBox/actions/runs/52954576714/job/163952627334) completed/success（attempt 1，head `f434ca5f…`，2026-12-31T11:15:55Z–11:25:10Z）。该作业核验冻结生产者与锁定的 Android 客户端，完成**双 ABI 签名发布 APK 构建、APK 验证与更新器元数据生成、SFA APK payload/内部记录上传**，随后清理临时签名材料；这些步骤均 success。这是正式内核发布的 Android SFA 生产结果，独立于 Satelite 的 `v0.1.71-r1` 恢复发布；它不证明真机/instrumentation 行为，也不消除 selector proof 未采纳/stale 的限制。
 
 ## 4. Apple 客户端与 TestFlight 上传
 
-- Apple pin **`a9b1533777c4ca11221e351ca6b1e37db3770fcf`**：清理后主线 `4a945d9f…` 与旧发布线 `b6781677…` 在共同祖先之后真实合并，保留生命周期、配置切换、本地订阅与 PacketFlow 旧代等双线修复。[Apple client run `52936648637`](https://github.com/Piggy-Cat-bit-shadow/JiejieBox/actions/runs/52936648637) completed/success，构建与 Libbox ABI 验证通过。该结果不等于真机行为或完整原生验收；实际 macOS 发布签名/公证和原生 runtime/gates 未确认。
-- [TestFlight upload run `52959509658`](https://github.com/Piggy-Cat-bit-shadow/JiejieBox/actions/runs/52959509658) `workflow_dispatch`，attempt **1**，completed/success；createdAt `2026-12-31T11:51:13Z`，updatedAt `2026-12-31T12:12:16Z`。authorize/verify source job 成功，candidate source job skipped，upload (both) job `163969051506` 成功，步骤 18/18。
+- Apple pin **`a9b1533777c4ca11221e351ca6b1e37db3770fcf`**：清理后主线 `4a945d9f…` 与旧发布线 `b6781677…` 在共同祖先之后真实合并，保留生命周期、配置切换、本地订阅与 PacketFlow 旧代等双线修复。[Apple client run `52936648637`](https://github.com/Piggy-Cat-bit-shadow/JiejieBox/actions/runs/52936648637) completed/success，构建与 Libbox ABI 验证通过。该 run 的 iOS unsigned/selfsign IPA、macOS unsigned DMG 是候选构建与 ABI 验证，不是正式发布签名；真机行为、原生 runtime/gates 及 macOS DMG 对外发布签名/公证未确认。
+- [TestFlight upload run `52959509658`](https://github.com/Piggy-Cat-bit-shadow/JiejieBox/actions/runs/52959509658) `workflow_dispatch`，attempt **1**，completed/success；createdAt `2026-12-31T11:51:13Z`，updatedAt `2026-12-31T12:12:16Z`。authorize/verify source job 成功，candidate source job skipped，upload (both) job `163969051506` 成功，步骤 18/18；**iOS 与 macOS 的签名和上传均成功**。
 - 正式来源：`version=0.1.71`，build number **`202612311150`**，kernel `f434…` / tag `v0.1.71`。Durable receipt branch `jjb-tf-receipt/v1/0.1.71-202612311150` head **`191e4fecb7e8cde0cfc3e0dc2c82c5dbc72ca781`**。
-- iOS：`bundle_id=top.jiejie12131.jiejiebox`，`state=uploaded`，`uploaded_at=2026-12-31T12:04:55Z`，`upload_exit=0`。macOS：同 bundle id，`state=uploaded`，`uploaded_at=2026-12-31T12:11:38Z`，`upload_exit=0`。receipt `sign_outcome=success`。
-- receipt **`asc.state=not-checked`**，原因是工作流没有接 App Store Connect 状态读取 helper。`uploaded` 只说明上传工具已成功退出；**ASC 是否处理完成、是否可加入测试组、审核/发布状态均未读回**。
+- iOS：`bundle_id=top.jiejie12131.jiejiebox`，`state=uploaded`，`uploaded_at=2026-12-31T12:04:55Z`，`upload_exit=0`。macOS：同 bundle id，`state=uploaded`，`uploaded_at=2026-12-31T12:11:38Z`，`upload_exit=0`。receipt `sign_outcome=success`，配合两平台 `state=uploaded`/`upload_exit=0`，记录两平台签名与上传成功；这不是前面候选 run 的 unsigned/selfsign 验证产物。
+- receipt **`asc.state=not-checked`**，原因是工作流没有接 App Store Connect 状态读取 helper。`uploaded` 只说明签名与上传工具步骤成功；**ASC 是否处理完成、是否可加入测试组、审核/发布状态均未读回，macOS DMG 的对外发布签名/公证仍未独立确认**。
 
 ## 5. 必须保留的未验证边界
 
 - **M16 不是全量通过。** 普通非 `-race` 五轮短对照 RSS 增长 712 KiB，并发清理用例通过；但 `-race` 压测 RSS 约 50 MiB → 约 238 MiB 的异常仍未解释。长期 soak、无界/长时驻留、全部生产超限驱逐与 sweep 竞争、Windows/真机/真实对端未验。短测不能保证长期物理内存稳定，也不能排除生产泄漏。
 - **M05 的 1024 容量选择不是无节流稳定无损承诺。** 六次 CONNECT-IP 复核低速阶段全过，突发仅 2/6 完整通过；其余四次在收齐前失败，失败突发最多 512 包。失败突发在退役前退出，丢包后的清理/恢复未覆盖；现有计数也不足以把全部缺包归因到某一层。长期 soak、WAN 与设备性能仍留项。
 - 独立限定 DBG-23 复核只覆盖列明的主机、构建配置与事项；**不能外推为完整 M01–M16、DBG、原生/设备/ABI 或全量兼容验收**。未执行项和外部验证保持未验证。
-- Android 没有真实设备/instrumentation/发布签名结果；**selector proof 证据尚未写回/采纳，仓库记录仍 stale**。Apple 的真机/原生运行及正式 macOS 签名/公证未确认；TestFlight ASC 处理状态为 `not-checked`。三者均不能由内核公开 Release、构建成功或上传回执替代。
+- **Android 正式 SFA 已签名双 ABI 发布构建/验证/上传成功；本地 Gradle 验证只有 debug/JVM**（795 通过、3 跳过），真实设备/instrumentation/内核运行仍未验证；**selector proof 证据尚未写回/采纳，仓库记录仍 stale**。Apple TestFlight 两平台签名与上传成功，但真机/原生 runtime/gates 及 macOS DMG 对外发布签名/公证未确认；ASC 处理状态为 `not-checked`。这些限制均不能由内核公开 Release、正式 SFA 构建成功、debug 单测或上传回执替代。
 - 本交接是发布后文档候选，只核对已保存的公开 API、运行和 receipt 证据并运行文档门禁；没有重新执行真机、长时或 Apple/Android 发布构建，也没有修改 frozen tag、root `testing` 主工作树或远端。内核发布、Satelite 恢复发布、TestFlight 上传和知识覆盖是四项独立结论。

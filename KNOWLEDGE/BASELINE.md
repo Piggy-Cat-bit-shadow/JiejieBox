@@ -2,7 +2,7 @@
 
 ## v0.1.71 发布身份（2026-12-31）
 
-`v0.1.71` 正式发布于 2026-12-31T11:48:09Z，Release ID `505294798`。tag 对象 `a4e5ee2d6ab7acbbe163b0a63469187382866bd3` → `f434ca5fcc64a8498d889cedbd27cb9706102d91`。发布清单 `release/source-lock.json` blob `3801b74d5871d3faf3e02c858df7e03f954d2d2a`（release_version `0.1.71`）；主仓自 `v0.1.70` 可达新增 690 个提交，第一父链 368，合并 2；三个客户端 pin 均变化。这是发布身份与增量覆盖目标，不代表完整模块重审或全量验收。见 [版本页](releases/v0.1.71.md) · [发布事实](modules/ci-release.md) · [发布交接](../docs/releases/RELEASE-0.1.71-HANDOFF.md) · [子仓库](modules/child-repositories.md)。
+`v0.1.71` 正式发布于 2026-12-31T11:48:09Z，Release ID `505294798`。tag 对象 `a4e5ee2d6ab7acbbe163b0a63469187382866bd3` → `f434ca5fcc64a8498d889cedbd27cb9706102d91`。发布清单 `release/source-lock.json` blob `3801b74d5871d3faf3e02c858df7e03f954d2d2a`（release_version `0.1.71`）；主仓自 `v0.1.70` 可达新增 690 个提交，第一父链 368，合并 2；客户端 pin 均变化。这是发布身份与增量覆盖目标；**版本页为 PARTIAL**（缺逐仓依赖及客户端覆盖清单与仓库反向索引），不代表完整模块重审或全量验收。见 [版本页](releases/v0.1.71.md) · [发布事实](modules/ci-release.md) · [发布交接](../docs/releases/RELEASE-0.1.71-HANDOFF.md) · [子仓库](modules/child-repositories.md)。
 
 ## v0.1.70 发布身份（2026-12-26）
 
