@@ -63,6 +63,36 @@ type PlatformInterface interface {
 	CreateAutoRedirect(options AutoRedirectOptions) (AutoRedirectSession, error)
 }
 
+// ProcessSearchMode is a platform's declaration of which process-information source the router
+// may use for one capability. It is a statement about the platform implementation, not a policy
+// preference: the router acts on it before it installs a searcher or neighbor resolver.
+type ProcessSearchMode uint8
+
+const (
+	// ProcessSearchPlatform means the platform implementation is available and should be used.
+	ProcessSearchPlatform ProcessSearchMode = iota
+	// ProcessSearchNativeFallback means the platform implementation is unavailable, but the
+	// existing native searcher or resolver is a legal source on this platform.
+	ProcessSearchNativeFallback
+	// ProcessSearchUnsupported means neither source is available. The router installs neither a
+	// platform nor a native searcher/resolver, so an unavailable capability cannot turn into a
+	// per-flow lookup or an error loop.
+	ProcessSearchUnsupported
+)
+
+// PlatformProcessSearchCapability is an optional extension of PlatformInterface for platforms
+// whose process-search implementation depends on runtime mode, signature or permissions. A bound
+// client declares it through libbox.CommandServer.SetPlatformProcessSearchCapability; the libbox
+// wrapper implements this interface for the router.
+//
+// Platform implementations that do not implement this interface keep the historical choice made
+// from UsePlatformConnectionOwnerFinder and UsePlatformNeighborResolver. That is what preserves
+// the old semantics for Go embedders and for clients built against an older binding.
+type PlatformProcessSearchCapability interface {
+	ConnectionOwnerProcessSearchMode() ProcessSearchMode
+	NeighborResolverProcessSearchMode() ProcessSearchMode
+}
+
 type AutoRedirectOptions struct {
 	TunOptions                     *tun.Options
 	TableName                      string

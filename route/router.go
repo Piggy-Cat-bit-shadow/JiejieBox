@@ -31,6 +31,14 @@ import (
 var _ adapter.Router = (*Router)(nil)
 var _ adapter.ExpiredCacheReleaser = (*Router)(nil)
 
+// The native fallback constructors are indirections only so Router selection tests can count
+// whether the fallback was attempted. Production always uses the platform-specific
+// process.NewSearcher and newNeighborResolver.
+var (
+	newNativeProcessSearcher  = process.NewSearcher
+	newNativeNeighborResolver = newNeighborResolver
+)
+
 type Router struct {
 	ctx    context.Context
 	logger log.ContextLogger
@@ -90,7 +98,12 @@ type Router struct {
 	ruleSetMap         map[string]adapter.RuleSet
 	ruleSetUpdater     *R.RuleSetUpdater
 	processSearcher    process.Searcher
-	processCache       *freelru.Cache[processCacheKey, processCacheEntry]
+	// processSearchUnsupported records that a process rule needs a lookup for which the platform
+	// explicitly declared no source. No searcher is installed (so there is no per-flow error or
+	// native fallback), but the missing process fact is still UNPROVEN for a bypass: this must
+	// behave like a failed lookup, not like a configuration without process rules.
+	processSearchUnsupported bool
+	processCache             *freelru.Cache[processCacheKey, processCacheEntry]
 	// processCacheEpoch is bumped by every cache reset. A lookup that was already running when the
 	// reset happened must not add its (pre-reset) answer afterwards: the reset exists because the
 	// network generation changed, and re-adding the old generation's fact would make the purge
@@ -272,20 +285,20 @@ func (r *Router) Start(stage adapter.StartStage, scope *adapter.Scope) error {
 			scope.Add(ruleSet.Close)
 		}
 		if r.needFindNeighbor {
-			if r.platformInterface != nil && r.platformInterface.UsePlatformNeighborResolver() {
+			neighborSearchMode := adapter.ProcessSearchPlatform
+			if platformCapability, isCapability := r.platformInterface.(adapter.PlatformProcessSearchCapability); isCapability {
+				neighborSearchMode = platformCapability.NeighborResolverProcessSearchMode()
+			} else if r.platformInterface == nil || !r.platformInterface.UsePlatformNeighborResolver() {
+				neighborSearchMode = adapter.ProcessSearchNativeFallback
+			}
+			switch neighborSearchMode {
+			case adapter.ProcessSearchUnsupported:
+				// The platform declares that neither its monitor nor the native resolver can
+				// answer here. A nil resolver makes neighbor-dependent rules miss, rather than
+				// installing a source that can never produce an entry.
+			case adapter.ProcessSearchNativeFallback:
 				monitor.Start("initialize neighbor resolver")
-				resolver := newPlatformNeighborResolver(r.logger, r.platformInterface)
-				err := resolver.Start()
-				monitor.Finish()
-				if err != nil {
-					r.logger.Error(E.Cause(err, "start neighbor resolver"))
-				} else {
-					r.neighborResolver = resolver
-					scope.Add(resolver.Close)
-				}
-			} else {
-				monitor.Start("initialize neighbor resolver")
-				resolver, err := newNeighborResolver(r.logger, r.leaseFiles)
+				resolver, err := newNativeNeighborResolver(r.logger, r.leaseFiles)
 				monitor.Finish()
 				if err != nil {
 					if !errors.Is(err, os.ErrInvalid) {
@@ -299,6 +312,17 @@ func (r *Router) Start(stage adapter.StartStage, scope *adapter.Scope) error {
 						r.neighborResolver = resolver
 						scope.Add(resolver.Close)
 					}
+				}
+			default:
+				monitor.Start("initialize neighbor resolver")
+				resolver := newPlatformNeighborResolver(r.logger, r.platformInterface)
+				err := resolver.Start()
+				monitor.Finish()
+				if err != nil {
+					r.logger.Error(E.Cause(err, "start neighbor resolver"))
+				} else {
+					r.neighborResolver = resolver
+					scope.Add(resolver.Close)
 				}
 			}
 		}
@@ -350,11 +374,21 @@ func (r *Router) Start(stage adapter.StartStage, scope *adapter.Scope) error {
 		}
 		r.updateRuleSetFindProcessLevel()
 		if r.NeedFindProcess() {
-			if r.platformInterface != nil && r.platformInterface.UsePlatformConnectionOwnerFinder() {
-				r.processSearcher = newPlatformSearcher(r.platformInterface)
-			} else {
+			connectionOwnerSearchMode := adapter.ProcessSearchPlatform
+			if platformCapability, isCapability := r.platformInterface.(adapter.PlatformProcessSearchCapability); isCapability {
+				connectionOwnerSearchMode = platformCapability.ConnectionOwnerProcessSearchMode()
+			} else if r.platformInterface == nil || !r.platformInterface.UsePlatformConnectionOwnerFinder() {
+				connectionOwnerSearchMode = adapter.ProcessSearchNativeFallback
+			}
+			switch connectionOwnerSearchMode {
+			case adapter.ProcessSearchUnsupported:
+				// No process source exists on this platform. Leave processSearcher nil so
+				// process conditions miss with ProcessInfo nil; neither the unsupported platform
+				// callback nor the native sysctl searcher is installed or called per flow.
+				r.processSearchUnsupported = true
+			case adapter.ProcessSearchNativeFallback:
 				monitor.Start("initialize process searcher")
-				searcher, err := process.NewSearcher(process.Config{
+				searcher, err := newNativeProcessSearcher(process.Config{
 					Logger:         r.logger,
 					PackageManager: r.network.PackageManager(),
 				})
@@ -366,6 +400,8 @@ func (r *Router) Start(stage adapter.StartStage, scope *adapter.Scope) error {
 				} else {
 					r.processSearcher = searcher
 				}
+			default:
+				r.processSearcher = newPlatformSearcher(r.platformInterface)
 			}
 		}
 		if r.processSearcher != nil {

@@ -102,7 +102,8 @@ type processTruth struct {
 //
 // Three cases genuinely have nothing to prove:
 //   - the walk reached no rule that reads a process field (truth is zero)
-//   - no searcher is configured, so no process rule can exist for this platform
+//   - no searcher is configured AND the platform did not explicitly declare process search
+//     unsupported, so no process rule can exist for this platform
 //   - the source is not local, so the lookup was never applicable
 //
 // Otherwise an owner-only record is unknown, not proof: the field the rule reads was never
@@ -111,7 +112,7 @@ func (r *Router) processMetadataIsProven(metadata *adapter.InboundContext, truth
 	if truth.pathsUnknown || truth.packagesUnknown {
 		return false
 	}
-	if r.processSearcher == nil {
+	if r.processSearcher == nil && !r.processSearchUnsupported {
 		return true
 	}
 	if metadata.ProcessInfo != nil {
@@ -127,7 +128,7 @@ func (r *Router) processMetadataIsProven(metadata *adapter.InboundContext, truth
 // with no searcher have no process to find, and the old behaviour (nothing to prove) is correct
 // there.
 func (r *Router) processTruthFor(metadata *adapter.InboundContext, reached processNeed) processTruth {
-	if reached == processNeedNone || r.processSearcher == nil || !r.isLocalSource(metadata.Source.Addr) {
+	if reached == processNeedNone || (r.processSearcher == nil && !r.processSearchUnsupported) || !r.isLocalSource(metadata.Source.Addr) {
 		return processTruth{}
 	}
 	// matchRule's owner-only answer says the uid is known and nothing else. If the walk never

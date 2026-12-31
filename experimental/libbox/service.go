@@ -10,6 +10,7 @@ import (
 	"runtime"
 	"strconv"
 	"sync"
+	"sync/atomic"
 	"syscall"
 
 	"github.com/sagernet/sing-box/adapter"
@@ -25,6 +26,7 @@ import (
 )
 
 var _ adapter.PlatformInterface = (*platformInterfaceWrapper)(nil)
+var _ adapter.PlatformProcessSearchCapability = (*platformInterfaceWrapper)(nil)
 
 // tunnelGeneration is the per-tunnel token of the platform interface (T03).
 //
@@ -254,6 +256,39 @@ type platformInterfaceWrapper struct {
 	// only the pointer copy and is never held while calling the host callback.
 	packetFlowMemoryAccess sync.Mutex
 	packetFlowMemoryBridge PacketFlowMemoryControlBridge
+	// connectionOwnerSearchMode and neighborResolverSearchMode are declarations made by the
+	// bound client before the first start. The zero value is ProcessSearchPlatform, which is the
+	// historical unconditional platform claim for a client that never calls the setter. The
+	// router reads these when it selects its searcher/resolver, so they must be safe to replace
+	// without a reload resetting a known limitation.
+	connectionOwnerSearchMode  atomic.Int32
+	neighborResolverSearchMode atomic.Int32
+}
+
+func normalizeProcessSearchMode(mode int32) adapter.ProcessSearchMode {
+	switch adapter.ProcessSearchMode(mode) {
+	case adapter.ProcessSearchNativeFallback:
+		return adapter.ProcessSearchNativeFallback
+	case adapter.ProcessSearchUnsupported:
+		return adapter.ProcessSearchUnsupported
+	default:
+		return adapter.ProcessSearchPlatform
+	}
+}
+
+// setPlatformProcessSearchCapability records the bound client's declaration. Unknown values keep
+// the historical platform-finder behaviour rather than silently disabling a capability.
+func (w *platformInterfaceWrapper) setPlatformProcessSearchCapability(connectionOwnerMode int32, neighborResolverMode int32) {
+	w.connectionOwnerSearchMode.Store(int32(normalizeProcessSearchMode(connectionOwnerMode)))
+	w.neighborResolverSearchMode.Store(int32(normalizeProcessSearchMode(neighborResolverMode)))
+}
+
+func (w *platformInterfaceWrapper) ConnectionOwnerProcessSearchMode() adapter.ProcessSearchMode {
+	return adapter.ProcessSearchMode(w.connectionOwnerSearchMode.Load())
+}
+
+func (w *platformInterfaceWrapper) NeighborResolverProcessSearchMode() adapter.ProcessSearchMode {
+	return adapter.ProcessSearchMode(w.neighborResolverSearchMode.Load())
 }
 
 // setTunFailureReporter attaches the platform's tunnel-failure reporter. It is idempotent and
@@ -580,7 +615,7 @@ func (w *platformInterfaceWrapper) ReadWIFIState(ctx context.Context) adapter.WI
 }
 
 func (w *platformInterfaceWrapper) UsePlatformConnectionOwnerFinder() bool {
-	return true
+	return w.ConnectionOwnerProcessSearchMode() == adapter.ProcessSearchPlatform
 }
 
 func (w *platformInterfaceWrapper) FindConnectionOwner(request *adapter.FindConnectionOwnerRequest) (*adapter.ConnectionOwner, error) {
@@ -617,7 +652,7 @@ func (w *platformInterfaceWrapper) CancelNotification(identifier string, typeID 
 }
 
 func (w *platformInterfaceWrapper) UsePlatformNeighborResolver() bool {
-	return true
+	return w.NeighborResolverProcessSearchMode() == adapter.ProcessSearchPlatform
 }
 
 func (w *platformInterfaceWrapper) StartNeighborMonitor(listener adapter.NeighborUpdateListener) error {

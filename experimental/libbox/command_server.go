@@ -384,6 +384,24 @@ func (s *CommandServer) SetTunFailureGenerationReporter(reporter TunFailureGener
 	s.platformWrapper.setTunFailureGenerationReporter(reporter)
 }
 
+// SetPlatformProcessSearchCapability declares the process-information sources this platform can
+// actually serve for connection ownership and neighbor resolution.
+//
+// [connectionOwnerMode] and [neighborResolverMode] are one of PlatformProcessSearchPlatform,
+// PlatformProcessSearchNativeFallback or PlatformProcessSearchUnsupported. Call it once on the
+// server returned by NewCommandServer and before the first start/apply. The declaration belongs to
+// the server: a configuration reload or rule-set update keeps it, while a replacement server must
+// declare again.
+//
+// A bound client must call this explicitly. The generated Swift/Kotlin proxy only exposes the
+// required PlatformInterface members, so a conformance added to the platform object cannot be seen
+// through the PlatformInterface value. A client that never calls it keeps the historical behaviour
+// (the platform finder is claimed as available), which is also why old bindings keep working
+// unchanged. Go embedders can call it on their CommandServer as well.
+func (s *CommandServer) SetPlatformProcessSearchCapability(connectionOwnerMode int32, neighborResolverMode int32) {
+	s.platformWrapper.setPlatformProcessSearchCapability(connectionOwnerMode, neighborResolverMode)
+}
+
 // CurrentTunnelGeneration returns the number of the tunnel generation libbox last published.
 //
 // The platform calls it after an apply that reopened the TUN and keeps the result as the only
