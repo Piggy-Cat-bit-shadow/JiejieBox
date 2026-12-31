@@ -1,12 +1,16 @@
 # 基线（Baseline）
 
+## v0.1.71 发布身份（2026-12-31）
+
+`v0.1.71` 正式发布于 2026-12-31T11:48:09Z，Release ID `505294798`。tag 对象 `a4e5ee2d6ab7acbbe163b0a63469187382866bd3` → `f434ca5fcc64a8498d889cedbd27cb9706102d91`。发布清单 `release/source-lock.json` blob `3801b74d5871d3faf3e02c858df7e03f954d2d2a`（release_version `0.1.71`）；主仓自 `v0.1.70` 可达新增 690 个提交，第一父链 368，合并 2；三个客户端 pin 均变化。这是发布身份与增量覆盖目标，不代表完整模块重审或全量验收。见 [版本页](releases/v0.1.71.md) · [发布事实](modules/ci-release.md) · [发布交接](../docs/releases/RELEASE-0.1.71-HANDOFF.md) · [子仓库](modules/child-repositories.md)。
+
 ## v0.1.70 发布身份（2026-12-26）
 
 `v0.1.70` 正式发布于 2026-12-26T10:50:49Z。tag 对象 `a418ad9407f3664b84e26579b10508651565a309` → `0c4deb5a138c780146108c062b4039da3b068372`。发布锁 `f37e00c722cdb367463534ee914c31af09081a7a`，主仓 30 个提交，Apple 1 个，Android 3 个。见 [版本页](releases/v0.1.70.md) · [发布事实](modules/ci-release.md) · [子仓库](modules/child-repositories.md)。
 
-### 当前工作树消费快照（2026-12-27，非发布）
+### 发布前工作树消费快照（2026-12-27，历史）
 
-以下记录当前 `release/source-lock.json` 中相对 v0.1.69/v0.1.70 已前进的 Go pins，以及本pin候选对 `clients/desktop` 的非发布消费更新；用于避免模块表把历史发布 pin 当成当前消费，不表示 v0.1.71 已发布或完整验收。其他模块与 clients 仍以当前 source-lock 及下方历史表为准。
+以下记录当前 `release/source-lock.json` 中相对 v0.1.69/v0.1.70 已前进的 Go pins，以及本pin候选对 `clients/desktop` 的非发布消费更新；用于避免模块表把历史发布 pin 当成当前消费；这是发布前的历史快照，不代表完整验收。v0.1.71 已于 2026-12-31 正式发布，最终发布 pin 以本页顶部发布身份和 v0.1.71 tag 树为准。其他模块与 clients 仍以当前 source-lock 及下方历史表为准。
 
 | 模块 | 当前 pin（非发布 tag 锁） | 当前消费说明 |
 |---|---|---|

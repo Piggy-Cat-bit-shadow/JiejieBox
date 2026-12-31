@@ -1,15 +1,21 @@
-## 开发入口（Development entry, 2026-12-26）
+## 开发入口（Development entry, 2026-12-31）
 
 这是 fork 的知识库入口。**先区分以下五项**：读任何结论前，先确认它属于哪一档；混用这四档是本知识库
 历史上最主要的错误来源。
 
 | 身份 | 当前值 | 说明 |
 | --- | --- | --- |
-| **公开版**（public release） | `v0.1.70`（2026-12-26） | 2026-12-26T10:50:49Z 公开，11 项附件。[版本页](releases/v0.1.70.md) · [发布事实与下游状态](modules/ci-release.md) |
-| **当前验收目标（快照）** | `v0.1.70` · `0c4deb5a138c780146108c062b4039da3b068372` | [采样与诊断机制](modules/power-report-diagnostics-0170.md) · [内存回收策略](modules/memory-reclaim-closed-loop-0169.md) · [基线](BASELINE.md) |
-| **知识分支的校准快照（不是最新发布）** | 本知识分支的模块级校准基于公开 `v0.1.66` 树 **`1d02244078`**；Apple `aaa52c0f6103…`、Android `3bf73ae12466…`、Desktop `15ba7327a661…`、nested dashboard `1822cfc4f591…`、Cronet root/all `86ab484d435f`、sing-quic `e70ba9003b00` | 这一档是历史固定树，不是最新发布或未来 `testing` tip；v0.1.70 的发布事实已补，但没有据此重做全部模块级校准。逐条 pin 与当前消费以 [BASELINE](BASELINE.md) / `release/source-lock.json` 为准。 |
+| **公开版**（public release） | `v0.1.71`（2026-12-31） | 2026-12-31T11:48:09Z 公开，11 项附件。[版本页](releases/v0.1.71.md) · [发布事实与下游状态](modules/ci-release.md) |
+| **当前验收目标（快照）** | `v0.1.71` · `f434ca5fcc64a8498d889cedbd27cb9706102d91` | [版本页](releases/v0.1.71.md) · [发布事实与下游状态](modules/ci-release.md) · [基线](BASELINE.md) |
+| **知识分支的校准快照（不是最新发布）** | 本知识分支的模块级校准基于公开 `v0.1.66` 树 **`1d02244078`**；Apple `aaa52c0f6103…`、Android `3bf73ae12466…`、Desktop `15ba7327a661…`、nested dashboard `1822cfc4f591…`、Cronet root/all `86ab484d435f`、sing-quic `e70ba9003b00` | 这一档是历史固定树，不是最新发布或未来 `testing` tip；v0.1.71 的发布事实与增量覆盖已补，但没有据此重做全部模块级校准。逐条 pin 与当前消费以 [BASELINE](BASELINE.md) / `release/source-lock.json` 为准。 |
 | **v0.1.66 核验范围（历史快照）** | 五项内核判据（U10 / F12·F10 / H3-08 / R1-02 / F01）经独立复核通过；Android 双 ABI 装配与消费入口经定向复审通过 | 这是 v0.1.66 的已审核范围，不自动外推到后续版本；范围之外一律按未验处理，见下 |
 | **生产基线**（production baseline：模块校准的历史点） | `0.1.45` 源码目标 `3032ca5199dbd151be0b2cd006fba191b87cc1e8`；`v0.1.47`–`v0.1.59` 的模块级校准（2026-12-02 窗口） | 归档性质，见本节之后的各历史窗口 |
+
+### v0.1.71 正式发布专题（2026-12-31）
+
+`v0.1.71` 的 annotated tag `a4e5ee2d6ab7acbbe163b0a63469187382866bd3` 剥离到 **`f434ca5fcc64a8498d889cedbd27cb9706102d91`**；Release ID `505294798`，2026-12-31T11:48:09Z 公开、11 项附件。版本页记录 DNS/路由/HTTP/隧道生命周期、M16/M05 边界、Android C/V2 与 Apple pin 的增量；[发布事实](modules/ci-release.md)和[交接](../docs/releases/RELEASE-0.1.71-HANDOFF.md)列出公开对象、完整附件摘要及 TestFlight/Satelite 收口。Satelite 原 `v0.1.71` 失败 tag 保留，恢复发布为 `v0.1.71-r1`（ID `505352932`）；TestFlight build `202612311150` 上传 iOS/macOS 成功，ASC `not-checked`。
+
+**明确未验：** M16 `-race` 压测 RSS 异常与长期运行、M05 突发失败后的清理恢复没有通过结论；Android 只有 debug/JVM，真实设备/instrumentation/发布签名未验，selector proof 证据未写回/采纳、仓库记录仍 stale；Apple 真机/原生 gate、实际 macOS 发布签名/公证、TestFlight 处理/测试组可用性未确认。不得外推为完整 27 项/DBG 或全量兼容验收。
 
 ### v0.1.70 正式发布专题（2026-12-26）
 

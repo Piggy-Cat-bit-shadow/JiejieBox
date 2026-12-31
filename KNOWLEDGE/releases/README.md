@@ -108,6 +108,7 @@ NOT-A-RELEASE 不是本仓发布（例如继承来的上游 tag）
 | `0.1.68` | `v0.1.68` | `d684aa66b436` | 2026-12-25T04:33:15Z | `0.1.67` | `ci-release.md` §v0.1.68 | [v0.1.68.md](v0.1.68.md) `PARTIAL` |
 | `0.1.69` | `v0.1.69` | `959b88c72ecb` | 2026-12-26T01:16:19Z | `0.1.68` | `ci-release.md` §v0.1.69 | [v0.1.69.md](v0.1.69.md) `FILLED` |
 | `0.1.70` | `v0.1.70` | `0c4deb5a138c` | 2026-12-26T10:50:49Z | `0.1.69` | `ci-release.md` §v0.1.70 | [v0.1.70.md](v0.1.70.md) `PARTIAL` |
+| `0.1.71` | `v0.1.71` | `f434ca5fcc64` | 2026-12-31T11:48:09Z | `0.1.70` | `ci-release.md` §v0.1.71 | [v0.1.71.md](v0.1.71.md) `FILLED` |
 
 生成方式（可复跑）：`gh api --paginate "repos/Piggy-Cat-bit-shadow/JiejieBox/releases?per_page=100"` 取公开发布，
 `git tag --list 'v0.1*'` 取本地 tag，`git rev-parse '<tag>^{}'` 取剥离提交，`git ls-remote --tags origin`
@@ -159,7 +160,7 @@ NOT-A-RELEASE 不是本仓发布（例如继承来的上游 tag）
 | 首个正式发布 | **`v0.1`**（Release 标题 `v0.1.0`，tag 名是 `v0.1`），发布于 `2026-09-30T09:05:24Z`，tag 对象 `acad4fb3cbf2` → 提交 `62d8b7a7d2a022091c516d649bbec5f878341b13`（`release: v0.1`） | `gh api repos/.../releases`；`git cat-file -t v0.1` = `tag`；`git rev-parse 'v0.1^{}'` |
 | 首版的上游对应线 | 与 `upstream/testing` 的最近共同祖先是 `4537a1ac0`（2026-09-25）；首版可达历史中有 839 个提交不在任何 `upstream` ref 的可达历史内——这只说明「含大量上游不可达提交」，**不能**据此判断作者归属（见 `BASELINE.md` §provenance） | `git merge-base 'v0.1^{}' upstream/testing`；`git rev-list --count 'v0.1^{}' --not --remotes=upstream` |
 | 早于首版能查到什么 | 只有继承来的上游 tag `v0.1.0`（2022-08-12，作者 `世界`，**不是产品线祖先**）。本仓没有早于 `v0.1` 的发布对象 | 见 §3 表第一行 |
-| 末版（截至 2026-12-26） | `v0.1.70` → `0c4deb5a138c780146108c062b4039da3b068372`，`2026-12-26T10:50:49Z` | 同索引表末行，下游状态见[发布事实](../modules/ci-release.md) |
+| 末版（截至 2026-12-31） | `v0.1.71` → `f434ca5fcc64a8498d889cedbd27cb9706102d91`，`2026-12-31T11:48:09Z` | 同索引表末行，下游状态见[发布事实](../modules/ci-release.md) |
 | 可以回查多早的代码差异 | 从 `v0.1` 起，每一对相邻正式发布都能算 `git diff`；但**证据强度随版本递减**：`0.1.47` 起有 §43.3 发布事实块，`0.1.40` 起有 `docs/releases/*-HANDOFF.md`，更早的版本只有 tag 与公告 | `git ls-files docs/releases/`；`git grep -n '^## v0\.1\.' -- KNOWLEDGE/modules/ci-release.md` |
 
 ---
@@ -168,12 +169,12 @@ NOT-A-RELEASE 不是本仓发布（例如继承来的上游 tag）
 
 | 项 | 当前值 |
 |---|---|
-| `FILLED` | 按第 2 节状态列统计，55 页 |
+| `FILLED` | 按第 2 节状态列统计，56 页 |
 | `PARTIAL` | [v0.1.28](v0.1.28.md)、[v0.1.30](v0.1.30.md)、[v0.1.68](v0.1.68.md)、[v0.1.70](v0.1.70.md) 共 4 页，缺口见各版记录 |
 | `GAP` | 5 个号：`0.1.1`、`0.1.2`、`0.1.29`、`0.1.38`、`0.1.41` |
 | `NOT-A-RELEASE` | `v0.1.0`（上游 tag） |
 
-截至 `v0.1.70`，本表 **59 个正式发布全部有版本页**（55 FILLED、4 PARTIAL）。发布交接按 [docs/releases](../../docs/releases/) 中实际文件核对。
+截至 `v0.1.71`，本表 **60 个正式发布全部有版本页**（56 FILLED、4 PARTIAL）。发布交接按 [docs/releases](../../docs/releases/) 中实际文件核对。
 
 回填顺序、方法与验收条件见 [`REFRESH.md`](../REFRESH.md) §28A 与 [`TEMPLATE.md`](TEMPLATE.md)。
 
@@ -286,8 +287,9 @@ NOT-A-RELEASE 不是本仓发布（例如继承来的上游 tag）
 | [0.1.68](v0.1.68.md) | SOCKS5 UDP 关联固定各级上游成员，订阅部分失败后重试，iOS 回收水位调整，普通桌面与服务端增加按活动触发的空闲整理。 |
 | [0.1.69](v0.1.69.md) | NE ordinary 26MiB评估线与实测触发授权、Armed DNS/TUN明确空闲回收，PowerReport加性诊断与预算/残稿/默认变化；详见版本页 §3–§4。 |
 | [0.1.70](v0.1.70.md) | Apple Libbox 启用堆采样，iOS 常规压力检查退避，Power Report 增加异常前历史和缺口记录。 |
+| [0.1.71](v0.1.71.md) | 收紧 DNS/路由/HTTP/隧道生命周期，补齐资源回收边界，并完成 Android C/V2 绑定与文档收口。 |
 
-共 **53** 个版本有这条记录。
+共 **54** 个版本有这条记录。
 <!-- silent-index:end -->
 
 ## 6. 维护约定
