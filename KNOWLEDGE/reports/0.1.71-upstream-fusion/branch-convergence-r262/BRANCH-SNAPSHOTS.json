@@ -1,0 +1,190 @@
+{
+  "schema": "main-receipt-convergence-r262/v1",
+  "status": "MERGE_CANDIDATE_LOCAL_ONLY__NOT_PUSHED__SNAPSHOTS_NOT_CURRENT_AUTHORITY",
+  "frozen_testing_parent": "b7db91186f0ffdffc2bd6d6666e324bd1ae5bea7",
+  "primary_receipt_tip": "v171/r44-integration",
+  "receipt_branches": [
+    {
+      "branch": "v171/r44-integration",
+      "tip": "79d5249ed01fce1e62d2c43b6a3e6b569f53b104",
+      "unique_nonmerge_commits": 284,
+      "files": [
+        {
+          "original_path": "KNOWLEDGE/reports/0.1.71-upstream-fusion/EXECUTION-LEDGER.md",
+          "snapshot_relative": "EXECUTION-LEDGER.md",
+          "bytes": 695155,
+          "sha256": "b66d15eb805f47d2bce05a5c059960b3e2eae86cebd6716a7001261df8eba220"
+        },
+        {
+          "original_path": "KNOWLEDGE/reports/0.1.71-upstream-fusion/registers/historical-audit-adjudications.jsonl",
+          "snapshot_relative": "registers/historical-audit-adjudications.jsonl",
+          "bytes": 443449,
+          "sha256": "b2dc20943fbf1e77cde335d7b6918256b0f763bbb231b4125f372e46448a7cd8"
+        },
+        {
+          "original_path": "KNOWLEDGE/reports/0.1.71-upstream-fusion/registers/historical-debt.tsv",
+          "snapshot_relative": "registers/historical-debt.tsv",
+          "bytes": 252027,
+          "sha256": "322b32effe716bef0ac83c84a586559c8f9b1d13e5a379f49841efc6400e893a"
+        },
+        {
+          "original_path": "KNOWLEDGE/reports/0.1.71-upstream-fusion/registers/retirement-candidates.tsv",
+          "snapshot_relative": "registers/retirement-candidates.tsv",
+          "bytes": 154752,
+          "sha256": "742705fc3f0eacf2188c454fa4ed325051b22300ca21171087dc94b145279e0d"
+        },
+        {
+          "original_path": "KNOWLEDGE/reports/0.1.71-upstream-fusion/registers/upstream-events.tsv",
+          "snapshot_relative": "registers/upstream-events.tsv",
+          "bytes": 916995,
+          "sha256": "4c3eca45cb870b25944e3ee25476da14a83e4ceda01508a301b99fd042561717"
+        }
+      ]
+    },
+    {
+      "branch": "v171/r42-integration",
+      "tip": "e14f6f1f2bffe0cec762b7786a1d59d3d389c3ea",
+      "unique_nonmerge_commits": 11,
+      "files": [
+        {
+          "original_path": "KNOWLEDGE/reports/0.1.71-upstream-fusion/EXECUTION-LEDGER.md",
+          "snapshot_relative": "EXECUTION-LEDGER.md",
+          "bytes": 197054,
+          "sha256": "9d04ef0ea4c6dec39f791088283531ce1c0808e2132f3bc8fcf846a86e02fead"
+        }
+      ]
+    },
+    {
+      "branch": "v171/r41-integration",
+      "tip": "22a41c1135f6a987430bce952299cc00e1c705d2",
+      "unique_nonmerge_commits": 9,
+      "files": [
+        {
+          "original_path": "KNOWLEDGE/reports/0.1.71-upstream-fusion/EXECUTION-LEDGER.md",
+          "snapshot_relative": "EXECUTION-LEDGER.md",
+          "bytes": 190566,
+          "sha256": "e3c41e6347c23558b3407d102a4a76ebabe689c1a88ed32b91249904d884e0fe"
+        }
+      ]
+    },
+    {
+      "branch": "v171/r40-integration",
+      "tip": "645b087b1f6b39b54608cbb90a8d2896d01c4170",
+      "unique_nonmerge_commits": 8,
+      "files": [
+        {
+          "original_path": "KNOWLEDGE/reports/0.1.71-upstream-fusion/EXECUTION-LEDGER.md",
+          "snapshot_relative": "EXECUTION-LEDGER.md",
+          "bytes": 189050,
+          "sha256": "b93cb6393d2d89caf3b30c25fd9f4b6ecd69e1a7280685149b431887d488b489"
+        }
+      ]
+    },
+    {
+      "branch": "v171/r37-integration",
+      "tip": "a5de4643fca4fcd0c7a4c7b5a98063d344037f40",
+      "unique_nonmerge_commits": 5,
+      "files": [
+        {
+          "original_path": "KNOWLEDGE/reports/0.1.71-upstream-fusion/EXECUTION-LEDGER.md",
+          "snapshot_relative": "EXECUTION-LEDGER.md",
+          "bytes": 181976,
+          "sha256": "439c12584c166a853726dc0c6b43abd3a07ef075a29cbdd2b6c0a547201c9f2f"
+        }
+      ]
+    },
+    {
+      "branch": "v171/integration",
+      "tip": "43a699e7a67816a98bfda10b3bd55baf6fc9057f",
+      "unique_nonmerge_commits": 1,
+      "files": [
+        {
+          "original_path": "KNOWLEDGE/reports/0.1.71-upstream-fusion/EXECUTION-LEDGER.md",
+          "snapshot_relative": "EXECUTION-LEDGER.md",
+          "bytes": 175305,
+          "sha256": "b9d8030c9bf577e6540efeecbbde1f250c958eeb34162fdd7bad734476077f8d"
+        }
+      ]
+    },
+    {
+      "branch": "v171/m15-xnet-root-consume",
+      "tip": "53bca6787494b10e7bc2f863ff6122af03363615",
+      "unique_nonmerge_commits": 183,
+      "files": [
+        {
+          "original_path": "KNOWLEDGE/reports/0.1.71-upstream-fusion/EXECUTION-LEDGER.md",
+          "snapshot_relative": "EXECUTION-LEDGER.md",
+          "bytes": 443527,
+          "sha256": "81bd60790334b71ee23b20a788845be7a090144bdeecb86c9a01f2106f8160fc"
+        },
+        {
+          "original_path": "KNOWLEDGE/reports/0.1.71-upstream-fusion/registers/historical-audit-adjudications.jsonl",
+          "snapshot_relative": "registers/historical-audit-adjudications.jsonl",
+          "bytes": 220105,
+          "sha256": "66242735980232f1526632f2c2599ae4d8e82082d5861645585d087bab42cd46"
+        },
+        {
+          "original_path": "KNOWLEDGE/reports/0.1.71-upstream-fusion/registers/historical-debt.tsv",
+          "snapshot_relative": "registers/historical-debt.tsv",
+          "bytes": 252027,
+          "sha256": "322b32effe716bef0ac83c84a586559c8f9b1d13e5a379f49841efc6400e893a"
+        },
+        {
+          "original_path": "KNOWLEDGE/reports/0.1.71-upstream-fusion/registers/retirement-candidates.tsv",
+          "snapshot_relative": "registers/retirement-candidates.tsv",
+          "bytes": 154752,
+          "sha256": "742705fc3f0eacf2188c454fa4ed325051b22300ca21171087dc94b145279e0d"
+        },
+        {
+          "original_path": "KNOWLEDGE/reports/0.1.71-upstream-fusion/registers/upstream-events.tsv",
+          "snapshot_relative": "registers/upstream-events.tsv",
+          "bytes": 906139,
+          "sha256": "385f48cb9fd4765a882d4fbb9f2131ad5736fd59c180efaa02397678e3ee1502"
+        }
+      ]
+    }
+  ],
+  "canonical_active_reconciliation": [
+    {
+      "path": "KNOWLEDGE/reports/0.1.71-upstream-fusion/EXECUTION-LEDGER.md",
+      "selected_from": "v171/r44-integration@79d5249ed01fce1e62d2c43b6a3e6b569f53b104",
+      "bytes": 695155,
+      "sha256": "b66d15eb805f47d2bce05a5c059960b3e2eae86cebd6716a7001261df8eba220"
+    },
+    {
+      "path": "KNOWLEDGE/reports/0.1.71-upstream-fusion/registers/historical-audit-adjudications.jsonl",
+      "selected_from": "v171/r44-integration@79d5249ed01fce1e62d2c43b6a3e6b569f53b104",
+      "bytes": 443449,
+      "sha256": "b2dc20943fbf1e77cde335d7b6918256b0f763bbb231b4125f372e46448a7cd8"
+    },
+    {
+      "path": "KNOWLEDGE/reports/0.1.71-upstream-fusion/registers/historical-debt.tsv",
+      "selected_from": "v171/r44-integration@79d5249ed01fce1e62d2c43b6a3e6b569f53b104",
+      "bytes": 252027,
+      "sha256": "322b32effe716bef0ac83c84a586559c8f9b1d13e5a379f49841efc6400e893a"
+    },
+    {
+      "path": "KNOWLEDGE/reports/0.1.71-upstream-fusion/registers/upstream-events.tsv",
+      "selected_from": "v171/r44-integration@79d5249ed01fce1e62d2c43b6a3e6b569f53b104",
+      "bytes": 916916,
+      "sha256": "b535e10444f9cfc3c5a57f5d37fdc364704ad1934422d7ab96dd431fd6156efa",
+      "normalization": "active canonical copy had trailing spaces/tabs stripped for diff hygiene; exact r44 snapshot remains under snapshots/v171__r44-integration/registers/upstream-events.tsv",
+      "exact_source_snapshot_sha256": "4c3eca45cb870b25944e3ee25476da14a83e4ceda01508a301b99fd042561717",
+      "exact_source_snapshot_bytes": 916995
+    },
+    {
+      "path": "KNOWLEDGE/reports/0.1.71-upstream-fusion/registers/retirement-candidates.tsv",
+      "selected_from": "testing@b7db91186f0ffdffc2bd6d6666e324bd1ae5bea7",
+      "bytes": 75890,
+      "sha256": "009ac8623450d1eb287062abe46737bd7e3a982803987c47ebd9592e78c6fd84",
+      "reason": "newer last change 2026-12-31T01:20:55+08 vs r44 2026-12-29T18:02:05+08; 182 rows vs older180"
+    }
+  ],
+  "aliases": [
+    {
+      "name": "origin/v171/r44-retirement-fix",
+      "tip": "79d5249ed01fce1e62d2c43b6a3e6b569f53b104",
+      "same_object_as": "v171/r44-integration"
+    }
+  ]
+}
