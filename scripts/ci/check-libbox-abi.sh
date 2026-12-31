@@ -75,10 +75,12 @@ CONTRACT_CHECK="$script_dir/libbox-ffi-contract.py"
 VERIFIED_ANDROID_SHA="b117a0c08c0ac63dc249186c200c1b9f2f3ff290"
 # e16ed4ed is the v0.1.69 Apple pin on top of verified 3cd7d437. b6781677 is its v0.1.70
 # child: local subscriptions suspend in background, foreground cadence is ordinary3s/live1s,
-# and live demand is view-owned. It does not move Frameworks/Libbox, Sources/Libbox or
-# Package.swift; host policy tests cover the changed Swift sources. Real Apple SDK compile
-# and native lifecycle remain CI/device gates.
-VERIFIED_APPLE_SHA="b6781677cf1bbe6d03e5d3ad623b7a19f89e0159"
+# and live demand is view-owned. a9b1533777 joins post-cleanup main 4a945d9f (lifecycle fixes)
+# with that b6781677 released line (common ancestor 3cd7d437); the merge keeps both sides and
+# did not move Frameworks/Libbox, Sources/Libbox or Package.swift. Source review, Windows Swift
+# syntax parse and pure Foundation policy tests passed; real Apple SDK compile and native
+# lifecycle remain CI/device gates (not claimed by this allowlist update).
+VERIFIED_APPLE_SHA="a9b1533777c4ca11221e351ca6b1e37db3770fcf"
 
 client_root=""
 skip_client=0

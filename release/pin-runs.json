@@ -3292,7 +3292,7 @@
   "observed_tips": [
     {
       "repo": "Piggy-Cat-bit-shadow/sing",
-      "branch": "v171/b342-sing-atomic-write",
+      "branch": "dev",
       "tip": "e51548d08f7a6a46267974ea2eb8e3b573c1071f",
       "pin": "e51548d08f7a",
       "relation": "identical",
@@ -3302,7 +3302,7 @@
     },
     {
       "repo": "Piggy-Cat-bit-shadow/sing-tun",
-      "branch": "v171/b344-singtun-forward-loopback",
+      "branch": "dev",
       "tip": "43645edd2cf32b9ca6979f3850b6dbd313290c5e",
       "pin": "43645edd2cf3",
       "relation": "identical",
@@ -3423,22 +3423,22 @@
     {
       "repo": "Piggy-Cat-bit-shadow/sing-box-for-apple",
       "branch": "main",
-      "tip": "3cd7d43744cac3affe1aee56b28d920786535daa",
-      "pin": "b6781677cf1bbe6d03e5d3ad623b7a19f89e0159",
-      "relation": "ahead",
+      "tip": "a9b1533777c4ca11221e351ca6b1e37db3770fcf",
+      "pin": "a9b1533777c4ca11221e351ca6b1e37db3770fcf",
+      "relation": "identical",
       "policy": "update",
-      "observed_at": "2026-12-26",
+      "observed_at": "2026-12-31",
       "note": "2026-12-26 v0.1.70 candidate: Apple mem04/apple-consumer-fix b6781677 adds local subscription background suspension, foreground 3s/live1s cadence and view-owned live-demand lease on e16ed4ed. Host Swift policy tests pass; real Apple CI compile still required."
     },
     {
       "repo": "Piggy-Cat-bit-shadow/sing-box-for-android",
       "branch": "main",
-      "tip": "ed0a251201bb6b56ab90c76e33f68118433d8071",
+      "tip": "fba3bfd8bd9a6d282cba64f1faaec527ec63c177",
       "pin": "b117a0c08c0ac63dc249186c200c1b9f2f3ff290",
       "relation": "ahead",
       "policy": "update",
-      "observed_at": "2026-12-29",
-      "note": "2026-12-26 v0.1.70 repaired candidate: dual-ABI producers at kernel fbcaa819efb4 (ARM64 run51925178913 attempt1; x86_64 run51925183790 attempt1) bound through real artifacts; lock-only client ed0a251201bb pushed to main on version bump commit 4f4113eb1286 (0.1.70/758). selector_proof stale pending the real binding workflow. 2026-12-29 B345 pin consumption candidate on branch v171/b345-android-binder-pin-r3: existing observation refreshed to pin b117a0c08c0ac63dc249186c200c1b9f2f3ff290 (fork b345/android-binder-auto-redirect, child of prerequisite 871a2a23780e which is child of ed0a251201bb6b56ab90c76e33f68118433d8071). Tracked fork main tip remains ed0a251201bb6b56ab90c76e33f68118433d8071; relation ahead. This metadata update does not change historical evidence or claim fresh AAR production: source integration and JVM helper tests only; full Android Gradle/instrumentation/AAR provenance and selector proof remain open/stale. No Release."
+      "observed_at": "2026-12-31",
+      "note": "2026-12-26 v0.1.70 repaired candidate: dual-ABI producers at kernel fbcaa819efb4 (ARM64 run51925178913 attempt1; x86_64 run51925183790 attempt1) bound through real artifacts; lock-only client ed0a251201bb pushed to main on version bump commit 4f4113eb1286 (0.1.70/758). selector_proof stale pending the real binding workflow. 2026-12-29 B345 pin consumption candidate on branch v171/b345-android-binder-pin-r3: existing observation refreshed to pin b117a0c08c0ac63dc249186c200c1b9f2f3ff290 (fork b345/android-binder-auto-redirect, child of prerequisite 871a2a23780e which is child of ed0a251201bb6b56ab90c76e33f68118433d8071). Tracked fork main tip remains ed0a251201bb6b56ab90c76e33f68118433d8071; relation ahead. This metadata update does not change historical evidence or claim fresh AAR production: source integration and JVM helper tests only; full Android Gradle/instrumentation/AAR provenance and selector proof remain open/stale. No Release. 2026-12-31 post-cleanup: actual remote main observed at fba3bfd8bd9a6d282cba64f1faaec527ec63c177 (ahead of still-bound b117); pin stays b117 for P2 official production/binding; observed_at refreshed; historical notes retained."
     },
     {
       "repo": "Piggy-Cat-bit-shadow/sing-box-for-desktop",
