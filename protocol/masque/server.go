@@ -45,6 +45,8 @@ var (
 	_ tun.UserHandler                     = (*ServerEndpoint)(nil)
 )
 
+const masqueServerUDPNatPacketQueueCapacity = 512
+
 type ServerEndpoint struct {
 	endpointBase
 	ctx        context.Context
@@ -213,6 +215,7 @@ func NewServerEndpoint(ctx context.Context, router adapter.Router, logger log.Co
 		ConnectionHandler: (*serverConnectionHandler)(serverEndpoint),
 	})
 	serverEndpoint.deviceOptions = newDeviceOptions(ctx, logger, serverEndpoint, options.MASQUEEndpointOptions, time.Duration(options.UDPTimeout), options.Address)
+	serverEndpoint.deviceOptions.UDPNatPacketQueueCapacity = masqueServerUDPNatPacketQueueCapacity
 	serverEndpoint.deviceOptions.Route = server.RouteOutbound
 	return serverEndpoint, nil
 }
