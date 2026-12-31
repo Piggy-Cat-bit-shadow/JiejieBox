@@ -32,7 +32,7 @@ on:
       warmup:
         description: Warmup NSError calls per version
         required: false
-        default: '2000'
+        default: '30000'
         type: string
       iterations:
         description: Measured NSError calls per version (must be divisible by batches)

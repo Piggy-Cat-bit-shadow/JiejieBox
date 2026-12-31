@@ -32,7 +32,7 @@ let deinitToleranceDivisor = 1000
 
 let arguments = CommandLine.arguments
 let label = arguments.count > 1 ? arguments[1] : "unlabeled"
-let warmupCalls = arguments.count > 2 ? (Int(arguments[2]) ?? 2000) : 2000
+let warmupCalls = arguments.count > 2 ? (Int(arguments[2]) ?? 30000) : 30000
 let measuredCalls = arguments.count > 3 ? (Int(arguments[3]) ?? 20000) : 20000
 let batchCount = arguments.count > 4 ? (Int(arguments[4]) ?? 20) : 20
 

@@ -51,9 +51,9 @@ The same Swift harness and same generated fixture are used for both versions:
 4. The synchronous callback's release control path (`_Input.deinit` →
    `ffi_*_callback_release`, generated method `-1`) is exercised by every call;
    this fixture does not generate the async-only `-2` cancel path.
-5. Lifetime (the discriminating part): warm up, then make 20,000 NSError calls
-   inside **one** explicit outer `autoreleasepool` (so beta7 cannot be masked by
-   a probe-owned pool). After every 1,000 calls print raw
+5. Lifetime (the discriminating part): warm up 30,000 calls, then make 20,000
+   NSError calls inside **one** explicit outer `autoreleasepool` (so beta7 cannot
+   be masked by a probe-owned pool). After every 1,000 calls print raw
    `malloc_zone_statistics(malloc_default_zone())` `blocks_in_use` /
    `size_in_use`, the `TrackedBox` deinit delta and the missing-deinit count.
 
@@ -65,10 +65,15 @@ The same Swift harness and same generated fixture are used for both versions:
 | malloc blocks | least-squares slope over post-warmup samples `<= 0.05` blocks/call | slope `> 0` |
 | malloc size | slope `<= 16` bytes/call | slope `> 0` |
 
-The slope thresholds are deliberately far above expected beta8 noise (which
-should be ~0) and far below the beta7 baseline's per-call retained objects. They
-are **initial, unvalidated-on-Darwin** values chosen without a local Mac run;
-raw samples are always printed so thresholds can be re-derived from evidence.
+The first Darwin calibration run (warmup 2,000) showed beta8 deinitialized
+all 20,000 measured boxes while `malloc_zone_statistics` still followed a
+rising-and-resetting allocator/pool cache (blocks 7,097→45,707 by batch 18,
+then 8,201 by batch 20; warmup start 5,097). That short-window slope therefore
+measured cache growth, not retained objects. The default warmup is 30,000 so the
+same unrelaxed slope thresholds (0.05 blocks/call, 16 B/call) are measured after
+the cache has seen a full cycle; beta7 keeps all 20,000 objects live throughout
+and must still show positive growth. Raw samples are always printed and any
+threshold change must be justified from them, not from making a red run green.
 `FFI_DARWIN_WARMUP`, `FFI_DARWIN_ITERATIONS` and `FFI_DARWIN_BATCHES` override the
 defaults (also exposed as workflow_dispatch inputs).
 

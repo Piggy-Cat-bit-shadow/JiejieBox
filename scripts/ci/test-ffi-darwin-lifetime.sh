@@ -31,7 +31,7 @@
 #
 # Environment overrides:
 #   FFI_DARWIN_OUT         artifact/log dir (default <repo>/build/ffi-darwin-lifetime)
-#   FFI_DARWIN_WARMUP      warmup NSError calls (default 2000)
+#   FFI_DARWIN_WARMUP      warmup NSError calls (default 30000)
 #   FFI_DARWIN_ITERATIONS  measured NSError calls (default 20000)
 #   FFI_DARWIN_BATCHES     measured batches/samples (default 20)
 set -euo pipefail
@@ -39,7 +39,7 @@ set -euo pipefail
 ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd)"
 FIXTURE="$ROOT/scripts/ci/testdata/ffi-darwin-lifetime"
 OUT="${FFI_DARWIN_OUT:-$ROOT/build/ffi-darwin-lifetime}"
-WARMUP="${FFI_DARWIN_WARMUP:-2000}"
+WARMUP="${FFI_DARWIN_WARMUP:-30000}"
 ITERATIONS="${FFI_DARWIN_ITERATIONS:-20000}"
 BATCHES="${FFI_DARWIN_BATCHES:-20}"
 
