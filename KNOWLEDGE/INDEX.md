@@ -1,5 +1,13 @@
 # 知识索引：按任务查找文档（Knowledge index — route first, read narrowly）
 
+## 2027-01-01 iOS/macOS R3：平台能力误报与同步 FFI 生命周期（v0.1.72 候选）
+
+| 你想查 | 入口 |
+| --- | --- |
+| R1/R2/R3 数据口径、14,764/14,862 栈复算、四类 bridging 对象与真机边界 | [iOS/macOS 进程能力与 FFI 生命周期专题](reports/2027-01-01-ios-memory-ffi.md) |
+| 三态能力声明、Router reached truth、Apple 接线/overlay 锚点与官方 beta.8 pin | [libbox 平台契约 2027-01-01 节](modules/libbox-platform-contract.md) |
+| 环境阻塞与未验范围 | 专题“验证、反例与剩余边界”；真实 iPhone 长期/签名发布不是 Windows 或跨编译证据 |
+
 ## 2026-12-26 v0.1.70 正式发布入口（`0c4deb5a138c`）
 
 - [本版变化与跨仓核验](releases/v0.1.70.md) · [发布事实与下游状态](modules/ci-release.md) · [版本索引](releases/README.md)

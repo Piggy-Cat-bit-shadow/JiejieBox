@@ -1,5 +1,16 @@
 # libbox 与平台契约（libbox and the platform contract）
 
+
+## 2027-01-01 iOS/macOS R3 平台进程查询与同步 FFI 生命周期（v0.1.72 候选）
+
+- **能力声明不能把不可用实现当可用。** 可选 `adapter.PlatformProcessSearchCapability` 以 `Platform` / `NativeFallback` / `Unsupported` 三态分别声明 connection-owner 与 neighbor resolver；未实现该可选接口的旧 embedder/旧绑定默认保持历史 `Platform`。`CommandServer.SetPlatformProcessSearchCapability(ownerMode, neighborMode int32)` 是 additive API，并暴露三个 int32 常量；客户端在新建 CommandServer 后、首次 start/apply 前声明，reload 保留、重建 server 重新声明。接收端必须先按完整 int32 验证模式值，再收窄到内部枚举，不能让 257/258 这类值被 uint8 截断为合法模式。
+- **普通非越狱 iOS/tvOS 不安装也不调用进程查询。** owner 与 neighbor 均为 `Unsupported`：不装平台 finder、不构造 Darwin native fallback/searcher、不逐流抛 `Not implemented`。macOS System Extension 与越狱 iOS 的真实 platform owner 保留；普通 macOS App Extension 声明 owner `NativeFallback`（Darwin native searcher 是源码存在的合法回退，沙盒是否允许实际查询仍需该环境验证）；普通 macOS 的邻居 native resolver 也保留，非 SystemExtension 的 Swift 空成功 monitor 不再被宣称可用。
+- **缺失派生物不能证明规则不适用。** 本地流若实际走到进程需求而 `ProcessInfo` 缺失，`processTruthFor` 直接按 `reached` 的 path/package 位返回 unknown，该 truth 是该 flow 的不可变值，不在之后重读 live need。`NeedFindProcess` 只对未到达进程规则（`reached==none`）作全局保守门；这关闭了远程 rule-set 发布后、回调更新 level 前的 fail-open 窗口，也关闭移除规则后 in-flight truth 翻成 proven 的窗口。无进程需求的本地 bypass、支持平台、旧 legacy 与明确失败/取消/关闭语义保留；不支持平台即使有进程需求也不转而构造 platform/native 查询。
+- **NeighborResolver 空成功同族修复。** Apple 普通模式的 wrapper 以前返回成功但其 Swift monitor 是空操作；现在声明真实的 `Unsupported` 或 `NativeFallback`，native fallback 随 scope Close，platform Start/Close 配对并有回归。NetworkInterfaces/WiFi/Notification 的真实实现或正常暂态，以及 Shell/Bridge/AutoRedirect 的正确 guarded 负控经审计排除，不扩大为通用平台框架重构。
+- **Apple 接线顺序。** `ExtensionProvider.startTunnel` 在 `newCommandServer` 成功、reporter 注册之后和首次 `startTunnel0()` 前声明模式。setter 必须放在 reporter 注册之后，以保持父仓 `apply-apple-packet-flow-memory-overlay.py` 的连续锚点；先前把它放在 `newCommandServer do/catch` 与 reporter 注释之间的候选会让 overlay 拒绝，已由仅移动代码的后续 commit 修正。
+- **同步 FFI 调用边界。** 消费官方 `sing-ffi v0.1.0-beta.8`（tag commit `e06048cbc71d865d811db1454bdba4ffa9aecb69`）：两份同步 `_dispatch` 模板把 -1/-2 控制调用、callback invoke、`catch` 的 `response.fail(error)` 与返回字节向 C malloc buffer 的完整复制都包入局部 `autoreleasepool`；pool 内无 await，异步任务体与公开签名/返回所有权不变。beta.8 还含 target-specific bindings 变更，因此必须核 Apple 多 target 与 Android main/legacy 产物，不把它当作仅加 pool 的零风险升级。生成 SwiftPM Libbox 只通过 `cmd/internal/build_libbox`/锁定 tool，不手改生成 `Bindings.swift`。
+- **验证边界。** Go route 全量、定向对抗/回归、libbox setter/非法 int32、vet、跨编译与 Linux/WSL ABI dry-run合同均已通过；Windows Swift parse/typecheck-shim 与 stub运行只能证明语法/类型/语义，不证明 Darwin ObjC drain 或 malloc slope。真实 iPhone 长期对照、普通 macOS App Extension/System Extension 沙箱与最终签名/发布处理必须由相应用例/环境单独签收；不能把源码修复、跨编译或 Windows no-op pool harness 写成真机 PASS。详细数据、脱敏反例与发布边界见 [2027-01-01 iOS/macOS 专项报告](../reports/2027-01-01-ios-memory-ffi.md)。
+
 ## v0.1.70 Apple 启动策略与诊断
 
 Apple Libbox 默认 `memprofilerate=524288,adaptivestackstart=0`。Power Report 开关与运行时堆采样分开。见[实际启动探针和诊断机制](power-report-diagnostics-0170.md)。
