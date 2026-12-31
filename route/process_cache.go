@@ -255,10 +255,12 @@ func (r *Router) isLocalSource(source netip.Addr) bool {
 			return true
 		}
 	}
-	for _, netInterface := range r.network.InterfaceFinder().Interfaces() {
-		for _, prefix := range netInterface.Addresses {
-			if prefix.Addr() == source {
-				return true
+	if r.network != nil {
+		for _, netInterface := range r.network.InterfaceFinder().Interfaces() {
+			for _, prefix := range netInterface.Addresses {
+				if prefix.Addr() == source {
+					return true
+				}
 			}
 		}
 	}

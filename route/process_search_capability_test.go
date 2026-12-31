@@ -465,3 +465,23 @@ func TestNoProcessNeedDoesNotSelectASearcher(t *testing.T) {
 	require.Zero(t, platform.findConnectionCalls.Load())
 	require.Zero(t, nativeCalls.Load())
 }
+
+func TestProcessTruthForWithoutNetworkManagerDoesNotPanic(t *testing.T) {
+	// A Router parsed without a NetworkManager has no interface list to inspect. The truth
+	// calculation is now reached for local-looking sources before a process searcher exists,
+	// so it must keep the old loopback-only answer instead of dereferencing that absent manager.
+	router := &Router{}
+	loopback := adapter.InboundContext{
+		Source: M.SocksaddrFrom(netip.MustParseAddr("127.0.0.1"), 40000),
+	}
+	require.True(t, router.isLocalSource(loopback.Source.Addr))
+	truth := router.processTruthFor(&loopback, processNeedPath)
+	require.True(t, truth.pathsUnknown)
+	require.False(t, router.processMetadataIsProven(&loopback, truth))
+
+	lan := adapter.InboundContext{
+		Source: M.SocksaddrFrom(netip.MustParseAddr("192.168.1.2"), 40000),
+	}
+	require.False(t, router.isLocalSource(lan.Source.Addr))
+	require.Equal(t, processTruth{}, router.processTruthFor(&lan, processNeedPath))
+}
