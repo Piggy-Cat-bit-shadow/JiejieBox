@@ -633,6 +633,13 @@ type connBreaker struct {
 // 200-raises whose bodies died seconds later), a remote error counts against
 // the connection. io.EOF (clean server finish) and local teardown are neutral.
 func (b *connBreaker) noteRead(err error) {
+	// localClosed is irreversible local teardown (upload failure, Close, or an
+	// expired read deadline). Bytes returned by a body racing that teardown do
+	// not prove the pooled connection healthy and must not clear a failure
+	// streak already charged by the same connection's upload side.
+	if b.localClosed.Load() {
+		return
+	}
 	if err == nil {
 		if !b.readOK.Swap(true) {
 			b.xmux.noteSuccess()
@@ -659,6 +666,10 @@ func (b *connBreaker) outboundErr(err error, deadline *readDeadline) error {
 	if err == nil || err == io.EOF || !b.localClosed.Load() {
 		return err
 	}
+	return b.localTeardownErr(deadline)
+}
+
+func (b *connBreaker) localTeardownErr(deadline *readDeadline) error {
 	if deadline != nil && deadline.isExpired() {
 		return os.ErrDeadlineExceeded
 	}
@@ -1004,7 +1015,16 @@ func (c *splitConn) Read(b []byte) (int, error) {
 	if refusal := c.uploadRefusalErr(); refusal != nil {
 		return n, refusal
 	}
-	c.breaker.noteRead(err)                                                  // lx: SPEC 076
+	// A late body may return payload with a nil error after uploadFailed (or
+	// another local teardown) already won. noteRead treats that success as
+	// neutral, and the caller sees the same local teardown error as a Read
+	// woken by our own body Close. Reads that finish before local teardown
+	// still take the normal noteRead/outboundErr path.
+	lateLocalTeardown := err == nil && c.breaker.localClosed.Load()
+	c.breaker.noteRead(err) // lx: SPEC 076
+	if lateLocalTeardown {
+		return n, c.breaker.localTeardownErr(c.readDeadline)
+	}
 	return n, c.breaker.outboundErr(hideTransportError(err), c.readDeadline) // lx: SPEC 082, 094, 104 — after noteRead: the breaker classifies the raw error
 }
 func (c *splitConn) Write(b []byte) (int, error) {
