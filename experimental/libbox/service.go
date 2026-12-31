@@ -266,10 +266,10 @@ type platformInterfaceWrapper struct {
 }
 
 func normalizeProcessSearchMode(mode int32) adapter.ProcessSearchMode {
-	switch adapter.ProcessSearchMode(mode) {
-	case adapter.ProcessSearchNativeFallback:
+	switch mode {
+	case int32(adapter.ProcessSearchNativeFallback):
 		return adapter.ProcessSearchNativeFallback
-	case adapter.ProcessSearchUnsupported:
+	case int32(adapter.ProcessSearchUnsupported):
 		return adapter.ProcessSearchUnsupported
 	default:
 		return adapter.ProcessSearchPlatform

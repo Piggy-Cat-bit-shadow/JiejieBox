@@ -1,6 +1,7 @@
 package libbox
 
 import (
+	"fmt"
 	"testing"
 
 	"github.com/sagernet/sing-box/adapter"
@@ -61,5 +62,47 @@ func TestPlatformProcessSearchCapabilityDeclarationIsNotResetByLaterReads(t *tes
 		require.Equal(t, adapter.ProcessSearchUnsupported, wrapper.NeighborResolverProcessSearchMode())
 		require.False(t, wrapper.UsePlatformConnectionOwnerFinder())
 		require.False(t, wrapper.UsePlatformNeighborResolver())
+	}
+}
+
+// TestPlatformProcessSearchCapabilityDoesNotTruncateInvalidModes guards the wire boundary where
+// an int32 arrives from a bound client. The internal mode is uint8, so narrowing before validation
+// would turn 257/258/-255/-254 into the valid values 1/2 and wrongly enable NativeFallback or
+// Unsupported. A full-width comparison must reject them to the historical Platform behaviour.
+func TestPlatformProcessSearchCapabilityDoesNotTruncateInvalidModes(t *testing.T) {
+	for _, invalidMode := range []int32{257, 258, -255, -254} {
+		t.Run(fmt.Sprintf("invalid_%d", invalidMode), func(t *testing.T) {
+			wrapper := &platformInterfaceWrapper{iif: &platformProcessSearchTestPlatform{}}
+			server := &CommandServer{platformWrapper: wrapper}
+			server.SetPlatformProcessSearchCapability(invalidMode, invalidMode)
+
+			require.Equal(t, adapter.ProcessSearchPlatform, wrapper.ConnectionOwnerProcessSearchMode(),
+				"invalid int32 %d must not narrow to NativeFallback/Unsupported", invalidMode)
+			require.Equal(t, adapter.ProcessSearchPlatform, wrapper.NeighborResolverProcessSearchMode(),
+				"invalid int32 %d must not narrow to NativeFallback/Unsupported", invalidMode)
+			require.True(t, wrapper.UsePlatformConnectionOwnerFinder(), "unknown mode keeps historical platform claim")
+			require.True(t, wrapper.UsePlatformNeighborResolver(), "unknown mode keeps historical platform claim")
+		})
+	}
+
+	for _, validMode := range []struct {
+		wire     int32
+		expected adapter.ProcessSearchMode
+		legacy   bool
+	}{
+		{wire: 0, expected: adapter.ProcessSearchPlatform, legacy: true},
+		{wire: 1, expected: adapter.ProcessSearchNativeFallback, legacy: false},
+		{wire: 2, expected: adapter.ProcessSearchUnsupported, legacy: false},
+	} {
+		t.Run(fmt.Sprintf("valid_%d", validMode.wire), func(t *testing.T) {
+			wrapper := &platformInterfaceWrapper{iif: &platformProcessSearchTestPlatform{}}
+			server := &CommandServer{platformWrapper: wrapper}
+			server.SetPlatformProcessSearchCapability(validMode.wire, validMode.wire)
+
+			require.Equal(t, validMode.expected, wrapper.ConnectionOwnerProcessSearchMode())
+			require.Equal(t, validMode.expected, wrapper.NeighborResolverProcessSearchMode())
+			require.Equal(t, validMode.legacy, wrapper.UsePlatformConnectionOwnerFinder())
+			require.Equal(t, validMode.legacy, wrapper.UsePlatformNeighborResolver())
+		})
 	}
 }
