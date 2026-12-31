@@ -223,40 +223,69 @@ func TestLateRuleSetProcessMetadataFailsClosedForUnsupportedPlatform(t *testing.
 	router.dnsTransport = &verdictDNSTransport{}
 
 	destination := M.ParseSocksaddr("93.184.216.34:443")
-	before := fastBypassMetadata(N.NetworkTCP, destination)
-	resultBefore := router.preMatchFlow(context.Background(), &before, destination, nil, "")
+	localMetadata := func() adapter.InboundContext {
+		metadata := fastBypassMetadata(N.NetworkTCP, destination)
+		metadata.Source = M.SocksaddrFrom(netip.MustParseAddr("127.0.0.1"), 40000)
+		return metadata
+	}
+	zeroRules := fastBypassMetadata(N.NetworkTCP, destination)
+	resultBefore := router.preMatchFlowWithNeed(context.Background(), &zeroRules, destination, nil, "", processNeedNone)
 	require.Equal(t, adapter.PreMatchBypass, resultBefore.Action,
 		"Unsupported with zero process rules must keep the ordinary local bypass")
 
-	// A remote rule-set may gain process conditions after Start. This is the callback body
-	// Router.Start registers on every rule-set; drive it with metadata that changes from empty to
-	// process-path, exactly as a later download can.
+	// Publish window A: the rule-set's metadata is already visible to the rule walk, but the
+	// post-publish callback has not stored the new level yet. This is the real RemoteRuleSet
+	// commit order (publish rules/metadata, then invoke callbacks), so NeedFindProcess is still
+	// false while a flow can already reach the new process condition.
 	ruleSet := &mutableProcessSearchRuleSet{metadata: adapter.RuleSetMetadata{ContainsProcessPathRule: true}}
 	router.ruleSets = append(router.ruleSets, ruleSet)
-	router.updateRuleSetFindProcessLevel()
-	require.True(t, router.NeedFindProcess(), "late rule-set metadata now needs a process fact")
-	require.Nil(t, router.processSearcher, "the unsupported platform still installs no searcher")
-	require.Zero(t, nativeCalls.Load(), "late metadata must not construct the native fallback")
-	require.Zero(t, platform.findConnectionCalls.Load(), "late metadata must not call the platform finder")
-
-	after := fastBypassMetadata(N.NetworkTCP, destination)
-	after.Source = M.SocksaddrFrom(netip.MustParseAddr("127.0.0.1"), 40000)
-	require.False(t, router.processMetadataIsProven(&after, processTruth{}),
-		"late process need with no searcher must be unproven for a local flow")
-	resultAfter := router.preMatchFlow(context.Background(), &after, destination, nil, "")
-	require.NotEqual(t, adapter.PreMatchBypass, resultAfter.Action,
-		"late rule-set process metadata must fail closed, not permit a native bypass")
+	require.True(t, ruleSet.Metadata().ContainsProcessPathRule)
+	require.False(t, router.NeedFindProcess(), "metadata is visible before the level callback runs")
+	require.Nil(t, router.processSearcher)
+	windowA := localMetadata()
+	truthA := router.processTruthFor(&windowA, processNeedPath)
+	require.True(t, truthA.pathsUnknown, "reached process path with nil metadata is unproven independently of live need")
+	require.False(t, router.processMetadataIsProven(&windowA, truthA),
+		"the publish->callback window must fail closed for a reached process fact")
+	resultA := router.preMatchFlowWithNeed(context.Background(), &windowA, destination, nil, "", processNeedPath)
+	require.NotEqual(t, adapter.PreMatchBypass, resultA.Action,
+		"production reached-path flow in the publish window must not bypass")
 	require.Zero(t, nativeCalls.Load())
 	require.Zero(t, platform.findConnectionCalls.Load())
 
-	// Removing the process condition returns the live need to false; an Unsupported platform with
-	// no process rule is again an ordinary bypass (the guard follows the live need, not a sticky
-	// flag or a global error cache).
+	// The callback body Router.Start registers on every rule-set now stores the level.
+	router.updateRuleSetFindProcessLevel()
+	require.True(t, router.NeedFindProcess(), "the callback now publishes the process-path need")
+	require.Nil(t, router.processSearcher, "the unsupported platform still installs no searcher")
+	steady := localMetadata()
+	resultAfter := router.preMatchFlowWithNeed(context.Background(), &steady, destination, nil, "", processNeedPath)
+	require.NotEqual(t, adapter.PreMatchBypass, resultAfter.Action,
+		"after the callback the reached process path still fails closed")
+	require.Zero(t, nativeCalls.Load())
+	require.Zero(t, platform.findConnectionCalls.Load())
+
+	// Removal window B: this flow took its truth while the rule-set still required a process path.
+	// Its missing process fact must stay encoded in that truth after a later update lowers the live
+	// need; the guard must not flip the same flow to proven and allow its bypass.
+	inFlightMetadata := localMetadata()
+	inFlightTruth := router.processTruthFor(&inFlightMetadata, processNeedPath)
+	require.True(t, inFlightTruth.pathsUnknown)
+	require.False(t, router.processMetadataIsProven(&inFlightMetadata, inFlightTruth))
 	ruleSet.metadata = adapter.RuleSetMetadata{}
 	router.updateRuleSetFindProcessLevel()
 	require.False(t, router.NeedFindProcess())
+	require.False(t, router.processMetadataIsProven(&inFlightMetadata, inFlightTruth),
+		"the same in-flight truth must remain unproven after live need drops")
+	resultInFlight := router.preMatchFlowWithTruth(context.Background(), &inFlightMetadata, destination, nil, "", inFlightTruth)
+	require.NotEqual(t, adapter.PreMatchBypass, resultInFlight.Action,
+		"an in-flight reached process rule must not become bypassable when metadata is removed")
+	require.Zero(t, nativeCalls.Load())
+	require.Zero(t, platform.findConnectionCalls.Load())
+
+	// With no reached process rule after removal, an Unsupported platform with no process condition
+	// is again an ordinary bypass (no sticky flag / global negative cache).
 	restored := fastBypassMetadata(N.NetworkTCP, destination)
-	resultRestored := router.preMatchFlow(context.Background(), &restored, destination, nil, "")
+	resultRestored := router.preMatchFlowWithNeed(context.Background(), &restored, destination, nil, "", processNeedNone)
 	require.Equal(t, adapter.PreMatchBypass, resultRestored.Action,
 		"after the process condition is gone, zero-process-rule bypass is preserved")
 	require.Zero(t, nativeCalls.Load())

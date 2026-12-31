@@ -124,20 +124,26 @@ func (r *Router) processMetadataIsProven(metadata *adapter.InboundContext, truth
 // processTruthFor turns the accumulated need of the rules the walk reached into the truth that
 // decision may rely on.
 //
-// A need only counts when the lookup could have answered it at all: a non-local source and a build
-// with no searcher AND no process need have no process to find, and the old behaviour (nothing to
-// prove) is correct there. The need is read live because a remote rule-set can add a process
-// condition after Start; an Unsupported platform installs no searcher, and that late need must
-// remain unproven rather than becoming a fail-open bypass.
+// A non-local source or reached==none has nothing to prove. For a local flow that ACTUALLY
+// reached a process rule, a missing ProcessInfo is encoded directly as unknown bits from reached:
+// the fact that the rule walk needed a process fact must stay attached to this flow's truth. It
+// must not depend on a later live NeedFindProcess read: remote rule-set publication stores the new
+// rules/metadata before its callback updates the level, and a later removal lowers it again. Both
+// directions used to turn a reached process rule with nil metadata into a zero truth and a
+// fail-open bypass. Unknown bits are immutable with the flow, so the guard's first check rejects
+// it in either window without changing the ordinary zero-rule fast path.
 func (r *Router) processTruthFor(metadata *adapter.InboundContext, reached processNeed) processTruth {
-	if reached == processNeedNone || (r.processSearcher == nil && !r.NeedFindProcess()) || !r.isLocalSource(metadata.Source.Addr) {
+	if reached == processNeedNone || !r.isLocalSource(metadata.Source.Addr) {
 		return processTruth{}
 	}
 	// matchRule's owner-only answer says the uid is known and nothing else. If the walk never
 	// completed it (because no path-reading rule was reached) the reach mask is zero and this is
 	// not unknown - which is the whole point of tracking the reach mask instead of the config.
 	if metadata.ProcessInfo == nil {
-		return processTruth{}
+		return processTruth{
+			pathsUnknown:    reached&processNeedPath != 0,
+			packagesUnknown: reached&processNeedPackage != 0,
+		}
 	}
 	return processTruth{
 		pathsUnknown:    reached&processNeedPath != 0 && len(metadata.ProcessInfo.ProcessPaths) == 0,
