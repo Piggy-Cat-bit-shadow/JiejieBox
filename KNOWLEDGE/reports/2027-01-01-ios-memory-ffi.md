@@ -77,9 +77,9 @@ R3 配置的 13 条静态规则本身没有进程键、没有 `find_process`，D
 
 ## 消费接线与发布身份
 
-Apple 客户端的 `ExtensionProvider.startTunnel` 在 `newCommandServer` 后、首次 `startTunnel0()` 前调用 setter，声明 source mode。CAP 接线 commit 为 Apple `8768ef0a…`；随后集成发现它插在 `newCommandServer` 与既有 PacketFlow 内存 overlay 的连续锚点之间，`apply-apple-packet-flow-memory-overlay.py` 会拒绝。最终 Apple 候选 `7240742f…` 仅把同一声明块移动到 `tunFailureReporter` 注册之后（仍在首 start 前），没有修改 anchor 或改变语义；完整 `prepare-apple-client.sh` 已验证 compatibility、packet-flow adapter、branding、links、updater、entitlements、App Group 全部通过且 HEAD 不变。生成的 `setPlatformProcessSearchCapability` 采用 Int32 参数与三个能力常量，macOS System Extension 的 platform 分支仍保留；Android/旧绑定默认兼容语义不变。
+Apple 客户端的 `ExtensionProvider.startTunnel` 在 `newCommandServer` 后、首次 `startTunnel0()` 前调用 setter，声明 source mode。CAP 接线 commit 为 Apple `8768ef0a…`；随后集成发现它插在 `newCommandServer` 与既有 PacketFlow 内存 overlay 的连续锚点之间，`apply-apple-packet-flow-memory-overlay.py` 会拒绝。Apple `7240742f…` 仅把同一声明块移动到 `tunFailureReporter` 注册之后（仍在首 start 前），没有修改 anchor 或改变语义；最终 Apple 候选 `4b5800e6…` 在其上只修正一个既有的 Swift 源码字符串断言，未改生产行为。完整 `prepare-apple-client.sh` 已验证 compatibility、packet-flow adapter、branding、links、updater、entitlements、App Group 全部通过且 HEAD 不变。生成的 `setPlatformProcessSearchCapability` 采用 Int32 参数与三个能力常量，macOS System Extension 的 platform 分支仍保留；Android/旧绑定默认兼容语义不变。
 
-父仓候选保留 CAP 修复与 FFI pin 的可追溯提交，并从一次生成结果消费 Apple 候选；客户端 lock/ABI allowlist、`pin-runs.json` 的 ahead 观察与 gitlink 按实际候选同步。最终发布身份以仓库 `release/source-lock.json`、最终安全审核批准和公开 tag/资产/TestFlight receipt 为准；本报告不把自己写成已经发布的 v0.1.72。
+父仓集成候选 **`eb06b31613c0e4fb765f295461dc1f1872b4e030`**（tree `b0e1a072…`）保留 CAP 修复、官方 beta.8 pin、Apple gitlink `4b5800e6…`、知识文档及 BR-01 维护线元数据，并从一次生成结果消费 Apple 候选；客户端 lock/ABI allowlist、`pin-runs.json` 的 ahead 观察与 gitlink 按实际候选同步。它的 exact-SHA CI 证据见下。最终发布身份以仓库 `release/source-lock.json`、最终安全审核批准和公开 tag/资产/TestFlight receipt 为准；本报告不把自己写成已经发布的 v0.1.72。
 
 ## 验证、反例与剩余边界
 
@@ -88,15 +88,16 @@ Apple 客户端的 `ExtensionProvider.startTunnel` 在 `newCommandServer` 后、
 - Windows Go 测试：语法/静态、真实 `Router.Start` 三态接线、late rule-set metadata、移除窗口 in-flight truth、防绕过、normalize 非法 int32、native neighbor Start/Close、route 全量 `go test ./route -count=1`（独立复核 473.340 s PASS）、`go vet`、Darwin/arm64 route 测试跨编译与 iOS/arm64 build。跨编译不是 Mac/iOS SDK 产物或运行验收。
 - Windows Swift 6.3.3：生成源码 `-parse`；对声明式生成 C header 与 no-op pool shim 的 typecheck 通过（不是 Darwin/ObjC 链接或真实 drain）；真实生成的 DispatchProbe 在 Windows C stub harness 上验证 success 返回字节/NSError/普通 Swift error/cancel/deadline、128 次调用而复用 32 个 callback slots，证明 callback `method -1` 释放语义保持。该 shim 不做 ObjC drain，不能用于证明对象生命周期。
 - 官方 beta.8 真实 Linux/WSL ABI 合同：tool pin、ffi.json 双 Android AAR+Apple SwiftPM、三平台 dry-run targets/tags/outputs PASS；`build_libbox` Go合同测试 PASS。
-- beta.8 Android ARM64 CI候选构建（main+legacy）通过；beta.8 的 target-specific 共享生成器还需最终精确候选的构建与消费者验证。
-- 真实 iPhone 同配置 45–60 分钟、7 个 `_dispatch` 对象释放/malloc slope、iOS/macOS 真实签名安装和 TestFlight 处理不在本次 Windows 主机范围内；真实 Darwin ObjC pool drain 与可析构对象探针需在 macOS runner 执行，结果另附证据。没有把 Windows 测试、静态源码结论或一次构建当作这些实机/动态项的 PASS。
+- **真实 macOS runner 的正式生成与消费验证（集成候选 eb06b316，attempt 1）**：Apple client run `53045894954` 全 jobs 成功，包括 `libbox`（实际运行 beta.8 tool 生成 SwiftPM/XCFramework 并证明 ABI/overlay/打包）、`ios` unsigned IPA、`ios-selfsign`、`macos` DMG 和 Apple unit suites；`client-apple` 的 `apple_client_sha` 固定为 `4b5800e6…`。Android ARM64 run `53045905667` 成功产出 main 与 legacy 两个 AAR。Verify run `53045900255`（verify + race checks）与 native-macos run `53045889396`（Darwin unit suite、Naive UoT、FFI 探针）成功，`release-artifacts.sh pin-evidence` 与 `check-pin-runs.py` strict 覆盖检查成功（Verify 覆盖 pin set `54bae2d99f23`）。这些是集成候选证据；最终 v0.1.72 tag/approval 以发布阶段读回为准。
+- **真实 Darwin FFI 生命周期 A/B（同 run `53045889396` 的探针 job，官方 generator，真实 SwiftPM 编译运行）**：warmup 30,000、测量 60,000 次 NSError / 60 batches，阈值保持 0.05 blocks/call 与 16 B/call。beta.8（fix）：semantic 7/7 PASS；`TrackedBox` 当次回调内 `deinit_delta=60000/60000`、missing=0；malloc overall blocks slope −0.02996/call、size slope −1.37184 B/call；4 个完整周期峰值斜率 −0.00425 blocks/call、−0.05206 B/call，`curve_ok=1`；真实 Go worker goroutine 的 2,000 次 NSError 回调 `worker_deinit_ok=1`（2000/2000）；exit 0。beta.7（旧基线）：semantic 7/7 PASS，但 `deinit_delta=0/60000`（outer pool 后才释放 90,000），blocks slope +4.96142/call、size slope +526.16583 B/call，`curve_ok=0`，worker deinit 0/2000；exit 2，脚本按预期失败。官方 beta.8 的 Darwin-only `TestSwiftPackage`（真实生成 Catalog 的 async/await、取消与 callback 引用释放）亦 PASS。探针保留原始错误触发、比较错误文本与返回字节，且保留旧版反例，故两版结果不是“只把调用数降为零”的假绿。
+- 真实 iPhone 同配置 45–60 分钟、7 个 `_dispatch` 对象释放/malloc slope、iOS/macOS 真实签名安装和 TestFlight 处理不在本次 Windows 主机范围内，保持 `DEV-01/DEV-02 BLOCKED_BY_ENVIRONMENT`。本次可做的 Darwin host 对象生命周期、Apple 构建/单测、Android ARM64 消费与 Linux 验证实际通过；没有把 Windows 测试或一次构建当作真机长期验证。
 
-**结论边界**：代码级修复、独立复核与可用主机/CI证据支持“普通 iOS 不再查询不存在的进程来源、同步错误回调进入无泄漏边界”的工程修复；未完成的真机长期对照与任何环境阻塞项必须保留 OPEN/BLOCKED 与恢复入口。只有最终经 Codex 审核的发布候选、真实 CI/资产/回执读回完成后，才可把 v0.1.72 及本文对应验证状态写成已发布事实。
+**结论边界**：独立复核、真实 Darwin host 的旧反例/新修复判别、真实 macOS/Android 生成消费 CI 支持“普通 iOS 不再查询不存在的进程来源，同步错误回调的临时对象及时析构且无持续线性增长”的工程结论；未完成的真机长期对照必须保留 `DEV-01/DEV-02 BLOCKED_BY_ENVIRONMENT` 与恢复入口。只有最终经 Codex 审核的发布候选、真实 CI/资产/回执读回完成后，才可把 v0.1.72 及本文对应验证状态写成已发布事实。
 
 ## 可复现入口与固定来源
 
 - 官方修复：`SagerNet/sing-ffi` `v0.1.0-beta.8` → `e06048cbc71d865d811db1454bdba4ffa9aecb69`；主线对照 `d98c46bf2567ca75f1876111a097887109a27ae7`。
 - 本地最小对照候选：`18a64e78e6ce7556f721a2612ed13d6eb94285e9`（不进入正式消费，仅作生成/关闭语义判别证据）。
-- 父仓 CAP 实现最终源码 commit（进入集成链）：`3657b5ab7b2975f92f02e0da682b943c4d81ffb9`；Apple 接线：`7240742ff6e4d3e54d3f5b9a48b313794d013c9a`；精确集成 pin/锁定/最终候选以仓库 `release/source-lock.json` 与发布批准为准。
+- 父仓 CAP 实现源码 commit（进入集成链）：`3657b5ab7b2975f92f02e0da682b943c4d81ffb9`；Apple CAP 接线：`7240742ff6e4d3e54d3f5b9a48b313794d013c9a`；Apple 最终候选 `4b5800e697e5533d1a89268632174f0a9667e3da`；集成候选 `eb06b31613c0e4fb765f295461dc1f1872b4e030`（20 个 Go pin 与真实分支 tip 全部 identical，Apple 候选在 main 之前，见 `release/source-lock.json` 与 `release/pin-runs.json`）。最终发布 tag/批准另行读回。
 - 相关源码：`route/process_cache.go`、`route/router.go`、`route/process_search_capability_test.go`、`experimental/libbox/service.go`、`experimental/libbox/command_server.go`、`adapter/platform.go`、`scripts/ci/apply-apple-packet-flow-memory-overlay.py`。
 - 证据索引（本地专项目录，不公开原始敏感包）：R3 对账、CAP/FFI 线报告与独立复核、集成日志、CI run/attempt 与最终归档读回；仓库内以本文与模块契约为稳定入口。
