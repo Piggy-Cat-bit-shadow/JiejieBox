@@ -102,8 +102,8 @@ type processTruth struct {
 //
 // Three cases genuinely have nothing to prove:
 //   - the walk reached no rule that reads a process field (truth is zero)
-//   - no searcher is configured AND the platform did not explicitly declare process search
-//     unsupported, so no process rule can exist for this platform
+//   - no searcher is configured AND no rule currently needs a process fact (the live
+//     NeedFindProcess state), so no process rule can change this decision
 //   - the source is not local, so the lookup was never applicable
 //
 // Otherwise an owner-only record is unknown, not proof: the field the rule reads was never
@@ -112,7 +112,7 @@ func (r *Router) processMetadataIsProven(metadata *adapter.InboundContext, truth
 	if truth.pathsUnknown || truth.packagesUnknown {
 		return false
 	}
-	if r.processSearcher == nil && !r.processSearchUnsupported {
+	if r.processSearcher == nil && !r.NeedFindProcess() {
 		return true
 	}
 	if metadata.ProcessInfo != nil {
@@ -125,10 +125,12 @@ func (r *Router) processMetadataIsProven(metadata *adapter.InboundContext, truth
 // decision may rely on.
 //
 // A need only counts when the lookup could have answered it at all: a non-local source and a build
-// with no searcher have no process to find, and the old behaviour (nothing to prove) is correct
-// there.
+// with no searcher AND no process need have no process to find, and the old behaviour (nothing to
+// prove) is correct there. The need is read live because a remote rule-set can add a process
+// condition after Start; an Unsupported platform installs no searcher, and that late need must
+// remain unproven rather than becoming a fail-open bypass.
 func (r *Router) processTruthFor(metadata *adapter.InboundContext, reached processNeed) processTruth {
-	if reached == processNeedNone || (r.processSearcher == nil && !r.processSearchUnsupported) || !r.isLocalSource(metadata.Source.Addr) {
+	if reached == processNeedNone || (r.processSearcher == nil && !r.NeedFindProcess()) || !r.isLocalSource(metadata.Source.Addr) {
 		return processTruth{}
 	}
 	// matchRule's owner-only answer says the uid is known and nothing else. If the walk never

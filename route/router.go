@@ -98,12 +98,7 @@ type Router struct {
 	ruleSetMap         map[string]adapter.RuleSet
 	ruleSetUpdater     *R.RuleSetUpdater
 	processSearcher    process.Searcher
-	// processSearchUnsupported records that a process rule needs a lookup for which the platform
-	// explicitly declared no source. No searcher is installed (so there is no per-flow error or
-	// native fallback), but the missing process fact is still UNPROVEN for a bypass: this must
-	// behave like a failed lookup, not like a configuration without process rules.
-	processSearchUnsupported bool
-	processCache             *freelru.Cache[processCacheKey, processCacheEntry]
+	processCache       *freelru.Cache[processCacheKey, processCacheEntry]
 	// processCacheEpoch is bumped by every cache reset. A lookup that was already running when the
 	// reset happened must not add its (pre-reset) answer afterwards: the reset exists because the
 	// network generation changed, and re-adding the old generation's fact would make the purge
@@ -385,7 +380,9 @@ func (r *Router) Start(stage adapter.StartStage, scope *adapter.Scope) error {
 				// No process source exists on this platform. Leave processSearcher nil so
 				// process conditions miss with ProcessInfo nil; neither the unsupported platform
 				// callback nor the native sysctl searcher is installed or called per flow.
-				r.processSearchUnsupported = true
+				// The bypass proof consults the live NeedFindProcess state instead of a flag set
+				// here: a remote rule-set can add a process condition after Start, and that late
+				// need must still fail closed while no searcher exists.
 			case adapter.ProcessSearchNativeFallback:
 				monitor.Start("initialize process searcher")
 				searcher, err := newNativeProcessSearcher(process.Config{

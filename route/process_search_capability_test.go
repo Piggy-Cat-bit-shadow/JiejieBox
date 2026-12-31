@@ -71,6 +71,15 @@ type declaredProcessSearchPlatform struct {
 	*processSearchPlatformStub
 }
 
+type mutableProcessSearchRuleSet struct {
+	adapter.RuleSet
+	metadata adapter.RuleSetMetadata
+}
+
+func (s *mutableProcessSearchRuleSet) Metadata() adapter.RuleSetMetadata {
+	return s.metadata
+}
+
 func (p *declaredProcessSearchPlatform) ConnectionOwnerProcessSearchMode() adapter.ProcessSearchMode {
 	return p.ownerMode
 }
@@ -187,10 +196,71 @@ func TestDeclaredUnsupportedConnectionOwnerSkipsPlatformAndNativeFallback(t *tes
 
 	// The absent process fact is still unproven for a bypass: it must behave like the old failed
 	// lookup (which denied the bypass), not like a configuration with no process rules.
-	require.True(t, router.processSearchUnsupported)
 	metadata := adapter.InboundContext{Source: M.SocksaddrFrom(netip.MustParseAddr("127.0.0.1"), 40000)}
 	require.False(t, router.processMetadataIsProven(&metadata, processTruth{}),
 		"an unsupported process lookup must fail closed for a local source, exactly like a failed lookup")
+}
+
+func TestLateRuleSetProcessMetadataFailsClosedForUnsupportedPlatform(t *testing.T) {
+	platform := newDeclaredProcessSearchPlatform()
+	platform.ownerMode = adapter.ProcessSearchUnsupported
+	nativeCalls := countNativeProcessSearcher(t, &capabilityNativeProcessSearcher{})
+
+	// No static process rule and no process condition in any loaded rule-set at Start.
+	router := newProcessSearchRouter(t, platform, option.RouteOptions{})
+	require.False(t, router.NeedFindProcess())
+	startProcessSearchRouter(t, router, adapter.StartStateInitialize, adapter.StartStateStart)
+	require.Nil(t, router.processSearcher)
+	require.Zero(t, nativeCalls.Load())
+	require.Zero(t, platform.findConnectionCalls.Load())
+
+	// Install the same bypass surroundings the direct-fast-path tests use. This is a real PreMatch
+	// decision, not only a getter assertion.
+	direct := &plainDirectOutbound{}
+	direct.canBypass.Store(1)
+	router.outbound = &stubOutboundManager{byTag: map[string]adapter.Outbound{"direct": direct}, def: direct}
+	router.dns = &verdictDNSRouter{}
+	router.dnsTransport = &verdictDNSTransport{}
+
+	destination := M.ParseSocksaddr("93.184.216.34:443")
+	before := fastBypassMetadata(N.NetworkTCP, destination)
+	resultBefore := router.preMatchFlow(context.Background(), &before, destination, nil, "")
+	require.Equal(t, adapter.PreMatchBypass, resultBefore.Action,
+		"Unsupported with zero process rules must keep the ordinary local bypass")
+
+	// A remote rule-set may gain process conditions after Start. This is the callback body
+	// Router.Start registers on every rule-set; drive it with metadata that changes from empty to
+	// process-path, exactly as a later download can.
+	ruleSet := &mutableProcessSearchRuleSet{metadata: adapter.RuleSetMetadata{ContainsProcessPathRule: true}}
+	router.ruleSets = append(router.ruleSets, ruleSet)
+	router.updateRuleSetFindProcessLevel()
+	require.True(t, router.NeedFindProcess(), "late rule-set metadata now needs a process fact")
+	require.Nil(t, router.processSearcher, "the unsupported platform still installs no searcher")
+	require.Zero(t, nativeCalls.Load(), "late metadata must not construct the native fallback")
+	require.Zero(t, platform.findConnectionCalls.Load(), "late metadata must not call the platform finder")
+
+	after := fastBypassMetadata(N.NetworkTCP, destination)
+	after.Source = M.SocksaddrFrom(netip.MustParseAddr("127.0.0.1"), 40000)
+	require.False(t, router.processMetadataIsProven(&after, processTruth{}),
+		"late process need with no searcher must be unproven for a local flow")
+	resultAfter := router.preMatchFlow(context.Background(), &after, destination, nil, "")
+	require.NotEqual(t, adapter.PreMatchBypass, resultAfter.Action,
+		"late rule-set process metadata must fail closed, not permit a native bypass")
+	require.Zero(t, nativeCalls.Load())
+	require.Zero(t, platform.findConnectionCalls.Load())
+
+	// Removing the process condition returns the live need to false; an Unsupported platform with
+	// no process rule is again an ordinary bypass (the guard follows the live need, not a sticky
+	// flag or a global error cache).
+	ruleSet.metadata = adapter.RuleSetMetadata{}
+	router.updateRuleSetFindProcessLevel()
+	require.False(t, router.NeedFindProcess())
+	restored := fastBypassMetadata(N.NetworkTCP, destination)
+	resultRestored := router.preMatchFlow(context.Background(), &restored, destination, nil, "")
+	require.Equal(t, adapter.PreMatchBypass, resultRestored.Action,
+		"after the process condition is gone, zero-process-rule bypass is preserved")
+	require.Zero(t, nativeCalls.Load())
+	require.Zero(t, platform.findConnectionCalls.Load())
 }
 
 func TestDeclaredConnectionOwnerPlatformStillServesLookups(t *testing.T) {
@@ -315,6 +385,8 @@ func TestDeclaredNeighborResolverCapabilitySelection(t *testing.T) {
 				require.Zero(t, platform.startNeighborCalls.Load())
 				require.EqualValues(t, 1, nativeCalls.Load())
 				require.EqualValues(t, 1, nativeResolver.startCalls.Load())
+				require.NoError(t, scope.Close())
+				require.EqualValues(t, 1, nativeResolver.closeCalls.Load(), "the native resolver is closed with its scope")
 			}
 		})
 	}
@@ -333,7 +405,7 @@ func TestLegacyPlatformInterfaceKeepsHistoricalNeighborChoice(t *testing.T) {
 			nativeCalls := countNativeNeighborResolver(t, nativeResolver)
 
 			router := newProcessSearchRouter(t, platform, neighborOptions)
-			startProcessSearchRouter(t, router, adapter.StartStateInitialize)
+			scope := startProcessSearchRouter(t, router, adapter.StartStateInitialize)
 
 			if legacyNeighbor {
 				require.IsType(t, &platformNeighborResolver{}, router.NeighborResolver())
@@ -344,6 +416,8 @@ func TestLegacyPlatformInterfaceKeepsHistoricalNeighborChoice(t *testing.T) {
 				require.Zero(t, platform.startNeighborCalls.Load())
 				require.EqualValues(t, 1, nativeCalls.Load())
 				require.EqualValues(t, 1, nativeResolver.startCalls.Load())
+				require.NoError(t, scope.Close())
+				require.EqualValues(t, 1, nativeResolver.closeCalls.Load(), "the native resolver is closed with its scope")
 			}
 		})
 	}
