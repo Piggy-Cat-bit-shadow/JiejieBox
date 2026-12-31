@@ -6,14 +6,14 @@
   "receipt_branches": [
     {
       "branch": "v171/r44-integration",
-      "tip": "79d5249ed01fce1e62d2c43b6a3e6b569f53b104",
-      "unique_nonmerge_commits": 284,
+      "tip": "24ee5b9c33946ac7ea379751ba3a9b60f9630ab7",
+      "unique_nonmerge_commits": 286,
       "files": [
         {
           "original_path": "KNOWLEDGE/reports/0.1.71-upstream-fusion/EXECUTION-LEDGER.md",
           "snapshot_relative": "EXECUTION-LEDGER.md",
-          "bytes": 695155,
-          "sha256": "b66d15eb805f47d2bce05a5c059960b3e2eae86cebd6716a7001261df8eba220"
+          "bytes": 703456,
+          "sha256": "dbf657e03ae8944ca5c1ea7e2442af783271160e9135d77d80380deeaa0ea4ef"
         },
         {
           "original_path": "KNOWLEDGE/reports/0.1.71-upstream-fusion/registers/historical-audit-adjudications.jsonl",
@@ -39,7 +39,8 @@
           "bytes": 916995,
           "sha256": "4c3eca45cb870b25944e3ee25476da14a83e4ceda01508a301b99fd042561717"
         }
-      ]
+      ],
+      "revision_note": "Refreshed from merged tip79d5249e to24ee5b9c: two cleanup receipt commits,14 added ledger lines; other archived snapshots unchanged."
     },
     {
       "branch": "v171/r42-integration",
@@ -183,7 +184,7 @@
   "aliases": [
     {
       "name": "origin/v171/r44-retirement-fix",
-      "tip": "79d5249ed01fce1e62d2c43b6a3e6b569f53b104",
+      "tip": "24ee5b9c33946ac7ea379751ba3a9b60f9630ab7",
       "same_object_as": "v171/r44-integration"
     }
   ]
