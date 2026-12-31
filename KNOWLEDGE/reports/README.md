@@ -4,6 +4,7 @@
 
 先看 [2026-11-05 增量校准](../CALIBRATION-2026-11-05.md) 的历史材料处置表；其中区分 KEEP、ABSORB 与被取代的阶段状态。
 
+- **iOS/macOS R3 专项（2027-01-01，v0.1.72 候选）**：[平台进程能力误报与同步 Go→Swift 回调临时对象滞留](2027-01-01-ios-memory-ffi.md)。R1/R2/R3 脱敏复算、CAP 三态与到达事实修复、官方 sing-ffi beta.8 的同步 `_dispatch` autoreleasepool、真实 macOS/Windows 验证和未完成真机边界；候选/非发布事实，不把源码、跨编译或 Windows shim 写成真机 PASS。
 - **产品功能**：[自签与本地回环指南](../../docs/IOS-SELFSIGN-AND-LOOPBACK.md)，当前设计归 Apple 模块。
 - **资源治理**：[资源准入模块](../modules/resource-admission.md)，初次报告的“仅 AnyTLS”已扩展到共享 TLS，版本发布竞态已有后续修复。
 - **Cronet**：[patch5、Linux DNS及正式消费](release/cronet-patch5-linux-dns-2026-11-05.md)，取代旧四平台重建和旧 publisher 阻塞状态。
