@@ -3392,12 +3392,12 @@
     },
     {
       "repo": "Piggy-Cat-bit-shadow/sing-mux",
-      "branch": "v171/up-69-mux-padding",
-      "tip": "52f77ecdaf9a4f2a958147e20381166a68d0ade6",
-      "pin": "f1652b9a6e77",
-      "relation": "ahead",
+      "branch": "maintenance",
+      "tip": "f1652b9a6e77b5b3a060fc8eb4f003f9ed074e36",
+      "pin": "f1652b9a6e77b5b3a060fc8eb4f003f9ed074e36",
+      "relation": "identical",
       "policy": "update",
-      "observed_at": "2026-12-28",
+      "observed_at": "2027-01-01",
       "note": "2026-12-27 S69-5 sing-mux padding zero-fill candidate consumed by kernel testing a19a448cc9fc: pin 52f77ecdaf9a (v0.3.10-0.20261227104543-52f77ecdaf9a) is the fork branch v171/up-69-mux-padding tip (identical); fork main remains upstream e0956bd and dev 29cb9368 diverges (cea218a/e095/dev extras). Candidate diff vs old upstream pin 9cdc0254e52b: 3 files +345/-4 (padding.go/protocol.go zero-fill, padding_zero_test.go +341). This is the first fork replace for the previously upstream-only sing-mux; the release-freeze lock row was added after testing CI flagged the missing record. Root/test consumer tests and candidate module tests/race are verified in r3/B15P-S695-MUX-PIN; full #69/UP-01 OPEN; no release. 2026-12-28 B238 destination-address canonical cea218a74cf3 candidate f1652b9a6e77 (v0.3.10-0.20261228123115-f1652b9a6e77), direct child of fork pin52f77ecdaf9a on branch v171/b238-mux-destination: clientPacketConn ReadFrom/ReadPacket/WaitReadPacket and server ReadFrom set fixed domain Socksaddr or IP UDPAddr only after successful read; error destinations preserved; PacketAddr variants/padding/minStreams untouched. Three production post blobs equal canonical cea218a. New destination_address_test231lines covers domain/IPv4/IPv6 success12leaves+6error controls. Independent m14 PASS exactf165: focused18leaves/full module/vet/WSLrace1.030 no race; base52f tests all12success leaves fail nil/:0 errors pass; Windows focused author. Root/test consumes pin; residual deterministic synthetic module tests only no live UDP/peer/fuzz/device; no release."
     },
     {
@@ -3462,12 +3462,12 @@
     },
     {
       "repo": "Piggy-Cat-bit-shadow/sing-openconnect",
-      "branch": "v171/b239-openconnect-dpd",
+      "branch": "maintenance",
       "tip": "e9d7982ee7abdc8a0e7fa0d113acf7ce4c377bf3",
-      "pin": "e9d7982ee7ab",
+      "pin": "e9d7982ee7abdc8a0e7fa0d113acf7ce4c377bf3",
       "relation": "identical",
       "policy": "update",
-      "observed_at": "2026-12-28",
+      "observed_at": "2027-01-01",
       "note": "2026-12-28 B239 sing-openconnect first fork replace for previously upstream-only module: owner fork branch v171/b239-openconnect-dpd tip/pin e9d7982e, child of exact upstream pin af1e0fb9 with five pin-only commits preserved; canonical 89c742e CSTP/GPST stalled-write DPD timeout patch exact plus real TLS net.Pipe tests. Release/source-lock frozen row added after Codex pre-limit review noted missing record; root/test replace and sums verified. Scoped independent PASS with two unrelated compression modules substituted in temp external modfile; exact deps CI pending. No live VPN/device/release."
     },
     {
@@ -3482,42 +3482,42 @@
     },
     {
       "repo": "Piggy-Cat-bit-shadow/sing-ikev2",
-      "branch": "v171/b262-ikev2-legacy",
+      "branch": "maintenance",
       "tip": "5bd8e02afba12332eb9b8ddc8e5f27bc4f6a72ad",
-      "pin": "5bd8e02afba1",
+      "pin": "5bd8e02afba12332eb9b8ddc8e5f27bc4f6a72ad",
       "relation": "identical",
       "policy": "update",
-      "observed_at": "2026-12-28",
+      "observed_at": "2027-01-01",
       "note": "2026-12-28 B237 first owner fork replacement for upstream-only sing-ikev2 pinned v0.0.0-20261217042009-10b5bf01520b (official require retained): owner fork branch v171/b262-ikev2-legacy commit5bd8e02afba12332eb9b8ddc8e5f27bc4f6a72ad direct child of exact current official pin10b5bf01520b94c4eb4be59d631cb2a571b9f3c9. Canonical upstream commit cb455528536dbe27959a177b0a802a679b49f8b3 verified via GitHub API PGP-valid, same parent and author date, only crypto_certificate.go -3 removing pre-switch guard genericSignatureNegotiated && authentication.method !=GenericDigitalSignature. Go proxy could not resolve canonical/current SHAs as pseudo-version, so owner fork equivalent backport is consumed via replace v0.0.0-20261228155048-5bd8e02afba1 Sum h1:Q2sx7XsMD+ZmUrQ/vh0AEJEZJq/WZvuodcfho4OxfKs= GoModSum h1:kHl0bBqg0L/IWwA8eNZPFfsz0pc9jB9i8tdecH53aYE=. New crypto_certificate_test.go +202 real generated RSA2048/P256 cert deterministic tests: legacy RSA method1/ECDSA P256 method9 accepted even when generic negotiated, generic positive/not-negotiated negative, tampered/wrong-key, curve mismatch, truncated generic, FQDN identity. r246 independent PASS exact5bd8: canonical diff identical, parent red both legacy controls old downgrade error, Windows/WSL tests/full/vet/gofmt PASS. r205 WSL race focused PASS1.226, full root PASS0.363. Residual helper/real crypto tests only, no live IKE handshake/strongSwan interop/nested test module/Windows race; no Release. Root/test replace/sums and release metadata updated; tidy-diff0/modverify0."
     },
     {
       "repo": "Piggy-Cat-bit-shadow/sing-usbip",
-      "branch": "v171/b341-usbip-empty-initial",
+      "branch": "maintenance",
       "tip": "45cf17b55ae536bd46398f9679ce0d47c25293a7",
-      "pin": "45cf17b55ae5",
+      "pin": "45cf17b55ae536bd46398f9679ce0d47c25293a7",
       "relation": "identical",
       "policy": "update",
-      "observed_at": "2026-12-29",
+      "observed_at": "2027-01-01",
       "note": "2026-12-28 B264 bounded owner-fork backport for U-sing-usbip-15aa21b7d738: original official require retained; owner fork branch tip exact4ed0bbb, direct child current official pin7b255b498dca. Two Darwin files iousbhost_sdk.h/usbhost_darwin.m +70/-21 blobs equal canonical15aa21b7d738, patches separable from incompatible546702 refactor. r262 author/r227 independent source PASS: Windows/Linux module tests/vet, darwin/arm64 CGO0 build only; no macOS SDK/cgo/IOUSBHost runtime. JiejieBox go replace proxy versionv0.0.0-20261228162803-4ed0bbb28871 Sum h1:E6XQ1Mzv8Z9Nik/Tw7m5DkWdMwTWaMsbVjTlk/Wr2+k= GoModSum h1:ADAZZU85MnM91XNhd2TdZRTaIbA7RjTZuQ1KCHcUbNg=; root/test modverify/tidy-diff0 and with_usbip consumer compile adapter/service/daemon/libbox PASS. No Release. 2026-12-29 B341 root pin consumption candidate on testing52bc8bc62d8b7ae7c455fe1d63d5cd9f60eeb1c3: reviewed fork branch v171/b341-usbip-empty-initial tip45cf17b55ae536bd46398f9679ce0d47c25293a7, direct child of pinned4ed0bbb28871. Canonical8c7044b630de95f92af64034f2a345d17ebe62af is the exact remote_client.go +3/-2 nil-vs-empty initial snapshot notification; fork adds pure state/net.Pipe regression tests. Codex batch132 Technical PASS exact45cf; r262 source review full production file equals canonical. Fork r3/B341-USBIP-EMPTY-INITIAL: full/focused Windows and WSL race tests, vet PASS. Root consumption via Go direct VCS pseudo-version v0.0.0-20261229113928-45cf17b55ae5 Sum h1:HkJor/jyE2AW9/8sX75kmeIHNPT7xV+swlL/AwjYzhg= GoModSum h1:ADAZZU85MnM91XNhd2TdZRTaIbA7RjTZuQ1KCHcUbNg=. Root/test tidy, modverify, with_usbip compile/vet and USBIP consumer tests PASS Windows+WSL; no live USB hardware/device. Candidate awaits separate exact review; no Release."
     },
     {
       "repo": "Piggy-Cat-bit-shadow/sing-cloudflared",
-      "branch": "v171/up-next-cloudflared-closure",
+      "branch": "maintenance",
       "tip": "5e5d4e97223eab0234c35b68481130bd03232380",
-      "pin": "5e5d4e97223e",
+      "pin": "5e5d4e97223eab0234c35b68481130bd03232380",
       "relation": "identical",
       "policy": "update",
-      "observed_at": "2026-12-30",
+      "observed_at": "2027-01-01",
       "note": "2026-12-30 cloudflared closure candidate: live ls-remote of owner fork branch v171/up-next-cloudflared-closure returned full tip 5e5d4e97223eab0234c35b68481130bd03232380, exactly the candidate pin; fork main remains 51adfce56aec814428497fa9da62d1e227401434 and was not consumed. Candidate awaits lead review; no Release."
     },
     {
       "repo": "Piggy-Cat-bit-shadow/net",
-      "branch": "v171/m15-xnet-v063-flowcredit",
+      "branch": "maintenance",
       "tip": "b6668d91e6c35e7fdd61c6b34e7dd50fe597771d",
-      "pin": "b6668d91e6c3",
+      "pin": "b6668d91e6c35e7fdd61c6b34e7dd50fe597771d",
       "relation": "identical",
       "policy": "controlled",
-      "observed_at": "2026-12-30",
+      "observed_at": "2027-01-01",
       "note": "2026-12-30 M-15 owner fork published branch v171/m15-xnet-v063-flowcredit at b6668d91e6c35e7fdd61c6b34e7dd50fe597771d (v0.63.1-0.20261229162311-b6668d91e6c3); ls-remote also resolves lightweight tag v0.63.0 to upstream parent e573c118f8a9bddf68306f814cd38dbe11bf7b10. Real-tag backport review local fork-ready PASS_WITH_ISSUES. Root consumption candidate only; build/run receipt to be recorded, no release or pin authorization."
     }
   ],

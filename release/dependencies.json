@@ -110,7 +110,7 @@
     {
       "module": "github.com/sagernet/sing-mux",
       "slug": "Piggy-Cat-bit-shadow/sing-mux",
-      "branch": "v171/up-69-mux-padding",
+      "branch": "maintenance",
       "policy": "update",
       "note": "2026-12-27 S69-5 sing-mux padding zero-fill candidate 52f77ecdaf9a (v0.3.10-0.20261227104543-52f77ecdaf9a) on fork branch v171/up-69-mux-padding. This upstream-only module now has its first fork replace: padding.go and protocol.go adopt the upstream e095 padding zero-fill hunk (cherry-picked as 5072d3a4ef3b on the prior pin 9cdc0254e52b) and add padding_zero_test.go (+341); oldpin..head is 3 files +345/-4. Fork main remains e0956bd; dev tip 29cb9368 diverges (contains cea218a/e095/dev extras), so this entry tracks the candidate branch whose tip is the pin. Root/test pin metadata consumed at testing a19a448cc9fc; release-freeze lock follow-up records the already-consumed pin. Scope is only the padding zero-fill; full #69/UP-01 remains OPEN; no release. 2026-12-28 B238 destination-address canonical cea218a74cf3 candidate f1652b9a6e77 (v0.3.10-0.20261228123115-f1652b9a6e77), direct child of fork pin52f77ecdaf9a on branch v171/b238-mux-destination: clientPacketConn ReadFrom/ReadPacket/WaitReadPacket and server ReadFrom set fixed domain Socksaddr or IP UDPAddr only after successful read; error destinations preserved; PacketAddr variants/padding/minStreams untouched. Three production post blobs equal canonical cea218a. New destination_address_test231lines covers domain/IPv4/IPv6 success12leaves+6error controls. Independent m14 PASS exactf165: focused18leaves/full module/vet/WSLrace1.030 no race; base52f tests all12success leaves fail nil/:0 errors pass; Windows focused author. Root/test consumes pin; residual deterministic synthetic module tests only no live UDP/peer/fuzz/device; no release."
     },
@@ -142,7 +142,7 @@
     {
       "module": "github.com/sagernet/sing-openconnect",
       "slug": "Piggy-Cat-bit-shadow/sing-openconnect",
-      "branch": "v171/b239-openconnect-dpd",
+      "branch": "maintenance",
       "policy": "update",
       "note": "2026-12-28 B239 first fork replace for previously upstream-only sing-openconnect: owner fork branch v171/b239-openconnect-dpd at e9d7982ee7ab (v0.1.1-0.20261228125357-e9d7982ee7ab), based exact upstream pin af1e0fb9 with five pin-only commits preserved; canonical89c742e CSTP/GPST/PPP stalled-write DPD deadline fix exact four-file patch plus real in-memory TLS net.Pipe timeout tests. Independent scoped PASS used temp external modfile for two unrelated missing compression modules; exact dependency CI remains. Root/test replace/sums candidate; frozen source-lock row added after Codex pre-limit review flagged missing record. No live VPN/device/release."
     },
@@ -156,28 +156,28 @@
     {
       "module": "github.com/sagernet/sing-ikev2",
       "slug": "Piggy-Cat-bit-shadow/sing-ikev2",
-      "branch": "v171/b262-ikev2-legacy",
+      "branch": "maintenance",
       "policy": "update",
       "note": "2026-12-28 B237 first owner fork replacement for upstream-only sing-ikev2 pinned v0.0.0-20261217042009-10b5bf01520b (official require retained): owner fork branch v171/b262-ikev2-legacy commit5bd8e02afba12332eb9b8ddc8e5f27bc4f6a72ad direct child of exact current official pin10b5bf01520b94c4eb4be59d631cb2a571b9f3c9. Canonical upstream commit cb455528536dbe27959a177b0a802a679b49f8b3 verified via GitHub API PGP-valid, same parent and author date, only crypto_certificate.go -3 removing pre-switch guard genericSignatureNegotiated && authentication.method !=GenericDigitalSignature. Go proxy could not resolve canonical/current SHAs as pseudo-version, so owner fork equivalent backport is consumed via replace v0.0.0-20261228155048-5bd8e02afba1 Sum h1:Q2sx7XsMD+ZmUrQ/vh0AEJEZJq/WZvuodcfho4OxfKs= GoModSum h1:kHl0bBqg0L/IWwA8eNZPFfsz0pc9jB9i8tdecH53aYE=. New crypto_certificate_test.go +202 real generated RSA2048/P256 cert deterministic tests: legacy RSA method1/ECDSA P256 method9 accepted even when generic negotiated, generic positive/not-negotiated negative, tampered/wrong-key, curve mismatch, truncated generic, FQDN identity. r246 independent PASS exact5bd8: canonical diff identical, parent red both legacy controls old downgrade error, Windows/WSL tests/full/vet/gofmt PASS. r205 WSL race focused PASS1.226, full root PASS0.363. Residual helper/real crypto tests only, no live IKE handshake/strongSwan interop/nested test module/Windows race; no Release. Root/test replace/sums and release metadata updated; tidy-diff0/modverify0."
     },
     {
       "module": "github.com/sagernet/sing-usbip",
       "slug": "Piggy-Cat-bit-shadow/sing-usbip",
-      "branch": "v171/b341-usbip-empty-initial",
+      "branch": "maintenance",
       "policy": "update",
       "note": "2026-12-28 B264 first owner-fork replacement for previously upstream-only sing-usbip official require v0.0.0-20261220060220-7b255b498dca retained: fork branch v171/b264-usbip-15aa-backport exact4ed0bbb28871bfc5077e5f4095b951362e8be5c0 direct child7b255b498dca. Canonical15aa21b7d7387aa022bf64b32e14637fee2f977d two-file API-preserving Darwin backport +70/-21 (iousbhost_sdk.h hostInterface; usbhost_darwin.m interface cleanup/alternate setting/pipes invalidation/process signal guard), official intervening8c7044,bab083,546702 refactor excluded. r262+r227 independent source PASS: module tests/vet Windows+Linux, darwin/arm64 CGO0 build only; no macOS SDK/cgo/IOUSBHost runtime/device. Proxy v0.0.0-20261228162803-4ed0bbb28871 Sum h1:E6XQ1Mzv8Z9Nik/Tw7m5DkWdMwTWaMsbVjTlk/Wr2+k= GoModSum h1:ADAZZU85MnM91XNhd2TdZRTaIbA7RjTZuQ1KCHcUbNg= verified. Root/test replace sums and source-lock/deps/observed records added; modverify/tidy-diff and with_usbip consumer compile PASS. No Release. 2026-12-29 B341 root pin consumption candidate on testing52bc8bc62d8b7ae7c455fe1d63d5cd9f60eeb1c3: reviewed fork branch v171/b341-usbip-empty-initial tip45cf17b55ae536bd46398f9679ce0d47c25293a7, direct child of pinned4ed0bbb28871. Canonical8c7044b630de95f92af64034f2a345d17ebe62af is the exact remote_client.go +3/-2 nil-vs-empty initial snapshot notification; fork adds pure state/net.Pipe regression tests. Codex batch132 Technical PASS exact45cf; r262 source review full production file equals canonical. Fork r3/B341-USBIP-EMPTY-INITIAL: full/focused Windows and WSL race tests, vet PASS. Root consumption via Go direct VCS pseudo-version v0.0.0-20261229113928-45cf17b55ae5 Sum h1:HkJor/jyE2AW9/8sX75kmeIHNPT7xV+swlL/AwjYzhg= GoModSum h1:ADAZZU85MnM91XNhd2TdZRTaIbA7RjTZuQ1KCHcUbNg=. Root/test tidy, modverify, with_usbip compile/vet and USBIP consumer tests PASS Windows+WSL; no live USB hardware/device. Candidate awaits separate exact review; no Release."
     },
     {
       "module": "github.com/sagernet/sing-cloudflared",
       "slug": "Piggy-Cat-bit-shadow/sing-cloudflared",
-      "branch": "v171/up-next-cloudflared-closure",
+      "branch": "maintenance",
       "policy": "update",
       "note": "2026-12-30 cloudflared closure-fix owner-fork pin candidate: prior official git pin 52a3a5dde868 retained as require; fork branch v171/up-next-cloudflared-closure tip 5e5d4e97223eab0234c35b68481130bd03232380 is three commits above it (d54bdd2 propagate tunnel stream closure to relays; 0d07f212 closure-capable graph/notifier tests; 5e5d4e97 notify-once/idempotent close tests). Go direct VCS pseudo-version v0.1.4-0.20261229162152-5e5d4e97223e Sum h1:okpxMfUOwBRCz47rs8PWX50Ixhm7v55atJ2ovGLdEeA= GoModSum h1:EQxMFiwpJobLZjuyUIJQIPMKzattkL3fk1qYQlLfCiw=. Root/test replace and sums synchronized; owner-candidate focused closure tests and full module tests PASS; root with_cloudflared protocol/cloudflare consumer and include compile PASS; root generic half-close flow and resourceguard relay focused tests PASS. Root/test module resolve PASS; nested test compile offline blocked by uncached unrelated Docker dependencies. Candidate only awaiting lead review; no Release."
     },
     {
       "module": "golang.org/x/net",
       "slug": "Piggy-Cat-bit-shadow/net",
-      "branch": "v171/m15-xnet-v063-flowcredit",
+      "branch": "maintenance",
       "policy": "controlled",
       "note": "2026-12-30 M-15 unread-close relay fix: controlled owner-fork pin of the real golang.org/x/net v0.63.0 tag e573c118f8a9bddf68306f814cd38dbe11bf7b10, candidate commit b6668d91e6c35e7fdd61c6b34e7dd50fe597771d on fork branch v171/m15-xnet-v063-flowcredit (pseudo-version v0.63.1-0.20261229162311-b6668d91e6c3; upstream tag parent; exact hookless local fork-ready independent review PASS_WITH_ISSUES). Root and test/go.mod use identical replace and sums come from Go tooling. Fork trimmed master+candidate only; controlled pin is not auto-moved. Candidate root consumption only; no release or append-ready claim."
     }
