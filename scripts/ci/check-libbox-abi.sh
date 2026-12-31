@@ -66,13 +66,16 @@ CONTRACT_CHECK="$script_dir/libbox-ffi-contract.py"
 # ARM64 run 51925178913 and x86_64 run 51925183790 at kernel fbcaa819efb4. The lock only
 # updates the frozen producer bytes; sing-ffi Kotlin sources are unchanged and the proof is
 # recorded by the binding workflow.
-# b117a0c08c0a is the current B345 pin: ed0a -> 871a2a23 -> b117a0c0. Its full diff adds
-# only the BinderTransaction helper/JVM test and Binder wrapper edits; every tracked AIDL file
-# and libbox.lock.properties are blob-identical to ed0a. The lock SHA256 442ac4548f0d still
-# names producer fbcaa819efb4 and the same reviewed main/legacy/x86_64 AAR digests and runs.
-# This records unchanged sing-ffi binding carriage/ABI contract for the pin allowlist only;
-# it does not claim a new AAR build, full Android Gradle/device run or current release provenance.
-VERIFIED_ANDROID_SHA="b117a0c08c0ac63dc249186c200c1b9f2f3ff290"
+# b117a0c08c0a was the B345 pin: ed0a -> 871a2a23 -> b117a0c0. Its full diff added only
+# BinderTransaction helper/JVM tests and Binder wrapper edits; AIDL files and
+# libbox.lock.properties stayed blob-identical to ed0a. f408b94f5356 is the v0.1.71 release
+# version pin, a direct child of b117a0c0: it changes only version.properties
+# (VERSION_CODE 758 -> 759, VERSION_NAME 0.1.70 -> 0.1.71); GO_VERSION, every AIDL file,
+# libbox.lock.properties and the sing-ffi binding carriage are unchanged. The lock still names
+# old producer fbcaa819efb4 and its v0.1.70 runs/AAR digests. This allowlist records unchanged
+# ABI/binding carriage only; it does not claim a new AAR build, binding, Gradle/device run or
+# release provenance. Both ABIs must be freshly produced and bound on the final input commit.
+VERIFIED_ANDROID_SHA="f408b94f535663dde8086a22f10587aa8b23010f"
 # e16ed4ed is the v0.1.69 Apple pin on top of verified 3cd7d437. b6781677 is its v0.1.70
 # child: local subscriptions suspend in background, foreground cadence is ordinary3s/live1s,
 # and live demand is view-owned. It does not move Frameworks/Libbox, Sources/Libbox or
