@@ -84,12 +84,14 @@ VERIFIED_ANDROID_SHA="19c37dba2a844ffd539b580cd6627258196dff24"
 # did not move Frameworks/Libbox, Sources/Libbox or Package.swift. Source review, Windows Swift
 # syntax parse and pure Foundation policy tests passed; real Apple SDK compile and native
 # lifecycle remain CI/device gates (not claimed by this allowlist update).
-VERIFIED_APPLE_SHA="8768ef0a12a863d897dc93ad20795f6556fafa1d"
-# v0.1.72 R3 candidate 8768ef0a (direct child of a9b1533777) declares the process-search
-# capability tri-state at ExtensionProvider's CommandServer boundary. This allowlist entry only
-# enables the candidate ABI probe; it is not proof that the real Apple build passed. Keep the
-# public candidate description and CI ABI result with the candidate evidence; do not call this
-# revision verified until the real generated-binding/client scan succeeds.
+VERIFIED_APPLE_SHA="7240742ff6e4d3e54d3f5b9a48b313794d013c9a"
+# v0.1.72 R3 candidate 7240742f (8768ef0a plus the anchor-preserving placement fix) declares
+# the process-search capability tri-state at ExtensionProvider's CommandServer boundary. Its
+# declaration sits after reporter registration so the existing PacketFlow memory overlay anchors
+# stay contiguous. This allowlist entry only enables the candidate ABI probe; it is not proof
+# that the real Apple build passed. Keep the public candidate description and CI ABI result with
+# the candidate evidence; do not call this revision verified until the generated-binding/client
+# scan succeeds.
 
 client_root=""
 skip_client=0
