@@ -91,7 +91,7 @@ VERIFIED_ANDROID_SHA="2606f3de3049c3754c4b70fe01f401f2489fb079"
 # did not move Frameworks/Libbox, Sources/Libbox or Package.swift. Source review, Windows Swift
 # syntax parse and pure Foundation policy tests passed; real Apple SDK compile and native
 # lifecycle remain CI/device gates (not claimed by this allowlist update).
-VERIFIED_APPLE_SHA="572d5448b33e433a94e3faaebfd8734e42f0d7c6"
+VERIFIED_APPLE_SHA="15ba70d98d4cae449829cc540f5deda0c74e5801"
 # v0.1.72 R3 candidate 4b5800e6 (7240742f plus a test-only connection-wiring signature update)
 # declares the process-search capability tri-state at ExtensionProvider's CommandServer boundary.
 # Its declaration sits after reporter registration so the existing PacketFlow memory overlay
@@ -110,6 +110,8 @@ VERIFIED_APPLE_SHA="572d5448b33e433a94e3faaebfd8734e42f0d7c6"
 # notice submission, eligibility-before-claim, and lock-screen-compatible file protection.
 # 572d5448b33e removes remaining terminal callback waits, moves notice ledger off callback,
 # and upgrades one session-stable notice when delayed fuse metadata changes its cause.
+# 15ba70d98d4c holds the cross-process submission mutex through add completion, commits only
+# accepted strength, and leaves failed submissions retryable without out-of-order overwrite.
 
 client_root=""
 skip_client=0

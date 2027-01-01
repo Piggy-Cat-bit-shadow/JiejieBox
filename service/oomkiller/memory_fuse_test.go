@@ -692,6 +692,65 @@ func TestIOSMemoryFusePolicySnapshotConcurrentTransitionAndExecutorGate(t *testi
 	}
 }
 
+func TestIOSMemoryFusePendingLegacyReclaimKeepsPolicyUntilRetired(t *testing.T) {
+	const mib = uint64(1024 * 1024)
+	fuse := newMemoryFuseTestTimer(policyModeNetworkExtension)
+	reporter := fuse.memoryFuseReporter.(*memoryFuseTestReporter)
+	reporter.available = false
+	fuse.access.Lock()
+	fuse.syncIOSMemoryFusePolicyLocked()
+	fuse.pendingReclaim = &reclaimRequest{kind: reclaimIdle}
+	reporter.available = true
+	fuse.syncIOSMemoryFusePolicyLocked()
+	fuse.access.Unlock()
+	if fuse.policyActive() || fuse.effectiveThresholds() != canonicalNetworkExtensionPolicy.thresholds() ||
+		fuse.zeroIdleSustain() != 10*time.Second {
+		t.Fatalf("pending legacy request lost its policy: active=%v thresholds=%+v zeroIdle=%s",
+			fuse.policyActive(), fuse.effectiveThresholds(), fuse.zeroIdleSustain())
+	}
+	// The executor has removed the old-policy request. The next poll may now publish
+	// the capability transition for newly admitted work.
+	fuse.access.Lock()
+	fuse.pendingReclaim = nil
+	fuse.syncIOSMemoryFusePolicyLocked()
+	fuse.access.Unlock()
+	if !fuse.policyActive() || fuse.effectiveThresholds() != (pressureThresholds{trigger: 42 * mib, armed: 38 * mib, resume: 33 * mib}) ||
+		fuse.zeroIdleSustain() != 30*time.Second {
+		t.Fatalf("retired pending request did not release policy transition: active=%v thresholds=%+v zeroIdle=%s",
+			fuse.policyActive(), fuse.effectiveThresholds(), fuse.zeroIdleSustain())
+	}
+}
+
+func TestIOSMemoryFuseRealtimeCapabilityWinsDuringLegacyCrisisWithoutDiagnostics(t *testing.T) {
+	const mib = uint64(1024 * 1024)
+	fixture := newCrisisCheapFixture(t, 24)
+	timer := fixture.adaptiveTimer
+	timer.limitThresholds = canonicalNetworkExtensionPolicy.thresholds()
+	reporter := &memoryFuseTestReporter{available: false, bound: 7}
+	timer.memoryFuseReporter = reporter
+	timer.memoryFuseGeneration = 7
+	if timer.policyActive() || timer.iosMemoryFuseAttached() {
+		t.Fatal("legacy crisis test must begin without active fuse capability")
+	}
+	gcCalls := 0
+	timer.freeOSMemory = func() { gcCalls++ }
+	timer.trimCaches = func(context.Context) int {
+		// Capability becomes available while legacy cache cleanup is in flight.
+		// Diagnostics are disabled, so the realtime post-cache check is the only
+		// fence before the next layer.
+		reporter.available = true
+		fixture.usage.Store(iosMemoryFuseThreshold)
+		return 0
+	}
+	if timer.crisisCheapPhaseRevokesWithTrace(&reclaimRequest{kind: reclaimCrisis}, nil) {
+		t.Fatal("legacy crisis claimed recovery after its effective footprint reached 47 MiB")
+	}
+	if gcCalls != 0 || !timer.memoryFuseClaimed || reporter.calls != 1 || reporter.footprint != 47*mib {
+		t.Fatalf("realtime capability fence failed: gc=%d claimed=%v calls=%d footprint=%d",
+			gcCalls, timer.memoryFuseClaimed, reporter.calls, reporter.footprint)
+	}
+}
+
 func TestIOSMemoryFuseArmedOrdinaryGCRegEnforcesTwoMiBFloor(t *testing.T) {
 	const mib = uint64(1024 * 1024)
 	fuse := newMemoryFuseTestTimer(policyModeNetworkExtension)

@@ -120,9 +120,10 @@ func (t *adaptiveTimer) syncIOSMemoryFusePolicyLocked() {
 		// starting the real feature. Do not overwrite a policy we never owned.
 		return
 	}
-	if t.inFlightReclaim != reclaimNone || t.inFlightDirectorOrdinary {
-		// A reclaim already deciding/executing keeps the immutable snapshot it
-		// started with. The next poll publishes the capability transition.
+	if t.inFlightReclaim != reclaimNone || t.inFlightDirectorOrdinary || t.pendingReclaim != nil {
+		// A queued reclaim and one already deciding/executing keep the immutable
+		// snapshot they were admitted under. The next poll publishes the
+		// capability transition after the old-policy work has left the queue.
 		return
 	}
 	current := t.currentIOSMemoryFusePolicy()

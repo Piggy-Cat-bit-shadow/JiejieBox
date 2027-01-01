@@ -4767,7 +4767,7 @@ func (t *adaptiveTimer) crisisCheapPhaseRevokesWithTrace(request *reclaimRequest
 	if t.iosMemoryFuseTerminalClaimed() {
 		return false
 	}
-	if t.policyActive() && t.fuseStopsCrisisDecision(t.readSample()) {
+	if t.iosMemoryFuseAttached() && t.fuseStopsCrisisDecision(t.readSample()) {
 		return false
 	}
 	cacheAfterReading := beforeReading
