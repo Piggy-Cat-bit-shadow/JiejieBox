@@ -78,3 +78,10 @@
 | naiveproxy | `0e33545603c8c3b9d8e2cc8a4d25b971e3252660` | 96 | 0 |
 
 Cronet 源码主线的 `dfe0c787de62` 已登记，现有消费 go pin 已包含修复，但当时的 main 仍缺 `paddingRemaining` 条件，保留为待处理的源码差异。
+
+## 内核发布回读
+
+- 内核原正式分支 `62bd712ebc373b572f187d559f44e761e405b39b` 的 Behind 为 227。正式祖先合并 `36bf94e1e8dce3c8d9487952b45e0cca03dfff69` 的第二父为 `6ce13cc0689d78a035b90d350103a7a5ac3f592c`，合并树与第一父 `abfc2fecee51289cbf5d5a0ae185261f76ac8f5a` 完全相同。
+- 严格本地 `upstream-merge-guard.py --premerge` 结果 PASS，台账精确覆盖 227 条，祖先关系验证与 Behind 0 通过。GitHub compare 回读 Behind 0，原有内容完成状态继续按第一个表对应的逐条台账维护。
+- 仓库共计 26 个，25 个 GitHub Fork 的正式分支全部通过 GitHub compare 验证 Behind 0，独立仓 `wireguard-go` 经 Git 对象及远端 ref 验证同样为 0。所有合并均为 fast-forward 发布，产品源码、Go pin、原生库和客户端 gitlink 保持原发布对象。
+- 本轮最终内核祖先合并使用 `[skip ci]`，本地严格守卫已完成。先前台账提交与 Cronet 祖先提交触发的仍在运行的 Verify/Build 已取消；不对发布、设备及运行时验收作新结论。
