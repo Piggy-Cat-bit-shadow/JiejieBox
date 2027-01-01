@@ -39,9 +39,9 @@ name: Upstream merge guard
 
 env:
   # ==== frozen values for this round; change them only together with a new DISPOSITION ledger ====
-  FROZEN_RANGE_BASE: 1718cc952a3e5c5194f76040db22bdd61fd57e07
-  FROZEN_UPSTREAM: 0f8a77f3c850c222e5297dddfe83885eb15cc354
-  DISPOSITION: docs/fork/DISPOSITION-1718cc952a..0f8a77f3.md
+  FROZEN_RANGE_BASE: f6a4c478541a65c49bc8c8447527ae8bcb60e8c5
+  FROZEN_UPSTREAM: 6ce13cc0689d78a035b90d350103a7a5ac3f592c
+  DISPOSITION: docs/fork/DISPOSITION-f6a4c47854..6ce13cc068.md
   # ==============================================================================================
   # `git commit-tree` needs an identity even when it is only creating a prospective merge object
   # for precheck (and the landing prepare step). Without these the runner refuses with

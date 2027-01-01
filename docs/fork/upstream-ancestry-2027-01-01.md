@@ -44,3 +44,37 @@
 - `cronet-go` 的源码正式线与生成线独立。这里只推进正式源码线 `main` 的祖先，生成包与 native 版本仍由现有源码锁固定。
 - 未来的上游任务从本轮新登记项和旧台账未完成项继续，结合新出现的 `git rev-list <fork>..<upstream>` 追加登记。祖先合并使已登记的历史不再重复出现于 Behind。
 - 已发布版本的 tag、release/source-lock.json、Go module pin、客户端 gitlink 均沿用正式版本的原有对象。
+
+## 依赖仓正式分支发布回读
+
+截至 2027-01-01，本批 22 个依赖仓完成双父 fast-forward 发布，3 个原本为 Behind 0。GitHub fork compare 已核实 24 个依赖仓的 Behind 为 0；独立仓 wireguard-go 通过 Git 对象及远端 ref 核实为 0。
+
+| 仓库 | 正式分支回读 SHA | 原 Behind | 回读 Behind |
+| --- | --- | ---: | ---: |
+| sing | `bc722c86c577824b8f245fbdd263b08cc87e057b` | 29 | 0 |
+| sing-tun | `66a2c2e89e1cc8f50f42b3f37ce4dd33a07bfe13` | 113 | 0 |
+| sing-quic | `7710628833d8406fb780337c06e9f7de4b2dbb93` | 7 | 0 |
+| quic-go | `f43f84e3b23a12a93557474f3678042c4446e7d2` | 1 | 0 |
+| utls | `c6684e0308830430cd99941659eb6a10744997f9` | 0 | 0 |
+| wireguard-go | `f6c3e92db8421ed8e379897a06f1bb2106acdb83` | 1 | 0 |
+| cronet-go | `d1bed667d6a85e79ed3d20617f1c122baf508792` | 2 | 0 |
+| sing-anytls | `73917437d02be0dd43f43212400bdbddea0587a5` | 0 | 0 |
+| mieru | `b25df0e7f31c99ef9f0303ae7c7fdfa86b5df40e` | 12 | 0 |
+| sing-usbip | `37ba7c77223eaaa9e357d6b743f9a79d6061d8e5` | 4 | 0 |
+| sing-vmess | `42cb6d8d963dbd6b355292305680b323c6aca1fc` | 6 | 0 |
+| sing-shadowsocks | `fc8d68ac3bc69b4e2aa3ff9f38369978c22dbb62` | 2 | 0 |
+| sing-shadowsocks2 | `f0337cbe94b8e7f144ac1355017af4691bf4353e` | 25 | 0 |
+| sing-mux | `01f891468eacb63b34fd15d1ac37841880ac6e88` | 3 | 0 |
+| sing-ikev2 | `f37f9a209d02a0d17ec9594460e48f65ab1048d6` | 5 | 0 |
+| tailscale | `8b84cd1404c8b38013df094a0a95f3193b6d3061` | 0 | 0 |
+| sing-openconnect | `77a4071467b2ac8776abb0674d035720d09a4bbe` | 1 | 0 |
+| sing-cloudflared | `d602e64b3923997f395d7f99f9a76ff1025012bf` | 2 | 0 |
+| net | `75397cf674847d589bf45ae332c15ffc5d3e509f` | 9 | 0 |
+| sing-box-for-android | `867103ce1476d90949c6d67d4ccf0f32185aa616` | 42 | 0 |
+| sing-box-for-apple | `77cbac671fef5823c7aa28d8a926d02b03d5be23` | 51 | 0 |
+| sing-box-for-desktop | `7db3df3d8eb6942522dcf24ca53473f17bc2fabc` | 12 | 0 |
+| sing-box-dashboard | `106329ea76c006028fddebda9b3ea676097601d1` | 3 | 0 |
+| sing-box-for-windows | `206c26d4fdd1d8c6f2b0ec76052e1f929439548a` | 3 | 0 |
+| naiveproxy | `0e33545603c8c3b9d8e2cc8a4d25b971e3252660` | 96 | 0 |
+
+Cronet 源码主线的 `dfe0c787de62` 已登记，现有消费 go pin 已包含修复，但当时的 main 仍缺 `paddingRemaining` 条件，保留为待处理的源码差异。
