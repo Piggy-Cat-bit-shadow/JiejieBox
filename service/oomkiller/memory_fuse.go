@@ -24,23 +24,52 @@ const (
 	iosMemoryFuseGCBenefitFloor   = 2 * 1024 * 1024
 )
 
+// syncIOSMemoryFusePolicyLocked is the single fixed-policy transition. Reporter
+// capability may become available or retire after start; the complete ladder
+// and Director low-yield backoff switch together, never as a mixed policy.
+// The timer's access lock must be held.
+func (t *adaptiveTimer) syncIOSMemoryFusePolicyLocked() {
+	if t.policyMode != policyModeNetworkExtension {
+		return
+	}
+	if !t.iosMemoryFusePolicyTracked {
+		if !t.iosMemoryFuseAttached() {
+			// Direct fixtures may install a custom NE threshold set without ever
+			// starting the real feature. Do not overwrite a policy we never owned.
+			return
+		}
+		t.iosMemoryFusePolicyTracked = true
+		t.iosMemoryFuseLegacyThresholds = t.limitThresholds
+		t.iosMemoryFuseLegacyLowYieldCooldown = t.memoryDirector.Config.LowYieldCooldown
+		if t.iosMemoryFuseLegacyLowYieldCooldown <= 0 {
+			t.iosMemoryFuseLegacyLowYieldCooldown = memoryDirectorDefaultLowYieldCooldown
+		}
+	}
+	if t.iosMemoryFuseAttached() {
+		t.limitThresholds = pressureThresholds{
+			trigger: iosMemoryFuseTriggerThreshold,
+			armed:   iosMemoryFuseArmedThreshold,
+			resume:  iosMemoryFuseResumeThreshold,
+		}
+		t.memoryDirector.Config.LowYieldCooldown = iosMemoryFuseLowYieldCooldown
+		return
+	}
+	t.limitThresholds = t.iosMemoryFuseLegacyThresholds
+	t.memoryDirector.Config.LowYieldCooldown = t.iosMemoryFuseLegacyLowYieldCooldown
+}
+
 // applyIOSMemoryFusePolicy installs the final reclaim ladder on a timer whose
-// reporter/generation have just been bound. It runs once before the timer starts.
+// reporter/generation have just been bound. It is called before the timer starts;
+// syncIOSMemoryFusePolicyLocked keeps it coherent on later capability changes.
 func (t *adaptiveTimer) applyIOSMemoryFusePolicy() bool {
+	t.access.Lock()
+	defer t.access.Unlock()
 	// Bind can succeed for a published generation even when no host reporter is
 	// installed (older embedders), and the wrapper type exists on other policies.
 	// Only the fully attached iOS NetworkExtension feature may change the
 	// reclaim ladder or its cadence.
-	if !t.iosMemoryFuseAttached() {
-		return false
-	}
-	t.limitThresholds = pressureThresholds{
-		trigger: iosMemoryFuseTriggerThreshold,
-		armed:   iosMemoryFuseArmedThreshold,
-		resume:  iosMemoryFuseResumeThreshold,
-	}
-	t.memoryDirector.Config.LowYieldCooldown = iosMemoryFuseLowYieldCooldown
-	return true
+	t.syncIOSMemoryFusePolicyLocked()
+	return t.iosMemoryFuseAttached()
 }
 
 func (t *adaptiveTimer) zeroIdleSustain() time.Duration {

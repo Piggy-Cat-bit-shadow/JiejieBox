@@ -553,6 +553,12 @@ type adaptiveTimer struct {
 	// Optional generation-bound native reporter bound before the timer starts.
 	memoryFuseReporter   adapter.IOSMemoryFusePlatformReporter
 	memoryFuseGeneration uint64
+	// Fixed policy captured once when the bound reporter first activates the
+	// feature. Capability may later retire/return; all restored fields switch
+	// back together with the dynamic cadence helpers.
+	iosMemoryFusePolicyTracked          bool
+	iosMemoryFuseLegacyThresholds       pressureThresholds
+	iosMemoryFuseLegacyLowYieldCooldown time.Duration
 	// Separate cheap Triggered sampler. Its token invalidates a firing callback
 	// across stop/claim/rearm; it is never the regular poll timer.
 	memoryFuseTickTimer *time.Timer
@@ -1103,6 +1109,7 @@ func (t *adaptiveTimer) start(carriedState *timerState) {
 		t.pressure.Store(uint32(t.state.memoryPressure()))
 		t.regularCadenceReset.Store(false)
 		t.timer = time.AfterFunc(t.regularMinInterval, t.poll)
+		t.syncIOSMemoryFusePolicyLocked()
 		t.syncIOSMemoryFuseTickLocked()
 		return
 	}
@@ -1118,6 +1125,7 @@ func (t *adaptiveTimer) startLocked() {
 	t.currentInterval = 0
 	t.regularCadenceReset.Store(false)
 	t.timer = time.AfterFunc(t.regularMinInterval, t.poll)
+	t.syncIOSMemoryFusePolicyLocked()
 	t.syncIOSMemoryFuseTickLocked()
 }
 
@@ -1395,6 +1403,10 @@ func (t *adaptiveTimer) poll() {
 		t.access.Unlock()
 		return
 	}
+	// Reporter capability can be registered late or retired by a generation
+	// change after start. Switch the full fixed ladder/cadence before this poll
+	// evaluates thresholds, while dynamic cadence/GC helpers read the same gate.
+	t.syncIOSMemoryFusePolicyLocked()
 	t.lastAppliedObservation = observation
 	// This observation was allocated before the latest urgent event: its sample cannot consume
 	// that event's intent. Only a strictly newer poll may clear the pending urgent deadline.
@@ -4489,6 +4501,9 @@ func (t *adaptiveTimer) runCrisisReclaim(request *reclaimRequest) (coveredShed b
 			cacheEntries = t.trimCaches(context.Background())
 			if trace != nil {
 				cacheAfter := t.readFootprint()
+				if t.claimIOSMemoryFuseReading(cacheAfter) {
+					return false
+				}
 				trace.add(MemoryDiagnosticReclaimStep{
 					Name: reclaimLayerCache, Executed: true, Outcome: "ran",
 					BeforeBytes: currentReading.bytes, AfterBytes: cacheAfter.bytes,
@@ -4761,6 +4776,9 @@ func (t *adaptiveTimer) crisisCheapPhaseRevokesWithTrace(request *reclaimRequest
 	cacheAfterReading := beforeReading
 	if trace != nil {
 		cacheAfterReading = t.readFootprint()
+		if t.claimIOSMemoryFuseReading(cacheAfterReading) {
+			return false
+		}
 		trace.add(MemoryDiagnosticReclaimStep{
 			Name: reclaimLayerCache, Executed: true, Outcome: "ran",
 			BeforeBytes: beforeReading.bytes, AfterBytes: cacheAfterReading.bytes,

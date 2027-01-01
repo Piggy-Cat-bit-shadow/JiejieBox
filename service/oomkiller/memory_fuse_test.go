@@ -54,6 +54,8 @@ func newMemoryFuseTestTimer(mode policyMode) *adaptiveTimer {
 		timer: time.NewTimer(time.Hour),
 	}
 	if mode == policyModeNetworkExtension {
+		fuse.limitThresholds = canonicalNetworkExtensionPolicy.thresholds()
+		fuse.memoryDirector.Config.LowYieldCooldown = memoryDirectorDefaultLowYieldCooldown
 		fuse.memoryFuseReporter = &memoryFuseTestReporter{available: true, bound: 7}
 		fuse.memoryFuseGeneration = 7
 		fuse.applyIOSMemoryFusePolicy()
@@ -569,10 +571,14 @@ func TestIOSMemoryFusePolicyRequiresAttachedNetworkExtension(t *testing.T) {
 			}
 			fuse.limitThresholds = legacyThresholds
 			fuse.memoryDirector.Config.LowYieldCooldown = 0
+			wantCooldown := time.Duration(0)
+			if testCase.mode == policyModeNetworkExtension {
+				wantCooldown = memoryDirectorDefaultLowYieldCooldown
+			}
 			if fuse.applyIOSMemoryFusePolicy() {
 				t.Fatal("policy applied without an attached iOS NetworkExtension reporter")
 			}
-			if fuse.limitThresholds != legacyThresholds || fuse.memoryDirector.Config.LowYieldCooldown != 0 ||
+			if fuse.limitThresholds != legacyThresholds || fuse.memoryDirector.Config.LowYieldCooldown != wantCooldown ||
 				fuse.zeroIdleSustain() != 10*time.Second || fuse.ordinaryReleaseInterval() != time.Second ||
 				fuse.idleReclaimCooldown() != 30*time.Second || fuse.ordinaryGCBenefitFloor() != 512*1024 {
 				t.Fatalf("unattached policy changed: thresholds=%+v cooldown=%s zeroIdle=%s release=%s idleCooldown=%s gcFloor=%d",
@@ -580,6 +586,41 @@ func TestIOSMemoryFusePolicyRequiresAttachedNetworkExtension(t *testing.T) {
 					fuse.ordinaryReleaseInterval(), fuse.idleReclaimCooldown(), fuse.ordinaryGCBenefitFloor())
 			}
 		})
+	}
+}
+
+func TestIOSMemoryFuseCapabilityChangesSwitchWholePolicyTogether(t *testing.T) {
+	const mib = uint64(1024 * 1024)
+	fuse := newMemoryFuseTestTimer(policyModeNetworkExtension)
+	reporter := fuse.memoryFuseReporter.(*memoryFuseTestReporter)
+	if fuse.limitThresholds != (pressureThresholds{trigger: 42 * mib, armed: 38 * mib, resume: 33 * mib}) ||
+		fuse.memoryDirector.Config.LowYieldCooldown != 60*time.Second {
+		t.Fatalf("connected policy not coherent: %+v cooldown=%s", fuse.limitThresholds, fuse.memoryDirector.Config.LowYieldCooldown)
+	}
+	reporter.available = false
+	fuse.access.Lock()
+	fuse.syncIOSMemoryFusePolicyLocked()
+	fuse.access.Unlock()
+	if fuse.limitThresholds != canonicalNetworkExtensionPolicy.thresholds() ||
+		fuse.memoryDirector.Config.LowYieldCooldown != memoryDirectorDefaultLowYieldCooldown ||
+		fuse.zeroIdleSustain() != 10*time.Second || fuse.ordinaryReleaseInterval() != time.Second ||
+		fuse.idleReclaimCooldown() != 30*time.Second || fuse.ordinaryGCBenefitFloor() != 512*1024 {
+		t.Fatalf("retired capability mixed policy: thresholds=%+v cooldown=%s zeroIdle=%s release=%s idleCooldown=%s gcFloor=%d",
+			fuse.limitThresholds, fuse.memoryDirector.Config.LowYieldCooldown, fuse.zeroIdleSustain(),
+			fuse.ordinaryReleaseInterval(), fuse.idleReclaimCooldown(), fuse.ordinaryGCBenefitFloor())
+	}
+	// Late registration uses the same single transition.
+	reporter.available = true
+	fuse.access.Lock()
+	fuse.syncIOSMemoryFusePolicyLocked()
+	fuse.access.Unlock()
+	if fuse.limitThresholds != (pressureThresholds{trigger: 42 * mib, armed: 38 * mib, resume: 33 * mib}) ||
+		fuse.memoryDirector.Config.LowYieldCooldown != 60*time.Second ||
+		fuse.zeroIdleSustain() != 30*time.Second || fuse.ordinaryReleaseInterval() != 10*time.Second ||
+		fuse.idleReclaimCooldown() != 60*time.Second || fuse.ordinaryGCBenefitFloor() != 2*mib {
+		t.Fatalf("late capability mixed policy: thresholds=%+v cooldown=%s zeroIdle=%s release=%s idleCooldown=%s gcFloor=%d",
+			fuse.limitThresholds, fuse.memoryDirector.Config.LowYieldCooldown, fuse.zeroIdleSustain(),
+			fuse.ordinaryReleaseInterval(), fuse.idleReclaimCooldown(), fuse.ordinaryGCBenefitFloor())
 	}
 }
 
@@ -677,5 +718,37 @@ func TestIOSMemoryFuseCrisisSettledResampleReaching47StopsBeforeNetworkReset(t *
 	}
 	if !fuse.fuseStopsCrisisDecision(memorySample{usage: 1}) {
 		t.Fatal("crisis continued after the settled-reading claim")
+	}
+}
+
+func TestIOSMemoryFuseCrisisDiagnosticFootprintChecksStopBeforeNextAction(t *testing.T) {
+	const mib = uint64(1024 * 1024)
+	for _, reportOnly := range []bool{false, true} {
+		name := "cheap-phase-before-gc"
+		if reportOnly {
+			name = "report-only-before-collection"
+		}
+		t.Run(name, func(t *testing.T) {
+			fuse := newMemoryFuseTestTimer(policyModeNetworkExtension)
+			fuse.logger = log.NewNOPFactory().Logger()
+			fuse.diagnostics.Store(newMemoryDiagnosticObserver(nil))
+			fuse.reclaim = newReclaimObserver()
+			fuse.sampleFunc = func() memorySample { return memorySample{usage: 42 * mib} }
+			fuse.readUsage = func() uint64 { return iosMemoryFuseThreshold }
+			trimCalls, gcCalls, resetCalls := 0, 0, 0
+			fuse.trimCaches = func(context.Context) int { trimCalls++; return 1 }
+			fuse.freeOSMemory = func() { gcCalls++ }
+			fuse.releaseNetwork = func(context.Context) { resetCalls++ }
+
+			continued := fuse.runCrisisReclaim(&reclaimRequest{kind: reclaimCrisis, reportOnly: reportOnly})
+			if continued || trimCalls != 1 || gcCalls != 0 || resetCalls != 0 {
+				t.Fatalf("reportOnly=%v continued=%v trim=%d gc=%d reset=%d", reportOnly, continued, trimCalls, gcCalls, resetCalls)
+			}
+			reporter := fuse.memoryFuseReporter.(*memoryFuseTestReporter)
+			if !fuse.memoryFuseClaimed || reporter.calls != 1 || reporter.footprint != 47*mib {
+				t.Fatalf("reportOnly=%v diagnostic footprint read did not claim once: claimed=%v calls=%d footprint=%d",
+					reportOnly, fuse.memoryFuseClaimed, reporter.calls, reporter.footprint)
+			}
+		})
 	}
 }
