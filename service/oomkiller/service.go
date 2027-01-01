@@ -862,7 +862,7 @@ func (s *Service) startTimer() error {
 	s.adaptiveTimer.Store(timer)
 	var carriedState *timerState
 	if s.recorder != nil {
-		carriedState = s.recorder.instanceStarted(s.timerConfig, timer.limitThresholds)
+		carriedState = s.recorder.instanceStarted(s.timerConfig, timer.effectiveThresholds())
 	}
 	timer.start(carriedState)
 	return nil

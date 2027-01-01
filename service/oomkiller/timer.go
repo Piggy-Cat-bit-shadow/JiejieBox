@@ -553,12 +553,10 @@ type adaptiveTimer struct {
 	// Optional generation-bound native reporter bound before the timer starts.
 	memoryFuseReporter   adapter.IOSMemoryFusePlatformReporter
 	memoryFuseGeneration uint64
-	// Fixed policy captured once when the bound reporter first activates the
-	// feature. Capability may later retire/return; all restored fields switch
-	// back together with the dynamic cadence helpers.
-	iosMemoryFusePolicyTracked          bool
-	iosMemoryFuseLegacyThresholds       pressureThresholds
-	iosMemoryFuseLegacyLowYieldCooldown time.Duration
+	// Immutable policy snapshot published atomically by the poll/start writer.
+	// Reclaim executors read it without taking access, so dynamic capability
+	// changes never race or mix the ladder, cadence and GC floor.
+	iosMemoryFusePolicy atomic.Pointer[iosMemoryFusePolicySnapshot]
 	// Separate cheap Triggered sampler. Its token invalidates a firing callback
 	// across stop/claim/rearm; it is never the regular poll timer.
 	memoryFuseTickTimer *time.Timer
@@ -1493,9 +1491,10 @@ func (t *adaptiveTimer) poll() {
 	if !acceleration && t.hasLastRegularSample && !sample.footprintUnavailable && sample.usage > t.lastRegularSample.usage {
 		acceleration = sample.usage-t.lastRegularSample.usage >= defaultIdleBenefitFloor ||
 			hasMeaningfulRise(int(t.lastRegularSample.usage), int(sample.usage))
-		if !acceleration && t.policyMode != policyModeAvailable && t.limitThresholds.trigger > 0 && t.limitThresholds.trigger > sample.usage {
+		triggerThreshold := t.effectiveThresholds().trigger
+		if !acceleration && t.policyMode != policyModeAvailable && triggerThreshold > 0 && triggerThreshold > sample.usage {
 			acceleration = pressureGrowthRateTriggered(sample, t.lastRegularSample, previousState, triggered,
-				t.lastRegularSampleAt, t.limitThresholds.trigger, t.minInterval, interval, nowForCadence)
+				t.lastRegularSampleAt, triggerThreshold, t.minInterval, interval, nowForCadence)
 		}
 	}
 	if acceleration && interval > t.regularMinInterval {
@@ -2193,7 +2192,7 @@ func (t *adaptiveTimer) zeroIdleOpportunityLocked(sample memorySample, connectio
 	if now.Sub(t.zeroIdleSince) < t.zeroIdleSustain() {
 		return false
 	}
-	if sample.footprintUnavailable || sample.usage < t.limitThresholds.resume {
+	if sample.footprintUnavailable || sample.usage < t.effectiveThresholds().resume {
 		return false
 	}
 	return true
@@ -2298,7 +2297,7 @@ func (t *adaptiveTimer) abandonZeroIdleRequest(request *reclaimRequest) {
 //   - one release per quiet period, re-armed when traffic genuinely comes back. Without the latch
 //     this becomes a collection every cooldown for a process that is simply idle all night.
 func (t *adaptiveTimer) quietOpportunityLocked(sample memorySample, connections int) bool {
-	if t.iosMemoryFuseAttached() {
+	if t.policyActive() {
 		// Bound iOS uses only zeroIdleOpportunityLocked below the ordinary line;
 		// no separate quiet pass may pre-empt its 33 MiB / 30 s one-shot.
 		return false
@@ -2861,13 +2860,11 @@ func (t *adaptiveTimer) runReclaim(request *reclaimRequest) {
 	// The fuse can claim the terminal state while an executor is parked after its
 	// shared-claim grant. Re-open the lifecycle gate immediately before any
 	// notification or owner/GC dispatch; the defer above returns the shared claim.
-	if t.iosMemoryFuseAttached() {
-		t.access.Lock()
-		stopped = t.reclaimStopped
-		t.access.Unlock()
-		if stopped {
-			return
-		}
+	t.access.Lock()
+	stopped = t.reclaimStopped
+	t.access.Unlock()
+	if stopped {
+		return
 	}
 	// The queued executor has acquired the shared claim and crossed the lifecycle boundary. Report
 	// the before-reclaim edge on this goroutine, with t.access released, immediately before the
@@ -2955,7 +2952,7 @@ func (t *adaptiveTimer) runIdleReclaimLocked(request *reclaimRequest) {
 		t.abandonZeroIdleRequest(request)
 		return
 	}
-	if request.runtimeOnly && t.iosMemoryFuseAttached() {
+	if request.runtimeOnly && t.policyActive() {
 		// For a bound iOS fuse, the sustained zero-idle pass is the sole
 		// automatic empty-idle reclaim. The legacy below-resume quiet pass must
 		// not run below 33 MiB or consume the shared one-shot before 30 seconds.
@@ -4770,7 +4767,7 @@ func (t *adaptiveTimer) crisisCheapPhaseRevokesWithTrace(request *reclaimRequest
 	if t.iosMemoryFuseTerminalClaimed() {
 		return false
 	}
-	if t.iosMemoryFuseAttached() && t.fuseStopsCrisisDecision(t.readSample()) {
+	if t.policyActive() && t.fuseStopsCrisisDecision(t.readSample()) {
 		return false
 	}
 	cacheAfterReading := beforeReading
@@ -5084,9 +5081,13 @@ func (t *adaptiveTimer) crisisQueued() bool {
 // evaluateFreeOSMemoryGate in memory_diagnostics_wiring.go (one predicate chain, optional trace).
 
 func (t *adaptiveTimer) atOrAboveArmed(sample memorySample) bool {
+	return t.atOrAboveArmedWithThresholds(sample, t.effectiveThresholds())
+}
+
+func (t *adaptiveTimer) atOrAboveArmedWithThresholds(sample memorySample, thresholds pressureThresholds) bool {
 	switch t.policyMode {
 	case policyModeMemoryLimit, policyModeNetworkExtension:
-		return sample.usage >= t.limitThresholds.armed
+		return sample.usage >= thresholds.armed
 	case policyModeAvailable:
 		return sample.availableKnown && sample.available <= t.availableThresholds(sample).armed
 	default:
@@ -5103,7 +5104,7 @@ func (t *adaptiveTimer) atOrAboveArmed(sample memorySample) bool {
 // policy keeps its armed-derived line unchanged.
 func (t *adaptiveTimer) atOrAboveCrisisExit(sample memorySample) bool {
 	if t.policyMode == policyModeNetworkExtension {
-		if t.iosMemoryFuseAttached() {
+		if t.policyActive() {
 			return sample.usage >= iosMemoryFuseCrisisExit
 		}
 		return sample.usage >= networkExtensionCrisisExitThreshold
@@ -5117,7 +5118,7 @@ func (t *adaptiveTimer) atOrAboveCrisisExit(sample memorySample) bool {
 func (t *adaptiveTimer) measuredAtOrAboveTrigger(sample memorySample) bool {
 	switch t.policyMode {
 	case policyModeMemoryLimit, policyModeNetworkExtension:
-		return !sample.footprintUnavailable && sample.usage >= t.limitThresholds.trigger
+		return !sample.footprintUnavailable && sample.usage >= t.effectiveThresholds().trigger
 	case policyModeAvailable:
 		return sample.availableKnown && sample.available <= t.availableThresholds(sample).trigger
 	default:
@@ -5149,10 +5150,11 @@ func (t *adaptiveTimer) measuredPressureBandForSample(sample memorySample) (pres
 		if sample.footprintUnavailable {
 			return pressureStateNormal, false
 		}
+		thresholds := t.effectiveThresholds()
 		switch {
-		case sample.usage >= t.limitThresholds.trigger:
+		case sample.usage >= thresholds.trigger:
 			return pressureStateTriggered, true
-		case sample.usage >= t.limitThresholds.armed:
+		case sample.usage >= thresholds.armed:
 			return pressureStateArmed, true
 		default:
 			return pressureStateNormal, true
@@ -5235,7 +5237,7 @@ func readGCCycles() uint64 {
 func (t *adaptiveTimer) belowResume(sample memorySample) bool {
 	switch t.policyMode {
 	case policyModeMemoryLimit, policyModeNetworkExtension:
-		return sample.usage < t.limitThresholds.resume
+		return sample.usage < t.effectiveThresholds().resume
 	case policyModeAvailable:
 		return !sample.availableKnown || sample.available > t.availableThresholds(sample).resume
 	default:
@@ -5252,10 +5254,11 @@ func (t *adaptiveTimer) belowResume(sample memorySample) bool {
 // NetworkExtension ladder uses the 26 MiB ordinary line; other policies (and fixtures with a
 // custom resume threshold) keep their computed resume line unchanged.
 func (t *adaptiveTimer) belowOrdinaryOpportunity(sample memorySample) bool {
-	if t.iosMemoryFuseAttached() {
+	policy := t.currentIOSMemoryFusePolicy()
+	if policy.active {
 		return sample.usage < iosMemoryFuseOrdinaryThreshold
 	}
-	if t.policyMode == policyModeNetworkExtension && t.limitThresholds.resume == networkExtensionResumeThreshold {
+	if t.policyMode == policyModeNetworkExtension && policy.thresholds.resume == networkExtensionResumeThreshold {
 		return sample.usage < networkExtensionOrdinaryThreshold
 	}
 	return t.belowResume(sample)
@@ -5264,7 +5267,7 @@ func (t *adaptiveTimer) belowOrdinaryOpportunity(sample memorySample) bool {
 func (t *adaptiveTimer) belowTrigger(sample memorySample) bool {
 	switch t.policyMode {
 	case policyModeMemoryLimit, policyModeNetworkExtension:
-		return sample.usage < t.limitThresholds.trigger
+		return sample.usage < t.effectiveThresholds().trigger
 	case policyModeAvailable:
 		return !sample.availableKnown || sample.available > t.availableThresholds(sample).trigger
 	default:
@@ -5486,21 +5489,26 @@ func (t *adaptiveTimer) nextStateFrom(current pressureState, sample memorySample
 		if sample.footprintUnavailable {
 			return unmeasuredPressureState(current)
 		}
+		policy := t.currentIOSMemoryFusePolicy()
 		if t.policyMode == policyModeNetworkExtension && current == pressureStateTriggered {
 			// The iOS NE ladder has an explicit crisis exit / reset-revocation line (35 MiB)
 			// separate from the 30 MiB Warning line: at 31-34 MiB the state falls to Armed
 			// (Warning) rather than staying at the most restrictive Critical admission shape.
-			if t.atOrAboveCrisisExit(sample) {
+			var crisisExit uint64 = networkExtensionCrisisExitThreshold
+			if policy.active {
+				crisisExit = iosMemoryFuseCrisisExit
+			}
+			if sample.usage >= crisisExit {
 				return pressureStateTriggered
 			}
-			if sample.usage >= t.limitThresholds.armed {
+			if sample.usage >= policy.thresholds.armed {
 				return pressureStateArmed
 			}
 			return pressureStateNormal
 		}
 		return nextPressureState(current,
-			sample.usage >= t.limitThresholds.trigger,
-			sample.usage >= t.limitThresholds.armed,
+			sample.usage >= policy.thresholds.trigger,
+			sample.usage >= policy.thresholds.armed,
 		)
 	case policyModeAvailable:
 		if !sample.availableKnown {

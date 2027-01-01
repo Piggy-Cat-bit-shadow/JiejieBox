@@ -746,6 +746,9 @@ const memoryDirectorExpiredActionLimit = 64
 type MemoryDirectorPlanner struct {
 	// Config is read on every call; zero fields use the defaults.
 	Config MemoryDirectorConfig
+	// lowYieldCooldown resolves the iOS capability policy snapshot at the
+	// receipt. It is immutable after wiring; no executor writes Config.
+	lowYieldCooldown func() time.Duration
 
 	sequence       uint64
 	actionSequence uint64
@@ -1848,7 +1851,11 @@ func (p *MemoryDirectorPlanner) recordLowYield(action MemoryDirectorAction, now 
 	attempt.Failures = 0
 	attempt.Outcome = MemoryDirectorOutcomeLowYield
 	attempt.LastAt = now
-	attempt.CooldownUntil = now.Add(memoryDirectorBackoff(p.Config.LowYieldCooldown, p.Config.MaxCooldown, attempt.LowYields))
+	lowYieldCooldown := p.Config.LowYieldCooldown
+	if p.lowYieldCooldown != nil {
+		lowYieldCooldown = p.lowYieldCooldown()
+	}
+	attempt.CooldownUntil = now.Add(memoryDirectorBackoff(lowYieldCooldown, p.Config.MaxCooldown, attempt.LowYields))
 	if retired || attempt.LowYields >= p.Config.LowYieldMaxAttempts {
 		attempt.Exhausted = true
 	}

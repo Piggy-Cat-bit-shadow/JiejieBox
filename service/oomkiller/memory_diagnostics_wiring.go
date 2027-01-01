@@ -403,8 +403,9 @@ func memoryDiagnosticOfferPreconditions(known bool, detailsSampled bool, flowCan
 // runtime-reclaimable floor even at/above Armed: that line alone is not evidence that an
 // ordinary collection has anything to return. Emergency pressure GC has its own gate.
 func (t *adaptiveTimer) evaluateFreeOSMemoryGate(sample memorySample, trigger string) (bool, *MemoryDiagnosticGCGate) {
-	requireFloor := t.iosMemoryFuseAttached()
-	atArmed := t.atOrAboveArmed(sample)
+	policy := t.currentIOSMemoryFusePolicy()
+	requireFloor := policy.active
+	atArmed := t.atOrAboveArmedWithThresholds(sample, policy.thresholds)
 	if !t.memoryDiagnosticsEnabled() {
 		if atArmed && !requireFloor {
 			return true, nil
@@ -413,9 +414,9 @@ func (t *adaptiveTimer) evaluateFreeOSMemoryGate(sample memorySample, trigger st
 		if t.runtimeReclaimable != nil {
 			reclaimable = t.runtimeReclaimable()
 		}
-		return reclaimable >= t.ordinaryGCBenefitFloor(), nil
+		return reclaimable >= policy.ordinaryGCBenefitFloor(), nil
 	}
-	benefitFloor := t.ordinaryGCBenefitFloor()
+	benefitFloor := policy.ordinaryGCBenefitFloor()
 	gate := &MemoryDiagnosticGCGate{
 		At:                t.clockNow(),
 		Trigger:           trigger,

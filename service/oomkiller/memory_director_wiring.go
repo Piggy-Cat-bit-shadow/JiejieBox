@@ -1417,7 +1417,7 @@ func (t *adaptiveTimer) memoryDirectorStepWithFlowsAndTUNLocked(sample memorySam
 		// outcomes of this gate-open step.
 		dnsSupply := MemoryDiagnosticSupply{Provider: "dns", Wired: t.memoryDirectorDNSStats != nil}
 		if dnsSupply.Wired {
-			candidate, reason, ok := memoryDirectorDNSCacheOfferAtLevel(stats, footprint, t.limitThresholds.trigger, obs.Generation, obs.Level)
+			candidate, reason, ok := memoryDirectorDNSCacheOfferAtLevel(stats, footprint, t.effectiveThresholds().trigger, obs.Generation, obs.Level)
 			dnsSupply.Reason = reason
 			if ok {
 				candidates = append(candidates, candidate)

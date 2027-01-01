@@ -24,38 +24,114 @@ const (
 	iosMemoryFuseGCBenefitFloor   = 2 * 1024 * 1024
 )
 
-// syncIOSMemoryFusePolicyLocked is the single fixed-policy transition. Reporter
-// capability may become available or retire after start; the complete ladder
-// and Director low-yield backoff switch together, never as a mixed policy.
-// The timer's access lock must be held.
-func (t *adaptiveTimer) syncIOSMemoryFusePolicyLocked() {
-	if t.policyMode != policyModeNetworkExtension {
-		return
+// iosMemoryFusePolicySnapshot is immutable once published. Every decision reads
+// one atomic snapshot for the ladder, cadence and GC floor, so a poll transition
+// cannot race a reclaim executor or expose half of one policy and half another.
+type iosMemoryFusePolicySnapshot struct {
+	active                 bool
+	thresholds             pressureThresholds
+	lowYieldCooldown       time.Duration
+	legacyThresholds       pressureThresholds
+	legacyLowYieldCooldown time.Duration
+}
+
+func (p iosMemoryFusePolicySnapshot) zeroIdleSustain() time.Duration {
+	if p.active {
+		return iosMemoryFuseZeroIdleSustain
 	}
-	if !t.iosMemoryFusePolicyTracked {
-		if !t.iosMemoryFuseAttached() {
-			// Direct fixtures may install a custom NE threshold set without ever
-			// starting the real feature. Do not overwrite a policy we never owned.
-			return
-		}
-		t.iosMemoryFusePolicyTracked = true
-		t.iosMemoryFuseLegacyThresholds = t.limitThresholds
-		t.iosMemoryFuseLegacyLowYieldCooldown = t.memoryDirector.Config.LowYieldCooldown
-		if t.iosMemoryFuseLegacyLowYieldCooldown <= 0 {
-			t.iosMemoryFuseLegacyLowYieldCooldown = memoryDirectorDefaultLowYieldCooldown
-		}
+	return defaultZeroIdleSustain
+}
+
+func (p iosMemoryFusePolicySnapshot) ordinaryReleaseInterval() time.Duration {
+	if p.active {
+		return iosMemoryFuseReleaseInterval
 	}
-	if t.iosMemoryFuseAttached() {
-		t.limitThresholds = pressureThresholds{
+	return defaultReleaseInterval
+}
+
+func (p iosMemoryFusePolicySnapshot) idleReclaimCooldown() time.Duration {
+	if p.active {
+		return iosMemoryFuseLowYieldCooldown
+	}
+	return defaultIdleCooldown
+}
+
+func (p iosMemoryFusePolicySnapshot) ordinaryGCBenefitFloor() uint64 {
+	if p.active {
+		return iosMemoryFuseGCBenefitFloor
+	}
+	return defaultIdleBenefitFloor
+}
+
+func (t *adaptiveTimer) currentIOSMemoryFusePolicy() iosMemoryFusePolicySnapshot {
+	if stored := t.iosMemoryFusePolicy.Load(); stored != nil {
+		return *stored
+	}
+	cooldown := t.memoryDirector.Config.LowYieldCooldown
+	if cooldown <= 0 {
+		cooldown = memoryDirectorDefaultLowYieldCooldown
+	}
+	return iosMemoryFusePolicySnapshot{
+		thresholds: t.limitThresholds, lowYieldCooldown: cooldown,
+		legacyThresholds: t.limitThresholds, legacyLowYieldCooldown: cooldown,
+	}
+}
+
+func (t *adaptiveTimer) effectiveThresholds() pressureThresholds {
+	return t.currentIOSMemoryFusePolicy().thresholds
+}
+
+func (t *adaptiveTimer) policyActive() bool {
+	return t.currentIOSMemoryFusePolicy().active
+}
+
+func (t *adaptiveTimer) installIOSMemoryFusePolicy(current iosMemoryFusePolicySnapshot, active bool) {
+	next := iosMemoryFusePolicySnapshot{
+		active: active, legacyThresholds: current.legacyThresholds,
+		legacyLowYieldCooldown: current.legacyLowYieldCooldown,
+	}
+	if active {
+		next.thresholds = pressureThresholds{
 			trigger: iosMemoryFuseTriggerThreshold,
 			armed:   iosMemoryFuseArmedThreshold,
 			resume:  iosMemoryFuseResumeThreshold,
 		}
-		t.memoryDirector.Config.LowYieldCooldown = iosMemoryFuseLowYieldCooldown
+		next.lowYieldCooldown = iosMemoryFuseLowYieldCooldown
+	} else {
+		next.thresholds = current.legacyThresholds
+		next.lowYieldCooldown = current.legacyLowYieldCooldown
+	}
+	t.iosMemoryFusePolicy.Store(&next)
+}
+
+// syncIOSMemoryFusePolicyLocked is the single fixed-policy transition. Reporter
+// capability may become available or retire after start; one atomic snapshot
+// switches the complete ladder, cadence, GC floor and Director backoff together.
+// The timer's access lock must be held for writer serialization; readers never
+// acquire it and only load the atomic snapshot.
+func (t *adaptiveTimer) syncIOSMemoryFusePolicyLocked() {
+	if t.policyMode != policyModeNetworkExtension {
 		return
 	}
-	t.limitThresholds = t.iosMemoryFuseLegacyThresholds
-	t.memoryDirector.Config.LowYieldCooldown = t.iosMemoryFuseLegacyLowYieldCooldown
+	attached := t.iosMemoryFuseAttached()
+	stored := t.iosMemoryFusePolicy.Load()
+	if stored == nil && !attached {
+		// Direct fixtures may install a custom NE threshold set without ever
+		// starting the real feature. Do not overwrite a policy we never owned.
+		return
+	}
+	if t.inFlightReclaim != reclaimNone || t.inFlightDirectorOrdinary {
+		// A reclaim already deciding/executing keeps the immutable snapshot it
+		// started with. The next poll publishes the capability transition.
+		return
+	}
+	current := t.currentIOSMemoryFusePolicy()
+	t.installIOSMemoryFusePolicy(current, attached)
+	if t.memoryDirector.lowYieldCooldown == nil {
+		t.memoryDirector.lowYieldCooldown = func() time.Duration {
+			return t.currentIOSMemoryFusePolicy().lowYieldCooldown
+		}
+	}
 }
 
 // applyIOSMemoryFusePolicy installs the final reclaim ladder on a timer whose
@@ -69,35 +145,23 @@ func (t *adaptiveTimer) applyIOSMemoryFusePolicy() bool {
 	// Only the fully attached iOS NetworkExtension feature may change the
 	// reclaim ladder or its cadence.
 	t.syncIOSMemoryFusePolicyLocked()
-	return t.iosMemoryFuseAttached()
+	return t.policyActive()
 }
 
 func (t *adaptiveTimer) zeroIdleSustain() time.Duration {
-	if t.iosMemoryFuseAttached() {
-		return iosMemoryFuseZeroIdleSustain
-	}
-	return defaultZeroIdleSustain
+	return t.currentIOSMemoryFusePolicy().zeroIdleSustain()
 }
 
 func (t *adaptiveTimer) ordinaryReleaseInterval() time.Duration {
-	if t.iosMemoryFuseAttached() {
-		return iosMemoryFuseReleaseInterval
-	}
-	return defaultReleaseInterval
+	return t.currentIOSMemoryFusePolicy().ordinaryReleaseInterval()
 }
 
 func (t *adaptiveTimer) idleReclaimCooldown() time.Duration {
-	if t.iosMemoryFuseAttached() {
-		return iosMemoryFuseLowYieldCooldown
-	}
-	return defaultIdleCooldown
+	return t.currentIOSMemoryFusePolicy().idleReclaimCooldown()
 }
 
 func (t *adaptiveTimer) ordinaryGCBenefitFloor() uint64 {
-	if t.iosMemoryFuseAttached() {
-		return iosMemoryFuseGCBenefitFloor
-	}
-	return defaultIdleBenefitFloor
+	return t.currentIOSMemoryFusePolicy().ordinaryGCBenefitFloor()
 }
 
 // iosMemoryFuseStopRequested reports a terminal fuse regardless of whether its
