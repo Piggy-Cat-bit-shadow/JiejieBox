@@ -35,7 +35,7 @@
 
 29 个 Cronet 原生模块未变，按正式锁的 `cronet_native.module_shas` 逐项读取。
 
-2027-01-01 v0.1.73 候选消费快照：当前 `release/source-lock.json`（blob `4a7bf644785f427c93de2dd44f5ad983010b2f2d`）的 `clients/apple` = `b081990eb08f934eb90b5fc0e0c6bcfc340fd7b4`，`clients/android` = `a7026afa34a4e2ef9cff09997ca0b55d95c4afd9`。该候选实现 iOS 内存水位与 47 MiB 强熔断；Android 锁提交在当前 main 上记录真实 0.1.73 双 ABI producer。上表仍是 v0.1.72 正式发布锁，未据候选改写。
+2027-01-01 v0.1.73 候选消费快照：当前 `release/source-lock.json`（blob `f0a13cca34ece69850898a79bcb11f320966cb8c`）的 `clients/apple` = `b081990eb08f934eb90b5fc0e0c6bcfc340fd7b4`，`clients/android` = `6de5533adfacb6b0d62bdb7ec9d766be1274d36b`。该候选实现 iOS 内存水位与 47 MiB 强熔断；Android 版本 0.1.73/761 的锁提交在当前 main 上记录真实双 ABI producer。上表仍是 v0.1.72 正式发布锁，未据候选改写。
 
 ## v0.1.71 发布身份（2026-12-31）
 
