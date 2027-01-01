@@ -1,8 +1,8 @@
 # 基线（Baseline）
 
-## v0.1.72 正式发布身份（2027-01-01）
+## v0.1.73 正式发布身份（2027-01-01）
 
-`v0.1.72` 正式公开于 2027-01-01T04:51:24Z，Release ID `506137779`，tag 对象 `946db7e9f52cceda710ab6bab166f0dd82f58da1` → `11d6651551bcd4554a140b91ee2008660f1638f6`。正式锁 blob `f04bf25326db2de9160ef569ef6677bbf7f56c35`；与 v0.1.71 相比 sing-tun → `ee382fbcf9bc`、Apple → `4b5800e697e5533d1a89268632174f0a9667e3da`、Android → `2606f3de3049c3754c4b70fe01f401f2489fb079`，官方 sing-ffi → `v0.1.0-beta.8`。完整锁以本版 tag 树为准。[版本页](releases/v0.1.72.md) · [发布事实](modules/ci-release.md) · [交接](../docs/releases/RELEASE-0.1.72-HANDOFF.md)。下方候选 pin 与旧版基线均为历史快照。
+`v0.1.73` 正式公开于 2027-01-01T14:13:47Z，Release ID `506540948`，tag 对象 `89b8b9870ed53b0a80f1b0b6472a74302cf2bee3` → `4b06e6f173bc3d7e5c4864ed79894c707b5a61d5`（tree `d80ceceaf7dac42f0772d05fce326fbba18db43c`）。正式锁 blob `f0a13cca34ece69850898a79bcb11f320966cb8c`；与 v0.1.72 相比 Apple → `b081990eb08f934eb90b5fc0e0c6bcfc340fd7b4`、Android → `6de5533adfacb6b0d62bdb7ec9d766be1274d36b`，20 条 Go pin（含官方 sing-ffi beta.8）与 Desktop/Dashboard/Cronet native 未变。完整锁以本版 tag 树为准。[版本页](releases/v0.1.73.md) · [发布事实](modules/ci-release.md) · [交接](../docs/releases/RELEASE-0.1.73-HANDOFF.md)。下方为历史发布身份。
 
 ### 本版正式消费锁
 
@@ -28,14 +28,12 @@
 | `github.com/sagernet/sing-usbip` | `45cf17b55ae5` |
 | `github.com/sagernet/sing-cloudflared` | `5e5d4e97223e` |
 | `golang.org/x/net` | `b6668d91e6c3` |
-| `clients/apple` | `4b5800e697e5533d1a89268632174f0a9667e3da` |
-| `clients/android` | `2606f3de3049c3754c4b70fe01f401f2489fb079` |
+| `clients/apple` | `b081990eb08f934eb90b5fc0e0c6bcfc340fd7b4` |
+| `clients/android` | `6de5533adfacb6b0d62bdb7ec9d766be1274d36b` |
 | `clients/desktop` | `642111f7222a120150d42c51417661c2f4927ff8` |
 | `clients/desktop/dashboard` | `a342eae3f28571ff39c9397724b21e55114fcaa9` |
 
 29 个 Cronet 原生模块未变，按正式锁的 `cronet_native.module_shas` 逐项读取。
-
-2027-01-01 v0.1.73 候选消费快照：当前 `release/source-lock.json`（blob `f0a13cca34ece69850898a79bcb11f320966cb8c`）的 `clients/apple` = `b081990eb08f934eb90b5fc0e0c6bcfc340fd7b4`，`clients/android` = `6de5533adfacb6b0d62bdb7ec9d766be1274d36b`。该候选实现 iOS 内存水位与 47 MiB 强熔断；Android 版本 0.1.73/761 的锁提交在当前 main 上记录真实双 ABI producer。上表仍是 v0.1.72 正式发布锁，未据候选改写。
 
 ## v0.1.71 发布身份（2026-12-31）
 

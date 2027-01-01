@@ -1,5 +1,21 @@
 > **当前操作入口（2026-12-24）**：先用 [Release 构建指引](../../docs/RELEASE-WINDOWS.md) §1–§5 执行；两个 TestFlight 来源见 [GitHub TF 指引](../../docs/TESTFLIGHT-GITHUB.md)，正式来源的本机回退见 [TF 构建指引](../../docs/TESTFLIGHT-MAC.md)。本页的旧章节是历史证据，不能把其中当时的 job 名、手工顺序或失败状态当作今天流程。
 
+## v0.1.73 发布事实（2027-01-01）
+
+| 项 | 核对结果 |
+|---|---|
+| 正式发布 | [v0.1.73](https://github.com/Piggy-Cat-bit-shadow/JiejieBox/releases/tag/v0.1.73)，Release ID `506540948`，`publishedAt=2027-01-01T14:13:47Z`，`isDraft=false`、`isPrerelease=false`。annotated tag 对象 `89b8b9870ed53b0a80f1b0b6472a74302cf2bee3` → `4b06e6f173bc3d7e5c4864ed79894c707b5a61d5`，tree `d80ceceaf7dac42f0772d05fce326fbba18db43c`。 |
+| 审批与构建 | `release-approval/v0.1.73` tag 对象 `9dcb1d91ac6ffef48d455138dbe3d21c164978e0` → 最终候选，run `53142482994` success，`approved_at=13:05:53Z`，client_plan satelite/ios_testflight/macos_testflight 均 `0.1.73`。为废弃 `419ce55e…` 先前误写的 `0eba7463…` 审批已明确退役；它从未对应公开资产。pinned release-prepare `53142279785` 为 `ready/problems=[]`；Verify `53139417779`、Release contract `53139417745`、native-macos `53139535030`、Android binding `53139417792` 均 attempt1 success。Kernel release `53142651295` attempt1 success：freeze、stage、publish 全绿。 |
+| 11 项附件 | 共 **477,028,384 B**：内核 SFA 双 ABI 签名 APK、Windows x64 安装器、version metadata、unsigned 自签兼容 IPA、Apple Libbox、Android ARM64/Linux amd64/macOS arm64/Windows amd64 核心包、`SHA256SUMS`。逐项大小与 SHA-256 见[交接](../../docs/releases/RELEASE-0.1.73-HANDOFF.md)；下载的 `SHA256SUMS`（1035 B）10/10 与公开 asset digest 一致，自身 SHA-256 `cc660bf7fd803beb0cd3210b4d2fc11f416453f83d3c3e1bede2c85d6be9c9d0` 与 API digest 一致。 |
+| 正文 | 公开正文 UTF-8 **3335 B**、SHA-256 `86a704d740c891f8365bd751ec98474be665251806bbac47d100884fb4537361`；与候选树 `release-notes.py --version 0.1.73` 提取并去除首尾空白后的 1630 字符完全一致。 |
+| 代码/依赖身份 | 正式 source-lock blob `f0a13cca34ece69850898a79bcb11f320966cb8c`，release_version `0.1.73`：20 Go pin 与 v0.1.72 相同、sing-ffi beta.8 不变；Apple main/gitlink `b081990e…`；Android main/gitlink `6de5533a…`（0.1.73/761），锁只更新了 Android libbox 依赖字段，版本提交再改 `version.properties`。 |
+| Android/SFA | 双 ABI producer 在 kernel `419ce55e…`：ARM64 `53134943163`、x86_64 `53134956344` attempt1 success；bind 校验 5 ZIP、4 AAR、manifest/record/provenance 的真实字节与摘要。binding `53139417792` 成功复用由 `53138283222` 生成并采纳的 selector proof。内核 SFA 两个签名 APK 在公开附件中（ARM64 `de488f28…`、x86_64 `2d4f0cf6…`），本表不把签名/构建成功写成设备验收。 |
+| Satelite | **已公开**：main `78f94a481ec4f0970100375efa3f2e91389a18e8`，annotated tag `v0.1.73` 对象 `52ad5d0aa13cfabd915ea5ad344e3a66243c76dc`，versionName `0.1.73`/versionCode `83`/coreCommit `4b06e6f1…`。`Release APK` run `53150320030` attempt1 success；[Satelite Release](https://github.com/Piggy-Cat-bit-shadow/satelite-one/releases/tag/v0.1.73) 于 `14:33:22Z` 公开，5 附件。build-info `signature_state=signed-by-user`，arm64 APK SHA-256 `58126cd6…a2132`、x86_64 `240d55f3…77694` 与 `SHA256SUMS.txt` 一致；`apksigner-verify.txt` 对二者均 `Verifies`、v2=true。 |
+| TestFlight | 正式 Release 来源，platform=both，新 build **`202701011430`**。preflight `53150366803` success、upload `53151278194` attempt1 success。durable `jjb-tf-receipt/v1/0.1.73-202701011430` 回读：ios `state=uploaded`、`uploaded_at=2027-01-01T14:35:35Z`；macos `uploaded`、`14:42:31Z`；二者 `upload_exit=0`、attempts=1、bundle `top.jiejie12131.jiejiebox`，`asc.state=not-checked`。仅称已上传，不称 processing/测试组可用。 |
+| 已知边界与失败 | 真机 iOS NE 锁屏通知/长期行为与 Darwin 实际跨进程锁仍 `BLOCKED_BY_ENVIRONMENT`，不宣称设备全验。本版早期冻结失败于旧 Android producer；重建/版本/证明后最终成功。Apple iOS 作业各 47.6 分钟，主因 SwiftPM `resolving packages` 卡顿约 40/32 分钟，真实未签名编译约 3.9 分钟，不是新 Swift 编译回归。Maintenance ledger 生成索引仍未刷新，见[版本页](../releases/v0.1.73.md)与[发布交接](../../docs/releases/RELEASE-0.1.73-HANDOFF.md)。 |
+
+[版本页](../releases/v0.1.73.md) · [发布交接](../../docs/releases/RELEASE-0.1.73-HANDOFF.md) · [公开更新日志](../../CHANGELOG.md)
+
 ## v0.1.72 发布事实（2027-01-01）
 
 | 项 | 核对结果 |

@@ -49,4 +49,4 @@
 
 - 真机行为、iOS NetworkExtension锁屏通知、Darwin实际跨进程flock/DUProcess提交等仍须目标设备/签名环境验证；不把自签IPA或CI成功当实机验证。
 - TestFlight 仅权威回执 `uploaded`，ASC处理状态没有API回读；需人工在 App Store Connect 确认后续 processing/内部测试组可用性。Satelite公开资产签名验证已回读。
-- 工作区维护性检查 `Maintenance ledger` 在本候选 push 上仍失败，涉及 `scripts/ci/upstream-retirement-batch2.py --write` 的生成索引刷新；不属于 release-approval 三项硬门禁，未在本轮冒称全绿。发布事实/知识库版本页与索引的完整刷新另见后续知识维护提交；已公开tag/资产保持原样。
+- 发布后知识刷新已随本交接完成：更新正式基线 pin/身份、`ci-release.md` 发布事实、`releases/v0.1.73.md`、版本索引、入口目标及发布事实链接；`check-knowledge-facts.py` 与 `check-release-pages.py` 均 PASS。已公开 tag/资产保持原样。工作区维护性检查 `Maintenance ledger` 在本候选 push 上仍失败，涉及 `scripts/ci/upstream-retirement-batch2.py --write` 的生成索引刷新；不属于 release-approval 三项硬门禁，也未在发布前冒称全绿。
