@@ -35,6 +35,8 @@
 
 29 个 Cronet 原生模块未变，按正式锁的 `cronet_native.module_shas` 逐项读取。
 
+2027-01-01 v0.1.73 候选消费快照：当前 `release/source-lock.json`（blob `c2fd60f14edb21ca08189d99f9e98e6c3dc85afc`）的 `clients/apple` = `b081990eb08f934eb90b5fc0e0c6bcfc340fd7b4`。该候选实现 iOS 内存水位与 47 MiB 强熔断；上表仍是 v0.1.72 正式发布锁，未据候选改写。
+
 ## v0.1.71 发布身份（2026-12-31）
 
 `v0.1.71` 正式发布于 2026-12-31T11:48:09Z，Release ID `505294798`。tag 对象 `a4e5ee2d6ab7acbbe163b0a63469187382866bd3` → `f434ca5fcc64a8498d889cedbd27cb9706102d91`。发布清单 `release/source-lock.json` blob `3801b74d5871d3faf3e02c858df7e03f954d2d2a`（release_version `0.1.71`）；主仓自 `v0.1.70` 可达新增 690 个提交，第一父链 368，合并 2；客户端 pin 均变化。这是发布身份与增量覆盖目标；版本页已补齐逐仓消费清单与仓库反向索引，不代表完整模块重审或全量验收。见 [版本页](releases/v0.1.71.md) · [发布事实](modules/ci-release.md) · [发布交接](../docs/releases/RELEASE-0.1.71-HANDOFF.md) · [子仓库](modules/child-repositories.md)。
