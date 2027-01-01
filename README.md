@@ -679,6 +679,8 @@ SFA 修复了启用 Xposed 后下载完成却等不到安装确认的问题，�
 
 [0.1.73](KNOWLEDGE/releases/v0.1.73.md) 针对 iOS 增加四级水位和独立轻量采样硬熔断，统一撤销待执行回收、诊断，并按会话身份上报终态，Apple 默认关闭连续堆采样。跨启动保护记录的已知缺陷与实现边界见[内存熔断专项](KNOWLEDGE/modules/ios-memory-fuse-0173.md)。
 
+[0.1.74](KNOWLEDGE/releases/v0.1.74.md) 是 iOS 内存保护修复版：移除跨启动持久恢复锁和手动恢复入口，普通连接、自动重连及系统入口不再被旧记录拦截；保留 33/38/42/47 MiB 当前会话保护，并收紧新启动与旧 stop/cancel 清理的会话隔离。详见[发布交接](docs/releases/RELEASE-0.1.74-HANDOFF.md)。
+
 [完整更新日志](CHANGELOG.md) · [逐版证据与发布范围](KNOWLEDGE/releases/README.md) · [架构评估与历史实验](KNOWLEDGE/reports/core/JiejieBox_工程架构与改造最终评估报告_2026-11-01.md)
 
 ## 使用与配置

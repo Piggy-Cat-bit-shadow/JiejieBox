@@ -5,11 +5,15 @@
 
 | 身份 | 当前值 | 说明 |
 | --- | --- | --- |
-| **公开版**（public release） | `v0.1.73`（2027-01-01） | 2027-01-01T14:13:47Z 公开，11 项附件。[版本页](releases/v0.1.73.md) · [发布事实与下游状态](modules/ci-release.md) |
-| **当前验收目标（快照）** | `v0.1.73` · `4b06e6f173bc3d7e5c4864ed79894c707b5a61d5` | [版本页](releases/v0.1.73.md) · [发布事实](modules/ci-release.md) · [基线](BASELINE.md) |
-| **知识分支的校准快照（不是最新发布）** | 本知识分支的模块级校准基于公开 `v0.1.66` 树 **`1d02244078`**；Apple `aaa52c0f6103…`、Android `3bf73ae12466…`、Desktop `15ba7327a661…`、nested dashboard `1822cfc4f591…`、Cronet root/all `86ab484d435f`、sing-quic `e70ba9003b00` | 这一档是历史固定树，不是最新发布或未来 `testing` tip；v0.1.71–v0.1.73 的发布及跨仓记录已补，未据此重做全部模块级校准。逐条 pin 与当前消费以 [BASELINE](BASELINE.md) / `release/source-lock.json` 为准。 |
+| **公开版**（public release） | `v0.1.74`（2027-01-01） | 2027-01-01T17:37:33Z 公开，11 项附件。[版本页](releases/v0.1.74.md) · [发布事实与下游状态](modules/ci-release.md) |
+| **当前验收目标（快照）** | `v0.1.74` · `3e0868e38c0d7d15572c78b4eb159a7083b5929e` | [版本页](releases/v0.1.74.md) · [发布事实](modules/ci-release.md) · [基线](BASELINE.md) |
+| **知识分支的校准快照（不是最新发布）** | 本知识分支的模块级校准基于公开 `v0.1.66` 树 **`1d02244078`**；Apple `aaa52c0f6103…`、Android `3bf73ae12466…`、Desktop `15ba7327a661…`、nested dashboard `1822cfc4f591…`、Cronet root/all `86ab484d435f`、sing-quic `e70ba9003b00` | 这一档是历史固定树，不是最新发布或未来 `testing` tip；v0.1.71–v0.1.74 的发布及跨仓记录已补，未据此重做全部模块级校准。逐条 pin 与当前消费以 [BASELINE](BASELINE.md) / `release/source-lock.json` 为准。 |
 | **v0.1.66 核验范围（历史快照）** | 五项内核判据（U10 / F12·F10 / H3-08 / R1-02 / F01）经独立复核通过；Android 双 ABI 装配与消费入口经定向复审通过 | 这是 v0.1.66 的已审核范围，不自动外推到后续版本；范围之外一律按未验处理，见下 |
 | **生产基线**（production baseline：模块校准的历史点） | `0.1.45` 源码目标 `3032ca5199dbd151be0b2cd006fba191b87cc1e8`；`v0.1.47`–`v0.1.59` 的模块级校准（2026-12-02 窗口） | 归档性质，见本节之后的各历史窗口 |
+
+### v0.1.74 正式发布专题（2027-01-01）
+
+[版本页](releases/v0.1.74.md) · [发布交接](../docs/releases/RELEASE-0.1.74-HANDOFF.md) · [发布事实与下游状态](modules/ci-release.md)。本版是 iOS 内存保护 hotfix：移除跨启动持久恢复锁、一次性令牌、设置恢复入口及自定义通知 opt-in，保留 Go 33/38/42/47 MiB 四级水位与 47 MiB 硬熔断；新启动与旧 stop/cancel 清理按会话串行。Satelite 0.1.74/84 与 iOS/macOS TestFlight 均已发布或上传，真机与 ASC 处理状态仍未验证。
 
 ### v0.1.73 正式发布专题（2027-01-01）
 
@@ -154,7 +158,7 @@ git grep -n -E '^## v0\.1\.(4[7-9]|5[0-9]) 发布事实' -- KNOWLEDGE/
 | 仓库 | `Piggy-Cat-bit-shadow/JiejieBox` |
 | 产品分支 | `testing` |
 | **广泛生产基线** | `0067b03e377fbfbe5ecc7ae01d0deaf9e1e10f28` —— 2026-10-31 完整校准的旧快照 |
-| **当前验收目标（快照）** | `v0.1.73` · `4b06e6f173bc3d7e5c4864ed79894c707b5a61d5` | [版本页](releases/v0.1.73.md) · [发布事实](modules/ci-release.md) · [基线](BASELINE.md) |
+| **当前验收目标（快照）** | `v0.1.74` · `3e0868e38c0d7d15572c78b4eb159a7083b5929e` | [版本页](releases/v0.1.74.md) · [发布事实](modules/ci-release.md) · [基线](BASELINE.md) |
 | **v0.1.44 历史专题** | `3b6ec64f7145a2add99656d47caaa4f22a1cc478`；范围与证据见 [2026-11-08 专题刷新](CALIBRATION-2026-11-08.md) |
 | 广泛基线对应发布版 | **`v0.1.34`**，仅表示旧完整校准点；较新的正式发布记录见 [BASELINE.md](BASELINE.md) |
 | **历史上游锚点** | `e4b7e692f4545890bfc9d43960328e1449fa803b` —— 供 v0.1.9 时期的对比使用，而非当前的上游合并基（merge-base） |

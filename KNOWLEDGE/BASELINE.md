@@ -1,8 +1,8 @@
 # 基线（Baseline）
 
-## v0.1.73 正式发布身份（2027-01-01）
+## v0.1.74 正式发布身份（2027-01-01）
 
-`v0.1.73` 正式公开于 2027-01-01T14:13:47Z，Release ID `506540948`，tag 对象 `89b8b9870ed53b0a80f1b0b6472a74302cf2bee3` → `4b06e6f173bc3d7e5c4864ed79894c707b5a61d5`（tree `d80ceceaf7dac42f0772d05fce326fbba18db43c`）。正式锁 blob `f0a13cca34ece69850898a79bcb11f320966cb8c`；与 v0.1.72 相比 Apple → `b081990eb08f934eb90b5fc0e0c6bcfc340fd7b4`、Android → `6de5533adfacb6b0d62bdb7ec9d766be1274d36b`，20 条锁定 Go pin、官方 sing-ffi beta.8与 Desktop/Dashboard/Cronet native 未变。完整锁以本版 tag 树为准。[版本页](releases/v0.1.73.md) · [发布事实](modules/ci-release.md) · [交接](../docs/releases/RELEASE-0.1.73-HANDOFF.md)。下方为历史发布身份。
+`v0.1.74` 正式公开于 2027-01-01T17:37:33Z，Release ID `506724973`，tag 对象 `aece5e2f9ede03cedadfe4cbcdc4a3329c565fae` → `3e0868e38c0d7d15572c78b4eb159a7083b5929e`（tree `c9288055adb9db90028add0168830f8657b7dfc1`）。正式锁 blob `ca0c0a7caea1fed201a55c922b6fa99ee54370f5`；与 v0.1.73 相比 Apple → `7b72a33b19604590d8830813a5e4e63489a19c81`、Android → `8d7c4a436c8c44b83ecd64ba7e281024c5728a61`，20 条锁定 Go pin、官方 sing-ffi beta.8与 Desktop/Dashboard/Cronet native 未变。完整锁以本版 tag 树为准。[版本页](releases/v0.1.74.md) · [发布事实](modules/ci-release.md) · [交接](../docs/releases/RELEASE-0.1.74-HANDOFF.md)。下方为历史发布身份。
 
 ### 本版正式消费锁
 
@@ -28,14 +28,14 @@
 | `github.com/sagernet/sing-usbip` | `45cf17b55ae5` |
 | `github.com/sagernet/sing-cloudflared` | `5e5d4e97223e` |
 | `golang.org/x/net` | `b6668d91e6c3` |
-| `clients/apple` | `b081990eb08f934eb90b5fc0e0c6bcfc340fd7b4` |
-| `clients/android` | `6de5533adfacb6b0d62bdb7ec9d766be1274d36b` |
+| `clients/apple` | `7b72a33b19604590d8830813a5e4e63489a19c81` |
+| `clients/android` | `8d7c4a436c8c44b83ecd64ba7e281024c5728a61` |
 | `clients/desktop` | `642111f7222a120150d42c51417661c2f4927ff8` |
 | `clients/desktop/dashboard` | `a342eae3f28571ff39c9397724b21e55114fcaa9` |
 
 29 个 Cronet 原生模块未变，按正式锁的 `cronet_native.module_shas` 逐项读取。
 
-2027-01-01 v0.1.74 hotfix 发布候选（未发布）：候选 `release/source-lock.json` blob `ca0c0a7caea1fed201a55c922b6fa99ee54370f5` 的 `clients/apple` = `7b72a33b19604590d8830813a5e4e63489a19c81`、`clients/android` = `8d7c4a436c8c44b83ecd64ba7e281024c5728a61`。该候选修复内存熔断会话作用域并移除持久恢复锁/设置入口，Go 47 MiB 熔断策略不变；上方正式 v0.1.73 pin 表保持已公开 tag 的身份，不改写为候选。Android 绑定来自内核 `a1a338159ce9` 的真实双 ABI AAR（ARM64 run `53162749785`、x86_64 run `53162767623`，均 attempt 1），AAR 版本为 0.1.74。
+`v0.1.74` 是已公开的内存保护 hotfix：修复内存熔断只约束当前会话，移除跨启动持久恢复锁/设置入口与自定义通知 opt-in。Go 47 MiB 熔断策略不变。Android 绑定来自内核 `a1a338159ce9` 的真实双 ABI AAR（ARM64 run `53162749785`、x86_64 run `53162767623`，均 attempt 1），AAR 版本为 0.1.74。
 
 ## v0.1.71 发布身份（2026-12-31）
 
