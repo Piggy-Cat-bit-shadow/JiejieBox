@@ -1,14 +1,15 @@
-# RELEASE 0.1.72 交接记录（内核已公开；Satelite/TestFlight进行中）
+# RELEASE 0.1.72 交接记录（内核、Satelite、TestFlight已完成回读）
 
-> **状态：** 2027-01-01内核v0.1.72已正式公开：tag对象`946db7e9f52cceda710ab6bab166f0dd82f58da1`→J=`11d6651551bcd4554a140b91ee2008660f1638f6`，Release ID `506137779`，2027-01-01T04:51:24Z，11项资产。Satelite与TestFlight进行中，真实回读后补最终状态；本交接不预写下游完成。
+> **状态：** 2027-01-01内核v0.1.72已正式公开：tag对象`946db7e9f52cceda710ab6bab166f0dd82f58da1`→J=`11d6651551bcd4554a140b91ee2008660f1638f6`，Release ID `506137779`，2027-01-01T04:51:24Z，11项资产。Satelite `v0.1.72`已公开5项签名产物；TestFlight正式来源build`202701010600`两平台已上传（`uploaded`），ASC仍`not-checked`，不预写processed或测试者可用。
 
 ## 0. 精确候选与当前门禁
 
-- 当前testing HEAD：**`11d6651551bcd4554a140b91ee2008660f1638f6`**（tree `818004404a5b8ef0d1057686996619e76fdd87d0`），root source-lock blob `f04bf25326db2de9160ef569ef6677bbf7f56c35`，`release_version=0.1.72`。
+- 本版正式发布身份（tag剥离）：**`11d6651551bcd4554a140b91ee2008660f1638f6`**（tree `818004404a5b8ef0d1057686996619e76fdd87d0`），root source-lock blob `f04bf25326db2de9160ef569ef6677bbf7f56c35`，`release_version=0.1.72`；发布后文档提交只前进testing，不移动tag。
 - Codex固定thread：首次正式源码审核`CODEX-REVIEW-IOS-001-LAST.md`唯一阻断CAP rule-set fast path；之后`CODEX-REVIEW-IOS-002-LAST.md`实际签收的是**520c25f8**（Technical PASS + Publication PASS，仅testing），不是对J的独立精确SHA审核；`CODEX-CONSULT-004-LAST.md`对J的发布基础设施失败给**CONTINUE/RETRY**并确认旧eadd审批需正式归档退役。J的受保护正式审批是独立记录（b837…→J），三者不可混写。SPEC DEV-01/02仍`BLOCKED_BY_ENVIRONMENT`，不宣称16/16。
 - **J exact-SHA gates**：Verify run `53082504512` attempt1 success；Release contract `53082504564` attempt1 success；native-macos `53082510804` attempt4 success（前3次GOPROXY证书失败未运行探针）；Android Core ARM64 `53082504485` success；Android libbox binding `53082504445` success；release-prepare `53082516163` success且`overall_state=ready`、`next_action=request-release-approval`、`changed.any=false`、strict pin coverage passed。
 - J受保护审批：run `53085515362` completed/success；`refs/tags/release-approval/v0.1.72` annotated tag object `b837a450de21746f14032b127fc56d2040c22475` → J；Environment owner token正常审批，sandbox/权限未修改。
 - 新正式内核run：**`53085622125`**（testing=J）attempt1因Apple runner下载Action超时失败，同run --failed attempt2恢复并completed/success；freeze/stage/publish均成功。旧eadd kernel run `53077910080`失败，未生成正式tag/Release。正式Release ID `506137779`/published `2027-01-01T04:51:24Z`/11附件/正文3354B SHA256 `5e23663d71b1eebbc0ea17f0b8456ee5eff9f151b7d3911999cd647ac5e84ac7`/SHA256SUMS 1035B digest `06897b…`已回读；完整资产摘要见`E\lead\integration\139-v0172-release-full.json`与SHA256SUMS本地复算。
+- **Satelite已公开**：main `9b9d24376d7eee700659057c23fb9deee85563a1`（client 0.1.72/versionCode82/coreCommit J）；annotated tag `v0.1.72`对象`b44452232ca62781faa383ec4bca12e25757f589`→`9b9d2437…`；[satelite Release v0.1.72](https://github.com/Piggy-Cat-bit-shadow/satelite-one/releases/tag/v0.1.72) ID `506151661`，2027-01-01T05:14:07Z公开，非draft/prerelease，5附件。Release APK run `53091107949` attempt1 success；`build-info.json`确认signed-by-user、coreCommit J、code82；arm64 APK 34,099,771B SHA256 `fc6c8f971100bc8a0f09548239f4e0ac1c76a211ede10f3998f5f3c47e83a6cb`, x86_64 36,416,608B `65d27ca70664fc5b58c62166c9af9e669fad4790bc22568c6c6f5af418b26ec7`与SHA256SUMS一致，apksigner两份均Verifies(v2 true)；证据`E\lead\integration\149-satelite-v0172-release.json`与下载的build-info/apksigner。未做真实Android设备安装/instrumentation。
 
 ## 0A. 11项公开附件与校验和（2027-01-01回读）
 
@@ -55,11 +56,11 @@
 ## 5. 发布后回读与仍然待完成项
 
 1. **内核已回读**：v0.1.72 tag对象`946db7e9…`→`11d6651551…`、Release ID506137779、publishedAt、正文/11附件SHA256与SHA256SUMS见§0/§0A；kernel run `53085622125` attempt2 success。
-2. Satelite同版versionName/coreCommit/versionCode、tag→client commit、signed release run、2 ABI APK/build-info/provenance/apksigner、实际回读。
-3. TestFlight Release来源`source=release/platform=both` preflight/build_number/upload artifact、iOS/macOS durable receipt（uploaded/processed/internal-testing真实状态）、ASC外部处理；不能仅上传即写可装可测。
-4. **知识页已按公开事实入本地树**：`KNOWLEDGE/releases/v0.1.72.md`（PARTIAL至下游回读）、索引61版本页/55 FILLED+6 PARTIAL、`modules/ci-release.md`v0.1.72块、本交接、近期三份历史回填与缺口审计；`check-knowledge-facts.py`/`check-release-pages.py`/`git diff --check`通过。早期30版仅在缺口审计登记，不伪造原始交接；随后再读回BR heads（24仓25heads、主仓testing+合法receipt）。
+2. **Satelite已回读**：tag/客户端commit/versionName0.1.72/code82/coreCommit J、Release APK run53091107949 success、5项公开附件（双ABI signed APK、SHA256SUMS.txt、build-info.json、apksigner-verify.txt）；详情见§0。真实Android设备安装/instrumentation未验。
+3. **TestFlight已回读（仅上传层）**：正式来源preflight run`53091153852` success。build`202701010530` run`53091303615` attempt1失败且receipt `c29f47e5…`停在seq1 uploading，失败历史保留。新build **`202701010600`** run **`53093067473`** attempt1 success；durable `jjb-tf-receipt/v1/0.1.72-202701010600` head **`2d0d8411d0677c8c8c76e6b962be74b1388afbaf`**，iOS uploaded_at `2027-01-01T05:27:09Z`、macOS `05:35:02Z`，均`state=uploaded`、`upload_exit=0`、bundle `top.jiejie12131.jiejiebox`、attempts1。**`asc.state=not-checked`；processing/processed/internal-testing/测试者可用未回读**。
+4. **知识页已按公开事实入本地树并完成**：`KNOWLEDGE/releases/v0.1.72.md`（FILLED，ASC/DEV边界保留）、索引61版本页/59 FILLED+2 PARTIAL、`modules/ci-release.md`v0.1.72块、本交接、近期三份历史回填与缺口审计；`check-knowledge-facts.py`/`check-release-pages.py`/`git diff --check`通过。早期30版仅在缺口审计登记，不伪造原始交接；随后再读回BR heads（24仓25heads、主仓testing+合法receipt）。
 5. 目标状态：DEV-01/02按真实环境继续`BLOCKED_BY_ENVIRONMENT`，诚实披露；只有整个原始16键完成后才更新Goal `complete`/结案。
 
 ## 6. 当前知识库缺口对账
 
-只读GitHub Releases API（提交本稿前60正式，加入v0.1.72后61）与本地树：提交前60/60都有`KNOWLEDGE/releases/v*.md`，**0个漏版本页**；独立handoff文件27/60，缺33（30早期+近期v0.1.62/v0.1.66/v0.1.68）。本次已按现有正式版本页与Release API补齐近期3份历史回填记录及缺口审计；早期30版仅登记缺口与正式版本页链接，不编造原始交接。v0.1.72自身为新增第61个版本页（PARTIAL，待下游发布事实补全）；三份补录保留其历史PARTIAL/FILLED状态，KB审核结论为PASS WITH CORRECTIONS且全部必改项已应用。
+只读GitHub Releases API（提交本稿前60正式，加入v0.1.72后61）与本地树：提交前60/60都有`KNOWLEDGE/releases/v*.md`，**0个漏版本页**；独立handoff文件27/60，缺33（30早期+近期v0.1.62/v0.1.66/v0.1.68）。本次已按现有正式版本页与Release API补齐近期3份历史回填记录及缺口审计；早期30版仅登记缺口与正式版本页链接，不编造原始交接。v0.1.72自身为新增第61个版本页（发布完整回读后FILLED，ASC/DEV边界保留）；三份补录保留其历史PARTIAL/FILLED状态，KB审核结论为PASS WITH CORRECTIONS且全部必改项已应用。

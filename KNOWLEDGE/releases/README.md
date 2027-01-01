@@ -109,7 +109,7 @@ NOT-A-RELEASE 不是本仓发布（例如继承来的上游 tag）
 | `0.1.69` | `v0.1.69` | `959b88c72ecb` | 2026-12-26T01:16:19Z | `0.1.68` | `ci-release.md` §v0.1.69 | [v0.1.69.md](v0.1.69.md) `FILLED` |
 | `0.1.70` | `v0.1.70` | `0c4deb5a138c` | 2026-12-26T10:50:49Z | `0.1.69` | `ci-release.md` §v0.1.70 | [v0.1.70.md](v0.1.70.md) `FILLED` |
 | `0.1.71` | `v0.1.71` | `f434ca5fcc64` | 2026-12-31T11:48:09Z | `0.1.70` | `ci-release.md` §v0.1.71 | [v0.1.71.md](v0.1.71.md) `FILLED` |
-| `0.1.72` | `v0.1.72` | `11d6651551bc` | 2027-01-01T04:51:24Z | `0.1.71` | `ci-release.md` §v0.1.72 | [v0.1.72.md](v0.1.72.md) `PARTIAL` |
+| `0.1.72` | `v0.1.72` | `11d6651551bc` | 2027-01-01T04:51:24Z | `0.1.71` | `ci-release.md` §v0.1.72 | [v0.1.72.md](v0.1.72.md) `FILLED` |
 
 生成方式（可复跑）：`gh api --paginate "repos/Piggy-Cat-bit-shadow/JiejieBox/releases?per_page=100"` 取公开发布，
 `git tag --list 'v0.1*'` 取本地 tag，`git rev-parse '<tag>^{}'` 取剥离提交，`git ls-remote --tags origin`
@@ -170,12 +170,12 @@ NOT-A-RELEASE 不是本仓发布（例如继承来的上游 tag）
 
 | 项 | 当前值 |
 |---|---|
-| `FILLED` | 按第 2 节状态列统计，58 页 |
-| `PARTIAL` | [v0.1.28](v0.1.28.md)、[v0.1.30](v0.1.30.md)、[v0.1.72](v0.1.72.md) 共 3 页，缺口见各版记录 |
+| `FILLED` | 按第 2 节状态列统计，59 页 |
+| `PARTIAL` | [v0.1.28](v0.1.28.md)、[v0.1.30](v0.1.30.md) 共 2 页，缺口见各版记录 |
 | `GAP` | 5 个号：`0.1.1`、`0.1.2`、`0.1.29`、`0.1.38`、`0.1.41` |
 | `NOT-A-RELEASE` | `v0.1.0`（上游 tag） |
 
-截至 `v0.1.72`，本表 **61 个正式发布全部有版本页**（58 FILLED、3 PARTIAL）。发布交接按 [docs/releases](../../docs/releases/) 中实际文件核对；独立交接现有31份，早期30版只保留[缺口审计](../../docs/releases/HANDOFF-GAP-AUDIT.md)与正式版本页。
+截至 `v0.1.72`，本表 **61 个正式发布全部有版本页**（59 FILLED、2 PARTIAL）。发布交接按 [docs/releases](../../docs/releases/) 中实际文件核对；独立交接现有31份，早期30版只保留[缺口审计](../../docs/releases/HANDOFF-GAP-AUDIT.md)与正式版本页。
 
 回填顺序、方法与验收条件见 [`REFRESH.md`](../REFRESH.md) §28A 与 [`TEMPLATE.md`](TEMPLATE.md)。
 
