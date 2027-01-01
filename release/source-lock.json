@@ -2,7 +2,7 @@
   "clients": [
     {
       "path": "clients/apple",
-      "pinned": "4b5800e697e5533d1a89268632174f0a9667e3da"
+      "pinned": "20e9b9f17aa3728a5316164e5c9669f60b59e02c"
     },
     {
       "path": "clients/android",
@@ -181,6 +181,6 @@
       "pinned": "a342eae3f28571ff39c9397724b21e55114fcaa9"
     }
   ],
-  "release_version": "0.1.72",
+  "release_version": "0.1.73",
   "schema": 1
 }

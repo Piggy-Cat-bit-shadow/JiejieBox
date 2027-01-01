@@ -4,6 +4,27 @@
 
 [当前配置](docs/FORK-CONFIGURATION.md) · [版本索引与未发布标签](KNOWLEDGE/releases/README.md) · [早期详细记录](docs/archive/2026-10-dev-cycle/CHANGELOG-DETAIL-2026-11-01.md)
 
+## [v0.1.73](https://github.com/Piggy-Cat-bit-shadow/JiejieBox/releases/tag/v0.1.73) — 2027-01-01
+
+本次更新集中在 iOS 内存安全与 Apple Libbox 的默认诊断开销。Go 依赖、Android 客户端、Desktop/Dashboard 和协议栈没有新增消费变更。
+
+### iOS 内存熔断与四级回收
+
+- 启用 iOS Network Extension 专属内存熔断：绑定当前隧道的有效进程物理内存读数达到 **47 MiB** 时，最高优先级立即请求断开 VPN 并进入故障通知流程，不再等待回收、GC、轮询退避或压力状态变化。缺失/无效读数不会触发；终止状态不可逆，后续较低读数不能撤销。断开后由 App 展示原因，自动重连保持暂停，须由用户手动选择重连。
+- 熔断由独立的 **100 ms** 轻量采样检查，覆盖 Normal、Armed、Triggered 全部压力状态；它只读取进程占用和判断终止，不启动完整压力轮询、回收或诊断分配。常规压力轮询仍为 **2/4/8 秒**，紧急复测仍为 **100 ms**。
+- 最终回收水位调整为 **33 / 38 / 42 / 47 MiB**：持续空载 **30 秒**、达到 33 MiB 时只执行一次整理；达到 38 MiB 且有明确内存下降/回收机会时才做普通分层回收；达到 42 MiB 进入统一压力回收并渐进加强，低于 38 MiB 解除；达到 47 MiB 强制熔断。
+- 普通回收最小间隔 **10 秒**、普通低收益冷却 **60 秒**、普通 GC 可回收门槛 **2 MiB**。`GOGC=100`、`GOMEMLIMIT=40 MiB`、Flow 退役间隔 **15 秒** 保持不变。新水位和节奏仅在已绑定 iOS 熔断 reporter 的 Network Extension 生效；其他平台及没有该可选 reporter 的旧嵌入方保持原策略。
+- 内置持久保护记录、一次性恢复令牌和 App/Extension 通知接线。旧快照中的恢复令牌只允许按合同清理，不把令牌持久化后放行新的自动启动。
+
+### Apple Libbox 堆采样
+
+- 无显式覆盖的 Apple Libbox 构建默认链接 `memprofilerate=off,adaptivestackstart=off`：关闭 Go 连续堆/分配采样，避免从启动开始常驻采样元数据；需要诊断归属时仍可在该次构建显式传入 `JJ_APPLE_STARTUP_POLICY=memprofilerate=524288,adaptivestackstart=off`。iOS 与 macOS 仍共享同一 XCFramework 启动默认值。
+- OOM/Power Report 仍可读取运行时计数；默认关闭采样时不会把空 `heap`/`allocs` 样本误报为已采集的错误页或对象归属。实际运行时值和 release 签名/产物验证由 CI 与发布回读记录。
+
+[历史调查与完整验收边界](https://github.com/Piggy-Cat-bit-shadow/JiejieBox/tree/testing/KNOWLEDGE/reports/2027-01-01-ios-memory-ffi.md)
+
+---
+
 ## [v0.1.72](https://github.com/Piggy-Cat-bit-shadow/JiejieBox/releases/tag/v0.1.72) — 2027-01-01
 
 本次更新涉及 **5 个仓库，共 42 个新增提交**。主仓 34 个，sing-tun 1 个，官方 sing-ffi 2 个，Apple 3 个，Android 2 个。独立 Satelite 另有 1 个提交。
