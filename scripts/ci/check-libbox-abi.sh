@@ -113,6 +113,9 @@ VERIFIED_APPLE_SHA="b081990eb08f934eb90b5fc0e0c6bcfc340fd7b4"
 # 15ba70d98d4c holds the cross-process submission mutex through add completion, commits only
 # accepted strength, and leaves failed submissions retryable without out-of-order overwrite.
 # b081990eb08f uses a thread-agnostic semaphore for lease completion across callbacks.
+# v0.1.73 final release candidate keeps those approved code pins after refreshing the Apple
+# observed tip in release/pin-runs.json; this comment carries the metadata-only follow-up
+# through the source-verification path without changing the ABI contract or allowlist.
 
 client_root=""
 skip_client=0
