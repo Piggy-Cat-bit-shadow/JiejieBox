@@ -87,8 +87,9 @@ CONTRACT_CHECK="$script_dir/libbox-ffi-contract.py"
 # dual-ABI producers at kernel 419ce55e8dc2: ARM64 run 53134943163 and x86_64 run 53134956344,
 # both attempt 1, with all four main/legacy AAR bytes and artifact digests verified by bind.
 # The lock SHA256 is 588d403a4238b71b8a64696a51d4b8d49c09f761f2e35e47d631269e06451362.
-# 6de5533adfac is its v0.1.73/761 version.properties release child; the lock is unchanged.
-VERIFIED_ANDROID_SHA="6de5533adfacb6b0d62bdb7ec9d766be1274d36b"
+# 938054b025e1 is the v0.1.74/762 version.properties release child of 6de5533adfac.
+# The libbox lock is unchanged; fresh v0.1.74 producers will replace the AAR bytes below.
+VERIFIED_ANDROID_SHA="938054b025e166434254e3b9c2f31cc7629be193"
 # e16ed4ed is the v0.1.69 Apple pin on top of verified 3cd7d437. b6781677 is its v0.1.70
 # child: local subscriptions suspend in background, foreground cadence is ordinary3s/live1s,
 # and live demand is view-owned. a9b1533777 joins post-cleanup main 4a945d9f (lifecycle fixes)

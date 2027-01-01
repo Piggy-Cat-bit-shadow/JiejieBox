@@ -4,6 +4,18 @@
 
 [当前配置](docs/FORK-CONFIGURATION.md) · [版本索引与未发布标签](KNOWLEDGE/releases/README.md) · [早期详细记录](docs/archive/2026-10-dev-cycle/CHANGELOG-DETAIL-2026-11-01.md)
 
+## [v0.1.74](https://github.com/Piggy-Cat-bit-shadow/JiejieBox/releases/tag/v0.1.74) — 2027-01-01
+
+本次为 iOS 内存保护 hotfix，修复 v0.1.73 真机启动被过度的恢复锁拦截的问题。
+
+### 修复：内存保护只约束当前 VPN 会话
+
+- 移除跨启动持久保护记录、一次性恢复令牌、设置中的恢复入口和 App 自己的通知启用开关。普通首页连接、自动重连、Widget、快捷指令和系统 VPN 设置不再被恢复状态拒绝；旧版本留下的保护文件也不会参与启动决策。
+- 内存保护仍随 VPN 自动生效，Go 侧 33 / 38 / 42 / 47 MiB 四级水位与节奏不变。当前会话达到 47 MiB 时立即终止该会话并尽力通知；下一次正常连接是独立新会话，继续自动启用完整保护。不再要求手动解锁或先访问某个设置页面。
+- 修正 ExtensionProvider 新旧会话的清理/取消竞争：新启动与旧 stop 清理完整串行；已领取的旧取消必须返回且旧 stop 清理完成才允许后继；普通 stop 抢先时原子撤销尚未执行的旧取消，旧回调不能取消或清理新会话。取消在 Go 同步回调之外发起，通知失败不影响断开或下一次连接。
+- 通知仅由 Packet Tunnel Extension 尽力提交，权限只走 iOS 系统提示；拒绝通知不影响 VPN 启动、保护或熔断。移除 App 内恢复按钮及自定义通知策略层。
+- Android 客户端、AAR 绑定、Satelite 与 iOS/macOS TestFlight 的正式版元数据同步到 v0.1.74；内核仍按正式发布流程完成门禁、审批和回读。
+
 ## [v0.1.73](https://github.com/Piggy-Cat-bit-shadow/JiejieBox/releases/tag/v0.1.73) — 2027-01-01
 
 本次更新涉及 **3 个仓库，共 375 个新增可达提交**。主仓 264 个、Apple 66 个、Android 45 个，其中第一父链分别为 37、15、3 个，共 55 个。其余 320 个为上游祖先对齐带入的历史，未引入相应源码。独立分发的 Satelite 另有 1 个提交。

@@ -35,7 +35,7 @@
 
 29 个 Cronet 原生模块未变，按正式锁的 `cronet_native.module_shas` 逐项读取。
 
-2027-01-01 v0.1.73 iOS TestFlight hotfix 候选快照（未发布正式版）：候选 `release/source-lock.json` blob `83795402af08e6e78810cd0f34d11a9ec16de0a2` 的 `clients/apple` = `7b72a33b19604590d8830813a5e4e63489a19c81`。该候选仅修复内存熔断会话作用域并移除持久恢复锁/设置入口，Go 47 MiB 熔断策略不变；上方正式 v0.1.73 pin 表保持已公开 tag 的身份，不改写为候选。
+2027-01-01 v0.1.74 hotfix 发布候选（未发布）：候选 `release/source-lock.json` blob `ba7633df54ba101de5aab132b7f4164103db460b` 的 `clients/apple` = `7b72a33b19604590d8830813a5e4e63489a19c81`、`clients/android` = `938054b025e166434254e3b9c2f31cc7629be193`。该候选修复内存熔断会话作用域并移除持久恢复锁/设置入口，Go 47 MiB 熔断策略不变；上方正式 v0.1.73 pin 表保持已公开 tag 的身份，不改写为候选。
 
 ## v0.1.71 发布身份（2026-12-31）
 
