@@ -3423,8 +3423,8 @@
     {
       "repo": "Piggy-Cat-bit-shadow/sing-box-for-apple",
       "branch": "main",
-      "tip": "b081990eb08f934eb90b5fc0e0c6bcfc340fd7b4",
-      "pin": "b081990eb08f934eb90b5fc0e0c6bcfc340fd7b4",
+      "tip": "7b72a33b19604590d8830813a5e4e63489a19c81",
+      "pin": "7b72a33b19604590d8830813a5e4e63489a19c81",
       "relation": "identical",
       "policy": "update",
       "observed_at": "2027-01-01",

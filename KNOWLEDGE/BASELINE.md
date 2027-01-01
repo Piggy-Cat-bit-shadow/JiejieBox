@@ -35,6 +35,8 @@
 
 29 个 Cronet 原生模块未变，按正式锁的 `cronet_native.module_shas` 逐项读取。
 
+2027-01-01 v0.1.73 iOS TestFlight hotfix 候选快照（未发布正式版）：候选 `release/source-lock.json` blob `83795402af08e6e78810cd0f34d11a9ec16de0a2` 的 `clients/apple` = `7b72a33b19604590d8830813a5e4e63489a19c81`。该候选仅修复内存熔断会话作用域并移除持久恢复锁/设置入口，Go 47 MiB 熔断策略不变；上方正式 v0.1.73 pin 表保持已公开 tag 的身份，不改写为候选。
+
 ## v0.1.71 发布身份（2026-12-31）
 
 `v0.1.71` 正式发布于 2026-12-31T11:48:09Z，Release ID `505294798`。tag 对象 `a4e5ee2d6ab7acbbe163b0a63469187382866bd3` → `f434ca5fcc64a8498d889cedbd27cb9706102d91`。发布清单 `release/source-lock.json` blob `3801b74d5871d3faf3e02c858df7e03f954d2d2a`（release_version `0.1.71`）；主仓自 `v0.1.70` 可达新增 690 个提交，第一父链 368，合并 2；客户端 pin 均变化。这是发布身份与增量覆盖目标；版本页已补齐逐仓消费清单与仓库反向索引，不代表完整模块重审或全量验收。见 [版本页](releases/v0.1.71.md) · [发布事实](modules/ci-release.md) · [发布交接](../docs/releases/RELEASE-0.1.71-HANDOFF.md) · [子仓库](modules/child-repositories.md)。
