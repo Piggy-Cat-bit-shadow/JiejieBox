@@ -16,6 +16,11 @@
 
 [版本页](../releases/v0.1.72.md) · [发布交接](../../docs/releases/RELEASE-0.1.72-HANDOFF.md) · [公开更新日志](../../CHANGELOG.md)
 
+### 发布后正文修订
+
+- v0.1.71 发布正文已按正式 tag 与跨仓消费重写，UTF-8 8,788 B，SHA-256 `633eb0c970787c465ef1a4c339943776362628a83dd2519c7bac6be144ac26b2`，见 [更新日志](../../CHANGELOG.md)；tag 与附件保持原身份。原发布说明仍在正式 tag 的 CHANGELOG 中。
+- v0.1.72 发布正文已按正式 tag 与跨仓消费重写，UTF-8 4,287 B，SHA-256 `fee95f42abf12f4fe52ed2bd28e8dc975ac94df454fd9a15d9930f72fbfb88b4`，见 [更新日志](../../CHANGELOG.md)；tag 与附件保持原身份。原发布说明仍在正式 tag 的 CHANGELOG 中。
+
 ## v0.1.71 发布事实（2026-12-31）
 
 | 项 | 核对结果 |
@@ -24,7 +29,7 @@
 | 审批与构建 | 审批 tag `release-approval/v0.1.71` 对象 `ff5fc465c4041be94dcfc4997611b5877db992c4` → `f434ca5f…`；[审批 run `52954396056`](https://github.com/Piggy-Cat-bit-shadow/JiejieBox/actions/runs/52954396056) success。[Verify `52949261127`](https://github.com/Piggy-Cat-bit-shadow/JiejieBox/actions/runs/52949261127)、[ReleaseContract `52949261174`](https://github.com/Piggy-Cat-bit-shadow/JiejieBox/actions/runs/52949261174)、[native-macos `52949362151`](https://github.com/Piggy-Cat-bit-shadow/JiejieBox/actions/runs/52949362151) success；[Kernel release `52954576714`](https://github.com/Piggy-Cat-bit-shadow/JiejieBox/actions/runs/52954576714) completed/success，freeze/stage/publish 成功。 |
 | 11 项附件 | 共 **476,490,812 B**，API 状态均 `uploaded`：内核包 Linux amd64、Windows amd64、macOS arm64、Android arm64 各一，Windows x64 安装器、Apple Libbox、自签 IPA、双 ABI APK、版本元数据、`SHA256SUMS`。完整附件名/字节数/SHA-256 见[发布交接](../../docs/releases/RELEASE-0.1.71-HANDOFF.md)。`SHA256SUMS` 自身 SHA-256 为 `71f30ceea0b45041aaf21eec30fce8d74bb81f0de450dbbc7e3f7d2f69c710d6`。 |
 | 发布时正文 | **13,061 UTF-8 bytes**，SHA-256 **`ae4867dfb508892b3f7633abdb5470656eb91cb3c2f0dfff359e7680d3ad036d`**。`release-notes.py --changelog CHANGELOG.md --version 0.1.71 --check` 对照已发布正文（规范化比较）rc0。 |
-| 覆盖状态 | 版本页 **PARTIAL**：缺少逐仓依赖及客户端覆盖清单（例如 `clients/windows` gitlink `5641cb201bdc…`→`c22dda1ccac8…` 未纳入完整清单）和仓库反向索引；已回填主题、发布事实、正式 SFA/TestFlight 回执与限制见[版本页](../releases/v0.1.71.md)。 |
+| 覆盖状态 | 版本页 **FILLED（增量）**；逐仓消费清单、仓库反查及正式下游回执已补。设备与 M16/M05 验证边界见[版本页](../releases/v0.1.71.md)。 |
 | Android 绑定与本地验证 | 最终消费 C **`19c37dba2a844ffd539b580cd6627258196dff24`**，V2 父 `75b71474689cea10c9d78cbaee92738ed8597a30`；固定内核生产者 `fafa2144…` 的 0.1.71 官方双 ABI AAR/provenance（ARM64 `52941327102`、x86_64 `52941333937`，attempt 1 success）。[binding run `52949261166`](https://github.com/Piggy-Cat-bit-shadow/JiejieBox/actions/runs/52949261166) success，preflight `bound`；`SELECTOR_PROOF_V2` digest `8af446786b9811d2e8426211b8fb520de0be8e208864e44ea03037600c80211e`。**proof artifact 有效但证据未写回/采纳到绑定，仓库记录的 selector proof 仍 stale。** 本地 Gradle 对三个 debug 变体（play/other/otherLegacy）完成 Kotlin 编译、JVM 测试与打包，`:app:verifyLibboxProvenance` 成功；各 265 通过/0 失败/1 跳过，合计 **795 通过、0 失败、3 跳过**，15 个 debug APK；各 `RealKernelTrafficTest.realKernelTraffic` 被跳过，不计通过。**上述只是本地 debug/JVM 验证范围**，不含真实设备、instrumentation、内核运行，也不产生正式签名包。 |
 | Android 正式 SFA 发布 | [Kernel release run `52954576714` 的 `sfa / SFA signed APKs` job `163952627334`](https://github.com/Piggy-Cat-bit-shadow/JiejieBox/actions/runs/52954576714/job/163952627334) completed/success（attempt 1，head `f434…`，2026-12-31T11:15:55Z–11:25:10Z）。核验冻结生产者与锁定 Android 客户端、**构建双 ABI 签名发布 APK、验证 APK 并写更新器元数据、上传 SFA APK payload/内部记录、清理临时签名材料**全部 success。这是正式内核发布的 Android SFA 生产结果，独立于 Satelite 恢复发布；不证明真机/instrumentation/内核运行，selector proof 仍按上条未采纳/stale。 |
 | Apple | pin **`a9b1533777c4ca11221e351ca6b1e37db3770fcf`** 合并旧发布线 `b6781677…` 与清理后主线 `4a945d9f…`。Windows Swift 语法解析、纯 Foundation XCTest 与 [Apple client run `52936648637`](https://github.com/Piggy-Cat-bit-shadow/JiejieBox/actions/runs/52936648637) success；后者完成 iOS unsigned/selfsign IPA、macOS unsigned DMG 的 Xcode 构建与包内 Libbox sing-ffi ABI 验证。上述候选 run 的 unsigned/selfsign 产物不是正式发布签名；TestFlight 两平台签名与上传成功见下。真实设备/原生 runtime/完整 Apple native gates、macOS DMG 对外发布签名/公证未确认。 |

@@ -1,5 +1,9 @@
 # 模块地图 —— 哪个任务该读哪个文件（Module map — which file to read for which task）
 
+## v0.1.71–v0.1.72 机制入口
+
+[连接生命周期、DNS、HTTP、重型端点与依赖融合](../releases/v0.1.71.md) · [Apple 平台能力、规则快照及同步 FFI 生命周期](../reports/2027-01-01-ios-memory-ffi.md) · [0.1.72 MASQUE 队列与发布范围](../releases/v0.1.72.md)。
+
 ## v0.1.70 正式发布专题（`0c4deb5a138c`）
 
 [采样与诊断机制](power-report-diagnostics-0170.md)覆盖 Apple Libbox 默认堆采样、iOS 常规轮询与紧急复测、异步诊断、短时历史、快照和归档缺口。回收权限沿用[上一版策略](memory-reclaim-closed-loop-0169.md)。[版本页](../releases/v0.1.70.md) · [发布事实](ci-release.md)
@@ -27,7 +31,7 @@
 | Mieru 旧 UDP 默认禁用、`allow_insecure_legacy_udp`、低层绕过范围 | [mieru.md](mieru.md) |
 | Hysteria1/H2/TUIC fragment 预算与 TTL | [receive-budget-and-memory-gate.md](receive-budget-and-memory-gate.md) |
 | 零长度 UDP waiter、guard copy/waiter/batch 所有权、XHTTP 池轮换 | [buffer-ownership.md](buffer-ownership.md) |
-| 当前正式版 v0.1.70 pin、新 fork、Cronet 四层身份 | [child-repositories.md](child-repositories.md) |
+| 正式消费、维护分支、Cronet 四层身份 | [child-repositories.md](child-repositories.md) |
 | 该历史候选的 CI/测试状态（不是当前发布事实） | [ci-release.md](ci-release.md) 当前入口/历史事实与 [报告 05](../reports/p3-tun-integration-2026-12-21/05-verification-and-ci-evidence.md) |
 | 本会话 Debug 方法、时间线、证据与开放门禁 | [P3-TUN 报告目录](../reports/p3-tun-integration-2026-12-21/README.md) |
 

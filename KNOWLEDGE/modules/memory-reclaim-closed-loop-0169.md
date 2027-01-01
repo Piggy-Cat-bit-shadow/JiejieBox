@@ -1,5 +1,9 @@
 # v0.1.69 内存回收闭环（内存 / OOMKiller）
 
+## 后续正式版（0.1.70–0.1.72）
+
+[0.1.70](../releases/v0.1.70.md) 把诊断开销与普通回收选择解耦：Apple 默认堆采样和常规检查退避，异常前历史及紧急复测见[诊断模块](power-report-diagnostics-0170.md)。[0.1.71](../releases/v0.1.71.md) 进一步处理重型端点准入、迟到创建、主动 Flow 退役节奏及 detour 拨号器销毁；M16 race RSS 和 M05 无节流突发尚未通过完整验证。[0.1.72](../releases/v0.1.72.md) 的[平台能力与同步 FFI 专项](../reports/2027-01-01-ios-memory-ffi.md) 消除无效进程查询的错误循环，并单独修复正常/异常回调的跨语言临时对象寿命；不能据此推定真机长期内存净收益。原 0.1.69 的策略签收范围仍按下文。
+
 > **正式发布树：`v0.1.69` annotated `80d8d37b400297fea35cf8a34c52bad6a4c5c1a0` → `959b88c72ecbc365877634f12bf710e65a4db75d`，2026-12-26T01:16:19Z 公开。** 本页描述该 tag 树，运行时以 r8 签收的 `fb760e7bef6c57f1be7369a755c7eddb60481d6d` 为最后运行时代码锚点；之后到 M 的提交仅发布输入/证据接线，不算运行时变化。比较起点为 `v0.1.68^{}` = `d684aa66b436b0537abc4add23edcf69c2b2e425`。
 >
 > **审阅状态（2026-12-26）：** 用户最终审核为**架构方向通过、工程实现有条件通过**；r7 的实测授权/Armed DNS 阻断经 `dfad28dcf7`、`fb760e7bef` 修复，r8 在 `fb760e7be` 签收 runtime 与方案；r10 签收最终发布接线 M。P0/P1 与策略修复已在最终树，**不等于设备内存收益或长期稳定已证**。证据：`POLICY/RETURN.md`、`memory-verify/RETURN-delta7.md` 至 `RETURN-delta11.md`、`REVIEW/adversarial-review-cc80/FINDINGS.md`、Codex r8/r10 回执。

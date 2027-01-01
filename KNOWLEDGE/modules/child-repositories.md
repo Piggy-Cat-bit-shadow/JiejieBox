@@ -1,5 +1,11 @@
 # 子仓库与分叉依赖（Child repositories and forked dependencies）
 
+## v0.1.71–v0.1.72 正式消费与维护分支
+
+[0.1.71 逐仓消费范围](../releases/v0.1.71.md) 与 [0.1.72 逐仓消费范围](../releases/v0.1.72.md) 覆盖新增 fork 的上一版实际上游 require、直接消费、3 客户端、Dashboard、Windows gitlink 和官方 sing-ffi。当前正式 pin 见 [BASELINE](../BASELINE.md)。
+
+0.1.71 统一融合过的仓仍按各自声明的正式维护线管理；0.1.72 的分支收敛执行记录见[分支收敛归档](../reports/0.1.71-upstream-fusion/branch-convergence-r262)。cronet-go 源码 main 与生成 Go 绑定及原生产物的 go 分支职责不同，发布实际选择以 go.mod、source-lock 与嵌套原生 pin 为准。不要把源码线与生成线的提交差距直接当成待合并的上游代码。
+
 ## v0.1.70 正式消费（2026-12-26）
 
 [发布锁与版本比较](../releases/v0.1.70.md) §4 记录 30 个主仓提交和 4 个客户端提交。Go 依赖、Cronet 原生模块、Desktop 与 Dashboard 锁定值均与 v0.1.69 相同。完整 pin 见[基线](../BASELINE.md)。

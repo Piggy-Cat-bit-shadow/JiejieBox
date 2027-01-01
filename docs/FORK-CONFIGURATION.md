@@ -47,7 +47,7 @@ AWG 字段写在 `type: "wireguard"` endpoint 的根层，原有私钥、接口�
 
 ## 规则匹配与策略组显示、探测
 
-`resolve.match_only: true` 只把解析结果交给后续规则匹配，保留目标地址原本的拨号语义；具体规则动作见 [resolve 配置](configuration/route/rule_action.zh.md#match_only)。`selector`、`urltest`、`loadbalance` 的 `hidden: true` 只影响支持它的客户端列表展示，组仍可被路由和其他组引用。URLTest 的 `failover` 块启用稳定成员探测及故障扩大探测，省略它时仍按原有全成员探测运行；字段 `widen_after`、`settle_after`、`recover_after`、`tolerance` 见 [URLTest 字段页](configuration/outbound/urltest.zh.md#failover)。
+`resolve.match_only: true` 只把解析结果交给后续规则匹配，保留目标地址原本的拨号语义；具体规则动作见 [resolve 配置](configuration/route/rule_action.zh.md#match_only)。`resolve.route_only: true` 将已解析 IP 用于路由匹配与需要 IP 的实际出站；域名可传递的实际叶子仍接收原域名。策略组与回退按实际叶子判断。同时启用两字段时 `match_only` 优先。`selector`、`urltest`、`loadbalance` 的 `hidden: true` 只影响支持它的客户端列表展示，组仍可被路由和其他组引用。URLTest 的 `failover` 块启用稳定成员探测及故障扩大探测，省略它时仍按原有全成员探测运行；字段 `widen_after`、`settle_after`、`recover_after`、`tolerance` 见 [URLTest 字段页](configuration/outbound/urltest.zh.md#failover)。
 
 按需要复制对应片段，合并到自己的配置。替换示例节点、UUID、密钥、密码、证书路径和文件地址；不要用示例覆盖已有列表。
 

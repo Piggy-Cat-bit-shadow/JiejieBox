@@ -1,5 +1,9 @@
 # v0.1.70 采样、回收与 Power Report
 
+## 0.1.71–0.1.72 后续证据
+
+0.1.71 将 OOM Recorder 归档纳入保留策略并扩展协程泄漏分类。0.1.72 的内存调查利用脱敏 Power Report 区分启动扩容、进程错误循环及同步 callback 桥接对象滞留；后续宿主实验与真机未验边界见 [R3 专项报告](../reports/2027-01-01-ios-memory-ffi.md) 与[版本页](../releases/v0.1.72.md)。
+
 以正式发布树 `0c4deb5a138c780146108c062b4039da3b068372` 为准。上一版的[回收权限与水位](memory-reclaim-closed-loop-0169.md)和[报告结构](power-report-diagnostics-0169.md)仍是基础。这里记录采样频率、紧急处理、历史记录和报告成本的变化。发布与跨仓范围见 [版本页](../releases/v0.1.70.md)。
 
 ## 1. 三种不同的采样

@@ -1,8 +1,43 @@
 # 基线（Baseline）
 
+## v0.1.72 正式发布身份（2027-01-01）
+
+`v0.1.72` 正式公开于 2027-01-01T04:51:24Z，Release ID `506137779`，tag 对象 `946db7e9f52cceda710ab6bab166f0dd82f58da1` → `11d6651551bcd4554a140b91ee2008660f1638f6`。正式锁 blob `f04bf25326db2de9160ef569ef6677bbf7f56c35`；与 v0.1.71 相比 sing-tun → `ee382fbcf9bc`、Apple → `4b5800e697e5533d1a89268632174f0a9667e3da`、Android → `2606f3de3049c3754c4b70fe01f401f2489fb079`，官方 sing-ffi → `v0.1.0-beta.8`。完整锁以本版 tag 树为准。[版本页](releases/v0.1.72.md) · [发布事实](modules/ci-release.md) · [交接](../docs/releases/RELEASE-0.1.72-HANDOFF.md)。下方候选 pin 与旧版基线均为历史快照。
+
+### 本版正式消费锁
+
+| 模块 / 客户端 | 发布 pin |
+|---|---|
+| `github.com/sagernet/sing` | `e51548d08f7a` |
+| `github.com/sagernet/sing-tun` | `ee382fbcf9bc` |
+| `github.com/sagernet/sing-quic` | `60f87a76104b` |
+| `github.com/sagernet/quic-go` | `d709a498751f` |
+| `github.com/metacubex/utls` | `c6684e030883` |
+| `github.com/sagernet/wireguard-go` | `20c14314dacf` |
+| `github.com/sagernet/sing-anytls` | `73917437d02b` |
+| `github.com/sagernet/sing-shadowsocks` | `ad597980a2ee` |
+| `github.com/sagernet/sing-shadowsocks2` | `526e5ea332fa` |
+| `github.com/sagernet/sing-vmess` | `6a8cac5c40b9` |
+| `github.com/sagernet/sing-mux` | `f1652b9a6e77` |
+| `github.com/enfein/mieru/v3` | `834596bf16f7` |
+| `github.com/sagernet/cronet-go` | `c04c832660c6` |
+| `github.com/sagernet/cronet-go/all` | `c04c832660c6` |
+| `github.com/sagernet/sing-openconnect` | `e9d7982ee7ab` |
+| `github.com/sagernet/tailscale` | `8b84cd1404c8` |
+| `github.com/sagernet/sing-ikev2` | `5bd8e02afba1` |
+| `github.com/sagernet/sing-usbip` | `45cf17b55ae5` |
+| `github.com/sagernet/sing-cloudflared` | `5e5d4e97223e` |
+| `golang.org/x/net` | `b6668d91e6c3` |
+| `clients/apple` | `4b5800e697e5533d1a89268632174f0a9667e3da` |
+| `clients/android` | `2606f3de3049c3754c4b70fe01f401f2489fb079` |
+| `clients/desktop` | `642111f7222a120150d42c51417661c2f4927ff8` |
+| `clients/desktop/dashboard` | `a342eae3f28571ff39c9397724b21e55114fcaa9` |
+
+29 个 Cronet 原生模块未变，按正式锁的 `cronet_native.module_shas` 逐项读取。
+
 ## v0.1.71 发布身份（2026-12-31）
 
-`v0.1.71` 正式发布于 2026-12-31T11:48:09Z，Release ID `505294798`。tag 对象 `a4e5ee2d6ab7acbbe163b0a63469187382866bd3` → `f434ca5fcc64a8498d889cedbd27cb9706102d91`。发布清单 `release/source-lock.json` blob `3801b74d5871d3faf3e02c858df7e03f954d2d2a`（release_version `0.1.71`）；主仓自 `v0.1.70` 可达新增 690 个提交，第一父链 368，合并 2；客户端 pin 均变化。这是发布身份与增量覆盖目标；**版本页为 PARTIAL**（缺逐仓依赖及客户端覆盖清单与仓库反向索引），不代表完整模块重审或全量验收。见 [版本页](releases/v0.1.71.md) · [发布事实](modules/ci-release.md) · [发布交接](../docs/releases/RELEASE-0.1.71-HANDOFF.md) · [子仓库](modules/child-repositories.md)。
+`v0.1.71` 正式发布于 2026-12-31T11:48:09Z，Release ID `505294798`。tag 对象 `a4e5ee2d6ab7acbbe163b0a63469187382866bd3` → `f434ca5fcc64a8498d889cedbd27cb9706102d91`。发布清单 `release/source-lock.json` blob `3801b74d5871d3faf3e02c858df7e03f954d2d2a`（release_version `0.1.71`）；主仓自 `v0.1.70` 可达新增 690 个提交，第一父链 368，合并 2；客户端 pin 均变化。这是发布身份与增量覆盖目标；版本页已补齐逐仓消费清单与仓库反向索引，不代表完整模块重审或全量验收。见 [版本页](releases/v0.1.71.md) · [发布事实](modules/ci-release.md) · [发布交接](../docs/releases/RELEASE-0.1.71-HANDOFF.md) · [子仓库](modules/child-repositories.md)。
 
 ## v0.1.70 发布身份（2026-12-26）
 
@@ -12,7 +47,7 @@
 
 以下记录当前 `release/source-lock.json` 中相对 v0.1.69/v0.1.70 已前进的 Go pins，以及本pin候选对 `clients/desktop` 的非发布消费更新；用于避免模块表把历史发布 pin 当成当前消费；这是发布前的历史快照，不代表完整验收。v0.1.71 已于 2026-12-31 正式发布，最终发布 pin 以本页顶部发布身份和 v0.1.71 tag 树为准。其他模块与 clients 仍以当前 source-lock 及下方历史表为准。
 
-2027-01-01 R3 iOS/macOS 候选的**非发布工作树消费**：`clients/apple` = `4b5800e697e5533d1a89268632174f0a9667e3da`。它在 v0.1.71 发布 pin a9b1533 之上加入进程查询能力声明，并保持既有 PacketFlow overlay 锚点，另同步一个测试-only的实际statusInterval签名断言；父仓候选 go.mod/go.sum 另将官方 `sing-ffi` 升至 `v0.1.0-beta.8`。该 pin 是候选/临时分支观察（远端正 main 仍 a9b，gitlink/lock/allowlist 已同步候选724），不是 v0.1.72 已发布或 16 键已签收；真机与正式发布边界见 [专项报告](reports/2027-01-01-ios-memory-ffi.md)。
+2027-01-01 R3 iOS/macOS 候选的**历史工作树消费**：`clients/apple` = `4b5800e697e5533d1a89268632174f0a9667e3da`。它在 v0.1.71 发布 pin a9b1533 之上加入进程查询能力声明，并保持既有 PacketFlow overlay 锚点，另同步一个测试-only的实际statusInterval签名断言；父仓候选 go.mod/go.sum 另将官方 `sing-ffi` 升至 `v0.1.0-beta.8`。该 pin 是候选/临时分支观察（远端正 main 仍 a9b，gitlink/lock/allowlist 已同步候选724），当时尚非正式发布或 16 键签收；真机与正式发布边界见 [专项报告](reports/2027-01-01-ios-memory-ffi.md)。
 
 | 模块 | 当前 pin（非发布 tag 锁） | 当前消费说明 |
 |---|---|---|

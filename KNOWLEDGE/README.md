@@ -1,19 +1,23 @@
-## 开发入口（Development entry, 2026-12-31）
+## 开发入口（Development entry, 2027-01-01）
 
 这是 fork 的知识库入口。**先区分以下五项**：读任何结论前，先确认它属于哪一档；混用这四档是本知识库
 历史上最主要的错误来源。
 
 | 身份 | 当前值 | 说明 |
 | --- | --- | --- |
-| **公开版**（public release） | `v0.1.71`（2026-12-31） | 2026-12-31T11:48:09Z 公开，11 项附件。[版本页](releases/v0.1.71.md) · [发布事实与下游状态](modules/ci-release.md) |
-| **当前验收目标（快照）** | `v0.1.71` · `f434ca5fcc64a8498d889cedbd27cb9706102d91` | [版本页](releases/v0.1.71.md) · [发布事实与下游状态](modules/ci-release.md) · [基线](BASELINE.md) |
-| **知识分支的校准快照（不是最新发布）** | 本知识分支的模块级校准基于公开 `v0.1.66` 树 **`1d02244078`**；Apple `aaa52c0f6103…`、Android `3bf73ae12466…`、Desktop `15ba7327a661…`、nested dashboard `1822cfc4f591…`、Cronet root/all `86ab484d435f`、sing-quic `e70ba9003b00` | 这一档是历史固定树，不是最新发布或未来 `testing` tip；v0.1.71 的发布事实已补，版本页为 PARTIAL（缺逐仓依赖及客户端覆盖清单和仓库反向索引），没有据此重做全部模块级校准。逐条 pin 与当前消费以 [BASELINE](BASELINE.md) / `release/source-lock.json` 为准。 |
+| **公开版**（public release） | `v0.1.72`（2027-01-01） | 2027-01-01T04:51:24Z 公开，11 项附件。[版本页](releases/v0.1.72.md) · [发布事实与下游状态](modules/ci-release.md) |
+| **当前验收目标（快照）** | `v0.1.72` · `11d6651551bcd4554a140b91ee2008660f1638f6` | [版本页](releases/v0.1.72.md) · [发布事实](modules/ci-release.md) · [基线](BASELINE.md) |
+| **知识分支的校准快照（不是最新发布）** | 本知识分支的模块级校准基于公开 `v0.1.66` 树 **`1d02244078`**；Apple `aaa52c0f6103…`、Android `3bf73ae12466…`、Desktop `15ba7327a661…`、nested dashboard `1822cfc4f591…`、Cronet root/all `86ab484d435f`、sing-quic `e70ba9003b00` | 这一档是历史固定树，不是最新发布或未来 `testing` tip；v0.1.71 与 v0.1.72 的发布及跨仓记录已补，未据此重做全部模块级校准。逐条 pin 与当前消费以 [BASELINE](BASELINE.md) / `release/source-lock.json` 为准。 |
 | **v0.1.66 核验范围（历史快照）** | 五项内核判据（U10 / F12·F10 / H3-08 / R1-02 / F01）经独立复核通过；Android 双 ABI 装配与消费入口经定向复审通过 | 这是 v0.1.66 的已审核范围，不自动外推到后续版本；范围之外一律按未验处理，见下 |
 | **生产基线**（production baseline：模块校准的历史点） | `0.1.45` 源码目标 `3032ca5199dbd151be0b2cd006fba191b87cc1e8`；`v0.1.47`–`v0.1.59` 的模块级校准（2026-12-02 窗口） | 归档性质，见本节之后的各历史窗口 |
 
+### v0.1.72 正式发布专题（2027-01-01）
+
+[版本页](releases/v0.1.72.md) · [平台能力和同步 FFI 生命周期](reports/2027-01-01-ios-memory-ffi.md) · [发布交接](../docs/releases/RELEASE-0.1.72-HANDOFF.md)。本版修复无进程数据源的平台误报、规则快照一致性、Go→Swift 同步临时对象滞留及 MASQUE 服务端 Go 栈 UDP 队列；真实设备长时结果仍未确认。
+
 ### v0.1.71 正式发布专题（2026-12-31）
 
-`v0.1.71` 的 annotated tag `a4e5ee2d6ab7acbbe163b0a63469187382866bd3` 剥离到 **`f434ca5fcc64a8498d889cedbd27cb9706102d91`**；Release ID `505294798`，2026-12-31T11:48:09Z 公开、11 项附件。版本页为 **PARTIAL**：仅按主题回填 DNS/路由/HTTP/隧道生命周期、M16/M05 边界、Android C/V2 与 Apple pin 的增量，**缺逐仓依赖及客户端覆盖清单（包括 `clients/windows` `5641cb201bdc…`→`c22dda1ccac8…`）和仓库反向索引**；[发布事实](modules/ci-release.md)和[交接](../docs/releases/RELEASE-0.1.71-HANDOFF.md)列出公开对象、完整附件摘要、正式 SFA/TestFlight 结果及 Satelite 收口。Satelite 原 `v0.1.71` 失败 tag 保留，恢复发布为 `v0.1.71-r1`（ID `505352932`）。
+`v0.1.71` 的 annotated tag `a4e5ee2d6ab7acbbe163b0a63469187382866bd3` 剥离到 **`f434ca5fcc64a8498d889cedbd27cb9706102d91`**；Release ID `505294798`，2026-12-31T11:48:09Z 公开、11 项附件。版本页已按主题与逐仓消费补齐，含 Windows gitlink、依赖与反向索引；[发布事实](modules/ci-release.md)和[交接](../docs/releases/RELEASE-0.1.71-HANDOFF.md)列出公开对象、完整附件摘要、正式 SFA/TestFlight 结果及 Satelite 收口。Satelite 原 `v0.1.71` 失败 tag 保留，恢复发布为 `v0.1.71-r1`（ID `505352932`）。
 
 **明确边界：** M16 `-race` 压测 RSS 异常与长期运行、M05 突发失败后的清理恢复没有通过结论。Android **正式 SFA 作业 `163952627334`** completed/success，完成双 ABI 签名发布 APK 构建、APK 验证、更新器元数据生成和 SFA payload/内部记录上传；**本地 Gradle 验证只有 debug/JVM**（795 通过、3 跳过），真实设备/instrumentation/内核运行未验，selector proof 证据未写回/采纳、仓库记录仍 stale。Satelite 恢复发布单列。Apple TestFlight build `202612311150` 的 iOS/macOS 均签名并上传成功，ASC `not-checked`；真机/原生 gate、macOS DMG 对外发布签名/公证、TestFlight 处理及测试组可用性未确认。不得外推为完整 27 项/DBG 或全量兼容验收。
 
@@ -146,7 +150,7 @@ git grep -n -E '^## v0\.1\.(4[7-9]|5[0-9]) 发布事实' -- KNOWLEDGE/
 | 仓库 | `Piggy-Cat-bit-shadow/JiejieBox` |
 | 产品分支 | `testing` |
 | **广泛生产基线** | `0067b03e377fbfbe5ecc7ae01d0deaf9e1e10f28` —— 2026-10-31 完整校准的旧快照 |
-| **当前验收目标（0.1.59 上游融合）** | `42912dab39acbd944642bbabfaaa5b4225353828` —— 已发布 `v0.1.59` 的 tag 剥离提交；范围与证据见 [0.1.59 融合基线](BASELINE.md)。当前产品树更晚（`574533d32e6a`，pin-runs 回填后），两者关系见同一节 |
+| **当前验收目标（快照）** | `v0.1.72` · `11d6651551bcd4554a140b91ee2008660f1638f6` | [版本页](releases/v0.1.72.md) · [发布事实](modules/ci-release.md) · [基线](BASELINE.md) |
 | **v0.1.44 历史专题** | `3b6ec64f7145a2add99656d47caaa4f22a1cc478`；范围与证据见 [2026-11-08 专题刷新](CALIBRATION-2026-11-08.md) |
 | 广泛基线对应发布版 | **`v0.1.34`**，仅表示旧完整校准点；较新的正式发布记录见 [BASELINE.md](BASELINE.md) |
 | **历史上游锚点** | `e4b7e692f4545890bfc9d43960328e1449fa803b` —— 供 v0.1.9 时期的对比使用，而非当前的上游合并基（merge-base） |
