@@ -6,15 +6,36 @@
 
 ## [v0.1.74](https://github.com/Piggy-Cat-bit-shadow/JiejieBox/releases/tag/v0.1.74) — 2027-01-01
 
-本次为 iOS 内存保护 hotfix，修复 v0.1.73 真机启动被过度的恢复锁拦截的问题。
+本次更新涉及 **3 个仓库，共 11 个新增提交**。主仓 8 个，Apple 1 个，Android 2 个；独立分发的 Satelite 另有 1 个提交。
 
-### 修复：内存保护只约束当前 VPN 会话
+### iOS 内存保护与正常连接恢复
 
-- 移除跨启动持久保护记录、一次性恢复令牌、设置中的恢复入口和 App 自己的通知启用开关。普通首页连接、自动重连、Widget、快捷指令和系统 VPN 设置不再被恢复状态拒绝；旧版本留下的保护文件也不会参与启动决策。
-- 内存保护仍随 VPN 自动生效，Go 侧 33 / 38 / 42 / 47 MiB 四级水位与节奏不变。当前会话达到 47 MiB 时立即终止该会话并尽力通知；下一次正常连接是独立新会话，继续自动启用完整保护。不再要求手动解锁或先访问某个设置页面。
-- 修正 ExtensionProvider 新旧会话的清理/取消竞争：新启动与旧 stop 清理完整串行；已领取的旧取消必须返回且旧 stop 清理完成才允许后继；普通 stop 抢先时原子撤销尚未执行的旧取消，旧回调不能取消或清理新会话。取消在 Go 同步回调之外发起，通知失败不影响断开或下一次连接。
-- 通知仅由 Packet Tunnel Extension 尽力提交，权限只走 iOS 系统提示；拒绝通知不影响 VPN 启动、保护或熔断。移除 App 内恢复按钮及自定义通知策略层。
-- Android 客户端、AAR 绑定、Satelite 与 iOS/macOS TestFlight 的正式版元数据同步到 v0.1.74；内核仍按正式发布流程完成门禁、审批和回读。
+- 修复 0.1.73 中首页点击「连接」可能直接提示内存保护错误、无法启动 VPN 的问题。旧版在启动时设置 App Group 持久保护状态，异常退出、系统停止或启动失败均可能留下该状态，即使没有触及 47 MiB，也会阻止之后的普通连接。本版取消持久保护状态的启动授权作用，将内存熔断严格限定到当前 VPN 会话。
+- 移除一次性恢复令牌、App 内 Memory Fuse Recovery 页面和 More 页的恢复提示与手动解锁按钮。普通首页连接、系统 VPN 设置、Widget、快捷指令及系统自动连接使用正常启动路径；旧版本遗留的保护状态文件无需先清理即可启动。旧启动参数里的恢复 token 仅保留兼容过滤，解析、合并和保存配置时均不能让该字段重新获得授权作用。移除启动前强制读取和改写旧快照的步骤，避免无关文件清理失败妨碍具有有效显式配置的启动。
+- 内存保护随 iOS Network Extension 自动启用。沿用上一版 **33 / 38 / 42 / 47 MiB** 四级水位、30 秒空载整理、普通回收 10 秒间隔、60 秒低收益冷却、GC 2 MiB 门槛以及独立 100 ms 硬熔断采样。达到 47 MiB 时仍立即取得当前会话的不可逆终态，请求停止该会话。下一次连接会重新获得完整内存保护，包括系统复用同一个 ExtensionProvider 的场景；不新增自动重连冷却或次数限制。
+
+### ExtensionProvider 会话生命周期与并发清理
+
+- 对整个 VPN 启动事务增加异步 FIFO 串行入口，涵盖读取配置、创建和安装 CommandServer、绑定 reporter、启动服务、发布成功以及失败后的资源清理。此前启动即使在异步读取配置时暂停，下一次启动也无需竞争同一份 server、reporter 和平台接口，避免旧任务恢复执行后覆盖或关闭新会话资源。
+- 启动任务贯穿自己捕获的会话 ID 与实际创建的 CommandServer。内存熔断和独立的 TUN failure gate 按所属 session 校验；新的内存保护会话准备好之后才重置 TUN failure gate。旧回调、旧启动失败和旧 generation 的熔断报告均不能将后继标记为停止；启动期间已经熔断的会话不能继续发布启动成功。
+- 旧 stop 进入时登记清理占用，直到 CommandServer、Go Box、平台资源和监视器等全部清理完成才释放后继启动。即使 reload 持有 serviceLifecycleLock、旧 stop 走超时退让路径，也必须等待最终资源清理，防止旧 Box 的关闭回调注销新会话已经安装的网络监视器。stop 无需等待启动串行入口，避免把正在进行的停止工作卡在新启动之后。
+- 建立中的隧道通过终态阻止启动成功；已经建立的隧道则将 `cancelTunnelWithError` 交给 Go 同步 reporter 回调之外的串行队列，避免系统取消等待 stopTunnel、stopTunnel 又等待 Go callback 返回的循环阻塞。首次终态只接受一次；Go 对同一个 session、generation 和 footprint 的精确重试可获确认，其他旧事件不重新触发取消。
+- 进一步把「取消调用是否已领取并返回」与「旧 stop 是否完成全部清理」分别跟踪。普通 stop 抢在旧取消领取之前开始时，撤销尚未执行的取消；已领取后则同时等待取消返回和 stop 清理完成，谁先完成都不会让新会话过早启动。后继通过异步 continuation 等待，不占用线程阻塞。这样旧取消队列迟到时不会误断已经建立的新 VPN。
+
+### 终止通知与故障说明
+
+- 移除上一版 App/Extension 跨进程通知预留、提交租约、持久故障记录与自定义 opt-in 层。熔断同步回调不再执行保护记录文件读写、跨进程锁获取或故障记录重试，仅确认终态并提交后续工作。
+- iOS App 只在系统通知权限尚未决定时请求系统的提醒与声音权限。实际熔断后由 Packet Tunnel Extension 尽力提交一条即时本地通知，说明该次 VPN 因内存水位停止、有效 footprint 及断开后流量可能直接访问网络的情况。通知失败仅记录错误，拒绝授权或通知提交失败不妨碍 VPN 启动、内存保护、断开或下一次连接。
+
+### 客户端、兼容性与验证
+
+- 本版实际功能修复集中在 Apple 客户端，Apple 仓净减少 967 行（含测试），删除前版跨启动授权及恢复界面等实现。Go 内核回收、硬熔断实现、Apple Libbox 默认关闭堆采样及既有协议栈均沿用 0.1.73。20 条 Go 模块 pin、官方 sing-ffi beta.8、29 条 Cronet 原生库、Desktop、Dashboard 和 Windows gitlink 未变。
+- SFA 升至 0.1.74/762，重新绑定本版实际生产的 ARM64、x86_64 AAR，核对两种 ABI 的 main/legacy 产物、真实锁与 selector proof。Satelite 0.1.74/84 已独立发布，iOS 与 macOS TestFlight 均已签名上传。现有代理 JSON 配置无需调整。
+- 纯 Foundation Swift 测试包通过 105 项测试、0 失败，包含同一 Provider 再启动、旧回调隔离、普通 stop 抢先、已领取取消的双完成条件等回归。正式 Apple SDK 打包、Darwin native CI、内核与客户端发布均有成功记录。实际 iPhone 升级旧数据后连接、系统 VPN 重连、锁屏通知及长期后台运行仍需真机复验；App Store Connect 的处理和测试组可用性尚未回读。
+
+[版本知识页与跨仓统计](https://github.com/Piggy-Cat-bit-shadow/JiejieBox/blob/testing/KNOWLEDGE/releases/v0.1.74.md) · [iOS 会话级熔断及资源清理机制](https://github.com/Piggy-Cat-bit-shadow/JiejieBox/blob/testing/KNOWLEDGE/modules/ios-memory-fuse-session-0174.md)
+
+---
 
 ## [v0.1.73](https://github.com/Piggy-Cat-bit-shadow/JiejieBox/releases/tag/v0.1.73) — 2027-01-01
 

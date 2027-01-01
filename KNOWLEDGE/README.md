@@ -13,7 +13,7 @@
 
 ### v0.1.74 正式发布专题（2027-01-01）
 
-[版本页](releases/v0.1.74.md) · [发布交接](../docs/releases/RELEASE-0.1.74-HANDOFF.md) · [发布事实与下游状态](modules/ci-release.md)。本版是 iOS 内存保护 hotfix：移除跨启动持久恢复锁、一次性令牌、设置恢复入口及自定义通知 opt-in，保留 Go 33/38/42/47 MiB 四级水位与 47 MiB 硬熔断；新启动与旧 stop/cancel 清理按会话串行。Satelite 0.1.74/84 与 iOS/macOS TestFlight 均已发布或上传，真机与 ASC 处理状态仍未验证。
+[版本页](releases/v0.1.74.md) · [发布交接](../docs/releases/RELEASE-0.1.74-HANDOFF.md) · [发布事实与下游状态](modules/ci-release.md)。[当前会话级熔断机制](modules/ios-memory-fuse-session-0174.md)。本版是 iOS 内存保护 hotfix：移除跨启动持久恢复锁、一次性令牌、设置恢复入口及自定义通知 opt-in，保留 Go 33/38/42/47 MiB 四级水位与 47 MiB 硬熔断；新启动与旧 stop/cancel 清理按会话串行。Satelite 0.1.74/84 与 iOS/macOS TestFlight 均已发布或上传，真机与 ASC 处理状态仍未验证。
 
 ### v0.1.73 正式发布专题（2027-01-01）
 

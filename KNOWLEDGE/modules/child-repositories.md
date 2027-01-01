@@ -1,5 +1,9 @@
 # 子仓库与分叉依赖（Child repositories and forked dependencies）
 
+## v0.1.74 正式消费
+
+[逐仓复算](../releases/v0.1.74.md#6-逐仓范围复算)：root 8（含前版文档回填、pin 与发布元数据）、Apple 1（当前会话级内存熔断修复）、Android 2（版本与正式 AAR lock），共11个新端提交。独立 Satelite 1。20 Go pin、官方 sing-ffi、Cronet native、Desktop/Dashboard/Windows gitlink 同前。
+
 ## v0.1.73 正式消费与祖先覆盖
 
 [逐仓复算](../releases/v0.1.73.md#6-跨仓范围复算两个正式-tag-实际消费)记录三仓375个新增可达提交（320 个为仅祖先对齐、第一父链55）。20 Go pins、官方工具 sing-ffi、Cronet native、Desktop/Dashboard/Windows gitlink 保持上一版；正式 Apple 与 Android 消费前进。26 仓历史比较点与 656 条逐项处置登记见[祖先台账](../../docs/fork/upstream-ancestry-2027-01-01.md)，内容验收状态不因 Behind 0 而改变。

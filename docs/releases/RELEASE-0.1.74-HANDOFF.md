@@ -8,7 +8,7 @@
 - exact-SHA 门禁（均 attempt1 success）：Verify `53167380886`；Release contract `53167380962`；Android libbox binding `53167380969`；native macOS `53167421631`。最终 pinned release-prepare `53170601217`：`overall_state=ready`、`problems=[]`、strict pin coverage passed。
 - 正式 `kernel-release` run **`53170894511` attempt1 success**：freeze `17:08:52Z–17:09:31Z`、stage `17:30:22Z–17:36:27Z`、publish `17:36:29Z–17:37:37Z`。macOS 原生作业实际在 `jiejie-mac-air-m3`，Apple libbox/ios-selfsign 在 `jiejie-mac-air-m2`，Apple ios 在 `jiejie-mac-air-m1`；Linux/Windows 专有作业仍由对应平台 CI 宿主执行。
 - 公开 tag `v0.1.74` 对象 **`aece5e2f9ede03cedadfe4cbcdc4a3329c565fae`** → **`3e0868e38c0d7d15572c78b4eb159a7083b5929e`**，tree `c9288055adb9db90028add0168830f8657b7dfc1`。
-- 公开 Release：https://github.com/Piggy-Cat-bit-shadow/JiejieBox/releases/tag/v0.1.74 ，Release ID `506724973`，`isDraft=false`、`isPrerelease=false`、`publishedAt=2027-01-01T17:37:33Z`。正文 UTF-8 1491 B、SHA-256 `f78c77477d01298a24196fd7a7f64d0ce8264b10f656910db634f96505ddcf4c`；去掉末尾换行后的 654 字符与候选树 `release-notes.py --version 0.1.74` 提取的已审 notes 一致。
+- 公开 Release：https://github.com/Piggy-Cat-bit-shadow/JiejieBox/releases/tag/v0.1.74 ，Release ID `506724973`，`isDraft=false`、`isPrerelease=false`、`publishedAt=2027-01-01T17:37:33Z`。发布时正文 UTF-8 1491 B、SHA-256 `f78c77477d01298a24196fd7a7f64d0ce8264b10f656910db634f96505ddcf4c`；去掉末尾换行后的 654 字符与候选树 `release-notes.py --version 0.1.74` 提取的已审 notes 一致。
 
 ## 本版修复内容
 
@@ -55,3 +55,8 @@ API 快照：`r174-public-release-api.json`、`r174-kernel-tag-api.json`；下�
 - 首次 `release-prepare` 在较早 `2699ec9c…` 上运行时两门禁仍在跑，仅报 `pending-verification`，不是生产失败；最终 `3e0868e…` 的 pinned prepare 为 `ready/problems=[]`。最终 kernel production attempt1 全绿，没有借旧候选证据发布。
 - 真机方面仍是 `BLOCKED_BY_ENVIRONMENT`：没有实际 iPhone 安装后长期运行、锁屏通知、系统 VPN 重连和旧数据升级的真机结果；上传成功/CI 编译成功不是这些验收。TestFlight 只有权威 durable receipt 的 uploaded；ASC processing/内部测试组可用性需人工在 App Store Connect 回读。
 - 发布后知识已刷新：更新 `KNOWLEDGE/BASELINE.md`、`KNOWLEDGE/modules/ci-release.md`、`KNOWLEDGE/releases/v0.1.74.md`、版本索引、`KNOWLEDGE/README.md` 与根 README；`check-knowledge-facts.py`、`check-release-pages.py` 结果见最终交付。`Maintenance ledger` 生成索引问题不属于 release-approval 三项硬门禁，未宣称所有维护检查全绿。已公开 tag 和附件保持原值。
+
+
+## 正文与机制回填
+
+发布后按两版实际 tag 和 Apple 源码重写公开说明。逐仓统计及详细交错见[版本页](../../KNOWLEDGE/releases/v0.1.74.md)和[会话级内存熔断机制](../../KNOWLEDGE/modules/ios-memory-fuse-session-0174.md)。正式 tag、批准和附件身份保持原值。

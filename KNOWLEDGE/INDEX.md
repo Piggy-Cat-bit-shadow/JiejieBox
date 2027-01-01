@@ -1,5 +1,9 @@
 # 知识索引：按任务查找文档（Knowledge index — route first, read narrowly）
 
+## v0.1.74 iOS 会话级保护修复
+
+- [当前会话保护与新旧资源隔离](modules/ios-memory-fuse-session-0174.md) · [版本页及跨仓统计](releases/v0.1.74.md) · [发布事实](modules/ci-release.md)。
+
 ## v0.1.73 内存熔断与跨仓工作
 
 - [内存熔断机制、权限和回调终态](modules/ios-memory-fuse-0173.md) · [版本页与发布后启动缺陷](releases/v0.1.73.md) · [祖先与台账](../docs/fork/upstream-ancestry-2027-01-01.md)。

@@ -1,6 +1,8 @@
 # v0.1.73 iOS 内存熔断、回收权限与 Apple 通知
 
-固定正式目标：内核 `4b06e6f173bc3d7e5c4864ed79894c707b5a61d5` / Apple `b081990eb08f934eb90b5fc0e0c6bcfc340fd7b4`。本篇补充 [0.1.69 回收闭环](memory-reclaim-closed-loop-0169.md)、[0.1.70 采样与诊断](power-report-diagnostics-0170.md) 和 [FFI 平台契约](libbox-platform-contract.md)。发布后普通启动阻断是本版的已知缺陷，见 §6。
+固定正式目标：内核 `4b06e6f173bc3d7e5c4864ed79894c707b5a61d5` / Apple `b081990eb08f934eb90b5fc0e0c6bcfc340fd7b4`。**后续：** v0.1.74 正式源码已移除跨启动启动阻断、恢复凭据及通知账本，并完善会话与清理隔离。当前机制见 [v0.1.74 会话级修复](ios-memory-fuse-session-0174.md)，真实设备升级与重连仍待实测。
+
+本篇补充 [0.1.69 回收闭环](memory-reclaim-closed-loop-0169.md)、[0.1.70 采样与诊断](power-report-diagnostics-0170.md) 和 [FFI 平台契约](libbox-platform-contract.md)。发布后普通启动阻断是本版的已知缺陷，见 §6。
 
 ## 1. 策略与生效范围
 

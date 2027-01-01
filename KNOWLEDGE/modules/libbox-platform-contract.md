@@ -1,5 +1,9 @@
 # libbox 与平台契约（libbox and the platform contract）
 
+## v0.1.74 reporter 与会话契约
+
+Go 可选 reporter/FFI 接口及 generation 语义不变。Apple 的 start/stop、终态异步 cancel 与通知与当前 session 绑定；旧 cancel 必须撤销或返回并完成 stop 清理后后继才可进入。旧恢复 token 只作兼容过滤，无授权消费者。见[当前会话机制](ios-memory-fuse-session-0174.md)。
+
 ## v0.1.73 可选 iOS 内存熔断接口
 
 [机制页](ios-memory-fuse-0173.md)记录 reporter capability、实际发布 generation、Apply 保留/撤销、终态回调与同代确认的契约。Apple 和 Android 须消费该版匹配的 libbox，旧无 reporter embedder 仍使用旧策略。Apple Libbox 默认 startup policy 从 0.1.70 的 512KiB 采样改为关闭（iOS/macOS 共用）。持久启动授权造成的真实缺陷独立记录于机制页。

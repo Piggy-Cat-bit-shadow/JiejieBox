@@ -1,5 +1,9 @@
 # 模块地图 —— 哪个任务该读哪个文件（Module map — which file to read for which task）
 
+## v0.1.74 当前会话级保护 hotfix
+
+[启动授权简化、Provider 生命周期、旧 stop/cancel 隔离与通知](ios-memory-fuse-session-0174.md) · [版本范围与正式验证](../releases/v0.1.74.md)。0.1.73 Go 硬熔断及回收机制继续沿用。
+
 ## v0.1.73 iOS 硬熔断与回收治理
 
 [内存熔断、回收权限、App/Extension 恢复与通知](ios-memory-fuse-0173.md) · [版本范围与发布后缺陷](../releases/v0.1.73.md) · [发布事实](ci-release.md)。
