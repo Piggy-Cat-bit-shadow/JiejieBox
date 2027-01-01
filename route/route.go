@@ -697,7 +697,12 @@ func (r *Router) PreMatch(metadata adapter.InboundContext, firstPacket []byte) a
 				pathsCompleted = true
 			}
 		}
-		if !currentRule.Match(&metadata) {
+		ruleMatched := currentRule.Match(&metadata)
+		// A rule-set reference has no static process need: its snapshot may change between
+		// updates. Credit what its RuleSetItem actually observed, whether or not the rule
+		// matched (a non-match can be caused by the missing process fact itself).
+		reachedProcessNeed |= observedRuleSetProcessNeed(&metadata)
+		if !ruleMatched {
 			continue
 		}
 		ruleDescription := currentRule.String()

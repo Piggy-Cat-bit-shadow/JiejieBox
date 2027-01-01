@@ -254,6 +254,12 @@ type InboundContext struct {
 	DestinationPortMatch         bool
 	DeferredIPCIDRMatchGroups    uint8
 	IgnoreDestinationIPCIDRMatch bool
+
+	// ruleSetProcessPathObserved and ruleSetProcessOwnerObserved accumulate the process facts
+	// required by the rule-set snapshots this flow actually evaluated. They belong to the flow,
+	// like ProcessInfo, not to a single rule evaluation: ResetRuleCache must not clear them.
+	ruleSetProcessPathObserved  bool
+	ruleSetProcessOwnerObserved bool
 }
 
 func (c *InboundContext) ResetRuleCache() {
@@ -268,6 +274,25 @@ func (c *InboundContext) ResetRuleMatchCache() {
 	c.DestinationAddressMatch = false
 	c.DestinationPortMatch = false
 	c.DeferredIPCIDRMatchGroups = 0
+}
+
+// ObserveRuleSetProcessMetadata records the process facts required by a rule-set snapshot that
+// this flow evaluated. The record is sticky for the flow: it stays attached even if the rule-set
+// is later updated to remove the condition, so that a decision already made from the old snapshot
+// still fails closed.
+func (c *InboundContext) ObserveRuleSetProcessMetadata(metadata RuleSetMetadata) {
+	if metadata.ContainsProcessPathRule {
+		c.ruleSetProcessPathObserved = true
+	}
+	if metadata.ContainsProcessOwnerRule {
+		c.ruleSetProcessOwnerObserved = true
+	}
+}
+
+// ObservedRuleSetProcessMetadata reports the process facts required by all rule-set snapshots
+// this flow has evaluated so far. The owner flag is the package-name/package-name-regex need.
+func (c *InboundContext) ObservedRuleSetProcessMetadata() (path bool, owner bool) {
+	return c.ruleSetProcessPathObserved, c.ruleSetProcessOwnerObserved
 }
 
 func (c *InboundContext) DNSResponseAddressesForMatch() []netip.Addr {

@@ -1164,9 +1164,20 @@ func (s *RemoteRuleSet) Close() error {
 }
 
 func (s *RemoteRuleSet) Match(metadata *adapter.InboundContext) bool {
-	return matchAnyHeadlessRule(s.currentRules(), metadata)
+	matched, _ := s.matchWithMetadata(metadata)
+	return matched
 }
 
-func (s *RemoteRuleSet) mergeableRule() *DefaultHeadlessRule {
-	return mergeableRuleIn(s.currentRules())
+func (s *RemoteRuleSet) matchWithMetadata(metadata *adapter.InboundContext) (bool, adapter.RuleSetMetadata) {
+	s.access.RLock()
+	rules, ruleSetMetadata := s.rules, s.metadata
+	s.access.RUnlock()
+	return matchAnyHeadlessRule(rules, metadata), ruleSetMetadata
+}
+
+func (s *RemoteRuleSet) mergeableRuleWithMetadata() (*DefaultHeadlessRule, adapter.RuleSetMetadata) {
+	s.access.RLock()
+	rules, ruleSetMetadata := s.rules, s.metadata
+	s.access.RUnlock()
+	return mergeableRuleIn(rules), ruleSetMetadata
 }

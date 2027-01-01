@@ -144,7 +144,18 @@ func (r *Router) PreviewRoute(ctx context.Context, request RoutePreviewRequest) 
 			result.Unknown = "the decision depends on a process path this preview was not given"
 			return result
 		}
-		if !rule.Match(&metadata) {
+		ruleMatched := rule.Match(&metadata)
+		// As in the active diagnostic, a rule-set snapshot can reveal its process requirement
+		// only when it is evaluated. Without the corresponding fact the decision is Unknown,
+		// not a non-match that lets a later rule decide.
+		if need := observedRuleSetProcessNeed(&metadata); need != processNeedNone && !diagnoseProcessFactsSatisfy(&metadata, need) {
+			result.RuleIndex = -1
+			result.Rule = rule.String()
+			result.UnknownRuleIndex = index
+			result.Unknown = "the decision depends on process facts this preview was not given"
+			return result
+		}
+		if !ruleMatched {
 			continue
 		}
 		// Apply the action's pure metadata transformations to the PRIVATE copy, through the same
@@ -217,11 +228,6 @@ func (r *Router) previewMetadata(request RoutePreviewRequest) adapter.InboundCon
 // one, it is UNDECIDABLE. Production would have walked /proc before reaching it; a preview must
 // not, so it says so.
 func (r *Router) previewNeedsUnknownFact(index int, metadata *adapter.InboundContext) bool {
-	if index >= len(r.ruleNeedsPaths) || !r.ruleNeedsPaths[index] {
-		return false
-	}
-	if metadata.ProcessInfo == nil {
-		return true
-	}
-	return len(metadata.ProcessInfo.ProcessPaths) == 0 && len(metadata.ProcessInfo.PackageNames) == 0
+	need := r.processNeedAt(index)
+	return need != processNeedNone && !diagnoseProcessFactsSatisfy(metadata, need)
 }

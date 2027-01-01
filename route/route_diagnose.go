@@ -418,7 +418,17 @@ func (r *Router) diagnoseWalk(ctx context.Context, metadata *adapter.InboundCont
 			result.Unknown = "the decision depends on process facts a diagnostic request does not have"
 			return nil, nil
 		}
-		if !rule.Match(metadata) {
+		ruleMatched := rule.Match(metadata)
+		// A rule-set snapshot may expose its process requirement only while it is evaluated.
+		// The diagnostic must report that missing fact as Unknown instead of treating the
+		// non-match as a decision, just as it does for a static process field above.
+		if need := observedRuleSetProcessNeed(metadata); need != processNeedNone && !diagnoseProcessFactsSatisfy(metadata, need) {
+			result.Rule = rule.String()
+			result.UnknownRuleIndex = index
+			result.Unknown = "the decision depends on process facts a diagnostic request does not have"
+			return nil, nil
+		}
+		if !ruleMatched {
 			continue
 		}
 		applyActionRouteOptions(metadata, rule.Action())

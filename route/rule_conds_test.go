@@ -54,6 +54,23 @@ func TestNeedsProcessPathsOnlyForPathFields(t *testing.T) {
 	})}))
 }
 
+func TestProcessNeedForRuleKeepsDynamicRuleSetsOutOfStaticNeeds(t *testing.T) {
+	t.Parallel()
+	require.Equal(t, processNeedNone, processNeedForRule(defaultRule(option.RawDefaultRule{
+		RuleSet: badoption.Listable[string]{"geo"},
+	})), "a mutable document's process requirement comes from the evaluated snapshot, not static configuration")
+	require.Equal(t, processNeedPath, processNeedForRule(defaultRule(option.RawDefaultRule{
+		ProcessName: badoption.Listable[string]{"curl"},
+	})))
+	require.Equal(t, processNeedPackage, processNeedForRule(defaultRule(option.RawDefaultRule{
+		PackageName: badoption.Listable[string]{"com.example.app"},
+	})))
+	require.Equal(t, processNeedPath, processNeedForRule(logicalRule(defaultRule(option.RawDefaultRule{
+		RuleSet:     badoption.Listable[string]{"geo"},
+		ProcessName: badoption.Listable[string]{"curl"},
+	}))), "static process fields nested next to a rule-set reference are still static needs")
+}
+
 func TestNeedsProcessPathDNSRulesOnlyForPathFields(t *testing.T) {
 	t.Parallel()
 

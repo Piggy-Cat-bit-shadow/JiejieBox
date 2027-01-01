@@ -166,6 +166,21 @@ func (r *Router) processNeedAt(ruleIndex int) processNeed {
 	return processNeedNone
 }
 
+// observedRuleSetProcessNeed is the requirement contributed by rule-set snapshots this flow has
+// actually evaluated. It is kept separate from processNeedAt's static configuration need: a
+// rule-set reference alone does not make every flow require a process fact.
+func observedRuleSetProcessNeed(metadata *adapter.InboundContext) processNeed {
+	pathObserved, ownerObserved := metadata.ObservedRuleSetProcessMetadata()
+	var need processNeed
+	if pathObserved {
+		need |= processNeedPath
+	}
+	if ownerObserved {
+		need |= processNeedPackage
+	}
+	return need
+}
+
 // processCacheQuery derives the tuple both process lookups share.
 //
 // The ORIGIN destination is preferred: when a destination was rewritten (a FakeIP placeholder

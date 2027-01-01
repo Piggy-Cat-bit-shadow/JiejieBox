@@ -55,7 +55,7 @@ func (r *RuleSetItem) Match(metadata *adapter.InboundContext) bool {
 	snapshot := snapshotRuleMatch(metadata)
 	for _, ruleSet := range r.setList {
 		r.prepareNestedMatch(metadata)
-		if ruleSet.Match(metadata) {
+		if matchRuleSetSnapshot(ruleSet, metadata) {
 			snapshot.restore(metadata)
 			return true
 		}
@@ -74,8 +74,11 @@ func (r *RuleSetItem) matchWithOuterGroups(metadata *adapter.InboundContext, out
 	for _, ruleSet := range r.setList {
 		r.prepareNestedMatch(metadata)
 		if provider, isProvider := ruleSet.(mergeableRuleProvider); isProvider {
-			branch := provider.mergeableRule()
+			branch, ruleSetMetadata := provider.mergeableRuleWithMetadata()
 			if branch != nil {
+				// branch and ruleSetMetadata come from the same snapshot. Record the need before
+				// evaluating, so even a non-matching branch contributes its process requirement.
+				metadata.ObserveRuleSetProcessMetadata(ruleSetMetadata)
 				branchGroups, branchMatched := branch.evaluateForMerge(metadata)
 				if branchMatched {
 					merged := outerGroups.mergeWith(branchGroups)
@@ -92,8 +95,11 @@ func (r *RuleSetItem) matchWithOuterGroups(metadata *adapter.InboundContext, out
 				}
 				continue
 			}
+			// branch nil means the snapshot cannot use the merge path; fall through to the normal
+			// match below. Do not record its metadata until that match is actually evaluated:
+			// outer groups may short-circuit it entirely.
 		}
-		if outerDone && ruleSet.Match(metadata) {
+		if outerDone && matchRuleSetSnapshot(ruleSet, metadata) {
 			if metadata.DeferredIPCIDRMatchGroups == 0 {
 				snapshot.restore(metadata)
 				return true
@@ -109,6 +115,28 @@ func (r *RuleSetItem) matchWithOuterGroups(metadata *adapter.InboundContext, out
 	return matched
 }
 
+// ruleSetSnapshotProvider is implemented by the built-in rule-sets, whose rules and metadata are
+// published together under one lock. matchWithMetadata reads both from that same snapshot, so a
+// concurrent update cannot pair the old rules with the new process requirement or vice versa.
+// mergeableRuleWithMetadata does the same for the single-rule merge optimization.
+type ruleSetSnapshotProvider interface {
+	matchWithMetadata(metadata *adapter.InboundContext) (bool, adapter.RuleSetMetadata)
+	mergeableRuleWithMetadata() (*DefaultHeadlessRule, adapter.RuleSetMetadata)
+}
+
+// matchRuleSetSnapshot evaluates one rule-set and records the process facts of the exact snapshot
+// it evaluated. Unknown adapter.RuleSet implementations cannot provide that pairing; they keep
+// the old conservative PATH assumption rather than silently contributing no requirement.
+func matchRuleSetSnapshot(ruleSet adapter.RuleSet, metadata *adapter.InboundContext) bool {
+	if provider, isProvider := ruleSet.(ruleSetSnapshotProvider); isProvider {
+		matched, ruleSetMetadata := provider.matchWithMetadata(metadata)
+		metadata.ObserveRuleSetProcessMetadata(ruleSetMetadata)
+		return matched
+	}
+	metadata.ObserveRuleSetProcessMetadata(adapter.RuleSetMetadata{ContainsProcessPathRule: true})
+	return ruleSet.Match(metadata)
+}
+
 func (r *RuleSetItem) prepareNestedMatch(metadata *adapter.InboundContext) {
 	metadata.ResetRuleMatchCache()
 	metadata.IPCIDRMatchSource = r.ipCidrMatchSource
@@ -116,7 +144,7 @@ func (r *RuleSetItem) prepareNestedMatch(metadata *adapter.InboundContext) {
 }
 
 type mergeableRuleProvider interface {
-	mergeableRule() *DefaultHeadlessRule
+	mergeableRuleWithMetadata() (*DefaultHeadlessRule, adapter.RuleSetMetadata)
 }
 
 func mergeableRuleIn(rules []adapter.HeadlessRule) *DefaultHeadlessRule {

@@ -83,11 +83,11 @@ const (
 
 // processNeedForRule reports which process facts evaluating this rule may read.
 //
-// A referenced rule_set is treated as needing the PATH, for the same reason needsProcessPaths treats
-// it that way: the document is remote and mutable, so it can carry process conditions this
-// configuration never mentions. The package bit is deliberately not implied - a rule-set that names
-// a package on a platform without a package manager could never match, and demanding a package list
-// there would disable the fast path for every rule-set configuration.
+// A referenced rule_set is deliberately absent here. Its content is remote and mutable, so the
+// configuration alone cannot say which process facts it will use. RuleSetItem records the
+// metadata of the exact snapshot it evaluates in the flow-local InboundContext instead; the rule
+// walk credits that observed requirement to reachedProcessNeed. needsProcessPaths still treats a
+// rule-set reference conservatively for deciding whether to search up front.
 func processNeedForRule(rule option.Rule) processNeed {
 	switch rule.Type {
 	case C.RuleTypeLogical:
@@ -105,7 +105,7 @@ func processNeedForRule(rule option.Rule) processNeed {
 
 func processNeedForDefaultRule(rule option.DefaultRule) processNeed {
 	var need processNeed
-	if len(rule.ProcessName) > 0 || len(rule.ProcessPath) > 0 || len(rule.ProcessPathRegex) > 0 || len(rule.RuleSet) > 0 {
+	if len(rule.ProcessName) > 0 || len(rule.ProcessPath) > 0 || len(rule.ProcessPathRegex) > 0 {
 		need |= processNeedPath
 	}
 	if len(rule.PackageName) > 0 || len(rule.PackageNameRegex) > 0 {

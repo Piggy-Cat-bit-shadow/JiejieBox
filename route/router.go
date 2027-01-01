@@ -188,12 +188,11 @@ func NewRouter(ctx context.Context, logFactory log.Factory, options option.Route
 	// a fact only a DNS QUERY could need.
 	needProcessPaths := hasRule(options.Rules, usesRuleSet) || options.FindProcess
 	deferredProcessPaths := !needProcessPaths && hasRule(options.Rules, isProcessPathRule)
-	// What the up-front lookup was asked for. A rule-set document may carry any process condition,
-	// so it is credited with the PATH need - the same conservative reading needsProcessPaths uses.
-	// The package bit is not implied: a rule-set naming a package on a platform without a package
-	// manager could never match, and demanding a package list would refuse the fast path wholesale.
+	// What the up-front lookup was explicitly asked for. A rule-set reference only schedules the
+	// conservative lookup; it does not by itself mean this flow needs a process fact. Each
+	// evaluated rule-set snapshot contributes its own requirement to reachedProcessNeed.
 	upfrontProcessNeed := processNeedNone
-	if options.FindProcess || hasRule(options.Rules, usesRuleSet) {
+	if options.FindProcess {
 		upfrontProcessNeed = processNeedPath
 	}
 	router := &Router{
@@ -252,7 +251,9 @@ func (r *Router) Initialize(rules []option.Rule, ruleSets []option.RuleSet) erro
 		r.rules = append(r.rules, rule)
 		// Computed from the OPTIONS, in the same order as r.rules is built, so the flag and the
 		// rule can never drift apart. needsProcessPaths treats a rule-set reference as a path
-		// need, which is the conservative reading: the document may carry process conditions.
+		// need, which is the conservative reading for scheduling the lookup. ruleProcessNeeds
+		// only carries static process fields; evaluated rule-set snapshots add their actual
+		// requirement to the flow's InboundContext.
 		r.ruleNeedsPaths = append(r.ruleNeedsPaths, needsProcessPaths([]option.Rule{options}))
 		r.ruleProcessNeeds = append(r.ruleProcessNeeds, processNeedForRule(options))
 	}
