@@ -328,8 +328,15 @@ func TestMemoryDirectorTraceDNSStopRevokesBeforeUnclaimedAction(t *testing.T) {
 		h.svc.stopTimer()
 		close(stopDone)
 	}()
-	require.Eventually(t, h.svc.authority.Stopped, 5*time.Second, time.Millisecond,
-		"stop must close the Authority and revoke the DNS gate before waiting")
+	h.timer.access.Lock()
+	gate := h.timer.memoryDirectorDNSGate
+	h.timer.access.Unlock()
+	require.NotNil(t, gate)
+	require.Eventually(t, func() bool {
+		_, published := gate.Current()
+		return !published && h.svc.authority.Stopped()
+	}, 5*time.Second, time.Millisecond,
+		"stop must revoke the DNS gate and close the Authority before waiting")
 	require.False(t, h.svc.authority.Snapshot().GenerationActive)
 	select {
 	case <-stopDone:
