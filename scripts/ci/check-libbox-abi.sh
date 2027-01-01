@@ -91,7 +91,7 @@ VERIFIED_ANDROID_SHA="2606f3de3049c3754c4b70fe01f401f2489fb079"
 # did not move Frameworks/Libbox, Sources/Libbox or Package.swift. Source review, Windows Swift
 # syntax parse and pure Foundation policy tests passed; real Apple SDK compile and native
 # lifecycle remain CI/device gates (not claimed by this allowlist update).
-VERIFIED_APPLE_SHA="20e9b9f17aa3728a5316164e5c9669f60b59e02c"
+VERIFIED_APPLE_SHA="191ea07491776c7a77f41192cb2836fc9bb3d1fd"
 # v0.1.72 R3 candidate 4b5800e6 (7240742f plus a test-only connection-wiring signature update)
 # declares the process-search capability tri-state at ExtensionProvider's CommandServer boundary.
 # Its declaration sits after reporter registration so the existing PacketFlow memory overlay
@@ -103,6 +103,9 @@ VERIFIED_APPLE_SHA="20e9b9f17aa3728a5316164e5c9669f60b59e02c"
 # reporter/terminal adapter and recovery UI, then enables the existing staged switch. The final
 # Go-side thresholds/cadence are kernel inputs; this allowlist update only permits the client
 # ABI pin scan. Real Apple compilation, native tests and device behavior remain CI/device gates.
+# 191ea0749177 fixes review blockers without changing the pin identity contract: persist the fuse
+# cause before disconnect, submit the opt-in local notice from the extension, dedupe across
+# processes, and keep apply from suspending the active tunnel. Native Apple gates still apply.
 
 client_root=""
 skip_client=0

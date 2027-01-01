@@ -640,32 +640,10 @@ func (w *platformInterfaceWrapper) releaseIOSMemoryFuseBindingLocked() {
 	}
 }
 
-// suspendIOSMemoryFuseBinding runs before an apply starts. The host may
-// deliberately unbind for its entire startService attempt, so Go must stop
-// accepting a terminal claim until a successful apply explicitly rebinds it.
-// The active timer identity is retained for that reannouncement, but no emit
-// is allowed while the host is unbound.
-func (w *platformInterfaceWrapper) suspendIOSMemoryFuseBinding() {
-	w.iosMemoryFuseHostAccess.Lock()
-	defer w.iosMemoryFuseHostAccess.Unlock()
-	w.iosMemoryFuseAccess.Lock()
-	reporter := w.iosMemoryFuseReporter
-	hostBound := w.iosMemoryFuseHostBound
-	w.iosMemoryFuseHostBound = false
-	w.iosMemoryFuseAccess.Unlock()
-	if reporter != nil && hostBound {
-		reporter.BindIOSMemoryFuseGeneration(0)
-	}
-}
-
-// reannounceIOSMemoryFuseBinding re-sends zero and the already-bound
-// generation after a successful apply or a failed receipt that retained the
-// still-running old service. Swift deliberately unbinds at every startService
-// attempt; unchanged/applied_live and retained failures reuse the generation
-// number and do not publish a new device, so no other transition would restore
-// the host.
-// It never adopts a new published generation or binds without an active timer
-// binding; only BindIOSMemoryFuseGeneration may establish one.
+// reannounceIOSMemoryFuseBinding re-sends zero and the already-bound generation
+// if the host rejected a report during apply. Apply does not proactively suspend:
+// the active tunnel remains report-capable until a replacement actually retires
+// it. Recovery here never adopts a successor and only Bound may establish one.
 func (w *platformInterfaceWrapper) reannounceIOSMemoryFuseBinding() bool {
 	w.iosMemoryFuseHostAccess.Lock()
 	defer w.iosMemoryFuseHostAccess.Unlock()

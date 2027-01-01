@@ -12,6 +12,10 @@ import (
 func TestIOSMemoryFuseWinsAfterGuardDefersPressureCleanup(t *testing.T) {
 	fixture := newAuthorityShedArbitrationFixture(t)
 	timer := fixture.timer
+	// The process-wide footprint of the test runner is not this fixture's
+	// controlled pressure reading. Keep the pass below 47 so the test can inject
+	// the terminal report from inside the already-authorized action.
+	timer.readUsage = func() uint64 { return 40 << 20 }
 	var gcs atomic.Int32
 	timer.freeOSMemory = func() { gcs.Add(1) }
 	timer.memoryFuseReporter = &memoryFuseTestReporter{available: true, bound: 7}

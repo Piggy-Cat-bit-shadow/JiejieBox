@@ -398,12 +398,15 @@ func memoryDiagnosticOfferPreconditions(known bool, detailsSampled bool, flowCan
 	return out
 }
 
-// evaluateFreeOSMemoryGate is the ONE implementation of shouldFreeOSMemory. It keeps the exact
-// order (armed check first; the runtime read and its optional test seam are not reached when
-// armed) and the exact value used for the run decision. gate is nil unless diagnostics are on.
+// evaluateFreeOSMemoryGate is the ONE implementation of shouldFreeOSMemory. The historical
+// non-iOS path keeps the armed short circuit. A bound iOS fuse must enforce the 2 MiB
+// runtime-reclaimable floor even at/above Armed: that line alone is not evidence that an
+// ordinary collection has anything to return. Emergency pressure GC has its own gate.
 func (t *adaptiveTimer) evaluateFreeOSMemoryGate(sample memorySample, trigger string) (bool, *MemoryDiagnosticGCGate) {
+	requireFloor := t.iosMemoryFuseAttached()
+	atArmed := t.atOrAboveArmed(sample)
 	if !t.memoryDiagnosticsEnabled() {
-		if t.atOrAboveArmed(sample) {
+		if atArmed && !requireFloor {
 			return true, nil
 		}
 		reclaimable := readRuntimeReclaimableBytes()
@@ -421,7 +424,7 @@ func (t *adaptiveTimer) evaluateFreeOSMemoryGate(sample memorySample, trigger st
 		SampleUsageBytes:  sample.usage,
 		BenefitFloorBytes: benefitFloor,
 	}
-	if t.atOrAboveArmed(sample) {
+	if atArmed && !requireFloor {
 		gate.ArmedCheckEvaluated = true
 		gate.AtArmed = true
 		gate.Conditions = append(gate.Conditions,
@@ -434,8 +437,12 @@ func (t *adaptiveTimer) evaluateFreeOSMemoryGate(sample memorySample, trigger st
 		return true, gate
 	}
 	gate.ArmedCheckEvaluated = true
-	gate.AtArmed = false
-	gate.Conditions = append(gate.Conditions, MemoryDiagnosticCondition{Name: "at-or-above-armed", Evaluated: true, Detail: "armed=false"})
+	gate.AtArmed = atArmed
+	armedDetail := "armed=false"
+	if atArmed {
+		armedDetail = "armed=true; bound iOS ordinary reclaim still requires runtime-reclaimable at the floor"
+	}
+	gate.Conditions = append(gate.Conditions, MemoryDiagnosticCondition{Name: "at-or-above-armed", Evaluated: true, Detail: armedDetail})
 	reclaimable := readRuntimeReclaimableBytes()
 	if t.runtimeReclaimable != nil {
 		reclaimable = t.runtimeReclaimable()
@@ -449,7 +456,10 @@ func (t *adaptiveTimer) evaluateFreeOSMemoryGate(sample memorySample, trigger st
 		gate.Reason = "runtime-reclaimable-at-or-above-floor"
 		gate.Conditions = append(gate.Conditions, MemoryDiagnosticCondition{Name: "runtime-reclaimable", Evaluated: true, Detail: fmt.Sprintf("read=%d floor=%d", reclaimable, benefitFloor)})
 	} else {
-		gate.Reason = "below-armed-and-runtime-reclaimable-below-floor"
+		gate.Reason = "runtime-reclaimable-below-floor"
+		if !atArmed {
+			gate.Reason = "below-armed-and-runtime-reclaimable-below-floor"
+		}
 		gate.Conditions = append(gate.Conditions, MemoryDiagnosticCondition{Name: "runtime-reclaimable", Evaluated: true, Blocked: true, Detail: fmt.Sprintf("read=%d floor=%d", reclaimable, benefitFloor)})
 	}
 	t.stageMemoryDiagnostic(MemoryDiagnosticEvent{Kind: MemoryDiagnosticEventGCGate, At: gate.At, GCGate: gate})

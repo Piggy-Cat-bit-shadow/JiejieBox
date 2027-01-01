@@ -26,13 +26,21 @@ const (
 
 // applyIOSMemoryFusePolicy installs the final reclaim ladder on a timer whose
 // reporter/generation have just been bound. It runs once before the timer starts.
-func (t *adaptiveTimer) applyIOSMemoryFusePolicy() {
+func (t *adaptiveTimer) applyIOSMemoryFusePolicy() bool {
+	// Bind can succeed for a published generation even when no host reporter is
+	// installed (older embedders), and the wrapper type exists on other policies.
+	// Only the fully attached iOS NetworkExtension feature may change the
+	// reclaim ladder or its cadence.
+	if !t.iosMemoryFuseAttached() {
+		return false
+	}
 	t.limitThresholds = pressureThresholds{
 		trigger: iosMemoryFuseTriggerThreshold,
 		armed:   iosMemoryFuseArmedThreshold,
 		resume:  iosMemoryFuseResumeThreshold,
 	}
 	t.memoryDirector.Config.LowYieldCooldown = iosMemoryFuseLowYieldCooldown
+	return true
 }
 
 func (t *adaptiveTimer) zeroIdleSustain() time.Duration {
@@ -63,6 +71,33 @@ func (t *adaptiveTimer) ordinaryGCBenefitFloor() uint64 {
 	return defaultIdleBenefitFloor
 }
 
+// iosMemoryFuseStopRequested reports a terminal fuse regardless of whether its
+// reporter binding is still current, plus the legacy crisis/stop cancellation
+// used between reclaim layers. A generation teardown must not make an already
+// irreversible claim invisible to the executor.
+func (t *adaptiveTimer) iosMemoryFuseStopRequested() bool {
+	if t.iosMemoryFuseTerminalClaimed() {
+		return true
+	}
+	return t.iosMemoryFuseAttached() && t.crisisQueued()
+}
+
+// claimIOSMemoryFuseReading applies the terminal decision to every process
+// footprint read on a reclaim path before another layer can start. Failed or
+// zero readings are invalid and never trigger.
+func (t *adaptiveTimer) claimIOSMemoryFuseReading(reading footprintReading) bool {
+	if t.iosMemoryFuseTerminalClaimed() {
+		return true
+	}
+	if !t.iosMemoryFuseAttached() {
+		return false
+	}
+	return t.claimIOSMemoryFuse(memorySample{
+		usage:                reading.bytes,
+		footprintUnavailable: !reading.measured,
+	})
+}
+
 // iosMemoryFuseTickInterval is the lightweight occupancy cadence while an iOS
 // NetworkExtension timer has a bound reporter. It is deliberately independent
 // of the pressure state and the full-poll 2/4/8 s cadence.
@@ -80,8 +115,8 @@ func iosMemoryFuseSampleValid(sample memorySample) bool {
 // Only an enabled iOS NetworkExtension service installs a reporter over a
 // nonzero generation snapshot. A bare published TUN snapshot with no reporter
 // (or a non-iOS policy) therefore keeps original sampling/reclaim behavior and
-// takes no fuse-only locks. Capability remains true while delivery is
-// temporarily suspended on that same bound instance.
+// takes no fuse-only locks. Capability depends on the installed reporter and
+// current published generation, not on ordinary reclaim state.
 func (t *adaptiveTimer) iosMemoryFuseAttached() bool {
 	return t.policyMode == policyModeNetworkExtension && t.memoryFuseReporter != nil && t.memoryFuseGeneration != 0 &&
 		t.memoryFuseReporter.HasIOSMemoryFuseReporter()
@@ -276,8 +311,9 @@ func (t *adaptiveTimer) claimIOSMemoryFuseWithToken(sample memorySample, tickTok
 	}
 	// Report only the fixed bound generation and raw footprint. The wrapper
 	// acknowledges true only after the host terminal gate accepts it; false
-	// retains this one event across a suspended/retained apply. A real
-	// replacement or stop rejects it without clearing the kernel terminal.
+	// retains this one event if the host rejects the synchronous callback. Apply
+	// itself never proactively suspends delivery; a real replacement or stop
+	// rejects it without clearing the kernel terminal.
 	_ = reporter.ReportIOSMemoryFuse(generation, sample.usage)
 	return true
 }
@@ -309,6 +345,11 @@ func (t *adaptiveTimer) dropPendingReclaimWithoutDiagnosticsLocked() {
 // may already own its pressureCallbacks token; it only has to abandon the
 // remaining destructive layers and return for normal finish bookkeeping.
 func (t *adaptiveTimer) fuseStopsCrisisDecision(sample memorySample) bool {
+	// Once claimed, the terminal decision is lifecycle state, not a property of
+	// the reporter binding that may be detached while a generation retires.
+	if t.iosMemoryFuseTerminalClaimed() {
+		return true
+	}
 	if !t.iosMemoryFuseAttached() {
 		return false
 	}

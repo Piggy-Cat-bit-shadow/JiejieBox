@@ -707,10 +707,6 @@ func (s *CommandServer) cancelPendingApplies() {
 
 // applyServiceChange is the one implementation behind the exported entry points.
 func (s *CommandServer) applyServiceChange(ctx context.Context, requestID string, configContent string, options OverrideOptions) (*daemon.ServiceChangeReport, error) {
-	// The host unbinds before each startService attempt. Mirror that at the
-	// public apply boundary so sampling cannot claim and then lose its only
-	// report while the host is deliberately unbound.
-	s.platformWrapper.suspendIOSMemoryFuseBinding()
 	// A configuration apply does NOT retire the published TUN generation up front.
 	//
 	// The daemon decides, from its plan and before it touches the Box, whether this attempt applies
@@ -736,8 +732,7 @@ func (s *CommandServer) applyServiceChange(ctx context.Context, requestID string
 	s.retireTunnelGenerationAfterApply(report, previousDevice)
 	if err != nil {
 		// A rejected candidate can leave the old Box/tunnel and its OOM timer
-		// running. The host deliberately unbound at attempt start, so restore
-		// the same still-current active snapshot only when the receipt says
+		// running. Restore the same still-current active snapshot only when the receipt says
 		// that old service was retained and it is actually still running. A
 		// concurrent successor Bind wins through the wrapper's current
 		// snapshot; a failed rebuild with nothing running stays unbound.
@@ -752,9 +747,8 @@ func (s *CommandServer) applyServiceChange(ctx context.Context, requestID string
 	// The window is closed again: whatever the platform reported while there was no Box is applied to
 	// the Box that now exists. See rememberDeviceLevel.
 	s.restoreDeviceLevel()
-	// A successful unchanged/applied_live apply reuses the published generation
-	// and does not run publish, while the host unbound at attempt start. Restore
-	// the zero-then-generation sequence for the still-active timer binding only.
+	// Apply never suspends the active tunnel's reporter. If the host rejected a
+	// report while the apply ran, retry the already-bound current generation now.
 	s.platformWrapper.reannounceIOSMemoryFuseBinding()
 	return report, nil
 }

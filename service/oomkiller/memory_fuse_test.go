@@ -1,6 +1,7 @@
 package oomkiller
 
 import (
+	"context"
 	"sync"
 	"testing"
 	"time"
@@ -545,4 +546,136 @@ func TestIOSMemoryFuseSamplerStartsWithTimerBeforeFirstFullPoll(t *testing.T) {
 		t.Fatal("timer start did not arm the independent 100 ms fuse sampler")
 	}
 	fuse.stop()
+}
+
+func TestIOSMemoryFusePolicyRequiresAttachedNetworkExtension(t *testing.T) {
+	const mib = uint64(1024 * 1024)
+	legacyThresholds := pressureThresholds{trigger: 40 * mib, armed: 30 * mib, resume: 23 * mib}
+	for _, testCase := range []struct {
+		name string
+		mode policyMode
+	}{
+		{name: "network-extension-without-reporter", mode: policyModeNetworkExtension},
+		{name: "explicit-memory-limit-with-reporter-capability", mode: policyModeMemoryLimit},
+	} {
+		t.Run(testCase.name, func(t *testing.T) {
+			fuse := newMemoryFuseTestTimer(testCase.mode)
+			if testCase.mode == policyModeNetworkExtension {
+				fuse.memoryFuseReporter = nil
+				fuse.memoryFuseGeneration = 0
+			} else {
+				fuse.memoryFuseReporter = &memoryFuseTestReporter{available: true, bound: 7}
+				fuse.memoryFuseGeneration = 7
+			}
+			fuse.limitThresholds = legacyThresholds
+			fuse.memoryDirector.Config.LowYieldCooldown = 0
+			if fuse.applyIOSMemoryFusePolicy() {
+				t.Fatal("policy applied without an attached iOS NetworkExtension reporter")
+			}
+			if fuse.limitThresholds != legacyThresholds || fuse.memoryDirector.Config.LowYieldCooldown != 0 ||
+				fuse.zeroIdleSustain() != 10*time.Second || fuse.ordinaryReleaseInterval() != time.Second ||
+				fuse.idleReclaimCooldown() != 30*time.Second || fuse.ordinaryGCBenefitFloor() != 512*1024 {
+				t.Fatalf("unattached policy changed: thresholds=%+v cooldown=%s zeroIdle=%s release=%s idleCooldown=%s gcFloor=%d",
+					fuse.limitThresholds, fuse.memoryDirector.Config.LowYieldCooldown, fuse.zeroIdleSustain(),
+					fuse.ordinaryReleaseInterval(), fuse.idleReclaimCooldown(), fuse.ordinaryGCBenefitFloor())
+			}
+		})
+	}
+}
+
+func TestIOSMemoryFuseArmedOrdinaryGCRegEnforcesTwoMiBFloor(t *testing.T) {
+	const mib = uint64(1024 * 1024)
+	fuse := newMemoryFuseTestTimer(policyModeNetworkExtension)
+	reclaimable := uint64(2*mib - 1)
+	fuse.runtimeReclaimable = func() uint64 { return reclaimable }
+	sample := memorySample{usage: 38 * mib} // Armed; old gate short-circuited here.
+	if allowed, _ := fuse.evaluateFreeOSMemoryGate(sample, "idle"); allowed {
+		t.Fatal("ordinary iOS GC bypassed 2 MiB floor at Armed")
+	}
+	reclaimable = 2 * mib
+	if allowed, _ := fuse.evaluateFreeOSMemoryGate(sample, "idle"); !allowed {
+		t.Fatal("ordinary iOS GC denied at exactly 2 MiB reclaimable")
+	}
+}
+
+func TestIOSMemoryFuseQuietCannotConsumeSustainedIdleOneShot(t *testing.T) {
+	const mib = uint64(1024 * 1024)
+	fuse := newMemoryFuseTestTimer(policyModeNetworkExtension)
+	fuse.zeroIdleActive = true
+	fuse.runtimeReclaimable = func() uint64 { return 8 * mib }
+	if fuse.quietOpportunityLocked(memorySample{usage: 32 * mib}, 0) {
+		t.Fatal("bound iOS ran legacy quiet pass below the 33 MiB idle line")
+	}
+	if fuse.zeroIdleConsumed {
+		t.Fatal("legacy quiet path consumed the 33 MiB / 30 s one-shot")
+	}
+}
+
+func TestIOSMemoryFuseOrdinaryReclaimFootprintReaching47StopsBeforeAnyLayer(t *testing.T) {
+	const mib = uint64(1024 * 1024)
+	fuse := newMemoryFuseTestTimer(policyModeNetworkExtension)
+	trimCalls, poolCalls := 0, 0
+	fuse.lastUsage = 46 * mib
+	fuse.trimCaches = func(context.Context) int { trimCalls++; return 1 }
+	fuse.trimMemory = func(context.Context) { poolCalls++ }
+	fuse.readUsage = func() uint64 { return iosMemoryFuseThreshold }
+	fuse.releaseIdleMemory(memorySample{usage: 40 * mib}, 1)
+	if trimCalls != 0 || poolCalls != 0 {
+		t.Fatalf("ordinary reclaim executed layers after valid 47 MiB read: cache=%d pools=%d", trimCalls, poolCalls)
+	}
+	reporter := fuse.memoryFuseReporter.(*memoryFuseTestReporter)
+	if !fuse.memoryFuseClaimed || reporter.calls != 1 || reporter.footprint != iosMemoryFuseThreshold {
+		t.Fatalf("ordinary footprint read did not claim terminal exactly once: claimed=%v calls=%d footprint=%d",
+			fuse.memoryFuseClaimed, reporter.calls, reporter.footprint)
+	}
+}
+
+func TestIOSMemoryFusePressureReclaimFootprintReaching47StopsBeforeCacheOrGC(t *testing.T) {
+	fuse := newMemoryFuseTestTimer(policyModeNetworkExtension)
+	fuse.reclaim = newReclaimObserver()
+	fuse.readUsage = func() uint64 { return iosMemoryFuseThreshold }
+	fuse.releaseNetwork = func(context.Context) { t.Fatal("pressure reclaim reset network after terminal footprint read") }
+	fuse.freeOSMemory = func() { t.Fatal("pressure reclaim ran GC after terminal footprint read") }
+	if fuse.runPressureReclaim() {
+		t.Fatal("pressure reclaim reported covered after terminal footprint read")
+	}
+	reporter := fuse.memoryFuseReporter.(*memoryFuseTestReporter)
+	if !fuse.memoryFuseClaimed || reporter.calls != 1 || reporter.footprint != iosMemoryFuseThreshold {
+		t.Fatalf("pressure footprint read did not claim terminal exactly once: claimed=%v calls=%d footprint=%d",
+			fuse.memoryFuseClaimed, reporter.calls, reporter.footprint)
+	}
+}
+
+func TestIOSMemoryFuseCrisisSettledResampleReaching47StopsBeforeNetworkReset(t *testing.T) {
+	const mib = uint64(1024 * 1024)
+	fuse := newMemoryFuseTestTimer(policyModeNetworkExtension)
+	fuse.logger = log.NewNOPFactory().Logger()
+	usage := []uint64{42 * mib, 42 * mib, 42 * mib, 42 * mib, 47 * mib}
+	next := 0
+	fuse.sampleFunc = func() memorySample {
+		value := usage[min(next, len(usage)-1)]
+		next++
+		return memorySample{usage: value}
+	}
+	trimCalls := 0
+	fuse.trimCaches = func(context.Context) int { trimCalls++; return 1 }
+	fuse.freeOSMemory = func() {}
+	fuse.releaseNetwork = func(context.Context) { t.Fatal("network reset ran after the post-GC settled reading reached 47 MiB") }
+	request := &reclaimRequest{kind: reclaimCrisis}
+	if fuse.fuseStopsCrisisDecision(fuse.readSample()) {
+		t.Fatal("entry reading below threshold unexpectedly claimed")
+	}
+	// Keep the exact five-reading sequence for the actual cheap path after the entry read.
+	next = 1
+	if fuse.crisisCheapPhaseRevokesWithTrace(request, nil) {
+		t.Fatal("cheap phase revoked after its settled reading triggered the fuse")
+	}
+	reporter := fuse.memoryFuseReporter.(*memoryFuseTestReporter)
+	if trimCalls != 1 || !fuse.memoryFuseClaimed || reporter.calls != 1 || reporter.footprint != 47*mib {
+		t.Fatalf("settled resample path: trim=%d claimed=%v calls=%d footprint=%d readings=%d",
+			trimCalls, fuse.memoryFuseClaimed, reporter.calls, reporter.footprint, next)
+	}
+	if !fuse.fuseStopsCrisisDecision(memorySample{usage: 1}) {
+		t.Fatal("crisis continued after the settled-reading claim")
+	}
 }

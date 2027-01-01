@@ -2286,6 +2286,11 @@ func (t *adaptiveTimer) abandonZeroIdleRequest(request *reclaimRequest) {
 //   - one release per quiet period, re-armed when traffic genuinely comes back. Without the latch
 //     this becomes a collection every cooldown for a process that is simply idle all night.
 func (t *adaptiveTimer) quietOpportunityLocked(sample memorySample, connections int) bool {
+	if t.iosMemoryFuseAttached() {
+		// Bound iOS uses only zeroIdleOpportunityLocked below the ordinary line;
+		// no separate quiet pass may pre-empt its 33 MiB / 30 s one-shot.
+		return false
+	}
 	if !t.belowResume(sample) || sample.footprintUnavailable {
 		return false
 	}
@@ -2934,11 +2939,21 @@ func (t *adaptiveTimer) runIdleReclaimLocked(request *reclaimRequest) {
 	}
 	// A terminal fuse (which sets reclaimStopped) or a stop that landed while the
 	// request was waiting for the executor must not begin even L1.
-	if t.iosMemoryFuseAttached() && t.crisisQueued() {
+	if t.iosMemoryFuseStopRequested() {
+		t.abandonZeroIdleRequest(request)
+		return
+	}
+	if request.runtimeOnly && t.iosMemoryFuseAttached() {
+		// For a bound iOS fuse, the sustained zero-idle pass is the sole
+		// automatic empty-idle reclaim. The legacy below-resume quiet pass must
+		// not run below 33 MiB or consume the shared one-shot before 30 seconds.
 		t.abandonZeroIdleRequest(request)
 		return
 	}
 	before := t.readFootprint()
+	if t.claimIOSMemoryFuseReading(before) {
+		return
+	}
 	ctx := context.Background()
 	// cacheEntries stays -1 unless L1 actually ran and reported: "this pass has no cache count" and
 	// "the cache pass removed nothing" are different facts, and the recorder preserves the difference.
@@ -2952,7 +2967,7 @@ func (t *adaptiveTimer) runIdleReclaimLocked(request *reclaimRequest) {
 	// The quiet phase: below the resume line, the runtime layer is the only one that owns the
 	// retention being chased. See quietOpportunityLocked.
 	if request.runtimeOnly {
-		if t.iosMemoryFuseAttached() && t.crisisQueued() {
+		if t.iosMemoryFuseStopRequested() {
 			t.abandonZeroIdleRequest(request)
 			return
 		}
@@ -2973,7 +2988,7 @@ func (t *adaptiveTimer) runIdleReclaimLocked(request *reclaimRequest) {
 				t.abandonZeroIdleRequest(request)
 				return
 			}
-			if t.iosMemoryFuseAttached() && t.crisisQueued() {
+			if t.iosMemoryFuseStopRequested() {
 				t.abandonZeroIdleRequest(request)
 				return
 			}
@@ -2981,6 +2996,7 @@ func (t *adaptiveTimer) runIdleReclaimLocked(request *reclaimRequest) {
 			layers = append(layers, reclaimLayerRuntime)
 			if trace != nil {
 				after := t.readFootprint()
+				_ = t.claimIOSMemoryFuseReading(after)
 				trace.add(MemoryDiagnosticReclaimStep{
 					Name: reclaimLayerRuntime, Executed: true, Outcome: "ran",
 					Reason: gate.Reason, BeforeBytes: before.bytes, AfterBytes: after.bytes,
@@ -3014,6 +3030,7 @@ func (t *adaptiveTimer) runIdleReclaimLocked(request *reclaimRequest) {
 			})
 		}
 		after := t.readFootprint()
+		_ = t.claimIOSMemoryFuseReading(after)
 		if trace != nil {
 			if !allowed {
 				trace.outcome = "gate-denied"
@@ -3032,6 +3049,9 @@ func (t *adaptiveTimer) runIdleReclaimLocked(request *reclaimRequest) {
 		cacheEntries = t.trimCaches(ctx)
 		layers = append(layers, reclaimLayerCache)
 		afterCache := t.readFootprint()
+		if t.claimIOSMemoryFuseReading(afterCache) {
+			return
+		}
 		if trace != nil {
 			trace.add(MemoryDiagnosticReclaimStep{
 				Name: reclaimLayerCache, Executed: true, Outcome: "ran",
@@ -3068,6 +3088,7 @@ func (t *adaptiveTimer) runIdleReclaimLocked(request *reclaimRequest) {
 		// touch pools or force a collection for the now-stale empty episode; give its
 		// latch back so the new episode keeps its own chance.
 		afterCache := t.readFootprint()
+		_ = t.claimIOSMemoryFuseReading(afterCache)
 		if trace != nil {
 			trace.stopReason = "activity-resumed-after-cache"
 			trace.outcome = "activity-resumed"
@@ -3084,6 +3105,7 @@ func (t *adaptiveTimer) runIdleReclaimLocked(request *reclaimRequest) {
 	// here loses nothing and lets the destructive pass take the executor immediately.
 	if t.crisisQueued() {
 		afterCache := t.readFootprint()
+		_ = t.claimIOSMemoryFuseReading(afterCache)
 		if trace != nil {
 			trace.stopReason = "crisis-pending-after-cache"
 			trace.add(MemoryDiagnosticReclaimStep{Name: "boundary", Executed: false, Outcome: "crisis-pending"})
@@ -3114,6 +3136,9 @@ func (t *adaptiveTimer) runIdleReclaimLocked(request *reclaimRequest) {
 		poolsRan = true
 	}
 	afterPools := t.readFootprint()
+	if t.claimIOSMemoryFuseReading(afterPools) {
+		return
+	}
 	if trace != nil {
 		step := MemoryDiagnosticReclaimStep{
 			Name: reclaimLayerPools, Executed: poolsRan, BeforeBytes: before.bytes,
@@ -3144,6 +3169,7 @@ func (t *adaptiveTimer) runIdleReclaimLocked(request *reclaimRequest) {
 
 	if request.thorough && !t.zeroIdleRequestCurrent(request) {
 		afterPools = t.readFootprint()
+		_ = t.claimIOSMemoryFuseReading(afterPools)
 		if trace != nil {
 			trace.stopReason = "activity-resumed-after-pools"
 			trace.outcome = "activity-resumed"
@@ -3159,6 +3185,7 @@ func (t *adaptiveTimer) runIdleReclaimLocked(request *reclaimRequest) {
 	// pass will do the runtime work itself.
 	if t.crisisQueued() {
 		afterPools = t.readFootprint()
+		_ = t.claimIOSMemoryFuseReading(afterPools)
 		if trace != nil {
 			trace.stopReason = "crisis-pending-after-pools"
 			trace.add(MemoryDiagnosticReclaimStep{Name: "boundary", Executed: false, Outcome: "crisis-pending"})
@@ -3170,6 +3197,7 @@ func (t *adaptiveTimer) runIdleReclaimLocked(request *reclaimRequest) {
 
 	if request.thorough && !t.zeroIdleRequestCurrent(request) {
 		afterPools = t.readFootprint()
+		_ = t.claimIOSMemoryFuseReading(afterPools)
 		if trace != nil {
 			trace.stopReason = "activity-resumed-after-pools"
 			trace.outcome = "activity-resumed"
@@ -3210,6 +3238,7 @@ func (t *adaptiveTimer) runIdleReclaimLocked(request *reclaimRequest) {
 			// the forced collection. Keep the L1/L2 that actually ran as one partial
 			// action and give the episode's latch back.
 			after := t.readFootprint()
+			_ = t.claimIOSMemoryFuseReading(after)
 			if trace != nil {
 				trace.add(MemoryDiagnosticReclaimStep{
 					Name: reclaimLayerRuntime, Executed: false, Outcome: "activity-resumed",
@@ -3224,7 +3253,7 @@ func (t *adaptiveTimer) runIdleReclaimLocked(request *reclaimRequest) {
 			t.abandonZeroIdleRequest(request)
 			return
 		}
-		if t.iosMemoryFuseAttached() && t.crisisQueued() {
+		if t.iosMemoryFuseStopRequested() {
 			t.abandonZeroIdleRequest(request)
 			return
 		}
@@ -3232,6 +3261,9 @@ func (t *adaptiveTimer) runIdleReclaimLocked(request *reclaimRequest) {
 		layers = append(layers, reclaimLayerRuntime)
 	}
 	after := t.readFootprint()
+	if t.claimIOSMemoryFuseReading(after) {
+		return
+	}
 	if trace != nil {
 		if gateAllowed {
 			trace.add(MemoryDiagnosticReclaimStep{
@@ -3291,6 +3323,9 @@ func (t *adaptiveTimer) runPostCloseReclaimLocked(copyBatches []*postCloseBatchP
 			cacheEntries: -1,
 			layers:       make([]string, 0, 3),
 		}
+	}
+	if t.claimIOSMemoryFuseReading(continuation.before) {
+		return
 	}
 	t.runPostCloseLayersLocked(continuation)
 }
@@ -3438,6 +3473,7 @@ func (t *adaptiveTimer) runPostCloseLayersLocked(continuation *postCloseContinua
 	for continuation.next < postCloseLayerDone {
 		if started && t.postCloseMustYield() {
 			after := t.readFootprint()
+			_ = t.claimIOSMemoryFuseReading(after)
 			suffix := " (stopped)"
 			if !t.reclaimIsStopped() {
 				// A queued crisis owns the remaining layers now; keep them for the pass that
@@ -3482,11 +3518,17 @@ func (t *adaptiveTimer) runPostCloseLayersLocked(continuation *postCloseContinua
 				var stepBefore footprintReading
 				if trace != nil {
 					stepBefore = t.readFootprint()
+					if t.claimIOSMemoryFuseReading(stepBefore) {
+						return
+					}
 				}
 				continuation.cacheEntries = t.trimCaches(ctx)
 				continuation.layers = append(continuation.layers, reclaimLayerCache)
 				if trace != nil {
 					stepAfter := t.readFootprint()
+					if t.claimIOSMemoryFuseReading(stepAfter) {
+						return
+					}
 					trace.add(MemoryDiagnosticReclaimStep{
 						Name: reclaimLayerCache, Executed: true, Outcome: "ran",
 						BeforeBytes: stepBefore.bytes, AfterBytes: stepAfter.bytes,
@@ -3503,6 +3545,9 @@ func (t *adaptiveTimer) runPostCloseLayersLocked(continuation *postCloseContinua
 			var stepBefore footprintReading
 			if trace != nil {
 				stepBefore = t.readFootprint()
+				if t.claimIOSMemoryFuseReading(stepBefore) {
+					return
+				}
 			}
 			if t.trimMemory != nil {
 				t.trimMemory(ctx)
@@ -3516,6 +3561,9 @@ func (t *adaptiveTimer) runPostCloseLayersLocked(continuation *postCloseContinua
 				step := MemoryDiagnosticReclaimStep{Name: reclaimLayerPools, Executed: ran, BeforeBytes: stepBefore.bytes}
 				if ran {
 					stepAfter := t.readFootprint()
+					if t.claimIOSMemoryFuseReading(stepAfter) {
+						return
+					}
 					step.Outcome = "ran"
 					step.AfterBytes = stepAfter.bytes
 					step.Measured = stepBefore.measured && stepAfter.measured
@@ -3532,6 +3580,9 @@ func (t *adaptiveTimer) runPostCloseLayersLocked(continuation *postCloseContinua
 			var stepBefore footprintReading
 			if trace != nil {
 				stepBefore = t.readFootprint()
+				if t.claimIOSMemoryFuseReading(stepBefore) {
+					return
+				}
 			}
 			for _, party := range continuation.copyBatches {
 				if party != nil && !party.covered && party.batch != nil && party.batch.Remaining() == 0 {
@@ -3542,6 +3593,9 @@ func (t *adaptiveTimer) runPostCloseLayersLocked(continuation *postCloseContinua
 			continuation.layers = append(continuation.layers, reclaimLayerRuntime)
 			if trace != nil {
 				stepAfter := t.readFootprint()
+				if t.claimIOSMemoryFuseReading(stepAfter) {
+					return
+				}
 				trace.add(MemoryDiagnosticReclaimStep{
 					Name: reclaimLayerRuntime, Executed: true, Outcome: "ran",
 					BeforeBytes: stepBefore.bytes, AfterBytes: stepAfter.bytes,
@@ -3552,6 +3606,9 @@ func (t *adaptiveTimer) runPostCloseLayersLocked(continuation *postCloseContinua
 		}
 	}
 	after := t.readFootprint()
+	if t.claimIOSMemoryFuseReading(after) {
+		return
+	}
 	if trace != nil {
 		trace.outcome = "completed"
 		t.finishLayeredReclaim(reclaimActionKindPostClose, continuation.before, after, layeredStage(continuation.layers, ""), continuation.cacheEntries, trace)
@@ -3578,6 +3635,9 @@ func (t *adaptiveTimer) resumePostCloseContinuation(continuation *postCloseConti
 	// Re-baseline: the completion is measured from now, so work done by a destructive pass that ran
 	// first is not credited to the explicit pass.
 	continuation.before = t.readFootprint()
+	if t.claimIOSMemoryFuseReading(continuation.before) {
+		return
+	}
 	t.runPostCloseLayersLocked(continuation)
 }
 
@@ -4191,9 +4251,13 @@ func (t *adaptiveTimer) runPressureReclaim() (coverArmed bool) {
 		t.stageMemoryDiagnostic(MemoryDiagnosticEvent{Kind: MemoryDiagnosticEventGCGate, At: gateDiag.At, GCGate: gateDiag})
 	}
 	before := t.readFootprint()
+	if t.claimIOSMemoryFuseReading(before) {
+		return false
+	}
 	memoryOutcome := t.releaseMemoryCollecting(collect, "pressure")
 	coverArmed = memoryOutcome.coverArmed
 	after := t.readFootprint()
+	_ = t.claimIOSMemoryFuseReading(after)
 	t.notePressureReclaimOutcome(priorGate, runtimeReclaimable, before, after, memoryOutcome.gcRan)
 	stage, gcTrigger, gcMode := pressureReclaimOutcomeLabels(collect, memoryOutcome)
 	actionID := ""
@@ -4493,6 +4557,7 @@ func (t *adaptiveTimer) runCrisisReclaim(request *reclaimRequest) (coveredShed b
 		t.access.Unlock()
 	}
 	after := t.readSample()
+	_ = t.fuseStopsCrisisDecision(after)
 	afterReading := sampleReading(after)
 	t.logCrisisRecheck("reset", after)
 	crisisGC := ""
@@ -4674,7 +4739,7 @@ func (t *adaptiveTimer) crisisCheapPhaseRevokesWithTrace(request *reclaimRequest
 		return false
 	}
 	before := t.readSample()
-	if t.iosMemoryFuseAttached() && t.claimIOSMemoryFuse(before) {
+	if t.fuseStopsCrisisDecision(before) {
 		return false
 	}
 	beforeReading := sampleReading(before)
@@ -4687,7 +4752,10 @@ func (t *adaptiveTimer) crisisCheapPhaseRevokesWithTrace(request *reclaimRequest
 	layers := make([]string, 0, 2)
 	cacheEntries := t.trimCaches(context.Background())
 	layers = append(layers, reclaimLayerCache)
-	if t.iosMemoryFuseAttached() && t.claimIOSMemoryFuse(t.readSample()) {
+	if t.iosMemoryFuseTerminalClaimed() {
+		return false
+	}
+	if t.iosMemoryFuseAttached() && t.fuseStopsCrisisDecision(t.readSample()) {
 		return false
 	}
 	cacheAfterReading := beforeReading
@@ -4706,7 +4774,7 @@ func (t *adaptiveTimer) crisisCheapPhaseRevokesWithTrace(request *reclaimRequest
 	t.freeOSMemoryNowFor("crisis-cheap-phase")
 	layers = append(layers, reclaimLayerRuntime)
 	after := t.readSample()
-	if t.iosMemoryFuseAttached() && t.claimIOSMemoryFuse(after) {
+	if t.fuseStopsCrisisDecision(after) {
 		return false
 	}
 	afterReading := sampleReading(after)
@@ -4727,6 +4795,12 @@ func (t *adaptiveTimer) crisisCheapPhaseRevokesWithTrace(request *reclaimRequest
 		t.logger.Trace("crisis cheap phase: immediate re-sample still at or above the crisis exit line (",
 			byteformats.FormatMemoryBytes(after.usage), "), taking the one bounded settle look")
 		if settledSample, settledOK := t.resampleAfterCollectionSettles(); settledOK {
+			if t.fuseStopsCrisisDecision(settledSample) {
+				// The post-GC settle sample is another real decision reading. A
+				// valid 47 MiB sample must win here, before runCrisisReclaim can
+				// fall through to ReleaseMemory/network reset.
+				return false
+			}
 			after = settledSample
 			afterReading = sampleReading(after)
 			settled = true

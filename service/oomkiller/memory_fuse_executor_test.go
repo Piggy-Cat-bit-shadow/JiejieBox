@@ -212,6 +212,9 @@ func TestIOSMemoryFuseTerminalDuringDirectorBeforeEffectBlocksOwner(t *testing.T
 func TestIOSMemoryFuseTerminalDuringInFlightPressureFinishesAndReleases(t *testing.T) {
 	timer := newMemoryFuseTestTimer(policyModeNetworkExtension)
 	timer.limitThresholds = canonicalNetworkExtensionPolicy.thresholds()
+	// Park the pressure action below the terminal line; this test injects the
+	// terminal report only after the action is already in flight.
+	timer.readUsage = func() uint64 { return 40 << 20 }
 	timer.pressure = &atomic.Uint32{}
 	fixture := &layeredTimer{adaptiveTimer: timer}
 	timer.reclaim = newReclaimObserver()

@@ -30,13 +30,42 @@ func TestIOSMemoryFuseReporterRebindsAfterFailedApplyRetainingRunningTunnel(t *t
 	require.Same(t, instance, server.Instance(), "the retained old Box must still be running")
 	requirePublishedDevice(t, server, device, "the retained old tunnel must still be published")
 
-	// Apply suspended the binding (zero). The failed-retained receipt must
-	// restore zero then the same still-current old generation, not adopt a
-	// new number and not leave Go permanently unbound.
-	recorder.expect(t, "bind:0", fmt.Sprintf("bind:0"), fmt.Sprintf("bind:%d", generation))
+	// Apply must not suspend the still-current tunnel. Only the post-return
+	// retained reannouncement emits zero then the same generation here.
+	recorder.expect(t, "bind:0", fmt.Sprintf("bind:%d", generation))
 	require.True(t, server.platformWrapper.CanReportIOSMemoryFuse())
 	require.True(t, server.platformWrapper.ReportIOSMemoryFuse(generation, iosMemoryFuseApplyTestBytes))
 	recorder.expect(t, fmt.Sprintf("report:%d:%d", generation, iosMemoryFuseApplyTestBytes))
+}
+
+func TestIOSMemoryFuseApplyDoesNotSuspendActiveTunnelReporter(t *testing.T) {
+	server := newTunGenerationServer(t, nil)
+	started := decodeApplyOutcome(t, server.ApplyServiceChangeReport(`{"log":{"level":"error"}}`, OverrideOptions{}))
+	require.True(t, started.OK, started.Error)
+	device := &tunFailureTestDevice{}
+	published := publishTunnel(server, device)
+	recorder := &memoryFuseReporterRecorder{}
+	server.SetIOSMemoryFuseReporter(recorder)
+	recorder.expect(t, "bind:0")
+	generation, ok := server.platformWrapper.BindIOSMemoryFuseGeneration()
+	require.True(t, ok)
+	require.Equal(t, published, generation)
+	recorder.expect(t, "bind:0", fmt.Sprintf("bind:%d", generation))
+
+	// The failed-retained apply must not emit a proactive unbind at entry.
+	// The live tunnel stays report-capable throughout the attempt, and the
+	// terminal numeric callback is accepted synchronously with no pending copy.
+	refused := decodeApplyOutcome(t, server.ApplyServiceChangeReport(`{"log":`, OverrideOptions{}))
+	require.False(t, refused.OK)
+	require.True(t, refused.Report.Retained)
+	require.True(t, server.platformWrapper.CanReportIOSMemoryFuse())
+	recorder.expect(t, "bind:0", fmt.Sprintf("bind:%d", generation))
+	require.True(t, server.platformWrapper.ReportIOSMemoryFuse(generation, iosMemoryFuseApplyTestBytes))
+	recorder.expect(t, fmt.Sprintf("report:%d:%d", generation, iosMemoryFuseApplyTestBytes))
+	server.platformWrapper.iosMemoryFuseAccess.Lock()
+	pendingValid := server.platformWrapper.iosMemoryFusePendingValid
+	server.platformWrapper.iosMemoryFuseAccess.Unlock()
+	require.False(t, pendingValid, "apply-period fuse was acknowledged immediately, not queued")
 }
 
 func TestIOSMemoryFuseReporterStaysUnboundAfterFailedApplyLeavingNoService(t *testing.T) {
@@ -62,8 +91,8 @@ func TestIOSMemoryFuseReporterStaysUnboundAfterFailedApplyLeavingNoService(t *te
 	require.Nil(t, server.Instance())
 	require.Nil(t, publishedTunnel(server))
 
-	// Only the suspension's zero is allowed. There is no running old service
-	// to which the fuse may bind, and no successor timer has bound anything.
+	// Retiring the failed generation emits exactly one zero. There is no running
+	// old service to which the fuse may bind, and no successor has bound anything.
 	recorder.expect(t, "bind:0")
 	require.False(t, server.platformWrapper.CanReportIOSMemoryFuse())
 	require.False(t, server.platformWrapper.ReportIOSMemoryFuse(generation, iosMemoryFuseApplyTestBytes))
@@ -103,9 +132,9 @@ func TestIOSMemoryFusePendingTerminalSurvivesFailedRetainedApply(t *testing.T) {
 	require.Same(t, instance, server.Instance())
 	requirePublishedDevice(t, server, device, "retained tunnel still published")
 
-	// Suspend zeroes the host binding but keeps the event; the failed-retained
-	// reannounce restores zero→same generation and finally gets host ACK.
-	recorder.expect(t, "bind:0", "bind:0", fmt.Sprintf("bind:%d", generation),
+	// The apply itself never suspends; its failed-retained reannounce restores
+	// zero→same generation and finally gets the host ACK for the retained event.
+	recorder.expect(t, "bind:0", fmt.Sprintf("bind:%d", generation),
 		fmt.Sprintf("report:%d:%d", generation, iosMemoryFuseApplyTestBytes))
 	wrapper.iosMemoryFuseAccess.Lock()
 	pendingValid := wrapper.iosMemoryFusePendingValid
