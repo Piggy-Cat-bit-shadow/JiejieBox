@@ -721,6 +721,75 @@ func TestIOSMemoryFusePendingLegacyReclaimKeepsPolicyUntilRetired(t *testing.T) 
 	}
 }
 
+func TestIOSMemoryFusePollQueuedLegacyReclaimExecutesAfterLateCapability(t *testing.T) {
+	fixture := newZeroIdleFixture(t, 24)
+	timer := fixture.adaptiveTimer
+	reporter := &memoryFuseTestReporter{available: false, bound: 7}
+	timer.memoryFuseReporter = reporter
+	timer.memoryFuseGeneration = 7
+
+	entered := make(chan struct{})
+	release := make(chan struct{})
+	var releaseOnce sync.Once
+	releaseWorker := func() {
+		releaseOnce.Do(func() {
+			timer.access.Lock()
+			timer.beforeReclaimClaimHook = nil
+			timer.access.Unlock()
+			close(release)
+		})
+	}
+	defer releaseWorker()
+	timer.access.Lock()
+	timer.beforeReclaimClaimHook = func() {
+		close(entered)
+		<-release
+	}
+	timer.access.Unlock()
+	// Real poll admits a legacy zero-idle pass at 24 MiB after its 10 s delay.
+	fixture.poll()
+	fixture.advance(defaultZeroIdleSustain)
+	fixture.poll()
+	select {
+	case <-entered:
+	case <-time.After(3 * time.Second):
+		t.Fatal("legacy executor did not park before claiming the queued zero-idle request")
+	}
+	timer.access.Lock()
+	pending := timer.pendingReclaim
+	timer.access.Unlock()
+	if pending == nil || pending.kind != reclaimIdle {
+		t.Fatalf("expected queued legacy idle request, got %+v", pending)
+	}
+	// Capability arrives while that old-policy request is pending. Its next poll
+	// must not switch the snapshot out from under the queued/executing work.
+	reporter.available = true
+	fixture.poll()
+	if timer.policyActive() || timer.effectiveThresholds() != canonicalNetworkExtensionPolicy.thresholds() ||
+		timer.zeroIdleSustain() != 10*time.Second {
+		t.Fatalf("capability switched queued request: active=%v thresholds=%+v zeroIdle=%s",
+			timer.policyActive(), timer.effectiveThresholds(), timer.zeroIdleSustain())
+	}
+	releaseWorker()
+	waitForReclaimActions(t, timer, fixture.observer, fixture.clock, 1)
+	if got := fixture.recordedOrder(); len(got) != 3 || got[0] != "cache" || got[1] != "pools" || got[2] != "runtime" {
+		t.Fatalf("legacy admitted request did not execute under its own full ladder: %v", got)
+	}
+	// Once the old request is no longer pending or in flight, a later real poll
+	// publishes the new-policy snapshot. The 24 MiB footprint is now below its
+	// 33 MiB zero-idle admission line, so no second pass is admitted.
+	fixture.poll()
+	if !timer.policyActive() ||
+		timer.effectiveThresholds() != (pressureThresholds{trigger: 42 << 20, armed: 38 << 20, resume: 33 << 20}) ||
+		timer.zeroIdleSustain() != 30*time.Second {
+		t.Fatalf("post-drain poll did not publish fuse policy: active=%v thresholds=%+v zeroIdle=%s",
+			timer.policyActive(), timer.effectiveThresholds(), timer.zeroIdleSustain())
+	}
+	if fixture.actions() != 1 {
+		t.Fatalf("new policy admitted another pass below 33 MiB: actions=%d", fixture.actions())
+	}
+}
+
 func TestIOSMemoryFuseRealtimeCapabilityWinsDuringLegacyCrisisWithoutDiagnostics(t *testing.T) {
 	const mib = uint64(1024 * 1024)
 	fixture := newCrisisCheapFixture(t, 24)
