@@ -4,6 +4,26 @@
 
 [当前配置](docs/FORK-CONFIGURATION.md) · [版本索引与未发布标签](KNOWLEDGE/releases/README.md) · [早期详细记录](docs/archive/2026-10-dev-cycle/CHANGELOG-DETAIL-2026-11-01.md)
 
+## [v0.1.72](https://github.com/Piggy-Cat-bit-shadow/JiejieBox/releases/tag/v0.1.72) — 未发布定稿
+
+> **发布状态：** 本节是 v0.1.72 的发布说明定稿；截至候选准备完成，该版本尚未打标签或发布。正式发布日期、最终跨仓提交统计、安装包、签名产物和校验和以最终发布记录为准。本说明不把源码修复、CI 构建或宿主验证写成真机长期验收。
+
+### iOS 进程查询与内存生命周期
+
+- **能力声明与绑定消费一致。** Apple 客户端在创建 CommandServer 后声明连接所有者查询与邻居解析的实际可用模式：普通非越狱 iOS/tvOS 声明 `Unsupported`，不再逐连接调用不可用实现并反复抛出 `Not implemented`；普通 macOS App Extension 使用明确的 native fallback 路径，macOS System Extension 与越狱环境仍使用真实平台实现。旧 embedder、旧绑定和 Android 保持历史默认语义；setter 按完整 int32 校验模式，避免非法值被收窄后误当合法模式。
+- **进程事实不足时不会错误放行原生 bypass。** 本地流量只有在本次实际求值的规则与规则集快照需要进程字段时才要求相应证据；远程规则集在同一读锁快照中同时取得匹配规则和进程需求，发布加入进程条件与移除条件期间的旧流、新流都保持 fail-closed。只含 IP CIDR 的普通 rule-set 恢复原生 bypass；诊断和只读预览也报告一致的 Unknown/已决定结果。
+- **同步 FFI 回调临时对象及时释放。** 消费官方 `sing-ffi v0.1.0-beta.8`：同步控制调用、callback invoke、错误文本转换与返回字节复制均在局部 autorelease pool 内完成，Go 调用方仍按原约定释放返回的 C 缓冲。真实 macOS runner 上官方生成器编译运行的 A/B 探针显示：beta.8 的 120,000 次同步 NSError 回调对象与 2,000 次 Go worker 回调对象全部析构，120,000 次 dense 曲线在原有 0.05 blocks/call、16 B/call 阈值内通过；beta.7 同一反例仍复现对象滞留和线性增长。重复失败记录与旧峰检测缺陷保留在证据中，最终判别没有放宽容差。
+- **验证边界。** 真实 macOS host、Apple 原生产物与单元测试、Android ABI/绑定产物、Linux/WSL 与 Windows 路由/FFI 单元验证支持上述工程结论；真实 iPhone 45–60 分钟同负载长期对照、普通 macOS Network Extension 沙箱行为和最终签名安装/TestFlight 处理不在 Windows 主机可执行范围，保留为环境阻塞，不宣称真机长期内存验收或全部验收键完成。
+
+### MASQUE 与 TUN
+
+- 将已审定的 sing-tun UDP NAT 队列上限接入受控范围：默认路径保持兼容上限 64，System 栈不启用用户态队列覆盖，仅 MASQUE `ServerEndpoint` 选择 512 的突发容量；共享客户端与其它设备路径保持原默认值。
+
+### 依赖、验证与发布说明
+
+- 用户自有依赖仓已收敛到声明的正式维护分支：`cronet-go` 保留 `main` 与 `go`，其余每仓仅保留一条维护分支；旧分支内容在退役前已由归档 tag 或保留历史覆盖并逐仓读回，发布 pin 不因换分支名而意外升级。
+- iOS 进程查询能力、FFI beta.8、规则集快照修复及其回归由固定独立审核复核；最终发布仍须按当前冻结候选重新取得精确 CI、严格 pin/source-lock、Android producer/binding 证据、受保护审批和正式发布读回。
+
 ## [v0.1.71](https://github.com/Piggy-Cat-bit-shadow/JiejieBox/releases/tag/v0.1.71) — 未发布定稿
 
 > **发布状态：** 本节是 v0.1.71 的发布说明定稿；截至本次候选输入准备完成，该版本尚未打标签或发布。正式发布日期、最终跨仓提交统计、安装包、签名产物和校验和以最终发布记录为准。主仓自 v0.1.70 至当前 P2 输入 `1db474f1f44440c4b3ca082de2c750b5378ba99d` 已有 685 个可达新增提交；最终范围与统计以冻结后的候选和实际发布记录为准。这里只概述影响用户的变化与已经确认的边界，不把局部实测扩写为全量兼容或全量验收承诺。

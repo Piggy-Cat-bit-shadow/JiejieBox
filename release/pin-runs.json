@@ -3423,12 +3423,12 @@
     {
       "repo": "Piggy-Cat-bit-shadow/sing-box-for-apple",
       "branch": "main",
-      "tip": "a9b1533777c4ca11221e351ca6b1e37db3770fcf",
+      "tip": "4b5800e697e5533d1a89268632174f0a9667e3da",
       "pin": "4b5800e697e5533d1a89268632174f0a9667e3da",
-      "relation": "ahead",
+      "relation": "identical",
       "policy": "update",
       "observed_at": "2027-01-01",
-      "note": "2026-12-26 v0.1.70 candidate: Apple mem04/apple-consumer-fix b6781677 adds local subscription background suspension, foreground 3s/live1s cadence and view-owned live-demand lease on e16ed4ed. Host Swift policy tests pass; real Apple CI compile still required."
+      "note": "2026-12-26 v0.1.70 candidate: Apple mem04/apple-consumer-fix b6781677 adds local subscription background suspension, foreground 3s/live1s cadence and view-owned live-demand lease on e16ed4ed. Host Swift policy tests pass; real Apple CI compile still required. 2027-01-01 R3 final: Codex Technical+Publication review authorized normal FF of Apple main from a9b1533777c4 to reviewed candidate 4b5800e697e5533d1a89268632174f0a9667e3da; live ls-remote readback main equals pin identical, old candidate branch v172/r3-ios-mem-fix retired after FF."
     },
     {
       "repo": "Piggy-Cat-bit-shadow/sing-box-for-android",
