@@ -1,5 +1,21 @@
 > **当前操作入口（2026-12-24）**：先用 [Release 构建指引](../../docs/RELEASE-WINDOWS.md) §1–§5 执行；两个 TestFlight 来源见 [GitHub TF 指引](../../docs/TESTFLIGHT-GITHUB.md)，正式来源的本机回退见 [TF 构建指引](../../docs/TESTFLIGHT-MAC.md)。本页的旧章节是历史证据，不能把其中当时的 job 名、手工顺序或失败状态当作今天流程。
 
+## v0.1.72 发布事实（2027-01-01）
+
+| 项 | 核对结果 |
+|---|---|
+| 正式发布 | [v0.1.72](https://github.com/Piggy-Cat-bit-shadow/JiejieBox/releases/tag/v0.1.72)，Release ID **`506137779`**，`publishedAt=2027-01-01T04:51:24Z`，`isDraft=false`、`isPrerelease=false`、target `testing`。annotated tag对象 **`946db7e9f52cceda710ab6bab166f0dd82f58da1`** → **`11d6651551bcd4554a140b91ee2008660f1638f6`**（tree `818004404a5b8ef0d1057686996619e76fdd87d0`）。 |
+| 审批与构建 | `release-approval/v0.1.72` tag对象 **`b837a450de21746f14032b127fc56d2040c22475`** → J。旧eadd未使用审批tag `1428ea8a…`已归档`archive/release-approval-v0.1.72-eadd7b50-1428ea8a`后退役，不复用。候选Verify `53082504512`、Release contract `53082504564`、native-macos `53082510804` attempt4均success；release-prepare `53082516163` `overall_state=ready`；kernel-release `53085622125` attempt2 completed/success（attempt1 Apple runner Setup下载Action超时失败，保留历史），freeze/stage/publish成功。 |
+| 11项附件 | 共 **476,520,182 B**：`JiejieBox-0.1.72-arm64-v8a.apk`、`JiejieBox-0.1.72-x86_64.apk`、`Jiejiebox-v0.1.72-windows-x64.exe`、`JiejieBox-version-metadata.json`、`jiejie-ios-selfsign-unsigned-0.1.72.ipa`、`jiejie-libbox-apple-0.1.72.tar.gz`、`jiejie-sing-box-android-arm64-v0.1.72.tar.gz`、linux-amd64/macos-arm64/windows-amd64 tarballs、`SHA256SUMS`。逐项大小/SHA256见[发布交接](../../docs/releases/RELEASE-0.1.72-HANDOFF.md)；`SHA256SUMS`自身1035B、SHA256 `06897b08017640fb62789c89028da81ef0533b4b5364eb0fcb6c5069ad95076d`，本地内容与Release API digest一致。 |
+| 正文 | 发布正文 **3354 UTF-8 bytes**，SHA256 `5e23663d71b1eebbc0ea17f0b8456ee5eff9f151b7d3911999cd647ac5e84ac7`；`release-notes.py --version 0.1.72`提取候选正文成功（标题行由发布器去除），公开正文非空且与版本说明一致。 |
+| 代码/依赖身份 | J source-lock blob `f04bf25326db2de9160ef569ef6677bbf7f56c35`，release_version0.1.72：20 Go pins中仅sing-tun变`43645edd→ee382fbcf9`、19条同前；官方sing-ffi工具依赖beta.7→beta.8；Apple main/gitlink `4b5800e697e5533d1a89268632174f0a9667e3da`；Android客户端 `2606f3de3049c3754c4b70fe01f401f2489fb079`（0.1.72/760）绑定真实双ABI producer `e8b615a2179b`（ARM64 run53063887123、x86_64 run53063926738 attempt1）。 |
+| Android/SFA | binding J成功、selector proof由`31f56e5ff1`重算并由J采纳。Kernel release的`SFA signed APKs`实际产出双ABI签名APK（ARM64 42,257,640B SHA256 `393043af…20b06`；x86_64 44,671,235B SHA256 `8225825b…dd9ee`），并在Release附件；签名验证/元数据发生在kernel-run作业，不等同真实Android设备/签名工具独立复核。 |
+| Cap/FFI | 普通非越狱iOS/tvOS能力`Unsupported`不查询进程；同步sing-ffi beta8生命周期修复与dense A/B证据见[专项报告](../reports/2027-01-01-ios-memory-ffi.md)、[平台契约](libbox-platform-contract.md)。J native attempt4 deinit120000/120000、worker2000/2000、dense peaks+0.001572657 blocks/call、coarse pass；attempts1–3在生成器下载前因Mac runner代理证书错误失败，未执行探针。 |
+| Satelite/TestFlight | **进行中，尚不能写完成**：Satelite main `9b9d24376d7eee700659057c23fb9deee85563a1`/tag对象`b4445223…`、Release APK run `53091107949`；TestFlight正式来源preflight run `53091153852` success、upload build `202701010530` run `53091303615`。最终APK/durable receipt/ASC处理发布后回读补齐；`uploaded`不等于processing/processed或可用。 |
+| 已知边界 | DEV-01/02真实iPhone长期/NE沙箱/最终签名ASC仍`BLOCKED_BY_ENVIRONMENT`，不宣称16/16；完整记录与失败恢复见[版本页](../releases/v0.1.72.md)、[交接](../../docs/releases/RELEASE-0.1.72-HANDOFF.md)。BR-01最终24仓25heads（cronet-go 2、其余各1），主仓heads为testing与合法TF receipt账本。 |
+
+[版本页](../releases/v0.1.72.md) · [发布交接](../../docs/releases/RELEASE-0.1.72-HANDOFF.md) · [公开更新日志](../../CHANGELOG.md)
+
 ## v0.1.71 发布事实（2026-12-31）
 
 | 项 | 核对结果 |
@@ -66,7 +82,7 @@
 | 正式发布 | [Kernel release](https://github.com/Piggy-Cat-bit-shadow/JiejieBox/actions/runs/51719091907) 的 stage 成功，publish 读取公开版时遇到 404，整次运行失败。[恢复发布](https://github.com/Piggy-Cat-bit-shadow/JiejieBox/actions/runs/51725009103) 成功，工具提交 `572329b73888`，发布代码仍为 `d684aa66`。 |
 | 11 项附件 | Linux amd64、Windows amd64、macOS arm64、Android arm64 内核包，Windows x64 安装器，Apple Libbox、自签 IPA，SFA 双 ABI APK，版本元数据与 SHA256SUMS。无 DMG。SHA256SUMS 的 API digest 为 `sha256:f7f250ad96614bd7c1df88fb0e3f32db3c438f19446d8649341a51471d603e53`。 |
 | 客户端 | SFA `0.1.68/756`，Android pin `319ec9bc`，双 ABI 生产者 `69a53b78`，绑定记录见 [版本页](../releases/v0.1.68.md)。Satelite 按审批 `client_plan.satelite=excluded` 排除。 |
-| TestFlight | 审批计划为 iOS 和 macOS 同版。正式来源预检 `51726875768` 已取消，[预检 51727827185](https://github.com/Piggy-Cat-bit-shadow/JiejieBox/actions/runs/51727827185) 成功，[上传运行 51728821892](https://github.com/Piggy-Cat-bit-shadow/JiejieBox/actions/runs/51728821892) 待回读。独立 iOS 候选、上传、ASC 处理与测试组可用性分别取证。 |
+| TestFlight | 审批计划为 iOS 和 macOS 同版。正式来源预检 `51726875768` 已取消，[预检 51727827185](https://github.com/Piggy-Cat-bit-shadow/JiejieBox/actions/runs/51727827185) 成功；[首次上传运行 51728821892](https://github.com/Piggy-Cat-bit-shadow/JiejieBox/actions/runs/51728821892) 为 **failure**（保留历史）。2027-01-01 KB复核补正：[iOS上传 51733569397](https://github.com/Piggy-Cat-bit-shadow/JiejieBox/actions/runs/51733569397) success、[macOS上传 51735582310](https://github.com/Piggy-Cat-bit-shadow/JiejieBox/actions/runs/51735582310) success；两平台日志确认正式来源`v0.1.68`、kernel `d684aa66b436…`、build `202612250540`，最终两平台`uploaded`/upload exit0；**ASC仍`not-checked`，处理/内部测试组可用性未回读**。 |
 | 正文 | 正式发布时正文与 tag 树的 `CHANGELOG.md` 本版节一致，原文 1,753 字符。2026-12-25 按用户要求修订公开正文与 testing 日志，补链式代理、内存调度及实际提交统计。核对发布时原文用 `git show v0.1.68:CHANGELOG.md`，当前文案见 [更新日志](../../CHANGELOG.md)。 |
 
 ## 历史候选记录（2026-12-24；E04–E11 当时的状态）
