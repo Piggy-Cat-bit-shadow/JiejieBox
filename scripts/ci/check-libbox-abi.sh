@@ -76,13 +76,14 @@ CONTRACT_CHECK="$script_dir/libbox-ffi-contract.py"
 # b155e10db2f0415b54378f4353cbb03f492ed330a3c96880dc1229d992ea6462. Gradle debug
 # compile/JVM tests/assemble passed; device, instrumentation, release signing and the stale
 # selector proof remain separate gates. This allowlist update does not forge that proof.
-# c64a3f494ca8 is the current C pin: a binding-generated, lock-only child of 19c37dba2a84
+# c64a3f494ca8 was the binding-generated lock-only 0.1.72 child of 19c37dba2a84.
+# 2606f3de3049 is the current C pin: its v0.1.72/760 version-only release child; lock unchanged.
 # for v0.1.72. It records the real official dual-ABI producer at kernel e8b615a2179b:
 # ARM64 run 53063887123 and x86_64 run 53063926738, both attempt 1, with all four
 # main/legacy AAR bytes and artifact digests verified by bind. Its lock SHA256 is
 # f5e8dc6ab968db991f13e811ff5d5ebaebfbda86930c4eff6d56a91290f70a8a. The binding
 # workflow run 53066388588 recomputed and verified both covers; its selector proof was adopted.
-VERIFIED_ANDROID_SHA="c64a3f494ca8985674f2de7e2971b02759e2dcfa"
+VERIFIED_ANDROID_SHA="2606f3de3049c3754c4b70fe01f401f2489fb079"
 # e16ed4ed is the v0.1.69 Apple pin on top of verified 3cd7d437. b6781677 is its v0.1.70
 # child: local subscriptions suspend in background, foreground cadence is ordinary3s/live1s,
 # and live demand is view-owned. a9b1533777 joins post-cleanup main 4a945d9f (lifecycle fixes)
