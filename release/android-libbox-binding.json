@@ -21,28 +21,28 @@
     "Verification: scripts/ci/android-libbox-binding.py verify"
   ],
   "producer": {
-    "commit": "fafa21440f2a4ee54f0358479024a224d75b4e92",
+    "commit": "e8b615a2179b38afc343cc20d6c5cd58ebcbdf9c",
     "repository": "Piggy-Cat-bit-shadow/JiejieBox",
     "workflow": ".github/workflows/android-core-arm64.yml",
-    "run_id": 52941327102,
+    "run_id": 53063887123,
     "run_attempt": "1",
-    "run_url": "https://github.com/Piggy-Cat-bit-shadow/JiejieBox/actions/runs/52941327102",
-    "version": "0.1.71",
+    "run_url": "https://github.com/Piggy-Cat-bit-shadow/JiejieBox/actions/runs/53063887123",
+    "version": "0.1.72",
     "manifest": {
-      "artifact": "android-core-arm64-records-fafa21440f2a4ee54f0358479024a224d75b4e92",
+      "artifact": "android-core-arm64-records-e8b615a2179b38afc343cc20d6c5cd58ebcbdf9c",
       "file": "android-libbox-manifest.json",
       "bytes": 2694,
-      "sha256": "be6d17d320cabce74d8c881023808820f6c78264ac47dfb435e8bfbf62ccb593"
+      "sha256": "53de147eb3218430f84e0799e7fb19f84f02aa51c38ab5ddd99b6bf70b338089"
     },
     "provenance": {
-      "artifact": "android-core-arm64-records-fafa21440f2a4ee54f0358479024a224d75b4e92",
+      "artifact": "android-core-arm64-records-e8b615a2179b38afc343cc20d6c5cd58ebcbdf9c",
       "file": "libbox.provenance",
       "bytes": 1575,
-      "sha256": "5e2cac52ec94def0da343c75c8b284ac056f413702b2370f70afc60f7832e291"
+      "sha256": "b7587a8ab0fe47a760054f794fb96b173115e4b1d7d026f5f77c15c172c1b03e"
     },
     "toolchain": {
       "go_version": "go version go1.27.5 linux/amd64",
-      "sing_ffi_version": "github.com/sagernet/sing-ffi@v0.1.0-beta.7",
+      "sing_ffi_version": "github.com/sagernet/sing-ffi@v0.1.0-beta.8",
       "kotlin_version": "info: kotlinc-jvm 2.4.10 (JRE 17.0.21.1+2)",
       "ndk_version": "28.0.13004108",
       "jdk_version": "openjdk version \"17.0.21.1\" 2026-11-17"
@@ -50,21 +50,21 @@
     "artifacts": [
       {
         "abi": "android/arm64",
-        "artifact": "android-core-arm64-fafa21440f2a4ee54f0358479024a224d75b4e92",
+        "artifact": "android-core-arm64-e8b615a2179b38afc343cc20d6c5cd58ebcbdf9c",
         "build_profile": "android-main",
         "file": "libbox.aar",
         "variant": "android-main",
-        "bytes": 33234451,
-        "sha256": "d61ff4b6f7f65d341a1819d3d417946aad993fbef4ade40bc400b0caedb13eed"
+        "bytes": 33268657,
+        "sha256": "91dc63246148d36185dfc738f3426b12062190b1c1c49ec12c13bb844f54bd7c"
       },
       {
         "abi": "android/arm64",
-        "artifact": "android-core-arm64-legacy-fafa21440f2a4ee54f0358479024a224d75b4e92",
+        "artifact": "android-core-arm64-legacy-e8b615a2179b38afc343cc20d6c5cd58ebcbdf9c",
         "build_profile": "android-legacy",
         "file": "libbox-legacy.aar",
         "variant": "android-legacy",
-        "bytes": 28647175,
-        "sha256": "6f009ae5ff485b19507fd6df1995cb827b70dfe4755db8a7879a870df97fd5c5"
+        "bytes": 28669904,
+        "sha256": "75e1d7f3214d1b020d810d1c81fbc1d541f7f265bf8057e5587950f65a05900a"
       }
     ]
   },
@@ -72,42 +72,42 @@
     "path": "clients/android",
     "repository": "Piggy-Cat-bit-shadow/sing-box-for-android",
     "branch": "main",
-    "commit": "19c37dba2a844ffd539b580cd6627258196dff24",
+    "commit": "c64a3f494ca8985674f2de7e2971b02759e2dcfa",
     "lock": "libbox.lock.properties",
-    "lock_sha256": "b155e10db2f0415b54378f4353cbb03f492ed330a3c96880dc1229d992ea6462"
+    "lock_sha256": "f5e8dc6ab968db991f13e811ff5d5ebaebfbda86930c4eff6d56a91290f70a8a"
   },
   "build_inputs": {
-    "count": 3013,
-    "digest": "3f7f2c611f7e5e8aa63097e36e7bba7d8a568db27e854fde9d9d04ae78229267",
+    "count": 3014,
+    "digest": "53ad84d3e91207f954c66feae4b3742c759acf9207c445b038980a31387736f2",
     "selection": "The pinned release/JIEJIE_VERSION is included: the embedded version is a build input, not a display hint. Everything else follows the fail-closed selection.",
-    "source_count": 3012,
-    "source_digest": "633cd7b0d4c47edf1946185580d22c73506cc29be33daa95325d5d2abdabfe19"
+    "source_count": 3013,
+    "source_digest": "7652f34fa49f05076f2f27acb483f71331fa469b9619de07a397d1bb71a89879"
   },
   "additional_producers": [
     {
       "abi": "android/x86_64",
       "platform": "android/amd64",
-      "commit": "fafa21440f2a4ee54f0358479024a224d75b4e92",
+      "commit": "e8b615a2179b38afc343cc20d6c5cd58ebcbdf9c",
       "repository": "Piggy-Cat-bit-shadow/JiejieBox",
       "workflow": ".github/workflows/android-core-x86_64.yml",
-      "run_id": 52941333937,
+      "run_id": 53063926738,
       "run_attempt": 1,
-      "run_url": "https://github.com/Piggy-Cat-bit-shadow/JiejieBox/actions/runs/52941333937",
+      "run_url": "https://github.com/Piggy-Cat-bit-shadow/JiejieBox/actions/runs/53063926738",
       "record": {
-        "artifact": "android-core-x86_64-records-fafa21440f2a4ee54f0358479024a224d75b4e92",
+        "artifact": "android-core-x86_64-records-e8b615a2179b38afc343cc20d6c5cd58ebcbdf9c",
         "file": "BUILD-RECORD.txt",
         "bytes": 374,
-        "sha256": "ee36317d7c723c02ab8664ea869b63052378fb7c4a51ea7b260173b76607ee65"
+        "sha256": "7e97bc868a3f5824bfc8b041c9f691cc1e0f4dc22370d6d05f14541b9573d3e4"
       },
       "provenance": {
-        "artifact": "android-core-x86_64-records-fafa21440f2a4ee54f0358479024a224d75b4e92",
+        "artifact": "android-core-x86_64-records-e8b615a2179b38afc343cc20d6c5cd58ebcbdf9c",
         "file": "libbox.provenance",
         "bytes": 1575,
-        "sha256": "5e2cac52ec94def0da343c75c8b284ac056f413702b2370f70afc60f7832e291"
+        "sha256": "b7587a8ab0fe47a760054f794fb96b173115e4b1d7d026f5f77c15c172c1b03e"
       },
       "toolchain": {
         "go_version": "go version go1.27.5 linux/amd64",
-        "sing_ffi_version": "github.com/sagernet/sing-ffi@v0.1.0-beta.7",
+        "sing_ffi_version": "github.com/sagernet/sing-ffi@v0.1.0-beta.8",
         "kotlin_version": "info: kotlinc-jvm 2.4.10 (JRE 17.0.21.1+2)",
         "ndk_version": "28.0.13004108",
         "jdk_version": "openjdk version \"17.0.21.1\" 2026-11-17"
@@ -115,29 +115,29 @@
       "artifacts": [
         {
           "abi": "android/amd64",
-          "artifact": "android-core-x86_64-fafa21440f2a4ee54f0358479024a224d75b4e92",
+          "artifact": "android-core-x86_64-e8b615a2179b38afc343cc20d6c5cd58ebcbdf9c",
           "build_profile": "android-main",
           "file": "libbox.aar",
           "variant": "android-main",
-          "bytes": 35516279,
-          "sha256": "3ccc92d92a046e76a9dedcef4b017748ac1ad3cd1d82584d2f9886906bebb2b8"
+          "bytes": 35547441,
+          "sha256": "f4937b97d96f9ebb126db5499902ed9bcc447149e3c0db4eb492bf6f2706d56a"
         },
         {
           "abi": "android/amd64",
-          "artifact": "android-core-x86_64-fafa21440f2a4ee54f0358479024a224d75b4e92",
+          "artifact": "android-core-x86_64-e8b615a2179b38afc343cc20d6c5cd58ebcbdf9c",
           "build_profile": "android-legacy",
           "file": "libbox-legacy.aar",
           "variant": "android-legacy",
-          "bytes": 30853570,
-          "sha256": "c8174566a3f5690ac2de804f95f29542d26bc39a004680cfa309dcf66e5a2a34"
+          "bytes": 30866316,
+          "sha256": "959c65ee7b296fd7af92813f8063dd27104fdbd5732f38417ad0fd92855c7249"
         }
       ],
       "build_inputs": {
-        "count": 3013,
-        "digest": "3f7f2c611f7e5e8aa63097e36e7bba7d8a568db27e854fde9d9d04ae78229267",
+        "count": 3014,
+        "digest": "53ad84d3e91207f954c66feae4b3742c759acf9207c445b038980a31387736f2",
         "selection": "The pinned release/JIEJIE_VERSION is included: the embedded version is a build input, not a display hint. Everything else follows the fail-closed selection.",
-        "source_count": 3012,
-        "source_digest": "633cd7b0d4c47edf1946185580d22c73506cc29be33daa95325d5d2abdabfe19"
+        "source_count": 3013,
+        "source_digest": "7652f34fa49f05076f2f27acb483f71331fa469b9619de07a397d1bb71a89879"
       },
       "lock_keys": {
         "coreCommit": "coreCommitX8664",
@@ -146,7 +146,7 @@
         "main": "libboxX8664Sha256",
         "legacy": "libboxLegacyX8664Sha256"
       },
-      "version": "0.1.71"
+      "version": "0.1.72"
     }
   ],
   "selector_proof": {
