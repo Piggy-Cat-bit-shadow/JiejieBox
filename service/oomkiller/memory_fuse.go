@@ -5,10 +5,67 @@ import (
 	"time"
 )
 
-const iosMemoryFuseThreshold uint64 = 46 * 1024 * 1024
+const (
+	iosMemoryFuseThreshold uint64 = 47 * 1024 * 1024
+
+	// Final iOS NetworkExtension reclaim ladder, activated only when the bound
+	// reporter enables the memory-fuse feature. The canonical NE constants in
+	// policy.go remain the fallback for older embedders without that capability
+	// and for every non-fuse policy; this keeps non-iOS behavior unchanged.
+	iosMemoryFuseResumeThreshold   uint64 = 33 * 1024 * 1024
+	iosMemoryFuseOrdinaryThreshold uint64 = 38 * 1024 * 1024
+	iosMemoryFuseArmedThreshold    uint64 = 38 * 1024 * 1024
+	iosMemoryFuseTriggerThreshold  uint64 = 42 * 1024 * 1024
+	iosMemoryFuseCrisisExit        uint64 = 38 * 1024 * 1024
+
+	iosMemoryFuseZeroIdleSustain  = 30 * time.Second
+	iosMemoryFuseReleaseInterval  = 10 * time.Second
+	iosMemoryFuseLowYieldCooldown = 60 * time.Second
+	iosMemoryFuseGCBenefitFloor   = 2 * 1024 * 1024
+)
+
+// applyIOSMemoryFusePolicy installs the final reclaim ladder on a timer whose
+// reporter/generation have just been bound. It runs once before the timer starts.
+func (t *adaptiveTimer) applyIOSMemoryFusePolicy() {
+	t.limitThresholds = pressureThresholds{
+		trigger: iosMemoryFuseTriggerThreshold,
+		armed:   iosMemoryFuseArmedThreshold,
+		resume:  iosMemoryFuseResumeThreshold,
+	}
+	t.memoryDirector.Config.LowYieldCooldown = iosMemoryFuseLowYieldCooldown
+}
+
+func (t *adaptiveTimer) zeroIdleSustain() time.Duration {
+	if t.iosMemoryFuseAttached() {
+		return iosMemoryFuseZeroIdleSustain
+	}
+	return defaultZeroIdleSustain
+}
+
+func (t *adaptiveTimer) ordinaryReleaseInterval() time.Duration {
+	if t.iosMemoryFuseAttached() {
+		return iosMemoryFuseReleaseInterval
+	}
+	return defaultReleaseInterval
+}
+
+func (t *adaptiveTimer) idleReclaimCooldown() time.Duration {
+	if t.iosMemoryFuseAttached() {
+		return iosMemoryFuseLowYieldCooldown
+	}
+	return defaultIdleCooldown
+}
+
+func (t *adaptiveTimer) ordinaryGCBenefitFloor() uint64 {
+	if t.iosMemoryFuseAttached() {
+		return iosMemoryFuseGCBenefitFloor
+	}
+	return defaultIdleBenefitFloor
+}
 
 // iosMemoryFuseTickInterval is the lightweight occupancy cadence while an iOS
-// NetworkExtension timer is Triggered and the bound reporter is capable.
+// NetworkExtension timer has a bound reporter. It is deliberately independent
+// of the pressure state and the full-poll 2/4/8 s cadence.
 const iosMemoryFuseTickInterval = 100 * time.Millisecond
 
 // ErrIOSMemoryFuseTriggered is the fixed identity for the irreversible iOS
@@ -79,9 +136,11 @@ func (t *adaptiveTimer) claimIOSMemoryFuse(sample memorySample) bool {
 
 // iosMemoryFuseTickEligibleLocked is the complete gate for the separate cheap
 // sampler. It never authorizes a full poll, Director details, hooks or reclaim.
+// Pressure state, reclaim cooldowns, GC, connection counts and ordinary-reclaim
+// flags are intentionally absent: a valid 47 MiB sample is terminal in every
+// state. Only lifecycle and the bound reporter capability can arm this timer.
 func (t *adaptiveTimer) iosMemoryFuseTickEligibleLocked() bool {
-	return t.iosMemoryFuseAttached() && t.state == pressureStateTriggered &&
-		t.timer != nil && !t.reclaimStopped && !t.memoryFuseClaimed
+	return t.iosMemoryFuseAttached() && t.timer != nil && !t.reclaimStopped && !t.memoryFuseClaimed
 }
 
 func (t *adaptiveTimer) stopIOSMemoryFuseTickLocked() {
@@ -92,10 +151,9 @@ func (t *adaptiveTimer) stopIOSMemoryFuseTickLocked() {
 	}
 }
 
-// syncIOSMemoryFuseTickLocked is called after a full poll has finalized its
-// pressure state (the growth predictor may have escalated it). The regular
-// poll cadence remains whatever that poll computed; this only adds a distinct
-// timer for the one eligible band.
+// syncIOSMemoryFuseTickLocked is called when the timer starts and after every
+// full poll. The regular poll cadence remains whatever that poll computed; this
+// only adds the independent cheap fuse sampler.
 func (t *adaptiveTimer) syncIOSMemoryFuseTickLocked() {
 	if !t.iosMemoryFuseTickEligibleLocked() {
 		t.stopIOSMemoryFuseTickLocked()

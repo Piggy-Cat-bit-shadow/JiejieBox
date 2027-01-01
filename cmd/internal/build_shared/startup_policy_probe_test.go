@@ -146,11 +146,10 @@ func decodeRateReport(t *testing.T, output []byte) startupProbeRateReport {
 	return report
 }
 
-// TestDefaultStartupPolicySamplesHeapAndAllocs is the v0.1.70 product decision on a real child
-// process: the shipped default links the exact rate, the runtime reads it at process start, and a
-// known multi-site allocation leaves non-empty, parseable heap AND allocs profiles after compac-
-// tion. The OFF/coarse controls above still prove the rate, not the workload, is responsible.
-func TestDefaultStartupPolicySamplesHeapAndAllocs(t *testing.T) {
+// TestDefaultStartupPolicyDisablesHeapAndAllocsSampling pins the current product decision on a
+// real child process: the shipped default links rate zero, the runtime reads zero at process
+// start, and a known multi-site allocation leaves no heap/allocs samples or profiler bucket table.
+func TestDefaultStartupPolicyDisablesHeapAndAllocsSampling(t *testing.T) {
 	if testing.Short() {
 		t.Skip("this test builds and runs child processes; -short skips it")
 	}
@@ -158,12 +157,14 @@ func TestDefaultStartupPolicySamplesHeapAndAllocs(t *testing.T) {
 	binary, artifact := buildStartupProbe(t, policy, "")
 	require.True(t, policy.LinkedGODEBUGDefaultsArePresent(artifact))
 	report := decodeRateReport(t, runStartupProbe(t, binary, "-mode", "rate", "-allocmib", "64"))
-	require.Equal(t, int64(RuntimeMemProfileRateDefault), report.MemProfileRate)
-	require.Greater(t, report.HeapProfileSamplesAfterAlloc, int64(0), "heap profile must contain samples")
-	require.Greater(t, report.AllocsProfileSamplesAfterAlloc, int64(0), "allocs profile must contain samples")
-	require.GreaterOrEqual(t, report.BucketsAfterAlloc, uint64(1_400_000),
-		"the default sampling rate must allocate the real profiling bucket table")
-	t.Logf("DEFAULT_HEAP_ALLOCS_SAMPLED rate=%d heapSamples=%d allocsSamples=%d buckets=%d",
+	require.Zero(t, report.MemProfileRate)
+	require.Zero(t, report.HeapProfileSamplesAfterAlloc, "heap profile must not sample by default")
+	require.Zero(t, report.AllocsProfileSamplesAfterAlloc, "allocs profile must not sample by default")
+	require.Less(t, report.BucketsAfterAlloc, uint64(100_000),
+		"default-off must not allocate the ~1.44 MB profiler bucket table")
+	require.LessOrEqual(t, report.BucketsAfterAlloc-report.BucketsAtMain, uint64(64*1024),
+		"allocations after main must not grow the profiler bucket table under default-off")
+	t.Logf("DEFAULT_HEAP_ALLOCS_DISABLED rate=%d heapSamples=%d allocsSamples=%d buckets=%d",
 		report.MemProfileRate, report.HeapProfileSamplesAfterAlloc, report.AllocsProfileSamplesAfterAlloc, report.BucketsAfterAlloc)
 }
 

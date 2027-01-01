@@ -1103,6 +1103,7 @@ func (t *adaptiveTimer) start(carriedState *timerState) {
 		t.pressure.Store(uint32(t.state.memoryPressure()))
 		t.regularCadenceReset.Store(false)
 		t.timer = time.AfterFunc(t.regularMinInterval, t.poll)
+		t.syncIOSMemoryFuseTickLocked()
 		return
 	}
 	t.startLocked()
@@ -1117,6 +1118,7 @@ func (t *adaptiveTimer) startLocked() {
 	t.currentInterval = 0
 	t.regularCadenceReset.Store(false)
 	t.timer = time.AfterFunc(t.regularMinInterval, t.poll)
+	t.syncIOSMemoryFuseTickLocked()
 }
 
 // stoppedStateLocked is the state handed to the recorder (and possibly carried into the next
@@ -1988,7 +1990,7 @@ func (t *adaptiveTimer) idleOpportunityEvidenceLocked(sample memorySample, conne
 		return false
 	}
 	if t.belowOrdinaryOpportunity(sample) ||
-		now.Sub(t.lastRelease) < defaultReleaseInterval ||
+		now.Sub(t.lastRelease) < t.ordinaryReleaseInterval() ||
 		now.Before(t.idleCooldownUntil) ||
 		now.Before(t.memoryDirectorIdleCooldown) ||
 		(!shrank && !dropped) {
@@ -2035,7 +2037,7 @@ func (t *adaptiveTimer) clearOrdinaryEvidenceLocked() {
 func (t *adaptiveTimer) ordinaryEvidenceInvalidatedLocked(sample memorySample, now time.Time) bool {
 	if sample.footprintUnavailable || sample.usage == 0 || t.policyMode != policyModeNetworkExtension ||
 		t.zeroIdleActive || t.belowOrdinaryOpportunity(sample) ||
-		now.Sub(t.lastRelease) < defaultReleaseInterval ||
+		now.Sub(t.lastRelease) < t.ordinaryReleaseInterval() ||
 		now.Before(t.memoryDirectorIdleCooldown) {
 		return true
 	}
@@ -2176,7 +2178,7 @@ func (t *adaptiveTimer) zeroIdleOpportunityLocked(sample memorySample, connectio
 	if t.zeroIdleConsumed {
 		return false
 	}
-	if now.Sub(t.zeroIdleSince) < defaultZeroIdleSustain {
+	if now.Sub(t.zeroIdleSince) < t.zeroIdleSustain() {
 		return false
 	}
 	if sample.footprintUnavailable || sample.usage < t.limitThresholds.resume {
@@ -2297,7 +2299,7 @@ func (t *adaptiveTimer) quietOpportunityLocked(sample memorySample, connections 
 		return false
 	}
 	now := t.clockNow()
-	if now.Sub(t.lastRelease) < defaultReleaseInterval {
+	if now.Sub(t.lastRelease) < t.ordinaryReleaseInterval() {
 		return false
 	}
 	// For a zero-connection episode on the iPhone NE the unified zero-idle latch
@@ -2308,7 +2310,7 @@ func (t *adaptiveTimer) quietOpportunityLocked(sample memorySample, connections 
 	// governs non-zero quiet periods exactly as before.
 	legacyQuietLatchApplies := !(t.policyMode == policyModeNetworkExtension && t.zeroIdleActive)
 	if legacyQuietLatchApplies && !t.quietReleaseAt.IsZero() {
-		if now.Sub(t.quietReleaseAt) < defaultIdleCooldown {
+		if now.Sub(t.quietReleaseAt) < t.idleReclaimCooldown() {
 			return false
 		}
 		// One release per quiet period: the next one is owed only once traffic has come back
@@ -2318,7 +2320,7 @@ func (t *adaptiveTimer) quietOpportunityLocked(sample memorySample, connections 
 			return false
 		}
 	}
-	return t.runtimeReclaimableNow() >= defaultIdleBenefitFloor
+	return t.runtimeReclaimableNow() >= t.ordinaryGCBenefitFloor()
 }
 
 // submitQuietLocked queues the runtime-only pass, recording the quiet period it belongs to.
@@ -2744,7 +2746,7 @@ func (t *adaptiveTimer) finishReclaimLocked(kind reclaimKind) {
 		t.crisisInFlight = false
 		now := t.clockNow()
 		t.lastRelease = now
-		t.idleCooldownUntil = now.Add(defaultIdleCooldown)
+		t.idleCooldownUntil = now.Add(t.idleReclaimCooldown())
 		t.memoryDirectorCrisisCompleted = true
 		// Publish the sampling fence AFTER Completed is set. Polls allocate their observation
 		// sequence before reading the footprint and before taking t.access, so a sequence at or
@@ -3667,7 +3669,7 @@ func (t *adaptiveTimer) finishLayeredReclaim(kind string, before footprintReadin
 	if lowYield {
 		// The footprint is at its floor for this layer set. Back off instead of repeating the same
 		// work on the next sample; a crisis path does not consult this cooldown.
-		cooldownUntil = now.Add(defaultIdleCooldown)
+		cooldownUntil = now.Add(t.idleReclaimCooldown())
 		t.idleCooldownUntil = cooldownUntil
 	}
 	t.access.Unlock()
@@ -3822,11 +3824,11 @@ func (t *adaptiveTimer) finishLayeredReclaim(kind string, before footprintReadin
 			" -> ", byteformats.FormatMemoryBytes(after.bytes), ", delta ", byteformats.FormatMemoryBytes(gain))
 	case gain > 0:
 		t.logger.Trace("idle release via ", stage, " gained only ", byteformats.FormatMemoryBytes(gain),
-			", cooling down for ", defaultIdleCooldown, ", usage: ",
+			", cooling down for ", t.idleReclaimCooldown(), ", usage: ",
 			byteformats.FormatMemoryBytes(before.bytes), " -> ", byteformats.FormatMemoryBytes(after.bytes))
 	default:
 		t.logger.Trace("idle release via ", stage, " made no measurable gain, cooling down for ",
-			defaultIdleCooldown, ", usage: ", byteformats.FormatMemoryBytes(after.bytes))
+			t.idleReclaimCooldown(), ", usage: ", byteformats.FormatMemoryBytes(after.bytes))
 	}
 }
 
@@ -5009,6 +5011,9 @@ func (t *adaptiveTimer) atOrAboveArmed(sample memorySample) bool {
 // policy keeps its armed-derived line unchanged.
 func (t *adaptiveTimer) atOrAboveCrisisExit(sample memorySample) bool {
 	if t.policyMode == policyModeNetworkExtension {
+		if t.iosMemoryFuseAttached() {
+			return sample.usage >= iosMemoryFuseCrisisExit
+		}
 		return sample.usage >= networkExtensionCrisisExitThreshold
 	}
 	return t.atOrAboveArmed(sample)
@@ -5155,6 +5160,9 @@ func (t *adaptiveTimer) belowResume(sample memorySample) bool {
 // NetworkExtension ladder uses the 26 MiB ordinary line; other policies (and fixtures with a
 // custom resume threshold) keep their computed resume line unchanged.
 func (t *adaptiveTimer) belowOrdinaryOpportunity(sample memorySample) bool {
+	if t.iosMemoryFuseAttached() {
+		return sample.usage < iosMemoryFuseOrdinaryThreshold
+	}
 	if t.policyMode == policyModeNetworkExtension && t.limitThresholds.resume == networkExtensionResumeThreshold {
 		return sample.usage < networkExtensionOrdinaryThreshold
 	}

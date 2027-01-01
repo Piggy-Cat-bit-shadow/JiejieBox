@@ -666,6 +666,7 @@ func (s *Service) startTimer() error {
 		if generation, bound := reporter.BindIOSMemoryFuseGeneration(); bound {
 			timer.memoryFuseReporter = reporter
 			timer.memoryFuseGeneration = generation
+			timer.applyIOSMemoryFusePolicy()
 		}
 	}
 	// The timer reads the Service-owned atomic hook pointer directly. Recording-state rewiring and

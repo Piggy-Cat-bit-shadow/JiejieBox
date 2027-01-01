@@ -178,15 +178,14 @@ func TestLinkedGODEBUGDefaultsArePresent(t *testing.T) {
 	require.False(t, inherited.LinkedGODEBUGDefaultsArePresent([]byte(inherited.GODEBUGDefaults()+",")))
 }
 
-// TestDefaultStartupPolicyEnablesHeapSamplingAndKeepsAdaptiveStackOff pins the v0.1.70 PRODUCT
-// decision: every Apple build with nothing overridden links Go's standard 512 KiB heap sampling
-// while the adaptive starting stack remains off. Sampling has a measured runtime-metadata cost,
-// so a silent edit to this function must fail here rather than ship.
-func TestDefaultStartupPolicyEnablesHeapSamplingAndKeepsAdaptiveStackOff(t *testing.T) {
+// TestDefaultStartupPolicyDisablesHeapSamplingAndKeepsAdaptiveStackOff pins the current product
+// decision: a normal Apple build links heap sampling off and adaptive stack start off. Sampling
+// has a measured runtime-metadata cost, so a silent edit must fail here rather than ship.
+func TestDefaultStartupPolicyDisablesHeapSamplingAndKeepsAdaptiveStackOff(t *testing.T) {
 	policy := DefaultStartupPolicy()
 	require.False(t, policy.IsZero(), "the reviewed default is not the inherit policy")
-	require.Equal(t, "memprofilerate=524288,adaptivestackstart=0", policy.String())
-	require.Equal(t, godebugDefaults+",memprofilerate=524288,adaptivestackstart=0", policy.GODEBUGDefaults())
+	require.Equal(t, "memprofilerate=0,adaptivestackstart=0", policy.String())
+	require.Equal(t, godebugDefaults+",memprofilerate=0,adaptivestackstart=0", policy.GODEBUGDefaults())
 	require.True(t, strings.HasPrefix(policy.GODEBUGDefaults(), godebugDefaults),
 		"the TLS compatibility list must survive the default policy: -X replaces the toolchain default")
 	require.Equal(t, LinkerFlagsWithStartupPolicy("v1.2.3", false, policy),

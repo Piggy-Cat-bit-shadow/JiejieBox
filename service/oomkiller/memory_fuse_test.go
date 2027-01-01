@@ -55,14 +55,15 @@ func newMemoryFuseTestTimer(mode policyMode) *adaptiveTimer {
 	if mode == policyModeNetworkExtension {
 		fuse.memoryFuseReporter = &memoryFuseTestReporter{available: true, bound: 7}
 		fuse.memoryFuseGeneration = 7
+		fuse.applyIOSMemoryFusePolicy()
 	}
 	return fuse
 }
 
 func TestIOSMemoryFuseThresholdAndIrreversibility(t *testing.T) {
 	const mib = uint64(1024 * 1024)
-	if iosMemoryFuseThreshold != 46*mib {
-		t.Fatalf("fuse threshold=%d want %d", iosMemoryFuseThreshold, 46*mib)
+	if iosMemoryFuseThreshold != 47*mib {
+		t.Fatalf("fuse threshold=%d want %d", iosMemoryFuseThreshold, 47*mib)
 	}
 	if (newMemoryFuseTestTimer(policyModeMemoryLimit)).claimIOSMemoryFuse(memorySample{usage: iosMemoryFuseThreshold}) {
 		t.Fatal("non-iOS memory_limit policy must not trigger iOS fuse")
@@ -78,7 +79,7 @@ func TestIOSMemoryFuseThresholdAndIrreversibility(t *testing.T) {
 	if missing.claimIOSMemoryFuse(memorySample{usage: iosMemoryFuseThreshold}) || missing.memoryFuseClaimed {
 		t.Fatal("missing reporter must not claim the terminal fuse")
 	}
-	for _, usage := range []uint64{iosMemoryFuseThreshold, 47 * mib} {
+	for _, usage := range []uint64{iosMemoryFuseThreshold, 48 * mib} {
 		fuse := newMemoryFuseTestTimer(policyModeNetworkExtension)
 		if !fuse.claimIOSMemoryFuse(memorySample{usage: usage}) {
 			t.Fatalf("usage=%d did not trigger fuse", usage)
@@ -252,9 +253,8 @@ func armLightweightTestTick(fuse *adaptiveTimer) uint64 {
 }
 
 func TestIOSMemoryFuseLightweightTickGating(t *testing.T) {
-	newTriggered := func() *adaptiveTimer {
+	newEligible := func() *adaptiveTimer {
 		fuse := newMemoryFuseTestTimer(policyModeNetworkExtension)
-		fuse.state = pressureStateTriggered
 		return fuse
 	}
 	checkUnarmed := func(name string, fuse *adaptiveTimer) {
@@ -267,45 +267,46 @@ func TestIOSMemoryFuseLightweightTickGating(t *testing.T) {
 			t.Fatalf("%s: lightweight ticker armed", name)
 		}
 	}
-	normal := newMemoryFuseTestTimer(policyModeNetworkExtension)
-	checkUnarmed("normal state", normal)
+	for _, state := range []pressureState{pressureStateNormal, pressureStateArmed, pressureStateTriggered} {
+		eligible := newEligible()
+		eligible.state = state
+		eligible.access.Lock()
+		eligible.syncIOSMemoryFuseTickLocked()
+		armed := eligible.memoryFuseTickTimer
+		eligible.access.Unlock()
+		if armed == nil {
+			t.Fatalf("eligible NE reporter-backed timer in state %s did not arm lightweight tick", state)
+		}
+		eligible.access.Lock()
+		eligible.stopIOSMemoryFuseTickLocked()
+		eligible.access.Unlock()
+	}
 	checkUnarmed("non-NE policy", func() *adaptiveTimer {
 		fuse := newMemoryFuseTestTimer(policyModeMemoryLimit)
 		fuse.state = pressureStateTriggered
 		return fuse
 	}())
 	checkUnarmed("missing reporter", func() *adaptiveTimer {
-		fuse := newTriggered()
+		fuse := newEligible()
 		fuse.memoryFuseReporter = nil
 		return fuse
 	}())
 	checkUnarmed("reporter unavailable", func() *adaptiveTimer {
-		fuse := newTriggered()
+		fuse := newEligible()
 		fuse.memoryFuseReporter.(*memoryFuseTestReporter).available = false
 		return fuse
 	}())
 	checkUnarmed("no bound generation", func() *adaptiveTimer {
-		fuse := newTriggered()
+		fuse := newEligible()
 		fuse.memoryFuseGeneration = 0
 		return fuse
 	}())
-
-	eligible := newTriggered()
-	eligible.access.Lock()
-	eligible.syncIOSMemoryFuseTickLocked()
-	armed := eligible.memoryFuseTickTimer
-	eligible.access.Unlock()
-	if armed == nil {
-		t.Fatal("eligible NE Triggered reporter-backed timer did not arm lightweight tick")
-	}
-	eligible.access.Lock()
-	eligible.stopIOSMemoryFuseTickLocked()
-	eligible.access.Unlock()
 }
 
 func TestIOSMemoryFuseLightweightTickOnlySamplesAndClaims(t *testing.T) {
 	fuse := newMemoryFuseTestTimer(policyModeNetworkExtension)
-	fuse.state = pressureStateTriggered
+	// The cheap fuse sampler must work even when ordinary pressure state is Normal.
+	fuse.state = pressureStateNormal
 	samples := 0
 	fullPollWork := 0
 	usage := iosMemoryFuseThreshold - 1
@@ -374,7 +375,6 @@ func TestIOSMemoryFuseLightweightTickOnlySamplesAndClaims(t *testing.T) {
 
 func TestIOSMemoryFuseLightweightTickDisarmsOnStopAndCapabilityLoss(t *testing.T) {
 	lost := newMemoryFuseTestTimer(policyModeNetworkExtension)
-	lost.state = pressureStateTriggered
 	samples := 0
 	lost.sampleFunc = func() memorySample { samples++; return memorySample{usage: iosMemoryFuseThreshold} }
 	token := armLightweightTestTick(lost)
@@ -391,7 +391,6 @@ func TestIOSMemoryFuseLightweightTickDisarmsOnStopAndCapabilityLoss(t *testing.T
 	}
 
 	stopped := newMemoryFuseTestTimer(policyModeNetworkExtension)
-	stopped.state = pressureStateTriggered
 	samples = 0
 	stopped.sampleFunc = func() memorySample { samples++; return memorySample{usage: iosMemoryFuseThreshold} }
 	token = armLightweightTestTick(stopped)
@@ -451,4 +450,99 @@ func TestIOSMemoryFuseSuspendedInstalledReporterStillClaimsSameInstance(t *testi
 	if !fuse.claimIOSMemoryFuse(memorySample{usage: 20 << 20}) || reporter.calls != 1 {
 		t.Fatalf("post-drop terminal state/emit changed: calls=%d", reporter.calls)
 	}
+}
+
+func TestIOSMemoryFuseFinalReclaimPolicyAndLegacyFallback(t *testing.T) {
+	const mib = uint64(1024 * 1024)
+	if iosMemoryFuseTickInterval != 100*time.Millisecond {
+		t.Fatalf("fuse sampler interval=%s want 100ms", iosMemoryFuseTickInterval)
+	}
+	fuse := newMemoryFuseTestTimer(policyModeNetworkExtension)
+	if fuse.limitThresholds != (pressureThresholds{trigger: 42 * mib, armed: 38 * mib, resume: 33 * mib}) {
+		t.Fatalf("fuse thresholds=%+v want 33/38/42 MiB", fuse.limitThresholds)
+	}
+	if fuse.zeroIdleSustain() != 30*time.Second || fuse.ordinaryReleaseInterval() != 10*time.Second ||
+		fuse.idleReclaimCooldown() != 60*time.Second || fuse.ordinaryGCBenefitFloor() != 2*mib {
+		t.Fatalf("fuse cadence: zeroIdle=%s release=%s cooldown=%s gcFloor=%d",
+			fuse.zeroIdleSustain(), fuse.ordinaryReleaseInterval(), fuse.idleReclaimCooldown(), fuse.ordinaryGCBenefitFloor())
+	}
+	if !fuse.belowResume(memorySample{usage: 33*mib - 1}) || fuse.belowResume(memorySample{usage: 33 * mib}) {
+		t.Fatal("empty-idle line must be inclusive at 33 MiB")
+	}
+	if !fuse.belowOrdinaryOpportunity(memorySample{usage: 38*mib - 1}) || fuse.belowOrdinaryOpportunity(memorySample{usage: 38 * mib}) {
+		t.Fatal("ordinary evaluation line must be inclusive at 38 MiB")
+	}
+	if got := fuse.nextState(memorySample{usage: 38 * mib}); got != pressureStateArmed {
+		t.Fatalf("38 MiB unified pressure state=%s want Armed", got)
+	}
+	if got := fuse.nextState(memorySample{usage: 42*mib - 1}); got != pressureStateArmed {
+		t.Fatalf("42 MiB - 1 pressure state=%s want Armed", got)
+	}
+	if got := fuse.nextState(memorySample{usage: 42 * mib}); got != pressureStateTriggered {
+		t.Fatalf("42 MiB pressure state=%s want Triggered", got)
+	}
+	fuse.state = pressureStateTriggered
+	if got := fuse.nextState(memorySample{usage: 38*mib - 1}); got != pressureStateNormal {
+		t.Fatalf("below 38 MiB must release unified pressure, got %s", got)
+	}
+	fuse.state = pressureStateTriggered
+	if got := fuse.nextState(memorySample{usage: 38 * mib}); got != pressureStateTriggered {
+		t.Fatalf("38 MiB boundary must keep unified pressure, got %s", got)
+	}
+
+	// Without the bound iOS reporter the historical ladder and cadences remain
+	// byte-for-byte unchanged, including on NetworkExtension fixtures.
+	legacy := newMemoryFuseTestTimer(policyModeNetworkExtension)
+	legacy.memoryFuseReporter = nil
+	legacy.memoryFuseGeneration = 0
+	legacy.limitThresholds = canonicalNetworkExtensionPolicy.thresholds()
+	if legacy.limitThresholds != (pressureThresholds{trigger: 40 * mib, armed: 30 * mib, resume: 23 * mib}) ||
+		legacy.zeroIdleSustain() != 10*time.Second || legacy.ordinaryReleaseInterval() != time.Second ||
+		legacy.idleReclaimCooldown() != 30*time.Second || legacy.ordinaryGCBenefitFloor() != 512*1024 {
+		t.Fatalf("unbound legacy policy changed: thresholds=%+v zeroIdle=%s release=%s cooldown=%s gcFloor=%d",
+			legacy.limitThresholds, legacy.zeroIdleSustain(), legacy.ordinaryReleaseInterval(), legacy.idleReclaimCooldown(), legacy.ordinaryGCBenefitFloor())
+	}
+}
+
+func TestIOSMemoryFuseNormalStateIgnoresOrdinaryGates(t *testing.T) {
+	fuse := newMemoryFuseTestTimer(policyModeNetworkExtension)
+	now := time.Unix(1_800_000_000, 0)
+	fuse.now = func() time.Time { return now }
+	fuse.state = pressureStateNormal
+	fuse.lastRelease = now // ordinary minimum interval has not elapsed
+	fuse.idleCooldownUntil = now.Add(time.Hour)
+	fuse.memoryDirectorIdleCooldown = now.Add(time.Hour)
+	fuse.ordinaryEvidencePending = true
+	fuse.ordinaryEvidenceThisPoll = true
+	fuse.ordinaryEvidenceUsage = 40 << 20
+	fuse.zeroIdleActive = true
+	fuse.pressureGCNoYield = pressureGCMaxNoYield
+	fuse.pressureGCRuntimeConsumed = 1 << 30
+	fuse.sampleFunc = func() memorySample { return memorySample{usage: iosMemoryFuseThreshold} }
+
+	// Ordinary reclaim cooldowns, retained evidence, idle state and the GC gate
+	// are all active above. None can delay or veto the terminal 47 MiB claim.
+	if !fuse.claimIOSMemoryFuse(memorySample{usage: iosMemoryFuseThreshold}) {
+		t.Fatal("bound iOS fuse was vetoed by ordinary reclaim gates")
+	}
+	reporter := fuse.memoryFuseReporter.(*memoryFuseTestReporter)
+	if !fuse.memoryFuseClaimed || !fuse.reclaimStopped || reporter.calls != 1 || reporter.footprint != iosMemoryFuseThreshold {
+		t.Fatalf("terminal state=%v stopped=%v calls=%d footprint=%d",
+			fuse.memoryFuseClaimed, fuse.reclaimStopped, reporter.calls, reporter.footprint)
+	}
+}
+
+func TestIOSMemoryFuseSamplerStartsWithTimerBeforeFirstFullPoll(t *testing.T) {
+	fuse := newMemoryFuseTestTimer(policyModeNetworkExtension)
+	fuse.timer.Stop()
+	fuse.timer = nil
+	fuse.sampleFunc = func() memorySample { return memorySample{usage: iosMemoryFuseThreshold - 1} }
+	fuse.access.Lock()
+	fuse.startLocked()
+	armed := fuse.memoryFuseTickTimer != nil && fuse.timer != nil
+	fuse.access.Unlock()
+	if !armed {
+		t.Fatal("timer start did not arm the independent 100 ms fuse sampler")
+	}
+	fuse.stop()
 }

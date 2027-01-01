@@ -194,37 +194,21 @@ const StartupPolicyEnvironmentVariable = "JJ_APPLE_STARTUP_POLICY"
 
 // DefaultStartupPolicy is the policy an Apple build links when nothing overrides it.
 //
-// # v0.1.70 diagnostic decision, and exactly what it costs
+// # Memory-safety default
 //
-// v0.1.69 disabled heap sampling to avoid the sampling metadata cost. Starting in v0.1.70 all
-// Apple Libbox builds default to Go's standard 512 KiB heap sampling so OOM/power reports can
-// attribute allocations to functions and object types. The adaptive starting stack remains off.
-// This is a diagnostic policy for this release, not a claim that sampling is free: the cost is
-// measured again against actual attribution value.
+// Heap sampling is OFF by default. The Go runtime allocates a profiling bucket table on its first
+// sample (~1.44 MB once the profiler has been linked), and sampling metadata competes with the
+// iOS NetworkExtension footprint budget that this release is trying to keep below the terminal
+// fuse. `adaptivestackstart=0` also remains off: it keeps a goroutine's starting stack at the
+// platform's fixed size instead of the GC-derived average (a measured ~160-256 KiB under the
+// shipping overlay).
 //
-// The v0.1.69 baseline showed disabling the sampler removes a ~1.44 MB Go profiling bucket table
-// (allocated by the first sample, runtime metadata rather than iOS phys_footprint). v0.1.70 accepts
-// that possible cost because the reports need real heap/allocs attribution. 512 KiB is an
-// average sampling interval, not a record of every allocation; small-object attribution has
-// statistical error and cannot explain all heap fragmentation or native memory.
-//
-// The cost, stated where the next reader will look:
-//
-//   - Heap sampling is continuous in the Go runtime, NOT a periodic poll and NOT a heap snapshot.
-//     Heap/profile files are emitted only at report end or diagnostic checkpoints. Sampling history
-//     cannot be recreated after the fact.
-//   - `adaptivestackstart=0` keeps a goroutine's starting stack at the platform's fixed size instead
-//     of the GC-derived average. Under the shipping runtime overlay the extra saving is ~160-256 KiB,
-//     NOT the multi-megabyte figure a synthetic churn experiment suggests, because the overlay's
-//     exit-stack backlog already reclaims most of it.
-//
-// Both settings can still be overridden per build without touching this file (for example an A/B
-// baseline that intentionally disables sampling):
+// A diagnostic build can still opt in without touching this file:
 //
 //	JJ_APPLE_STARTUP_POLICY=inherit                                  # both runtime defaults
-//	JJ_APPLE_STARTUP_POLICY=memprofilerate=inherit,adaptivestackstart=inherit
+//	JJ_APPLE_STARTUP_POLICY=memprofilerate=524288,adaptivestackstart=off
 func DefaultStartupPolicy() StartupPolicy {
-	policy, err := ParseStartupPolicy("memprofilerate=524288,adaptivestackstart=off")
+	policy, err := ParseStartupPolicy("memprofilerate=off,adaptivestackstart=off")
 	if err != nil {
 		// This constant is owned by this file, so a failure means someone edited it into an invalid
 		// value. Panicking during a build is the loud outcome; silently falling back to inherit would

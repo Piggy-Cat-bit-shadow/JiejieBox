@@ -420,7 +420,7 @@ func (t *adaptiveTimer) finishMemoryDirectorTUNTrim(action MemoryDirectorAction,
 		TUNReceipt:          receipt.TUNReceipt,
 	})
 	if fresh && receipt.Executed && receipt.ActualReleasedBytes > 0 && t.memoryDirectorReceiptOnTimeLocked(receipt) {
-		until := now.Add(defaultIdleCooldown)
+		until := now.Add(t.idleReclaimCooldown())
 		if until.After(t.memoryDirectorIdleCooldown) {
 			t.memoryDirectorIdleCooldown = until
 		}

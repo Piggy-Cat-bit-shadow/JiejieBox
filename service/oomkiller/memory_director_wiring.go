@@ -2147,7 +2147,7 @@ func (t *adaptiveTimer) runDirectorReclaim(request *reclaimRequest) {
 		// The drop this action caused must not become an ordinary drop-triggered idle
 		// opportunity. The planner's own continuation is not gated by this field (see
 		// memoryDirectorCanOfferLocked).
-		until := now.Add(defaultIdleCooldown)
+		until := now.Add(t.idleReclaimCooldown())
 		if until.After(t.memoryDirectorIdleCooldown) {
 			t.memoryDirectorIdleCooldown = until
 		}

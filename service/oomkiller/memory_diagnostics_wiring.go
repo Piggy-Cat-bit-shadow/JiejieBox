@@ -274,15 +274,16 @@ func (t *adaptiveTimer) memoryDirectorGateEvaluateLocked(state pressureState, tr
 		condition("no-post-close-obligation", false, "requested=false resume=false lateObservations=0")
 	}
 
+	releaseInterval := t.ordinaryReleaseInterval()
 	elapsed := now.Sub(t.lastRelease)
-	if elapsed < defaultReleaseInterval {
+	if elapsed < releaseInterval {
 		if record {
-			condition("release-interval-elapsed", true, fmt.Sprintf("elapsed=%s required=%s", elapsed, defaultReleaseInterval))
+			condition("release-interval-elapsed", true, fmt.Sprintf("elapsed=%s required=%s", elapsed, releaseInterval))
 		}
 		return deny(6, "release-interval-elapsed")
 	}
 	if record {
-		condition("release-interval-elapsed", false, fmt.Sprintf("elapsed=%s required=%s", elapsed, defaultReleaseInterval))
+		condition("release-interval-elapsed", false, fmt.Sprintf("elapsed=%s required=%s", elapsed, releaseInterval))
 	}
 
 	// The Director waits for the CRISIS completion cooldown only. idleCooldownUntil is the
@@ -333,7 +334,7 @@ func (t *adaptiveTimer) memoryDiagnosticGateContextLocked(now time.Time, trigger
 		Triggered:               triggered,
 		LastRelease:             t.lastRelease,
 		ReleaseElapsed:          int64(now.Sub(t.lastRelease)),
-		ReleaseInterval:         int64(defaultReleaseInterval),
+		ReleaseInterval:         int64(t.ordinaryReleaseInterval()),
 		IdleCooldownUntil:       t.idleCooldownUntil,
 		IdleCooldownRemaining:   int64(t.idleCooldownUntil.Sub(now)),
 		CrisisCompleted:         t.memoryDirectorCrisisCompleted,
@@ -409,15 +410,16 @@ func (t *adaptiveTimer) evaluateFreeOSMemoryGate(sample memorySample, trigger st
 		if t.runtimeReclaimable != nil {
 			reclaimable = t.runtimeReclaimable()
 		}
-		return reclaimable >= defaultIdleBenefitFloor, nil
+		return reclaimable >= t.ordinaryGCBenefitFloor(), nil
 	}
+	benefitFloor := t.ordinaryGCBenefitFloor()
 	gate := &MemoryDiagnosticGCGate{
 		At:                t.clockNow(),
 		Trigger:           trigger,
 		Gate:              "shouldFreeOSMemory",
 		SampleKnown:       !sample.footprintUnavailable,
 		SampleUsageBytes:  sample.usage,
-		BenefitFloorBytes: defaultIdleBenefitFloor,
+		BenefitFloorBytes: benefitFloor,
 	}
 	if t.atOrAboveArmed(sample) {
 		gate.ArmedCheckEvaluated = true
@@ -441,14 +443,14 @@ func (t *adaptiveTimer) evaluateFreeOSMemoryGate(sample memorySample, trigger st
 	gate.ReclaimableEvaluated = true
 	gate.ReclaimableKnown = true
 	gate.ReclaimableBytes = reclaimable
-	allowed := reclaimable >= defaultIdleBenefitFloor
+	allowed := reclaimable >= benefitFloor
 	gate.ShouldRun = allowed
 	if allowed {
 		gate.Reason = "runtime-reclaimable-at-or-above-floor"
-		gate.Conditions = append(gate.Conditions, MemoryDiagnosticCondition{Name: "runtime-reclaimable", Evaluated: true, Detail: fmt.Sprintf("read=%d floor=%d", reclaimable, defaultIdleBenefitFloor)})
+		gate.Conditions = append(gate.Conditions, MemoryDiagnosticCondition{Name: "runtime-reclaimable", Evaluated: true, Detail: fmt.Sprintf("read=%d floor=%d", reclaimable, benefitFloor)})
 	} else {
 		gate.Reason = "below-armed-and-runtime-reclaimable-below-floor"
-		gate.Conditions = append(gate.Conditions, MemoryDiagnosticCondition{Name: "runtime-reclaimable", Evaluated: true, Blocked: true, Detail: fmt.Sprintf("read=%d floor=%d", reclaimable, defaultIdleBenefitFloor)})
+		gate.Conditions = append(gate.Conditions, MemoryDiagnosticCondition{Name: "runtime-reclaimable", Evaluated: true, Blocked: true, Detail: fmt.Sprintf("read=%d floor=%d", reclaimable, benefitFloor)})
 	}
 	t.stageMemoryDiagnostic(MemoryDiagnosticEvent{Kind: MemoryDiagnosticEventGCGate, At: gate.At, GCGate: gate})
 	return allowed, gate
