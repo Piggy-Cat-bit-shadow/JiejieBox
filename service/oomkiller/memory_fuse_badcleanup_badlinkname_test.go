@@ -14,6 +14,10 @@ import (
 func TestIOSMemoryFuseWinsBeforeBadCleanupPreservesJSONFieldCaches(t *testing.T) {
 	fixture := newAuthorityShedArbitrationFixture(t)
 	timer := fixture.timer
+	// The macOS test process can already exceed 47 MiB. Keep the entry reads
+	// deterministic so the terminal claim is injected only inside the published
+	// pressure cleanup, as the companion guard-cancel test also does.
+	timer.readUsage = func() uint64 { return 40 << 20 }
 	var gcs atomic.Int32
 	timer.freeOSMemory = func() { gcs.Add(1) }
 	timer.memoryFuseReporter = &memoryFuseTestReporter{available: true, bound: 7}
