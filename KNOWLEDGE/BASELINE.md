@@ -2,7 +2,7 @@
 
 ## v0.1.73 正式发布身份（2027-01-01）
 
-`v0.1.73` 正式公开于 2027-01-01T14:13:47Z，Release ID `506540948`，tag 对象 `89b8b9870ed53b0a80f1b0b6472a74302cf2bee3` → `4b06e6f173bc3d7e5c4864ed79894c707b5a61d5`（tree `d80ceceaf7dac42f0772d05fce326fbba18db43c`）。正式锁 blob `f0a13cca34ece69850898a79bcb11f320966cb8c`；与 v0.1.72 相比 Apple → `b081990eb08f934eb90b5fc0e0c6bcfc340fd7b4`、Android → `6de5533adfacb6b0d62bdb7ec9d766be1274d36b`，20 条 Go pin（含官方 sing-ffi beta.8）与 Desktop/Dashboard/Cronet native 未变。完整锁以本版 tag 树为准。[版本页](releases/v0.1.73.md) · [发布事实](modules/ci-release.md) · [交接](../docs/releases/RELEASE-0.1.73-HANDOFF.md)。下方为历史发布身份。
+`v0.1.73` 正式公开于 2027-01-01T14:13:47Z，Release ID `506540948`，tag 对象 `89b8b9870ed53b0a80f1b0b6472a74302cf2bee3` → `4b06e6f173bc3d7e5c4864ed79894c707b5a61d5`（tree `d80ceceaf7dac42f0772d05fce326fbba18db43c`）。正式锁 blob `f0a13cca34ece69850898a79bcb11f320966cb8c`；与 v0.1.72 相比 Apple → `b081990eb08f934eb90b5fc0e0c6bcfc340fd7b4`、Android → `6de5533adfacb6b0d62bdb7ec9d766be1274d36b`，20 条锁定 Go pin、官方 sing-ffi beta.8与 Desktop/Dashboard/Cronet native 未变。完整锁以本版 tag 树为准。[版本页](releases/v0.1.73.md) · [发布事实](modules/ci-release.md) · [交接](../docs/releases/RELEASE-0.1.73-HANDOFF.md)。下方为历史发布身份。
 
 ### 本版正式消费锁
 

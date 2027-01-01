@@ -6,23 +6,46 @@
 
 ## [v0.1.73](https://github.com/Piggy-Cat-bit-shadow/JiejieBox/releases/tag/v0.1.73) — 2027-01-01
 
-本次更新集中在 iOS 内存安全与 Apple Libbox 的默认诊断开销。Go 依赖、Android 客户端、Desktop/Dashboard 和协议栈没有新增消费变更。
+本次更新涉及 **3 个仓库，共 375 个新增可达提交**。主仓 264 个、Apple 66 个、Android 45 个，其中第一父链分别为 37、15、3 个，共 55 个。其余 320 个为上游祖先对齐带入的历史，未引入相应源码。独立分发的 Satelite 另有 1 个提交。
 
-### iOS 内存熔断与四级回收
+### iOS 内存管理与 47 MiB 硬熔断
 
-- 启用 iOS Network Extension 专属内存熔断：绑定当前隧道的有效进程物理内存读数达到 **47 MiB** 时，最高优先级立即请求断开 VPN 并进入故障通知流程，不再等待回收、GC、轮询退避或压力状态变化。缺失/无效读数不会触发；终止状态不可逆，后续较低读数不能撤销。断开后由 App 展示原因，自动重连保持暂停，须由用户手动选择重连。
-- 熔断原因在请求系统断开前同步写入 App Group 保护记录（本地锁与文件锁获取合计 50 ms 预算，同步文件 I/O 耗时另计；锁竞争超时后仅在断开与停止标记之后异步重试）；配置 Apply 不会暂停当前有效隧道的终止上报。用户明确启用并接受用途后，仍在运行的扩展直接提交一条即时本地通知：提交资格核对、跨进程提交顺序、失败回滚重试都在同步终止回调之外，App 与扩展只展示一次；同一会话若先显示“未确认退出”，原因落盘后会原地升级为正确的熔断说明，不会乱序覆盖或重复提醒；App 被挂起时也不再只能等前台复读。保护与通知状态文件允许首次解锁后的锁屏访问。
-- 熔断由独立的 **100 ms** 轻量采样检查，覆盖 Normal、Armed、Triggered 全部压力状态；它只读取进程占用和判断终止，不启动完整压力轮询、回收或诊断分配。常规压力轮询仍为 **2/4/8 秒**，紧急复测仍为 **100 ms**。
-- 最终回收水位调整为 **33 / 38 / 42 / 47 MiB**：持续空载 **30 秒**、达到 33 MiB 时只执行一次整理；达到 38 MiB 且有明确内存下降/回收机会时才做普通分层回收；达到 42 MiB 进入统一压力回收并渐进加强，低于 38 MiB 解除；达到 47 MiB 强制熔断。
-- 普通回收最小间隔 **10 秒**、普通低收益冷却 **60 秒**、普通 GC 可回收门槛 **2 MiB**。`GOGC=100`、`GOMEMLIMIT=40 MiB`、Flow 退役间隔 **15 秒** 保持不变。新水位和节奏仅在已绑定 iOS 熔断 reporter 的 Network Extension 生效；其他平台及没有该可选 reporter 的旧嵌入方保持原策略。
-- 内置持久保护记录、一次性恢复令牌和 App/Extension 通知接线。旧快照中的恢复令牌只允许按合同清理，不把令牌持久化后放行新的自动启动。
+- 将 iOS Network Extension 的内存管理调整为 **33 / 38 / 42 / 47 MiB** 四级水位，各级处理目标明确。达到 33 MiB 且持续空载 30 秒，仅执行一次空载整理；达到 38 MiB 后，有实际可释放资源或明确回收机会时执行普通分层回收；达到 42 MiB 进入统一压力回收，按实测结果逐步加强，低于 38 MiB 后退出该压力阶段；达到 47 MiB 时直接触发硬熔断，请求终止当前 VPN 隧道。
+- 硬熔断使用 Network Extension 进程的有效物理内存占用读数，独立于 Go 堆大小、连接数、当前压力等级、回收冷却和 GC 决策。新增独立 **100 ms** 轻量采样，在 Normal、Armed、Triggered 全部状态下检查；每次仅取占用读数和判断是否终止，无需运行完整的压力轮询或生成诊断。常规轮询仍按 2/4/8 秒退避，紧急复测仍为 100 ms。
+- 普通分层回收最小间隔调整为 10 秒、低收益冷却为 60 秒，普通 GC 的可回收门槛为 2 MiB。保留 GOGC=100、GOMEMLIMIT=40 MiB 和 15 秒主动 Flow 退役间隔。新策略仅对已启用并绑定本代 reporter 的 iOS 隧道生效，旧嵌入方和其他平台保持原回收策略。
+- 将水位、回收节奏、GC 门槛与 MemoryDirector 的低收益退避纳入同一份不可变策略快照。启用或撤销 reporter 时，已进入队列或正在执行的普通工作按原授权完成，待排空后原子更新完整策略。终止检查始终使用当前绑定，避免策略切换期间错过熔断。
 
-### Apple Libbox 堆采样
+### 回收权限、连接生命周期与诊断
 
-- 无显式覆盖的 Apple Libbox 构建默认链接 `memprofilerate=off,adaptivestackstart=off`：关闭 Go 连续堆/分配采样，避免从启动开始常驻采样元数据；需要诊断归属时仍可在该次构建显式传入 `JJ_APPLE_STARTUP_POLICY=memprofilerate=524288,adaptivestackstart=off`。iOS 与 macOS 仍共享同一 XCFramework 启动默认值。
-- OOM/Power Report 仍可读取运行时计数；默认关闭采样时不会把空 `heap`/`allocs` 样本误报为已采集的错误页或对象归属。实际运行时值和 release 签名/产物验证由 CI 与发布回读记录。
+- 达到硬水位后先取得不可逆的终态，停止周期和轻量计时器，撤销 ResourceGuard、DNS、Flow、TUN 的回收许可，取消尚未执行的普通、压力、危急及关闭后整理。已发出的 Guard idle-owner 清理如尚未开始也会取消；已进入的操作仍按正常所有权归还资源、完成记账。后续较低读数或普通停止事件不能撤销终态。
+- 普通回收、危急重置、GC、badlinkname 底层 heap 清理，以及诊断采样和回调恢复路径都增加终态检查；取得新的有效物理内存读数时即判断硬水位。如触发熔断，不再启动下一层扫除、GC 或自动重置快照。回收报告仅记录实际执行的 GC 和清理动作。终止权限撤销可直接完成，无需复制一份即将丢弃的资源预算快照。
+- libbox 增加可选的 iOS 内存熔断 reporter 接口。将 Swift 接收端绑定到 Go 实际发布的 TUN generation，旧代回调不得关闭新隧道。配置 Apply 过程中保留正在生效的旧代上报，失败并保留旧隧道时恢复其绑定；真正替换或停止才撤销旧绑定。若上报未得到确认，保留同一终止事件并在符合条件的重新绑定时补交，不能把旧事件转成新一代事件。
+- 终止时不等待普通回收执行器、完整 GC、诊断写盘或通知提交完成。Apple 层自行负责请求系统停止当前隧道。内核与客户端回调需要使用匹配的 libbox 绑定。
 
-[历史调查与完整验收边界](https://github.com/Piggy-Cat-bit-shadow/JiejieBox/tree/testing/KNOWLEDGE/reports/2027-01-01-ios-memory-ffi.md)
+### iOS 客户端、保护记录与故障通知
+
+- 新增 App 与 Extension 共享的保护记录、当前隧道终止原因及恢复入口。熔断时先尝试同步保存实际 footprint 与 generation，再请求系统断开。进程内锁和跨进程文件锁共用 50 ms 获取预算（同步文件 I/O 耗时另计）；锁竞争失败时，断开与停止标记之后再异步有界重试。
+- App 在故障发生、状态变化或重新进入前台时核对记录，区分确认的内存熔断和未确认的异常退出。同一会话先显示异常退出、稍后取得确切原因时原地更新说明，避免同一事故被重复提醒。
+- 用户接受通知用途、开启提醒并取得系统通知权限后，仍在运行的 Extension 可直接提交即时本地通知，App 与 Extension 共享通知提交资格，串行核对同一会话的预留和实际提交结果，失败后释放预留供重试。通知去重、跨进程锁与系统提交不阻塞 Go 的同步熔断回调；保护记录支持首次解锁后的锁屏访问。
+- 本版的恢复功能采用跨启动保护记录和一次性手动恢复令牌。普通自动连接入口不能清除该保护，App 内的恢复按钮单独申请令牌；令牌仅用于本次恢复请求，随后从配置快照中过滤，避免留给后续自动启动。该机制的发布后已知问题见下文。
+
+### Apple Libbox 与 Power Report
+
+- 回调和诊断仍沿用前版的生命周期治理。Apple Libbox 的正式构建将 Go 默认堆/分配采样从每 512 KiB 平均一次调整为关闭，链接期默认设置为 `memprofilerate=off,adaptivestackstart=off`，减少从启动起分配和保留的 profiling 元数据。iOS 和 macOS 共用该 XCFramework 的启动默认值。
+- 运行时计数与 Go 堆采样相互独立，OOM/Power Report 仍可记录进程内存、回收成果、资源明细及有效的运行时数据；未开启分配采样时不能通过空的 heap/allocs 样本判断对象归属。需要专门诊断时，可在 Apple Libbox 构建时显式设置 `JJ_APPLE_STARTUP_POLICY=memprofilerate=524288,adaptivestackstart=off`。
+
+### 上游维护、客户端与发布
+
+- 本轮整理了 26 个仓库的 656 个上游祖先提交，354 条已有处置记录、302 条新增待分类。各维护分支通过保持原树的双父合并将登记过的历史纳入共同祖先；当时冻结上游比较点均核对为 Behind 0。已登记但尚未实施或验证的内容仍按原有台账推进。详见[上游祖先与台账](https://github.com/Piggy-Cat-bit-shadow/JiejieBox/blob/testing/docs/fork/upstream-ancestry-2027-01-01.md)。
+- 正式发布的 20 条 Go 模块 pin、官方 sing-ffi beta.8、29 条 Cronet 原生模块、Desktop、Dashboard 及 Windows gitlink 均保持上一版。没有因分支对齐重新构建 Chromium 原生库。Android 更新至 SFA 0.1.73/761，双 ABI AAR 使用本版核验过的 producer，并重新核对客户端、AAR 指纹及 selector proof；实际客户端源码无功能性改动。
+- Satelite 0.1.73/83 已独立发布，iOS 与 macOS TestFlight 已签名上传，App Store Connect 的处理与测试组可用性尚未确认。现有代理 JSON 配置无新增字段。
+
+### 已知问题与验证边界
+
+- **发布后已确认 iOS 普通连接可能被旧版保护记录阻断。** 本版此前启动过程中遗留的 `protectionActive` 或 `manualRecoveryRequired` 会让本版普通「连接」以及无恢复令牌的系统 VPN、Widget 或快捷指令启动失败，并显示内存保护的断开说明。该提示不足以证明此前实际达到了 47 MiB。本版已有 App 内 More / Memory Fuse Recovery 的 Reconnect manually 恢复入口；普通启动授权缺陷尚待后续版本修复。
+- Windows 全包、badlinkname、WSL race 定向、真实 Darwin native CI 与发布构建均有对应通过记录；真实 iPhone 的长期占用、锁屏通知、进程复用后的恢复和 Darwin 实际跨进程文件锁行为仍需设备验证。固定水位的目标是增加在高内存压力下主动停止的机会，实际设备上的系统终止顺序和净内存收益仍需实测。
+
+[版本知识页与跨仓统计](https://github.com/Piggy-Cat-bit-shadow/JiejieBox/blob/testing/KNOWLEDGE/releases/v0.1.73.md) · [iOS 内存熔断与回收机制](https://github.com/Piggy-Cat-bit-shadow/JiejieBox/blob/testing/KNOWLEDGE/modules/ios-memory-fuse-0173.md)
 
 ---
 

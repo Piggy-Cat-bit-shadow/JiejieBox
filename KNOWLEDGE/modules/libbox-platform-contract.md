@@ -1,5 +1,8 @@
 # libbox 与平台契约（libbox and the platform contract）
 
+## v0.1.73 可选 iOS 内存熔断接口
+
+[机制页](ios-memory-fuse-0173.md)记录 reporter capability、实际发布 generation、Apply 保留/撤销、终态回调与同代确认的契约。Apple 和 Android 须消费该版匹配的 libbox，旧无 reporter embedder 仍使用旧策略。Apple Libbox 默认 startup policy 从 0.1.70 的 512KiB 采样改为关闭（iOS/macOS 共用）。持久启动授权造成的真实缺陷独立记录于机制页。
 
 ## 2027-01-01 iOS/macOS R3 平台进程查询与同步 FFI 生命周期（v0.1.72 候选）
 

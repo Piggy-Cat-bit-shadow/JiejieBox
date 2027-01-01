@@ -1,5 +1,9 @@
 # 知识索引：按任务查找文档（Knowledge index — route first, read narrowly）
 
+## v0.1.73 内存熔断与跨仓工作
+
+- [内存熔断机制、权限和回调终态](modules/ios-memory-fuse-0173.md) · [版本页与发布后启动缺陷](releases/v0.1.73.md) · [祖先与台账](../docs/fork/upstream-ancestry-2027-01-01.md)。
+
 ## v0.1.71–v0.1.72 版本入口
 
 - [0.1.71 连接生命周期、依赖融合与全仓明细](releases/v0.1.71.md) · [0.1.72 平台能力与同步 FFI 对象释放](releases/v0.1.72.md) · [正式发布事实](modules/ci-release.md)。

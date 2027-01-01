@@ -1,5 +1,9 @@
 # 模块地图 —— 哪个任务该读哪个文件（Module map — which file to read for which task）
 
+## v0.1.73 iOS 硬熔断与回收治理
+
+[内存熔断、回收权限、App/Extension 恢复与通知](ios-memory-fuse-0173.md) · [版本范围与发布后缺陷](../releases/v0.1.73.md) · [发布事实](ci-release.md)。
+
 ## v0.1.71–v0.1.72 机制入口
 
 [连接生命周期、DNS、HTTP、重型端点与依赖融合](../releases/v0.1.71.md) · [Apple 平台能力、规则快照及同步 FFI 生命周期](../reports/2027-01-01-ios-memory-ffi.md) · [0.1.72 MASQUE 队列与发布范围](../releases/v0.1.72.md)。

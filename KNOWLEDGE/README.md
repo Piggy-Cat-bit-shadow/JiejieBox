@@ -7,13 +7,13 @@
 | --- | --- | --- |
 | **公开版**（public release） | `v0.1.73`（2027-01-01） | 2027-01-01T14:13:47Z 公开，11 项附件。[版本页](releases/v0.1.73.md) · [发布事实与下游状态](modules/ci-release.md) |
 | **当前验收目标（快照）** | `v0.1.73` · `4b06e6f173bc3d7e5c4864ed79894c707b5a61d5` | [版本页](releases/v0.1.73.md) · [发布事实](modules/ci-release.md) · [基线](BASELINE.md) |
-| **知识分支的校准快照（不是最新发布）** | 本知识分支的模块级校准基于公开 `v0.1.66` 树 **`1d02244078`**；Apple `aaa52c0f6103…`、Android `3bf73ae12466…`、Desktop `15ba7327a661…`、nested dashboard `1822cfc4f591…`、Cronet root/all `86ab484d435f`、sing-quic `e70ba9003b00` | 这一档是历史固定树，不是最新发布或未来 `testing` tip；v0.1.71 与 v0.1.72 的发布及跨仓记录已补，未据此重做全部模块级校准。逐条 pin 与当前消费以 [BASELINE](BASELINE.md) / `release/source-lock.json` 为准。 |
+| **知识分支的校准快照（不是最新发布）** | 本知识分支的模块级校准基于公开 `v0.1.66` 树 **`1d02244078`**；Apple `aaa52c0f6103…`、Android `3bf73ae12466…`、Desktop `15ba7327a661…`、nested dashboard `1822cfc4f591…`、Cronet root/all `86ab484d435f`、sing-quic `e70ba9003b00` | 这一档是历史固定树，不是最新发布或未来 `testing` tip；v0.1.71–v0.1.73 的发布及跨仓记录已补，未据此重做全部模块级校准。逐条 pin 与当前消费以 [BASELINE](BASELINE.md) / `release/source-lock.json` 为准。 |
 | **v0.1.66 核验范围（历史快照）** | 五项内核判据（U10 / F12·F10 / H3-08 / R1-02 / F01）经独立复核通过；Android 双 ABI 装配与消费入口经定向复审通过 | 这是 v0.1.66 的已审核范围，不自动外推到后续版本；范围之外一律按未验处理，见下 |
 | **生产基线**（production baseline：模块校准的历史点） | `0.1.45` 源码目标 `3032ca5199dbd151be0b2cd006fba191b87cc1e8`；`v0.1.47`–`v0.1.59` 的模块级校准（2026-12-02 窗口） | 归档性质，见本节之后的各历史窗口 |
 
 ### v0.1.73 正式发布专题（2027-01-01）
 
-[版本页](releases/v0.1.73.md) · [发布交接](../docs/releases/RELEASE-0.1.73-HANDOFF.md)。本版新增 iOS 内存四级水位与不可逆 47 MiB 硬熔断、独立 100ms 采样与持久化通知/断开接线，并收口 Android 双 ABI producer、0.1.73/761 客户端版本与 selector proof；真实设备与 ASC 处理边界保留。
+[版本页](releases/v0.1.73.md) · [发布交接](../docs/releases/RELEASE-0.1.73-HANDOFF.md)。[内存熔断机制、策略与发布后启动缺陷](modules/ios-memory-fuse-0173.md)。本版新增 iOS 内存四级水位与不可逆 47 MiB 硬熔断、独立 100ms 采样与持久化通知/断开接线，并收口 Android 双 ABI producer、0.1.73/761 客户端版本与 selector proof；真实设备与 ASC 处理边界保留。
 
 ### v0.1.72 正式发布专题（2027-01-01）
 

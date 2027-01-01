@@ -1,5 +1,9 @@
 # 子仓库与分叉依赖（Child repositories and forked dependencies）
 
+## v0.1.73 正式消费与祖先覆盖
+
+[逐仓复算](../releases/v0.1.73.md#6-跨仓范围复算两个正式-tag-实际消费)记录三仓375个新增可达提交（320 个为仅祖先对齐、第一父链55）。20 Go pins、官方工具 sing-ffi、Cronet native、Desktop/Dashboard/Windows gitlink 保持上一版；正式 Apple 与 Android 消费前进。26 仓历史比较点与 656 条逐项处置登记见[祖先台账](../../docs/fork/upstream-ancestry-2027-01-01.md)，内容验收状态不因 Behind 0 而改变。
+
 ## v0.1.71–v0.1.72 正式消费与维护分支
 
 [0.1.71 逐仓消费范围](../releases/v0.1.71.md) 与 [0.1.72 逐仓消费范围](../releases/v0.1.72.md) 覆盖新增 fork 的上一版实际上游 require、直接消费、3 客户端、Dashboard、Windows gitlink 和官方 sing-ffi。当前正式 pin 见 [BASELINE](../BASELINE.md)。

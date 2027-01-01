@@ -7,7 +7,7 @@
 - exact-SHA 门禁：Verify `53139417779` attempt1 success；Release contract `53139417745` success；native-macos `53139535030` success；Android libbox binding `53139417792` success（复用已采纳 proof）。pinned release-prepare `53142279785`：`ready`、`problems=[]`。
 - Codex 最后批准：`CODEX-CODE-REVIEW-R17-LAST.md`，`CODE_REVIEW_APPROVED 4b06e6f173bc3d7e5c4864ed79894c707b5a61d5 b081990eb08f934eb90b5fc0e0c6bcfc340fd7b4`。审查 R1–R17 的阻断、整改与证据留在 `.codex-collab/JJB-IOS-MEM-FUSE-20270101-证据`。
 - Kernel release run `53142651295` attempt1 success（freeze、stage、publish 全绿）。公开 tag `v0.1.73` tag object `89b8b9870ed53b0a80f1b0b6472a74302cf2bee3` → peeled `4b06e6f173bc3d7e5c4864ed79894c707b5a61d5`。
-- 公开 Release：https://github.com/Piggy-Cat-bit-shadow/JiejieBox/releases/tag/v0.1.73 ，ID `RE_kwDOUnlduc4eMTOU`，`isDraft=false`、`isPrerelease=false`、`publishedAt=2027-01-01T14:13:47Z`。正文与候选树 `release-notes.py` 提取的已审正文逐字符相同（strip 后 1630 字符）。
+- 公开 Release：https://github.com/Piggy-Cat-bit-shadow/JiejieBox/releases/tag/v0.1.73 ，ID `RE_kwDOUnlduc4eMTOU`，`isDraft=false`、`isPrerelease=false`、`publishedAt=2027-01-01T14:13:47Z`。发布时正文与候选树 `release-notes.py` 提取的已审正文逐字符相同（strip 后 1630 字符）。发布后正文与逐仓统计见[版本页](../../KNOWLEDGE/releases/v0.1.73.md)及[发布事实](../../KNOWLEDGE/modules/ci-release.md)。
 
 ## 附件与校验和（2027-01-01T14:13Z 公开 API 回读）
 
@@ -50,3 +50,8 @@
 - 真机行为、iOS NetworkExtension锁屏通知、Darwin实际跨进程flock/DUProcess提交等仍须目标设备/签名环境验证；不把自签IPA或CI成功当实机验证。
 - TestFlight 仅权威回执 `uploaded`，ASC处理状态没有API回读；需人工在 App Store Connect 确认后续 processing/内部测试组可用性。Satelite公开资产签名验证已回读。
 - 发布后知识刷新已随本交接完成：更新正式基线 pin/身份、`ci-release.md` 发布事实、`releases/v0.1.73.md`、版本索引、入口目标及发布事实链接；`check-knowledge-facts.py` 与 `check-release-pages.py` 均 PASS。已公开 tag/资产保持原样。工作区维护性检查 `Maintenance ledger` 在本候选 push 上仍失败，涉及 `scripts/ci/upstream-retirement-batch2.py --write` 的生成索引刷新；不属于 release-approval 三项硬门禁，也未在发布前冒称全绿。
+
+
+## 发布后补记
+
+普通连接可能被遗留持久保护记录拒绝启动，不应仅凭相同的提示推断实际 footprint 曾达到47MiB。根因、允许的恢复入口与后续修复方向见[内存熔断机制 §6](../../KNOWLEDGE/modules/ios-memory-fuse-0173.md#6-已知缺陷发布后普通启动被持久保护状态阻断)。正式 tag 和附件保持原值。

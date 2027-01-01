@@ -1,5 +1,9 @@
 # v0.1.70 采样、回收与 Power Report
 
+## 0.1.73 诊断策略变更
+
+Apple Libbox 默认链接 `memprofilerate=off,adaptivestackstart=off`；0.1.70 的默认 512 KiB 堆采样已变为显式 opt-in，iOS/macOS 共用启动默认。运行时计数与报告不因此关闭；heap/allocs 未采样时不能推断对象归属。新增独立100ms熔断采样，保留 full poll 2/4/8s，终态抑制自动诊断任务。见[熔断机制](ios-memory-fuse-0173.md)；下方表格为 v0.1.70 历史行为。
+
 ## 0.1.71–0.1.72 后续证据
 
 0.1.71 将 OOM Recorder 归档纳入保留策略并扩展协程泄漏分类。0.1.72 的内存调查利用脱敏 Power Report 区分启动扩容、进程错误循环及同步 callback 桥接对象滞留；后续宿主实验与真机未验边界见 [R3 专项报告](../reports/2027-01-01-ios-memory-ffi.md) 与[版本页](../releases/v0.1.72.md)。
