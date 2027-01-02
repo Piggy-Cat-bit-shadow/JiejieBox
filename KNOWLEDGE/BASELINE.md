@@ -29,7 +29,7 @@
 | `github.com/sagernet/sing-cloudflared` | `5e5d4e97223e` |
 | `golang.org/x/net` | `b6668d91e6c3` |
 | `clients/apple` | `7b72a33b19604590d8830813a5e4e63489a19c81` |
-| `clients/android` | `8d7c4a436c8c44b83ecd64ba7e281024c5728a61` |
+| `clients/android` | `ef6d07fa712555999c0b13178ed4310594fdca81` |
 | `clients/desktop` | `642111f7222a120150d42c51417661c2f4927ff8` |
 | `clients/desktop/dashboard` | `a342eae3f28571ff39c9397724b21e55114fcaa9` |
 
