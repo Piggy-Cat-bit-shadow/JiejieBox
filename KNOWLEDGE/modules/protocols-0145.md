@@ -1,5 +1,9 @@
 # 0.1.45 协议扩展：TrustTunnel 与 AmneziaWG
 
+## 0.1.75 正式档位变更
+
+以下是固定历史源码机制。0.1.75 Lite 默认已排除 WireGuard/AWG、Tailscale、及其他明确移除协议；TrustTunnel、XHTTP、Mieru、MASQUE 等仍保留，具体构建与配置拒绝边界见[当前能力](lite-build-profile-0175.md)。
+
 ## 0.1.46 TrustTunnel 回退增量（H3 → H2 fallback）
 
 本节固定目标 `c795bb5cbbcd9b6a4d2d2f18e854b629915335f5`，下方 0.1.45 / AWG 章节保留原范围。`VERIFIED_SOURCE`：`option/trusttunnel.go`、`protocol/trusttunnel/outbound.go`、`transport/trusttunnel/client.go` 与 `client_quic.go`。

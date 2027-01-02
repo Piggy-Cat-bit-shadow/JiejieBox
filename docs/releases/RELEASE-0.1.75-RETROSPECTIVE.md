@@ -86,7 +86,7 @@ bind 比较的是实际构建输入、AAR 字节摘要、运行身份和消费�
 
 `cmd/internal/memorystudy/testdata/budget.json` 从旧 Full 标签基线换成真实捕获的 **Windows amd64 Lite**
 参考预算。捕获在仓库外干净的 detached 工作树 `C:\j605`（提交 `605877f08d…`）执行，使用 Go1.27.5 和实际
-Windows Lite 标签加 `with_purego`；`dirty=false`，3 次重复 × 6 个规格 = 18 个 run、234 条记录。
+Windows memorystudy 实际标签为 `DEFAULT_BUILD_TAGS_OTHERS + with_purego`（八项，不含 Naive 出站）；`dirty=false`，3 次重复 × 6 个规格 = 18 个 run、234 条记录。
 
 参考账本 SHA256 `f282551c5a99ba2a6522785dfd041ff88e235431a97fd8cd18b8bbaca5333f0a`，
 manifest SHA256 `db40b2dddad4791b27dbbc9b00fbddfb24a11531d2e688005f8cd4dd1b06a4f8`。
@@ -280,3 +280,6 @@ WSL 本地没有可用的 `/proc/net/tls_stat` kTLS 环境能力；`scripts/ci/t
 Windows Lite 内存参考预算和公开发布产物**。不恢复 Full，不维护双档；移除的协议源码仍留在树中，
 但后续默认构建不再承诺其可用。若未来要重新启用某个被移除能力，应作为新的产品决定显式修改标签、
 能力契约、测试夹具与相应基线，不能把本版悄悄改回 Full。
+
+
+发布后补充的[逐项包体对比与低内存 A/B 证据](../../KNOWLEDGE/modules/lite-build-profile-0175.md)按两个正式版本的 API 附件记录核算，旧 Full/low-memory 对照与本版 Lite 产物大小分开解释。

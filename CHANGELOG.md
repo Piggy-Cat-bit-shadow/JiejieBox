@@ -6,21 +6,59 @@
 
 ## [v0.1.75](https://github.com/Piggy-Cat-bit-shadow/JiejieBox/releases/tag/v0.1.75) — 2027-01-02
 
-**v0.1.75 Lite 将精简后的编译档位保留为正式构建配置。** 本次只裁剪编译标签，不删除协议源码、不清理或升级 `go.mod`、不修改内核业务逻辑，也不保留并行的 Full/Lite 双构建体系。自本版起，各平台以本版确定的标签白名单和相应能力契约构建；不再恢复此前包含被移除功能的 Full 配置。
+本次更新涉及 **2 个仓库，共 15 个新增提交**。主仓 13 个，Android 客户端 2 个。Apple、Desktop、Dashboard、20 条 Go 依赖 pin 和 29 个 Cronet 原生模块均未变，独立 Satelite 未安排发布。
 
-### 保留的 Lite 能力
+### Lite 成为正式构建档位
 
-- 保留 QUIC、uTLS、XHTTP、TrustTunnel（含原有 HTTP/2 与 HTTP/3）、Clash API、NaiveProxy 出站（原有支持平台）及完整的核心协议、DNS、TUN、Fake-IP、分流、策略组、规则集、订阅、连接复用和内存管理路径。Linux Others、macOS、Windows CLI 分别使用任务书确定的 7、8、9 项白名单；Android Main 11 项、Android Legacy 10 项、Apple 公共 10 项、macOS Libbox 10 项，iOS/Android 原有 `with_low_memory` 保持不变且不下沉到 macOS。
-- Windows Boxdd 继续由既有构建入口追加 `tfogo_checklinkname0,with_external_windivert,with_external_usbip_drivers`，不把这些专用标签写入普通 CLI 档位。
+- 将此前积累的多种可选协议按实际需求收敛为精简编译白名单，减少各平台产物携带的代码和依赖。Linux、macOS、Windows、Android 和 Apple Libbox 均采用此档位，并保留各自必要的系统能力。此后以精简档位作为正式默认构建配置，无需发布后再恢复 Full。
+- 核心业务实现与依赖版本继续沿用 0.1.74。DNS、双栈拨号、FakeIP、TUN、分流、链式代理、策略组、规则集、订阅更新、会话复用、资源治理及 iOS 47 MiB 会话级内存保护继续工作。保留源码中的历史协议实现，裁剪针对默认编译能力。
+- 统一 CLI 标签文件、移动端公共标签、sing-ffi 的 `ffi.json`、Android/Apple 构建和产物 provenance。平台差异由各自构建入口组合，避免某个客户端或 ABI 因历史标签残留而携带不一致的协议能力。
 
-### 本次移除的编译能力
+### 当前协议与平台差异
 
-- 移除 WireGuard、AmneziaWG、Tailscale/Tailcat/DERP、OpenVPN、OpenConnect、IKEv2、SSTP、USB/IP、DHCP DNS、ACME、CCM、OCM、Cloudflare Tunnel，以及 11 项 Tailscale 裁剪标签；未重新引入 `with_gvisor`。
-- 保留功能以实际构建标签、包图及真实配置构造验收；被移除功能以实际构建不含相应标签、运行时不接受相应配置核验。Android AAR、客户端消费锁、BUILD-INFO 与 provenance 均重新绑定本版真实产物，不复用旧 Full 产物。
+- 保留 VLESS（REALITY、Vision、XHTTP）、VMess、Trojan、Shadowsocks/2022、AnyTLS、Mieru、Hysteria/Hysteria2、TUIC、MASQUE/CONNECT-IP、Snell、ShadowTLS、HTTP/SOCKS、SSH 等现有代理能力，以及 TrustTunnel 的 H2/H3、uTLS、Clash API。Native Naive 入站继续保留，Cronet 出站按平台提供。
+- CLI 共用 QUIC、uTLS、Clash API、XHTTP、TrustTunnel、badlinkname、http2legacy 七项标签，macOS 额外启用 Naive 出站，Windows 再追加 purego。Linux CLI 不含 Cronet 出站，Windows Boxdd 在既有入口额外追加 linkname、外部 WinDivert 和 USB/IP 驱动接线标签，保留 WinDivert 等平台集成；USB/IP 协议本身仍从默认档位排除。
+- Apple/Android Libbox 共用十项标签（含 Naive、FFI 所需 linkname 配置和 grpcnotrace）。Android Main 为 11 项、Legacy 去掉 Naive 后为 10 项；iOS/tvOS 与其模拟器均为公共集加低内存标签，macOS Libbox 保持标准内存档。原有 `http2legacy` 路径继续用于经验证的 HTTP/2 实现。
 
-### 发布范围与恢复
+### 升级兼容性
 
-- 本次仅发布 v0.1.75 Lite 内核；独立 Satelite APK 与 TestFlight 不在本次范围。全平台必要性验收、产物体积与限制见发布交接和知识页。精简后的桌面标签、移动端公共标签、`ffi.json` 与对应能力断言均保留，不再切回 Full。
+- 默认构建移除 **WireGuard、AmneziaWG、Tailscale/Tailcat/DERP、OpenVPN、OpenConnect、IKEv2、SSTP、USB/IP、DHCP DNS transport、ACME、CCM、OCM、Cloudflare Tunnel**，同时去掉 11 个随 Tailscale 启用的裁剪标签，继续排除 gVisor。
+- 依赖上述能力的配置升级后会在初始化阶段明确报出 `not included in this build`，不会静默转换成另一种协议。保留协议的配置字段和正常行为保持原来语义。升级前请核对端点、入站、DNS、证书提供者和服务配置，包含被移除类型的配置需调整后才能启动。
+- 包图中某个包仍被其他功能传递引用，不意味着对应协议已注册。能力测试同时检查保留功能的实际配置构造、移除功能的拒绝结果与依赖图，避免仅凭编译成功或模块存在判断可用性。精确目标标签见[构建档位](https://github.com/Piggy-Cat-bit-shadow/JiejieBox/blob/testing/docs/BUILD-PROFILES.md)。
+
+### 发布产物体积
+
+与 0.1.74 正式 Release 的同类附件相比，11 项附件总大小从 476.85 MB 降至 384.95 MB，减少约 **91.91 MB（19.3%）**。主要产物变化如下（MB 为十进制单位）。
+
+| 产物 | 0.1.74 | 0.1.75 Lite | 减小 |
+| --- | ---: | ---: | ---: |
+| Linux amd64 内核包 | 31.67 MB | 19.42 MB | 38.7% |
+| Windows amd64 内核包 | 31.93 MB | 19.31 MB | 39.5% |
+| macOS arm64 内核包 | 33.50 MB | 22.17 MB | 33.8% |
+| Android arm64 内核包 | 33.03 MB | 24.89 MB | 24.6% |
+| Apple Libbox | 78.06 MB | 62.21 MB | 20.3% |
+| SFA arm64 / x86_64 APK | 42.28 / 44.69 MB | 34.50 / 36.24 MB | 18.4% / 18.9% |
+| iOS 自签 IPA | 52.76 MB | 45.74 MB | 13.3% |
+| Windows 安装器 | 128.94 MB | 120.47 MB | 6.6% |
+
+这些是正式下载附件的实际大小变化；压缩包减小量不能直接换算成进程常驻内存、iOS footprint 或耗电收益。
+
+### 低内存档与性能取舍
+
+- 本轮还对精简前的完整 0.1.74 内核做了同源码、同工具链、仅差 `with_low_memory` 的 A/B 实验。该选项将通用流缓冲 32→16 KiB、UDP 缓冲 16→8 KiB，还影响池化拷贝路径及 UDP NAT 排队限额。保留移动低内存档、桌面标准档，不将低内存选项下沉到所有平台。
+- WSL2 本机回环三轮对照中，低内存档空载客户端 RSS 仅减少 0.47 MiB，32 路 TCP 峰值变化约 0.20 MiB；512 路 TCP 的客户端峰值减少 5.52 MiB（5.37%），双进程负载中位 PSS 减少 4.11 MiB（3.43%）。32 路 TrustTunnel H3 客户端峰值减少 4.07 MiB（5.01%）。
+- TCP 各并发档未见一致吞吐或单位流量 CPU 损失；TrustTunnel H3 单流则出现吞吐中位下降 9.51%、单位流量 CPU 增加 12.39% 的代价信号，32 流方向不同。高并发结束后，两档约 15–19 秒回到相近 RSS 基线。本轮是完整内核缓冲档位对照，并非 Lite 裁剪前后的内存实验，也没有测真实移动设备、UDP NAT 满载、弱网或耗电。详见[低内存 A/B 报告](https://github.com/Piggy-Cat-bit-shadow/JiejieBox/blob/testing/KNOWLEDGE/reports/low-memory-ab-20270102/README.md)。
+
+### 构建验证与客户端
+
+- 重新核对各平台的编译能力、FFI 标签及打包合同。Linux 本地配置 smoke 68/68 通过，其中 14 类移除配置均被拒绝；根包通用端点测试的 WireGuard/OpenConnect 夹具替换为实际保留的 MASQUE 客户端，保留标签冲突、跨类型依赖、所有权和消费者需求的断言，最终 control-channel race 通过。
+- Windows 内存门禁改用同精简目标的真实参考预算，重新捕获 3 次重复 × 6 个规格、234 条记录，并将构建标签、源码和工具链身份一起纳入校验。最终 Windows CI 17 项通过、0 失败、0 跳过。该项验证保证与 Lite 自身参考预算的可比性，未测出旧全量档位到 Lite 的实际内存降幅。
+- Android SFA 更新至 0.1.75/763，ARM64 与 x86_64 的 Main/Legacy 四个 AAR 使用本版真实产物重新绑定并核对来源、摘要及 selector proof。Apple、Desktop 客户端源码仍为上一版 pin，正式内核发布仍包含 SFA 双 ABI APK、Windows 安装器、自签兼容 IPA、Apple Libbox 与四平台内核包。
+- 本次内核正式 Release 已发布，11 项附件均完成下载与 SHA-256 核对。独立 Satelite 发布和 iOS/macOS TestFlight 未执行。CI 与本地宿主测试已有结果，真实设备长期运行、移动端内存和功耗、实际网络兼容仍需设备验证。
+
+[版本知识页](https://github.com/Piggy-Cat-bit-shadow/JiejieBox/blob/testing/KNOWLEDGE/releases/v0.1.75.md) · [施工回溯](https://github.com/Piggy-Cat-bit-shadow/JiejieBox/blob/testing/docs/releases/RELEASE-0.1.75-RETROSPECTIVE.md) · [Lite 构建档位与验收机制](https://github.com/Piggy-Cat-bit-shadow/JiejieBox/blob/testing/KNOWLEDGE/modules/lite-build-profile-0175.md)
+
+---
 
 ## [v0.1.74](https://github.com/Piggy-Cat-bit-shadow/JiejieBox/releases/tag/v0.1.74) — 2027-01-01
 

@@ -2,7 +2,7 @@
 
 ## v0.1.75 Lite 正式发布身份（2027-01-02，永久保留精简档位）
 
-`v0.1.75` 正式公开于 2027-01-02T08:57:08Z，Release ID `507418397`，标题 `v0.1.75 Lite`；annotated tag 对象 `9c4ffb2ba030b18a07e9e0585188ed908cf3b1b6` → `7429a6d373001d038a947d876d5542e4b0181757`（tree `006af6aa20a1f1878108ddd7030f2172a004a424`）。正式 source-lock blob `1e9d378301937c965944195da97f6cf292b4ef3c`；相比 v0.1.74 仅 Android 客户端前进，20条 Go pin/官方 sing-ffi/Apple/Desktop/Cronet native 未变。用户明确决定永久保留精简档位，不恢复 Full、不维护双档。完整锁以本版 tag 树为准。[版本页](releases/v0.1.75.md) · [发布事实](modules/ci-release.md) · [交接](../docs/releases/RELEASE-0.1.75-HANDOFF.md) · [施工回溯](../docs/releases/RELEASE-0.1.75-RETROSPECTIVE.md)。下方为历史发布身份。
+`v0.1.75` 正式公开于 2027-01-02T08:57:08Z，Release ID `507418397`，标题 `v0.1.75 Lite`；annotated tag 对象 `9c4ffb2ba030b18a07e9e0585188ed908cf3b1b6` → `7429a6d373001d038a947d876d5542e4b0181757`（tree `006af6aa20a1f1878108ddd7030f2172a004a424`）。正式 source-lock blob `1e9d378301937c965944195da97f6cf292b4ef3c`；相比 v0.1.74 仅 Android 客户端前进，20条 Go pin/官方 sing-ffi/Apple/Desktop/Cronet native 未变。用户明确决定永久保留精简档位，不恢复 Full、不维护双档。完整锁以本版 tag 树为准。[版本页](releases/v0.1.75.md) · [发布事实](modules/ci-release.md) · [交接](../docs/releases/RELEASE-0.1.75-HANDOFF.md) · [施工回溯](../docs/releases/RELEASE-0.1.75-RETROSPECTIVE.md)。[当前档位与能力表](modules/lite-build-profile-0175.md)；历史协议模块的源码机制与 0.1.75 的实际默认注册范围需分别核对。下方为历史发布身份。
 
 ### 本版正式消费锁
 

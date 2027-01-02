@@ -1,5 +1,9 @@
 # 知识索引：按任务查找文档（Knowledge index — route first, read narrowly）
 
+## v0.1.75 Lite 正式档位
+
+- [平台标签、能力边界、包体变化与验证](modules/lite-build-profile-0175.md) · [版本页](releases/v0.1.75.md) · [完整版低内存 A/B 试验](reports/low-memory-ab-20270102/README.md)。
+
 ## v0.1.74 iOS 会话级保护修复
 
 - [当前会话保护与新旧资源隔离](modules/ios-memory-fuse-session-0174.md) · [版本页及跨仓统计](releases/v0.1.74.md) · [发布事实](modules/ci-release.md)。

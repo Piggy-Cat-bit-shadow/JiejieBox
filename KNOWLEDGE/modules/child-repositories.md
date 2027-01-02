@@ -1,5 +1,9 @@
 # 子仓库与分叉依赖（Child repositories and forked dependencies）
 
+## v0.1.75 Lite 正式消费
+
+[实际跨仓复算](../releases/v0.1.75.md#7-两版实际消费与独立证据)：主仓13、Android2，共15。20个 Go pin、sing-ffi、29 Cronet 原生模块、Apple/Desktop/Dashboard/Windows gitlink 均无变化。源码依赖仍存在不代表默认构建启用；见[Lite 档位](lite-build-profile-0175.md)。
+
 ## v0.1.74 正式消费
 
 [逐仓复算](../releases/v0.1.74.md#6-逐仓范围复算)：root 8（含前版文档回填、pin 与发布元数据）、Apple 1（当前会话级内存熔断修复）、Android 2（版本与正式 AAR lock），共11个新端提交。独立 Satelite 1。20 Go pin、官方 sing-ffi、Cronet native、Desktop/Dashboard/Windows gitlink 同前。

@@ -31,7 +31,7 @@
 
 Windows 内存新参考预算在干净提交 `605877f08d…`、干净 detached 工作树捕获；最终 `budget.json` 由
 `01bafefd37…` 提交。参考账本 `f282551c…333f0a`，manifest `db40b2dd…a4f8`；最终候选 CI 的 JSON 记录
-`candidate=7429… dirty=false`、`baseline=605… dirty=false`，实际 Go1.27.5 与 Windows Lite 标签。
+`candidate=7429… dirty=false`、`baseline=605… dirty=false`，实际 Go1.27.5、memorystudy 使用 `DEFAULT_BUILD_TAGS_OTHERS + with_purego` 八项标签（不包含 Naive 出站）。
 
 ## Android：真实双 ABI 与消费锁
 
@@ -76,7 +76,7 @@ Windows 内存新参考预算在干净提交 `605877f08d…`、干净 detached �
   `08:24:45Z–08:25:23Z`、stage `08:51:00Z–08:56:00Z`、publish `08:56:03Z–08:57:12Z`。
   正式任务各构建/platform job 无失败（freeze/windows/linux/macos/sfa/desktop/android/apple 等均 success），
   stage 完成严格 pin/证据/附件门禁后 publish 才写 Release。
-- **标题与正文**：标题 `v0.1.75 Lite`；正文 UTF-8 **1,972 B / 1,070 字符**，SHA256
+- **发布时标题与正文**：标题 `v0.1.75 Lite`；正文 UTF-8 **1,972 B / 1,070 字符**，SHA256
   `a8d3333b23411429408fb0a1d75a022b1eeff4a67c155f50ed03279150b52250`，与候选树
   `release-notes.py --version 0.1.75` 抽取结果逐字相同（非仅去换行比较）。
 - **附件**：11 项，总 **384,946,646 B**。公开 API 回读已保存；实际下载 11/11，逐项大小和 SHA256
@@ -120,3 +120,8 @@ Android ARM64/Linux/macOS/Windows 内核包与 metadata。它们是 **v0.1.75 Li
 后续文档 HEAD 可领先正式 Tag，可复核差异。检查结果：`check-release-pages.py` PASS（64 个正式版本行、
 64 个版本页，全部 tag 身份/顺序/链接一致）；`check-knowledge-facts.py` PASS（入口统一指向 0.1.75 目标）；
 `git diff --check` 清洁。正式附件归档在公开 Release，回溯与知识提交不改其字节或 Tag。
+
+
+## 发布后正文修订
+
+[版本页](../../KNOWLEDGE/releases/v0.1.75.md)推进实际消费统计，新增[Lite 档位机制与包体 A/B 证据](../../KNOWLEDGE/modules/lite-build-profile-0175.md)。修订 Release 正文身份见[发布事实](../../KNOWLEDGE/modules/ci-release.md)，原 tag 与附件摘要保持原值。

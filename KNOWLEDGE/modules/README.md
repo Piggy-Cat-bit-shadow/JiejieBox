@@ -1,5 +1,9 @@
 # 模块地图 —— 哪个任务该读哪个文件（Module map — which file to read for which task）
 
+## v0.1.75 Lite 当前构建能力
+
+[正式 Lite 档位、registry 与验证](lite-build-profile-0175.md) · [实际发布范围](../releases/v0.1.75.md) · [低内存 A/B](../reports/low-memory-ab-20270102/README.md)。历史协议模块保留其源码与旧版机制，但默认现行产物按 Lite 能力表判断。
+
 ## v0.1.74 当前会话级保护 hotfix
 
 [启动授权简化、Provider 生命周期、旧 stop/cancel 隔离与通知](ios-memory-fuse-session-0174.md) · [版本范围与正式验证](../releases/v0.1.74.md)。0.1.73 Go 硬熔断及回收机制继续沿用。

@@ -1,6 +1,6 @@
 # JiejieBox 扩展配置示例
 
-以下字段和类型以本仓库当前分支为准；配置完整可用性还取决于构建标签、服务端参数和证书。新协议入口见 [TrustTunnel 入站](configuration/inbound/trusttunnel.zh.md)、[TrustTunnel 出站](configuration/outbound/trusttunnel.zh.md)及 [WireGuard / AWG endpoint](configuration/endpoint/wireguard.zh.md#amneziawg-扩展)。
+以下字段和类型以本仓库当前分支为准；配置完整可用性还取决于构建标签、服务端参数和证书。当前 0.1.75 Lite 正式构建仅保留精简白名单；WireGuard/AWG、Tailscale、OpenVPN、OpenConnect、IKEv2、SSTP、USB/IP、DHCP DNS、ACME/CCM/OCM、Cloudflared 等下列历史字段不属于默认产物。升级前参考[当前能力](../KNOWLEDGE/modules/lite-build-profile-0175.md)。新协议入口见 [TrustTunnel 入站](configuration/inbound/trusttunnel.zh.md)、[TrustTunnel 出站](configuration/outbound/trusttunnel.zh.md)及 [WireGuard / AWG endpoint](configuration/endpoint/wireguard.zh.md#amneziawg-扩展)。
 
 ## TrustTunnel 入站与出站
 

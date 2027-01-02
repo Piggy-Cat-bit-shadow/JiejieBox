@@ -55,9 +55,11 @@ export APPLE_APP_GROUP_ID="你的 App Group ID"
 | --- | --- |
 | Linux 服务端 | 关闭 CGO，可部署 Native Naive 入站，不含 Cronet 出站。 |
 | macOS 与 Windows 客户端 | macOS 使用 CGO 接入 Cronet，Windows 使用独立标签和 purego。 |
-| Android 与 Apple Libbox | 共享构建包含 TrustTunnel、AWG 和 XHTTP。Android legacy 档不含 Naive 出站。 |
+| Android 与 Apple Libbox | 共享构建包含 TrustTunnel、XHTTP、QUIC、uTLS 等，iOS/tvOS 和 Android 保留低内存档。Android legacy 档不含 Naive 出站。 |
 
-[构建档位与验证方法](docs/BUILD-PROFILES.md) · [正式版附件](https://github.com/Piggy-Cat-bit-shadow/JiejieBox/releases/latest) · [升级变化](CHANGELOG.md)
+**当前正式构建采用 Lite 白名单。** WireGuard/AWG、Tailscale/Tailcat/DERP、OpenVPN、OpenConnect、IKEv2、SSTP、USB/IP、DHCP DNS、ACME、CCM、OCM、Cloudflared 的实现源码保留，其配置在默认构建中会被拒绝。后文涉及这些协议的实现和字段属于旧版本及对应源码构建。独立 Satelite 发布版本另行核对。
+
+[构建档位与验证方法](docs/BUILD-PROFILES.md) · [Lite 能力与实际包体](KNOWLEDGE/modules/lite-build-profile-0175.md) · [正式版附件](https://github.com/Piggy-Cat-bit-shadow/JiejieBox/releases/latest) · [升级变化](CHANGELOG.md)
 
 ## 支持的协议与传输
 
@@ -71,8 +73,7 @@ export APPLE_APP_GROUP_ID="你的 App Group ID"
 | [TrustTunnel](KNOWLEDGE/modules/trusttunnel-transport.md) | H2/H3 双向角色，隧道内承载 TCP、UDP。同一节点有两种入口时，出站可为新会话开启 H3 → H2 回退，已建立的流不会重放。 |
 | [AnyTLS](#anytls) | 入站和出站。支持按 ALPN 选择回退后端、合并并发建连、会话排空与协商式半关闭。 |
 | [Hysteria2、TUIC](#hysteria2-与-tuic) | QUIC 入站和出站。双栈出站可让两个地址族竞争首个可用会话，嵌套代理时按底层路径限制包长。 |
-| SSTP | `sstp-client` 支持按需连接、账号密码认证和 EAP-TLS。`sstp-server` 可配置隧道地址、用户、DNS 和通告路由，配套提供 `sstp` DNS 服务器。 |
-| [WireGuard、AmneziaWG](KNOWLEDGE/modules/protocols-0145.md)、[MASQUE](KNOWLEDGE/modules/masque-connectip.md)、IKEv2 | 按 endpoint 配置。AmneziaWG 复用 WireGuard 设备和路由，MASQUE 支持 CONNECT-IP，IKEv2 可配套使用隧道 DNS。 |
+| [MASQUE](KNOWLEDGE/modules/masque-connectip.md) | 支持 CONNECT-IP 客户端与服务端、H2/H3 和隧道内外 DNS，按 endpoint 配置。 |
 
 ## 统一生命周期与逐流选路
 
@@ -466,6 +467,8 @@ TrustTunnel 将外层传输和隧道内业务分开。例如外层用 H2，隧�
 
 ### WireGuard 与 AmneziaWG
 
+以下为旧版及源码实现记录，Lite 默认档位已排除此协议。
+
 AmneziaWG 3.x/3.1 直接扩展 `type: "wireguard"` 的 endpoint，客户端和 Linux 响应端复用同一套设备、对端和路由。支持握手头、填充、头部保护及保活区间。构建缺少 `with_awg` 时会拒绝 AWG 字段，避免误用普通 WireGuard 建连。
 
 **并发发送与恢复。** 项目修复了多条上行流同时发送时，队列腾出空间却没有唤醒等待者的问题。换网后重新绑定接口，用户态设备在空闲和内存紧张时可释放占用较大的组件，出现新流量再恢复。[协议实现](KNOWLEDGE/modules/protocols-0145.md)
@@ -491,6 +494,8 @@ Shadowsocks 入站会把监听器的 `detour` 信息交给后续路由。转发�
 | **Direct、Redirect、TProxy、Mixed** | 各入口保留原始目标和必要的进程信息，再交给共享连接管理器。Linux 上符合条件的流还可以按实际套接字策略决定能否直接交给系统转发。[入口与直连](KNOWLEDGE/modules/data-path-optimization.md) |
 
 ### VPN 与组网端点
+
+下列历史机制中，MASQUE 继续进入正式 Lite 构建，其余列出的 VPN 和组网协议均已移出默认档位。
 
 - **WireGuard 与 AmneziaWG** 在接口变化时协调设备重绑定和会话恢复。系统 VPN 重配后保留接口名称，握手恢复失败时可再次尝试。隧道内 TCP 连接沿用平台或出站的保活设置，避免所有连接都固定每 15 秒唤醒一次。[保活策略](KNOWLEDGE/releases/v0.1.59.md) · [接口恢复](KNOWLEDGE/releases/v0.1.62.md)
 - **Tailscale 与 tailcat** 共用组网传输，tailcat 提供入站和出站。恢复过程中再次收到空闲请求时，恢复完成后会重新判断是否暂停。入站 UDP 超时可传递给实际处理流量的组件。[按需休眠](KNOWLEDGE/releases/v0.1.59.md) · [UDP 超时](KNOWLEDGE/releases/v0.1.62.md)
@@ -679,7 +684,7 @@ SFA 修复了启用 Xposed 后下载完成却等不到安装确认的问题，�
 
 [0.1.73](KNOWLEDGE/releases/v0.1.73.md) 针对 iOS 增加四级水位和独立轻量采样硬熔断，统一撤销待执行回收、诊断，并按会话身份上报终态，Apple 默认关闭连续堆采样。跨启动保护记录的已知缺陷与实现边界见[内存熔断专项](KNOWLEDGE/modules/ios-memory-fuse-0173.md)。
 
-[0.1.75 Lite](KNOWLEDGE/releases/v0.1.75.md) 是**永久保留的精简构建版**：不删除协议源码、不修改内核业务逻辑、不升级依赖；CLI、Windows、macOS、Apple 移动端与 Android 两个 ABI 都按明确白名单构建，发布后不恢复 Full，也不维护并行双档。本版保留 Hysteria/Hysteria2/TUIC、VLESS/Reality、XHTTP、Shadowsocks/SS2022、AnyTLS、MASQUE、Mieru、TUN/FakeIP、Naive、TrustTunnel uTLS/H2/H3 等；**默认构建不含 WireGuard/AWG、Tailscale/DERP、OpenVPN、OpenConnect、IKEv2、SSTP、USBIP、DHCP DNS transport、ACME/CCM/OCM、Cloudflared 等**，依赖这些能力的旧配置会被明确拒绝。各目标精确标签、Android 真实 AAR 锁、验收与施工困难见[发布交接](docs/releases/RELEASE-0.1.75-HANDOFF.md)和[施工回溯](docs/releases/RELEASE-0.1.75-RETROSPECTIVE.md)。
+[0.1.75 Lite](KNOWLEDGE/releases/v0.1.75.md) 是**永久保留的精简构建版**：不删除协议源码、不修改内核业务逻辑、不升级依赖；CLI、Windows、macOS、Apple 移动端与 Android 两个 ABI 都按明确白名单构建，发布后不恢复 Full，也不维护并行双档。本版保留 Hysteria/Hysteria2/TUIC、VLESS/Reality、XHTTP、Shadowsocks/SS2022、AnyTLS、MASQUE、Mieru、TUN/FakeIP、Naive、TrustTunnel uTLS/H2/H3 等；**默认构建不含 WireGuard/AWG、Tailscale/DERP、OpenVPN、OpenConnect、IKEv2、SSTP、USBIP、DHCP DNS transport、ACME/CCM/OCM、Cloudflared 等**，依赖这些能力的旧配置会被明确拒绝。同类正式附件总大小从上一版 476.85 MB 降至 384.95 MB（−19.3%）。各目标精确标签、实际包体与相应验收见[Lite 构建能力](KNOWLEDGE/modules/lite-build-profile-0175.md)、[发布交接](docs/releases/RELEASE-0.1.75-HANDOFF.md)和[施工回溯](docs/releases/RELEASE-0.1.75-RETROSPECTIVE.md)。
 
 [0.1.74](KNOWLEDGE/releases/v0.1.74.md) 是 iOS 内存保护修复版：移除跨启动持久恢复锁和手动恢复入口，普通连接、自动重连及系统入口不再被旧记录拦截；保留 33/38/42/47 MiB 当前会话保护，并收紧新启动与旧 stop/cancel 清理的会话隔离。详见[会话级保护与清理](KNOWLEDGE/modules/ios-memory-fuse-session-0174.md)。
 
@@ -865,7 +870,7 @@ Mieru 入站 `tcp_idle_timeout` 默认关闭，开启时至少 `1m`。
 {"domain_resolver":"bootstrap","inner_domain_resolver":"inner-dns","version":3,"disable_version_fallback":false}
 ```
 
-AWG 参数直接放在 WireGuard 端点，握手参数应与对端一致。
+旧版或对应源码构建中的 AWG 参数直接放在 WireGuard 端点，握手参数应与对端一致；当前正式 Lite 构建不接受这部分配置。
 
 ```json
 {"jc":4,"jmin":40,"jmax":80}
@@ -878,7 +883,9 @@ AWG 参数直接放在 WireGuard 端点，握手参数应与对端一致。
 </details>
 
 <details>
-<summary><strong>VPN 用户与认证路由</strong> · 为 IKEv2、OpenVPN 和 MASQUE 划分地址池</summary>
+<summary><strong>VPN 用户与认证路由</strong> · MASQUE 地址池与历史 VPN 配置</summary>
+
+当前 Lite 支持 MASQUE，IKEv2/OpenVPN 配置仅保留作历史参考。
 
 服务端的 `users[].address` 必须是所属地址池内的网络前缀。同一用户名不能配置冲突的范围。以下假设服务端地址池包含 `10.8.0.0/16`。
 
@@ -1207,7 +1214,7 @@ Apple 客户端声明实际可用的进程查询与邻居解析能力，普通�
 
 ### 降低常驻占用，保留正在使用的资源
 
-- **移动端缓冲档位。** 启用低内存构建后，通用缓冲与 UDP 缓冲的基准尺寸分别从 32 KiB、16 KiB 降到 16 KiB、8 KiB。具体协议仍须为帧头、填充和最大包长留足空间。Go TUN 的空闲读任务等数据到达再申请缓冲。[缓冲区档位](KNOWLEDGE/modules/mtu-and-geometry.md) · [TUN 按需分配](KNOWLEDGE/releases/v0.1.60.md)
+- **移动端缓冲档位。** 启用低内存构建后，通用缓冲与 UDP 缓冲的基准尺寸分别从 32 KiB、16 KiB 降到 16 KiB、8 KiB。具体协议仍须为帧头、填充和最大包长留足空间。Go TUN 的空闲读任务等数据到达再申请缓冲。[缓冲区档位](KNOWLEDGE/modules/mtu-and-geometry.md) · [低内存开关 A/B 实测](KNOWLEDGE/reports/low-memory-ab-20270102/README.md) · [TUN 按需分配](KNOWLEDGE/releases/v0.1.60.md)
 - **限制未读数据。** 对启用了接收预算的 Mieru 独占流，应用读取较慢时可以暂停继续积压。多个会话共享底层连接时，不能因为一条慢流堵住整个读取循环。iOS Network Extension 还有单独的 QUIC 接收窗口策略，macOS 扩展保留桌面策略。[接收预算与平台边界](KNOWLEDGE/modules/receive-budget-and-memory-gate.md)
 - **Android 压力通知。** 收到 `RUNNING_CRITICAL` 时默认渐进回收，未获断连授权时保留现有连接。配置 `oom-killer` 前请确认客户端是否已自动注入该服务。[平台压力反馈](KNOWLEDGE/releases/v0.1.60.md) · [内存管理配置](docs/FORK-CONFIGURATION.md#内存管理服务)
 
