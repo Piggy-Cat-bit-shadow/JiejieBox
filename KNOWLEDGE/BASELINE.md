@@ -1,5 +1,22 @@
 # 基线（Baseline）
 
+## v0.1.75 Lite 正式发布身份（2027-01-02，永久保留精简档位）
+
+`v0.1.75` 正式公开于 2027-01-02T08:57:08Z，Release ID `507418397`，标题 `v0.1.75 Lite`；annotated tag 对象 `9c4ffb2ba030b18a07e9e0585188ed908cf3b1b6` → `7429a6d373001d038a947d876d5542e4b0181757`（tree `006af6aa20a1f1878108ddd7030f2172a004a424`）。正式 source-lock blob `1e9d378301937c965944195da97f6cf292b4ef3c`；相比 v0.1.74 仅 Android 客户端前进，20条 Go pin/官方 sing-ffi/Apple/Desktop/Cronet native 未变。用户明确决定永久保留精简档位，不恢复 Full、不维护双档。完整锁以本版 tag 树为准。[版本页](releases/v0.1.75.md) · [发布事实](modules/ci-release.md) · [交接](../docs/releases/RELEASE-0.1.75-HANDOFF.md) · [施工回溯](../docs/releases/RELEASE-0.1.75-RETROSPECTIVE.md)。下方为历史发布身份。
+
+### 本版正式消费锁
+
+| 模块 / 客户端 | 发布 pin |
+|---|---|
+| 20 条 Go 模块 pin | **与 v0.1.74 逐项相同**；权威值见正式 tag 树的 `release/source-lock.json`，本版未升级 `go.mod`/`go.sum` |
+| `clients/apple` | `7b72a33b19604590d8830813a5e4e63489a19c81`（不变） |
+| `clients/android` | `5a2c5354857e8ccd835426d7949b7a314c05e51b`（由 `8d7c4a436c8c44b83ecd64ba7e281024c5728a61` 前进，0.1.75/763 锁） |
+| `clients/desktop` | `642111f7222a120150d42c51417661c2f4927ff8`（不变） |
+| `clients/desktop/dashboard` | `a342eae3f28571ff39c9397724b21e55114fcaa9`（不变） |
+
+`v0.1.75 Lite` 是用户最终决定**永久保留**的精简档位：不删除协议源码、不改业务逻辑、不修改依赖版本、不恢复 Full、不做双档。
+CLI/mobile/FFI 保留的白名单、被移除能力、最终 exact-SHA 门禁、Android 真实双 ABI 锁、Windows Lite 内存预算及全部施工困难见[施工回溯](../docs/releases/RELEASE-0.1.75-RETROSPECTIVE.md)。29 个 Cronet 原生模块不变，按正式锁的 `cronet_native.module_shas` 读取。
+
 ## v0.1.74 正式发布身份（2027-01-01）
 
 `v0.1.74` 正式公开于 2027-01-01T17:37:33Z，Release ID `506724973`，tag 对象 `aece5e2f9ede03cedadfe4cbcdc4a3329c565fae` → `3e0868e38c0d7d15572c78b4eb159a7083b5929e`（tree `c9288055adb9db90028add0168830f8657b7dfc1`）。正式锁 blob `ca0c0a7caea1fed201a55c922b6fa99ee54370f5`；与 v0.1.73 相比 Apple → `7b72a33b19604590d8830813a5e4e63489a19c81`、Android → `8d7c4a436c8c44b83ecd64ba7e281024c5728a61`，20 条锁定 Go pin、官方 sing-ffi beta.8与 Desktop/Dashboard/Cronet native 未变。完整锁以本版 tag 树为准。[版本页](releases/v0.1.74.md) · [发布事实](modules/ci-release.md) · [交接](../docs/releases/RELEASE-0.1.74-HANDOFF.md)。下方为历史发布身份。

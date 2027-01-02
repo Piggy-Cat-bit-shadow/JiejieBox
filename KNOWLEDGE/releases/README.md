@@ -112,6 +112,7 @@ NOT-A-RELEASE 不是本仓发布（例如继承来的上游 tag）
 | `0.1.72` | `v0.1.72` | `11d6651551bc` | 2027-01-01T04:51:24Z | `0.1.71` | `ci-release.md` §v0.1.72 | [v0.1.72.md](v0.1.72.md) `FILLED` |
 | `0.1.73` | `v0.1.73` | `4b06e6f173bc` | 2027-01-01T14:13:47Z | `0.1.72` | `ci-release.md` §v0.1.73 | [v0.1.73.md](v0.1.73.md) `FILLED` |
 | `0.1.74` | `v0.1.74` | `3e0868e38c0d` | 2027-01-01T17:37:33Z | `0.1.73` | `ci-release.md` §v0.1.74 | [v0.1.74.md](v0.1.74.md) `FILLED` |
+| `0.1.75` | `v0.1.75` | `7429a6d37300` | 2027-01-02T08:57:08Z | `0.1.74` | `ci-release.md` §v0.1.75 | [v0.1.75.md](v0.1.75.md) `FILLED` |
 
 生成方式（可复跑）：`gh api --paginate "repos/Piggy-Cat-bit-shadow/JiejieBox/releases?per_page=100"` 取公开发布，
 `git tag --list 'v0.1*'` 取本地 tag，`git rev-parse '<tag>^{}'` 取剥离提交，`git ls-remote --tags origin`
@@ -163,7 +164,7 @@ NOT-A-RELEASE 不是本仓发布（例如继承来的上游 tag）
 | 首个正式发布 | **`v0.1`**（Release 标题 `v0.1.0`，tag 名是 `v0.1`），发布于 `2026-09-30T09:05:24Z`，tag 对象 `acad4fb3cbf2` → 提交 `62d8b7a7d2a022091c516d649bbec5f878341b13`（`release: v0.1`） | `gh api repos/.../releases`；`git cat-file -t v0.1` = `tag`；`git rev-parse 'v0.1^{}'` |
 | 首版的上游对应线 | 与 `upstream/testing` 的最近共同祖先是 `4537a1ac0`（2026-09-25）；首版可达历史中有 839 个提交不在任何 `upstream` ref 的可达历史内——这只说明「含大量上游不可达提交」，**不能**据此判断作者归属（见 `BASELINE.md` §provenance） | `git merge-base 'v0.1^{}' upstream/testing`；`git rev-list --count 'v0.1^{}' --not --remotes=upstream` |
 | 早于首版能查到什么 | 只有继承来的上游 tag `v0.1.0`（2022-08-12，作者 `世界`，**不是产品线祖先**）。本仓没有早于 `v0.1` 的发布对象 | 见 §3 表第一行 |
-| 末版（截至 2027-01-01） | `v0.1.74` → `3e0868e38c0d7d15572c78b4eb159a7083b5929e`，`2027-01-01T17:37:33Z` | 同索引表末行，下游状态见[发布事实](../modules/ci-release.md) |
+| 末版（截至 2027-01-02） | `v0.1.75` → `7429a6d373001d038a947d876d5542e4b0181757`，2027-01-02T08:57:08Z | 同索引表末行，下游状态见[发布事实](../modules/ci-release.md) |
 | 可以回查多早的代码差异 | 从 `v0.1` 起，每一对相邻正式发布都能算 `git diff`；但**证据强度随版本递减**：`0.1.47` 起有 §43.3 发布事实块，`0.1.40` 起有 `docs/releases/*-HANDOFF.md`，更早的版本只有 tag 与公告 | `git ls-files docs/releases/`；`git grep -n '^## v0\.1\.' -- KNOWLEDGE/modules/ci-release.md` |
 
 ---
@@ -177,7 +178,7 @@ NOT-A-RELEASE 不是本仓发布（例如继承来的上游 tag）
 | `GAP` | 5 个号：`0.1.1`、`0.1.2`、`0.1.29`、`0.1.38`、`0.1.41` |
 | `NOT-A-RELEASE` | `v0.1.0`（上游 tag） |
 
-截至 `v0.1.74`，本表 **63 个正式发布全部有版本页**（61 FILLED、2 PARTIAL）。发布交接按 [docs/releases](../../docs/releases/) 中实际文件核对；独立交接现有33份，早期30版只保留[缺口审计](../../docs/releases/HANDOFF-GAP-AUDIT.md)与正式版本页。
+截至 `v0.1.75`，本表 **64 个正式发布全部有版本页**（62 FILLED、2 PARTIAL）。发布交接按 [docs/releases](../../docs/releases/) 中实际文件核对；独立交接现有34份，早期30版只保留[缺口审计](../../docs/releases/HANDOFF-GAP-AUDIT.md)与正式版本页。
 
 回填顺序、方法与验收条件见 [`REFRESH.md`](../REFRESH.md) §28A 与 [`TEMPLATE.md`](TEMPLATE.md)。
 
@@ -310,6 +311,7 @@ NOT-A-RELEASE 不是本仓发布（例如继承来的上游 tag）
 | [0.1.72](v0.1.72.md) | 按实际平台能力选择进程查询、同步 FFI 临时对象及时释放、MASQUE 服务端 Go 栈 UDP 队列独立扩容。 |
 | [0.1.73](v0.1.73.md) | iOS 四级水位与 47 MiB 硬熔断、独立 100ms 检查；Apple 默认关闭堆采样，持久恢复授权存在普通启动阻断缺陷；Android 双 ABI 与版本绑定。 |
 | [0.1.74](v0.1.74.md) | iOS 内存保护 hotfix：移除跨启动持久恢复锁与设置入口，保留当前会话 47 MiB 硬熔断，修正新旧会话 stop/cancel 隔离；Android 双 ABI 锁、Satelite 与 TestFlight 同步正式发布。 |
+| [0.1.75](v0.1.75.md) | 永久保留的 Lite 精简档位：裁剪 CLI/移动端标签与能力契约，不删除协议源码、不改业务逻辑/go.mod；真实 Android 0.1.75/763 双 ABI 锁、Lite 内存参考预算、最终精确 SHA 发布与施工回溯。 |
 
 共 **55** 个版本有这条记录。
 <!-- silent-index:end -->

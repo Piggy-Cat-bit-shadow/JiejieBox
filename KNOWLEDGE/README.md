@@ -5,11 +5,15 @@
 
 | 身份 | 当前值 | 说明 |
 | --- | --- | --- |
-| **公开版**（public release） | `v0.1.74`（2027-01-01） | 2027-01-01T17:37:33Z 公开，11 项附件。[版本页](releases/v0.1.74.md) · [发布事实与下游状态](modules/ci-release.md) |
-| **当前验收目标（快照）** | `v0.1.74` · `3e0868e38c0d7d15572c78b4eb159a7083b5929e` | [版本页](releases/v0.1.74.md) · [发布事实](modules/ci-release.md) · [基线](BASELINE.md) |
-| **知识分支的校准快照（不是最新发布）** | 本知识分支的模块级校准基于公开 `v0.1.66` 树 **`1d02244078`**；Apple `aaa52c0f6103…`、Android `3bf73ae12466…`、Desktop `15ba7327a661…`、nested dashboard `1822cfc4f591…`、Cronet root/all `86ab484d435f`、sing-quic `e70ba9003b00` | 这一档是历史固定树，不是最新发布或未来 `testing` tip；v0.1.71–v0.1.74 的发布及跨仓记录已补，未据此重做全部模块级校准。逐条 pin 与当前消费以 [BASELINE](BASELINE.md) / `release/source-lock.json` 为准。 |
+| **公开版**（public release） | `v0.1.75 Lite`（2027-01-02） | 2027-01-02T08:57:08Z 公开，Release ID `507418397`，标题 `v0.1.75 Lite`，11 项附件共 384,946,646 B。[版本页](releases/v0.1.75.md) · [发布事实与下游状态](modules/ci-release.md) |
+| **当前验收目标（快照）** | `v0.1.75` · `7429a6d373001d038a947d876d5542e4b0181757` | [版本页](releases/v0.1.75.md) · [发布事实](modules/ci-release.md) · [基线](BASELINE.md) |
+| **知识分支的校准快照（不是最新发布）** | 本知识分支的模块级校准基于公开 `v0.1.66` 树 **`1d02244078`**；Apple `aaa52c0f6103…`、Android `3bf73ae12466…`、Desktop `15ba7327a661…`、nested dashboard `1822cfc4f591…`、Cronet root/all `86ab484d435f`、sing-quic `e70ba9003b00` | 这一档是历史固定树，不是最新发布或未来 `testing` tip；v0.1.71–v0.1.75 的发布及跨仓记录已补，未据此重做全部模块级校准。逐条 pin 与当前消费以 [BASELINE](BASELINE.md) / `release/source-lock.json` 为准。 |
 | **v0.1.66 核验范围（历史快照）** | 五项内核判据（U10 / F12·F10 / H3-08 / R1-02 / F01）经独立复核通过；Android 双 ABI 装配与消费入口经定向复审通过 | 这是 v0.1.66 的已审核范围，不自动外推到后续版本；范围之外一律按未验处理，见下 |
 | **生产基线**（production baseline：模块校准的历史点） | `0.1.45` 源码目标 `3032ca5199dbd151be0b2cd006fba191b87cc1e8`；`v0.1.47`–`v0.1.59` 的模块级校准（2026-12-02 窗口） | 归档性质，见本节之后的各历史窗口 |
+
+### v0.1.75 Lite 正式发布专题（2027-01-02）
+
+[版本页](releases/v0.1.75.md) · [发布交接](../docs/releases/RELEASE-0.1.75-HANDOFF.md) · [施工回溯](../docs/releases/RELEASE-0.1.75-RETROSPECTIVE.md) · [发布事实与下游状态](modules/ci-release.md)。用户最终决定永久保留精简档位：不改业务逻辑/go.mod、不删除协议源码，CLI与移动端按明确白名单构建，不恢复 Full、不做双档。WireGuard/AWG、Tailscale/DERP、OpenVPN/OpenConnect、IKEv2、SSTP 等不在默认 Lite 构建中；Android 使用真实0.1.75/763双ABI锁，Windows 使用干净重捕获的 Lite 内存参考预算。知识刷新只覆盖本版发布范围，不把 CI/配置 smoke 当真实设备验收。
 
 ### v0.1.74 正式发布专题（2027-01-01）
 
@@ -158,7 +162,7 @@ git grep -n -E '^## v0\.1\.(4[7-9]|5[0-9]) 发布事实' -- KNOWLEDGE/
 | 仓库 | `Piggy-Cat-bit-shadow/JiejieBox` |
 | 产品分支 | `testing` |
 | **广泛生产基线** | `0067b03e377fbfbe5ecc7ae01d0deaf9e1e10f28` —— 2026-10-31 完整校准的旧快照 |
-| **当前验收目标（快照）** | `v0.1.74` · `3e0868e38c0d7d15572c78b4eb159a7083b5929e` | [版本页](releases/v0.1.74.md) · [发布事实](modules/ci-release.md) · [基线](BASELINE.md) |
+| **当前验收目标（快照）** | `v0.1.75` · `7429a6d373001d038a947d876d5542e4b0181757` | [版本页](releases/v0.1.75.md) · [发布事实](modules/ci-release.md) · [基线](BASELINE.md) |
 | **v0.1.44 历史专题** | `3b6ec64f7145a2add99656d47caaa4f22a1cc478`；范围与证据见 [2026-11-08 专题刷新](CALIBRATION-2026-11-08.md) |
 | 广泛基线对应发布版 | **`v0.1.34`**，仅表示旧完整校准点；较新的正式发布记录见 [BASELINE.md](BASELINE.md) |
 | **历史上游锚点** | `e4b7e692f4545890bfc9d43960328e1449fa803b` —— 供 v0.1.9 时期的对比使用，而非当前的上游合并基（merge-base） |

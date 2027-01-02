@@ -1,5 +1,23 @@
 > **当前操作入口（2026-12-24）**：先用 [Release 构建指引](../../docs/RELEASE-WINDOWS.md) §1–§5 执行；两个 TestFlight 来源见 [GitHub TF 指引](../../docs/TESTFLIGHT-GITHUB.md)，正式来源的本机回退见 [TF 构建指引](../../docs/TESTFLIGHT-MAC.md)。本页的旧章节是历史证据，不能把其中当时的 job 名、手工顺序或失败状态当作今天流程。
 
+## v0.1.75 Lite 发布事实（2027-01-02）
+
+| 项 | 核对结果 |
+|---|---|
+| 最终决定 | 用户明确授权 **v0.1.75 Lite 永久保留**：精简标签是正式档位，不恢复 Full、不维护双档；版本 `v0.1.74` 已占用，经授权升为 `v0.1.75`，旧 Tag/Release 未动。范围是内核及其 release 自带客户端资产；未触发独立 Satelite 仓或 TestFlight。 |
+| 正式发布 | [v0.1.75 Lite](https://github.com/Piggy-Cat-bit-shadow/JiejieBox/releases/tag/v0.1.75)，Release ID `507418397`，`publishedAt=2027-01-02T08:57:08Z`，`name=v0.1.75 Lite`、`isDraft=false`、`isPrerelease=false`。annotated tag `v0.1.75` 对象 `9c4ffb2ba030b18a07e9e0585188ed908cf3b1b6` → **`7429a6d373001d038a947d876d5542e4b0181757`**，tree `006af6aa20a1f1878108ddd7030f2172a004a424`。 |
+| 审批与候选 | 最终候选 `7429a6d373001d038a947d876d5542e4b0181757`，source-lock blob `1e9d378301937c965944195da97f6cf292b4ef3c`；`release-approval/v0.1.75` tag 对象 `533d67887ac8e5535afbaa2962b8e445361d2833`，run `53271806672` attempt1 success、verdict pass、reviewer `Piggy-Cat-bit-shadow`、`approved_at=2027-01-02T08:24:10Z`。依据本会话用户对永久 v0.1.75 Lite 正式发布的明确授权；未绕过受保护 environment。 |
+| exact-SHA 门禁 | Verify `53268924964`、Release contract `53268969908`、Windows daemon tests `53269011043`、macOS native UoT `53268962286` 均 attempt1 success；pinned prepare `53271636130`：ready/problems空/strict coverage passed。Verify race最终通过（旧候选的移除协议测试夹具问题见回溯）。 |
+| 内核生产 | `kernel-release` **`53271918210` attempt1 success**：freeze `2027-01-02T08:24:45Z–08:25:23Z`、stage `08:51:00Z–08:56:00Z`、publish `08:56:03Z–08:57:12Z`；正式公开时间 `08:57:08Z`。 |
+| 正式附件 | 11项共 **384,946,646 B**：SFA双ABI签名APK（arm64 `0b6e35ef…620b` 34,502,852 B；x86_64 `affb6324…b376` 36,238,515 B）、Windows x64安装器 `5d077954…fce3` 120,468,528 B、Apple unsigned自签兼容IPA `af14a846…48f9`、Apple Libbox `e9d3500e…190d`、Android ARM64/Linux/macOS/Windows四个内核tar.gz、version metadata、`SHA256SUMS`。公开API digest与实际下载11/11大小/SHA256一致；`SHA256SUMS`10/10载荷行也一致。逐项见[交接](../../docs/releases/RELEASE-0.1.75-HANDOFF.md)。发布正文UTF-8 1,972B、SHA256 `a8d3333b23411429408fb0a1d75a022b1eeff4a67c155f50ed03279150b52250`，与候选树`release-notes.py --version 0.1.75`输出逐字相同。 |
+| 代码与依赖身份 | source-lock：release_version0.1.75，20条Go pin、Apple/Desktop/Dashboard/Cronet/sing-ffi未变，仅 Android客户端→`5a2c5354857e8ccd835426d7949b7a314c05e51b`。root范围13提交/51文件 +942/−435；Android2提交/2文件 +12/−12；Apple0。业务逻辑、go.mod/go.sum未改；改的是永久标签/FFI/构建能力契约、真实预算/绑定、测试夹具与文档。 |
+| Android 真实 AAR | producer内核 `1266fc11b195ef646400157755b7cb5eca199f3c`：ARM64 run `53258470196`、x86_64 run `53258533054` 均attempt1 success；四AAR/版本0.1.75，锁SHA256 `7e6656039ecd0a2f8ea3a2d0839a8bc96cb7df2a892a6244af0f9742ffb2d75e`。客户端ef6(0.1.75/763)→锁提交5a2；根绑定d1ff；真实selector proof run53261612736，最终树bound/proof valid/problems0。 |
+| Windows 内存预算 | 旧Full标签预算被Lite正确拒绝；在干净 `605877f08d…` detached工作树以Go1.27.5+实际Windows Lite/purego捕获3重复×6规格参考，参考账本SHA256 `f282551c…333f0a`、manifest `db40b2dd…a4f8`，预算提交`01bafefd37…`。最终Windows run：17 pass/0 fail/0 skipped、234 records、candidate7429 dirty=false、baseline605 dirty=false。 |
+| 能力/验收 | CLI/mobile标签白名单永久保留；Lite Linux本地构建53,182,624 B SHA256 `238a815848c021e0b2eb0e47fdf2758665e678cdb49e3f9be599af7ad051551b`（非发布附件）；适配能力smoke68/0、真实依赖图822包、真实AAR双ABI、原生Mac m2/m3成功。本地WSL缺`/proc/net/tls_stat`的kTLS子测试记环境阻塞；真机/长期网络/耗电未验。 |
+| 未运行面 | 独立 `satelite-one` APK发布 **NOT EXECUTED**；iOS/macOS TestFlight **NOT EXECUTED**（无durable receipt/ASC结论）。kernel-release的SFA APK属于内核Release附件，不是Satelite仓库产物。完整困难与处理见[回溯](../../docs/releases/RELEASE-0.1.75-RETROSPECTIVE.md)。 |
+
+[版本页](../releases/v0.1.75.md) · [发布交接](../../docs/releases/RELEASE-0.1.75-HANDOFF.md) · [施工回溯](../../docs/releases/RELEASE-0.1.75-RETROSPECTIVE.md) · [公开更新日志](../../CHANGELOG.md)
+
 ## v0.1.74 发布事实（2027-01-01）
 
 | 项 | 核对结果 |
