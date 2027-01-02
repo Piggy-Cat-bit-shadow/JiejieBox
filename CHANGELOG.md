@@ -8,23 +8,26 @@
 
 本次更新涉及 **2 个仓库，共 15 个新增提交**。主仓 13 个，Android 客户端 2 个。Apple、Desktop、Dashboard、20 条 Go 依赖 pin 和 29 个 Cronet 原生模块均未变，独立 Satelite 未安排发布。
 
-### Lite 成为正式构建档位
+### 构建档位变化
 
-- 将此前积累的多种可选协议按实际需求收敛为精简编译白名单，减少各平台产物携带的代码和依赖。Linux、macOS、Windows、Android 和 Apple Libbox 均采用此档位，并保留各自必要的系统能力。此后以精简档位作为正式默认构建配置，无需发布后再恢复 Full。
-- 核心业务实现与依赖版本继续沿用 0.1.74。DNS、双栈拨号、FakeIP、TUN、分流、链式代理、策略组、规则集、订阅更新、会话复用、资源治理及 iOS 47 MiB 会话级内存保护继续工作。保留源码中的历史协议实现，裁剪针对默认编译能力。
-- 统一 CLI 标签文件、移动端公共标签、sing-ffi 的 `ffi.json`、Android/Apple 构建和产物 provenance。平台差异由各自构建入口组合，避免某个客户端或 ABI 因历史标签残留而携带不一致的协议能力。
+**自 0.1.75 起，Lite 是后续唯一正式默认构建配置。** 本版采用精简编译白名单，保留协议源码、现有依赖版本和内核运行机制。各平台的实际能力变化如下。
 
-### 当前协议与平台差异
+以下以各平台 0.1.74 的实际构建为基线。**共同项适用于表中所有目标**，每个平台另列自身的增量与保留差异。
 
-- 保留 VLESS（REALITY、Vision、XHTTP）、VMess、Trojan、Shadowsocks/2022、AnyTLS、Mieru、Hysteria/Hysteria2、TUIC、MASQUE/CONNECT-IP、Snell、ShadowTLS、HTTP/SOCKS、SSH 等现有代理能力，以及 TrustTunnel 的 H2/H3、uTLS、Clash API。Native Naive 入站继续保留，Cronet 出站按平台提供。
-- CLI 共用 QUIC、uTLS、Clash API、XHTTP、TrustTunnel、badlinkname、http2legacy 七项标签，macOS 额外启用 Naive 出站，Windows 再追加 purego。Linux CLI 不含 Cronet 出站，Windows Boxdd 在既有入口额外追加 linkname、外部 WinDivert 和 USB/IP 驱动接线标签，保留 WinDivert 等平台集成；USB/IP 协议本身仍从默认档位排除。
-- Apple/Android Libbox 共用十项标签（含 Naive、FFI 所需 linkname 配置和 grpcnotrace）。Android Main 为 11 项、Legacy 去掉 Naive 后为 10 项；iOS/tvOS 与其模拟器均为公共集加低内存标签，macOS Libbox 保持标准内存档。原有 `http2legacy` 路径继续用于经验证的 HTTP/2 实现。
+| 构建目标 | 本次移除 | 继续保留 |
+| --- | --- | --- |
+| **所有平台共同项** | WireGuard / AWG、Tailscale / Tailcat / DERP、OpenVPN、OpenConnect、IKEv2、SSTP、USB/IP、DHCP DNS transport | VLESS / REALITY / Vision / XHTTP、VMess、Trojan、Shadowsocks / 2022、AnyTLS、Mieru、Hysteria / Hysteria2、TUIC、TrustTunnel H2/H3、MASQUE、Native Naive 入站、Snell、ShadowTLS、HTTP / SOCKS、SSH、Tor；QUIC、uTLS、Clash API、DNS / FakeIP、TUN、分流、订阅、连接与内存治理 |
+| Linux / 其他 CLI | 共同移除项 + **ACME、CCM、OCM、Cloudflare Tunnel** | 共同保留项；标准内存档 |
+| macOS CLI | 共同移除项 + **ACME、CCM、OCM、Cloudflare Tunnel** | 共同保留项 + **Native Naive 出站**；标准内存档 |
+| Windows CLI / Boxdd | 共同移除项 + **ACME、CCM、OCM、Cloudflare Tunnel** | 共同保留项 + **Native Naive 出站**；标准内存档，Boxdd 保留 WinDivert 等平台接入 |
+| Android Main | 共同移除项 | 共同保留项 + **Native Naive 出站**；低内存档 |
+| Android Legacy | 共同移除项 | 共同保留项；低内存档 |
+| iOS / tvOS Libbox | 共同移除项 | 共同保留项 + **Native Naive 出站**；低内存档 |
+| macOS Libbox | 共同移除项 | 共同保留项 + **Native Naive 出站**；标准内存档 |
 
-### 升级兼容性
+ACME、CCM、OCM 和 Cloudflare Tunnel 此次从 CLI 档位裁剪，Android 与 Apple Libbox 的上一版公共档位原本未启用这些编译能力。移动端也随 Tailscale 一并移除了其专用裁剪标签。Linux / 其他 CLI 和 Android Legacy 在两版中均不含 Naive 出站，独立 Satelite 以实际发布版本为准。
 
-- 默认构建移除 **WireGuard、AmneziaWG、Tailscale/Tailcat/DERP、OpenVPN、OpenConnect、IKEv2、SSTP、USB/IP、DHCP DNS transport、ACME、CCM、OCM、Cloudflare Tunnel**，同时去掉 11 个随 Tailscale 启用的裁剪标签，继续排除 gVisor。
-- 依赖上述能力的配置升级后会在初始化阶段明确报出 `not included in this build`，不会静默转换成另一种协议。保留协议的配置字段和正常行为保持原来语义。升级前请核对端点、入站、DNS、证书提供者和服务配置，包含被移除类型的配置需调整后才能启动。
-- 包图中某个包仍被其他功能传递引用，不意味着对应协议已注册。能力测试同时检查保留功能的实际配置构造、移除功能的拒绝结果与依赖图，避免仅凭编译成功或模块存在判断可用性。精确目标标签见[构建档位](https://github.com/Piggy-Cat-bit-shadow/JiejieBox/blob/testing/docs/BUILD-PROFILES.md)。
+依赖已移除能力的旧配置会在初始化阶段提示 `not included in this build`，升级前请核对端点、入站、DNS、证书提供者和服务配置。保留协议的配置字段和运行行为继续沿用 0.1.74。精确标签与构造验证见[构建档位](https://github.com/Piggy-Cat-bit-shadow/JiejieBox/blob/testing/docs/BUILD-PROFILES.md)。
 
 ### 发布产物体积
 
@@ -54,7 +57,7 @@
 - 重新核对各平台的编译能力、FFI 标签及打包合同。Linux 本地配置 smoke 68/68 通过，其中 14 类移除配置均被拒绝；根包通用端点测试的 WireGuard/OpenConnect 夹具替换为实际保留的 MASQUE 客户端，保留标签冲突、跨类型依赖、所有权和消费者需求的断言，最终 control-channel race 通过。
 - Windows 内存门禁改用同精简目标的真实参考预算，重新捕获 3 次重复 × 6 个规格、234 条记录，并将构建标签、源码和工具链身份一起纳入校验。最终 Windows CI 17 项通过、0 失败、0 跳过。该项验证保证与 Lite 自身参考预算的可比性，未测出旧全量档位到 Lite 的实际内存降幅。
 - Android SFA 更新至 0.1.75/763，ARM64 与 x86_64 的 Main/Legacy 四个 AAR 使用本版真实产物重新绑定并核对来源、摘要及 selector proof。Apple、Desktop 客户端源码仍为上一版 pin，正式内核发布仍包含 SFA 双 ABI APK、Windows 安装器、自签兼容 IPA、Apple Libbox 与四平台内核包。
-- 本次内核正式 Release 已发布，11 项附件均完成下载与 SHA-256 核对。独立 Satelite 发布和 iOS/macOS TestFlight 未执行。CI 与本地宿主测试已有结果，真实设备长期运行、移动端内存和功耗、实际网络兼容仍需设备验证。
+- 本次内核正式 Release 已发布，11 项附件均完成下载与 SHA-256 核对。独立 Satelite 本版未发布。iOS/macOS TestFlight 已于后续签名上传成功（build `202701021827`），App Store Connect 处理与测试组可用性尚未确认。CI 与本地宿主测试已有结果，真实设备长期运行、移动端内存和功耗、实际网络兼容仍需设备验证。
 
 [版本知识页](https://github.com/Piggy-Cat-bit-shadow/JiejieBox/blob/testing/KNOWLEDGE/releases/v0.1.75.md) · [施工回溯](https://github.com/Piggy-Cat-bit-shadow/JiejieBox/blob/testing/docs/releases/RELEASE-0.1.75-RETROSPECTIVE.md) · [Lite 构建档位与验收机制](https://github.com/Piggy-Cat-bit-shadow/JiejieBox/blob/testing/KNOWLEDGE/modules/lite-build-profile-0175.md)
 
