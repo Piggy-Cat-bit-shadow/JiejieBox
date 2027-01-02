@@ -51,8 +51,7 @@ notes_gate="$script_dir/release-notes.py"
 tag="v${VERSION:?}"
 repo="${GITHUB_REPOSITORY:?}"
 version="$VERSION"
-# One-off v0.1.75 Lite release: the GitHub title must identify the reduced
-# feature profile. Restore this override with the Full build configuration.
+# v0.1.75 Lite and its retained reduced profile: the GitHub title identifies Lite.
 release_title="$tag"
 if [ "$version" = "0.1.75" ]; then release_title="$tag Lite"; fi
 # GITHUB_SHA is the dispatch ref's commit (the branch head) in a workflow_dispatch, not the tag's

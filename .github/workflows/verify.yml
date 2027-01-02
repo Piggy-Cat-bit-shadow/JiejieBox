@@ -1137,7 +1137,7 @@ jobs:
           # under both data planes (protocol/masque and transport/v2rayxhttp) and it had tests that
           # no workflow ran: the census named it as a new gap. It is a lock-guarded budget, which is
           # what `-race` is for.
-          # One-off v0.1.75 Lite removes Tailscale/DERP/OpenVPN/OpenConnect from
+          # Retained v0.1.75 Lite profile removes Tailscale/DERP/OpenVPN/OpenConnect from
           # this profile; their feature-gated suites remain available to Full.
           go test -race -count=1 -timeout 30m -tags "$tags" ./common/trafficclass/... ./common/trafficsched/... ./common/dialer/... ./common/uploadbudget/... ./protocol/direct/... ./protocol/mieru/... ./protocol/tun/... ./transport/v2rayxhttp/... ./route/... ./adapter/... ./transport/device/... ./protocol/masque/...
 

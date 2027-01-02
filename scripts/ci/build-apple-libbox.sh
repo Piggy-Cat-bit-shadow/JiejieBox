@@ -145,7 +145,7 @@ for retired_tag in with_wireguard with_awg with_tailscale with_openvpn with_open
       ;;
   esac
 done
-echo "  capability tags: one-off Lite whitelist present (including with_trusttunnel and with_quic)"
+echo "  capability tags: retained Lite whitelist present (including with_trusttunnel and with_quic)"
 
 # The Go runtime overlay is part of the product build, not a hidden experiment: the iOS-family
 # slices must compile it. Asserted against the builder's OWN resolution - the same function the

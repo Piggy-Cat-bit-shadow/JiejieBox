@@ -50,8 +50,8 @@ import (
 // and recorded here rather than hidden by deleting the entries, because a frozen value that stopped
 // being compared would prove nothing. The apple and unknown entries otherwise remain the
 // pre-refactor bytes: macOS must not acquire the geometry.
-// 2027-01-02: v0.1.75 is a one-off Lite build. These frozen values record its
-// intentional tag whitelist; the Full values are restored with the configuration.
+// 2027-01-02: v0.1.75 Lite retains this reduced tag whitelist as the shipped
+// profile. These frozen values include every target's expected Lite tags.
 var frozenResolvedTags = map[string]string{
 	"android-main": "with_quic,with_utls,with_naive_outbound,with_xhttp,with_trusttunnel,with_clash_api," +
 		"badlinkname,tfogo_checklinkname0,grpcnotrace,http2legacy,with_low_memory",

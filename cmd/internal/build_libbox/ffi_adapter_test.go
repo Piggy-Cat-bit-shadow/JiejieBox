@@ -181,7 +181,7 @@ func TestFFIJSONKeepsForkTagContract(t *testing.T) {
 		"with_clash_api", "badlinkname", "tfogo_checklinkname0", "grpcnotrace", "http2legacy",
 	}
 	if !slices.Equal(base, wantBase) {
-		t.Fatalf("build.tags = %v, want the one-off v0.1.75 Lite whitelist %v", base, wantBase)
+		t.Fatalf("build.tags = %v, want the retained v0.1.75 Lite whitelist %v", base, wantBase)
 	}
 	for _, removed := range []string{
 		"with_wireguard", "with_awg", "with_tailscale", "with_openvpn", "with_openconnect",

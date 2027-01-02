@@ -293,7 +293,7 @@ func TestMobileVariantsShipTrustTunnel(t *testing.T) {
 	}
 }
 
-// The one-off v0.1.75 Lite build intentionally removes AWG from every shipped variant.
+// The retained v0.1.75 Lite profile intentionally excludes AWG from every shipped variant.
 func TestMobileVariantsDoNotShipAWG(t *testing.T) {
 	for _, variant := range []string{"android-main", "android-legacy", "apple"} {
 		t.Run(variant, func(t *testing.T) {
@@ -304,7 +304,7 @@ func TestMobileVariantsDoNotShipAWG(t *testing.T) {
 	}
 }
 
-// The one-off v0.1.75 Lite build intentionally removes IKEv2 from every shipped variant.
+// The retained v0.1.75 Lite profile intentionally excludes IKEv2 from every shipped variant.
 func TestShippedVariantsDoNotCarryIKEv2(t *testing.T) {
 	for _, variant := range []string{"android-main", "android-legacy", "apple"} {
 		t.Run(variant, func(t *testing.T) {
@@ -315,7 +315,7 @@ func TestShippedVariantsDoNotCarryIKEv2(t *testing.T) {
 	}
 }
 
-// The one-off v0.1.75 Lite CLI profiles must not reintroduce any removed feature tag.
+// The retained v0.1.75 Lite CLI profiles must not reintroduce any removed feature tag.
 func TestProfileTagFilesExcludeRemovedLiteTags(t *testing.T) {
 	root := repoRoot(t)
 	removed := []string{
@@ -342,7 +342,7 @@ func TestProfileTagFilesExcludeRemovedLiteTags(t *testing.T) {
 	}
 }
 
-// The one-off v0.1.75 Lite build intentionally removes SSTP from every shipped variant.
+// The retained v0.1.75 Lite profile intentionally excludes SSTP from every shipped variant.
 func TestShippedVariantsDoNotCarrySSTP(t *testing.T) {
 	for _, variant := range []string{"android-main", "android-legacy", "apple"} {
 		t.Run(variant, func(t *testing.T) {

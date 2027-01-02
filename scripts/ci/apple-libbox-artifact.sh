@@ -56,8 +56,7 @@ fail() {
   exit 1
 }
 
-# One-off v0.1.75 Lite build policy. This is intentionally temporary and is
-# restored with the Full configuration after the release.
+# Retained v0.1.75 Lite build policy. These are the shipped Apple profile tags.
 required_apple_lite_tags=(with_quic with_utls with_naive_outbound with_xhttp with_trusttunnel with_clash_api badlinkname tfogo_checklinkname0 grpcnotrace http2legacy)
 retired_apple_lite_tags=(with_wireguard with_awg with_tailscale with_openvpn with_openconnect with_ikev2 with_sstp with_usbip with_dhcp with_acme with_ccm with_ocm with_cloudflared ts_omit_logtail ts_omit_ssh ts_omit_drive ts_omit_taildrop ts_omit_webclient ts_omit_doctor ts_omit_capture ts_omit_kube ts_omit_aws ts_omit_synology ts_omit_bird)
 

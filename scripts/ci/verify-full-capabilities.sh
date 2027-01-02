@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# One-off v0.1.75 Lite representative runtime capability smoke for a built binary.
+# v0.1.75 Lite retained-profile representative runtime capability smoke for a built binary.
 #
 # Usage: verify-full-capabilities.sh <binary> [config-dir]
 #

@@ -526,7 +526,7 @@ jobs:
           echo "PASS: the Clash API started and shut down cleanly"
 
       - name: full capability verification (compile-time package graph)
-        # One-off v0.1.75 Lite: retained capabilities must be PRESENT and the
+        # Retained v0.1.75 Lite profile: retained capabilities must be PRESENT and the
         # deliberately removed Tailscale/ACME providers must stay absent.
         #
         # `go list -deps` answers "is this package in the program" using the
