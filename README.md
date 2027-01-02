@@ -22,6 +22,35 @@ JiejieBox 是基于 [sing-box](https://github.com/SagerNet/sing-box) 开发的�
 | Linux amd64 | [服务端命令行包](https://github.com/Piggy-Cat-bit-shadow/JiejieBox/releases/latest) · [部署指南](docs/JIEJIE-SERVER.md) |
 | 开发集成 | [Android arm64 内核包与 Apple Libbox](https://github.com/Piggy-Cat-bit-shadow/JiejieBox/releases/latest) · [构建档位](docs/BUILD-PROFILES.md) |
 
+### 构建档位
+
+> **从 0.1.75 起，Lite 精简档位成为后续唯一正式默认构建配置。** 保留协议源码、现有依赖和内核运行机制，以编译标签裁剪默认产物的能力。升级前请核对下面的变更。
+
+| 构建目标 | 0.1.74 完整档位 | 0.1.75 起 Lite 档位 | Naive 出站 | 低内存档 |
+| --- | ---: | ---: | --- | --- |
+| Linux / 其他 CLI | 20 个标签 | **7 个标签** | — | 标准 |
+| macOS CLI | 21 个标签 | **8 个标签** | 支持 | 标准 |
+| Windows CLI | 22 个标签 | **9 个标签** | 支持 | 标准 |
+| Android Main | 31 个标签 | **11 个标签** | 支持 | 启用 |
+| Android Legacy | 30 个标签 | **10 个标签** | — | 启用 |
+| iOS / tvOS Libbox | 31 个标签 | **11 个标签** | 支持 | 启用 |
+| macOS Libbox | 30 个标签 | **10 个标签** | 支持 | 标准 |
+
+Windows Boxdd 在 CLI 档位基础上保留专用 WinDivert 等平台接入标签。表中为正式构建标签数量，Naive 入站继续保留，独立发布的 Satelite 能力以其实际发布版本为准。
+
+| 功能 | 0.1.75 Lite |
+| --- | --- |
+| 常用代理与传输 | **保留** VLESS / REALITY / Vision / XHTTP、VMess、Trojan、Shadowsocks / 2022、AnyTLS、Mieru、Hysteria / Hysteria2、TUIC、TrustTunnel H2/H3、Native Naive、MASQUE 等 |
+| 核心网络与治理 | **保留** 双栈拨号、TUN、DNS、FakeIP、分流、链式代理、订阅、策略组、Clash API、连接与内存管理 |
+| VPN 与组网 | **移出默认构建** WireGuard / AWG、Tailscale / Tailcat / DERP、OpenVPN、OpenConnect、IKEv2、SSTP |
+| 可选网络服务 | **移出默认构建** USB/IP、DHCP DNS transport、ACME、CCM、OCM、Cloudflare Tunnel |
+
+引用已移除类型的旧配置会在初始化时提示 `not included in this build`。后文中这些协议的实现和字段说明属于历史版本及对应源码构建。
+
+**实际发布包体合计从 476.85 MB 降至 384.95 MB，减少 19.3%。** Linux / Windows / macOS CLI 内核包分别减小 38.7% / 39.5% / 33.8%，SFA 两个 ABI 的 APK 分别减小 18.4% / 18.9%。
+
+[各平台构建标签](docs/BUILD-PROFILES.md) · [Lite 能力、包体与验收记录](KNOWLEDGE/modules/lite-build-profile-0175.md) · [升级变化](CHANGELOG.md)
+
 **Android 应用内更新。** SFA 在「设置 → 应用 → 应用版本」显示新版提示时，单击可打开更新窗口，长按可复制版本信息。旧版下载卡在 100% 时，可从[发布页](https://github.com/Piggy-Cat-bit-shadow/JiejieBox/releases/latest)下载对应架构的 APK，直接覆盖安装。
 
 从 0.1.67 起，关闭静默安装时由 Android 弹出安装确认，即使启用了 Xposed 模块也会遵循这一选择。若系统要求允许安装未知应用，授权后返回 SFA 即可继续。开启静默安装后，SFA 按所选的系统安装器、Root 或 Shizuku 检查授权。提交后若迟迟收不到安装结果，应用会提示用户确认上次安装的状态，避免重复提交。
@@ -48,18 +77,6 @@ export APPLE_APP_GROUP_ID="你的 App Group ID"
 4. 等 Apple 处理完构建，在 App Store Connect 的 **TestFlight → 内部测试** 中创建测试组，添加对应构建和自己的测试账号，再在设备上用 TestFlight 接受邀请并安装。详见 [Apple 内部测试指南](https://developer.apple.com/help/app-store-connect/test-a-beta-version/add-internal-testers/)。
 
 </details>
-
-### 构建档位
-
-| 档位 | 选择依据 |
-| --- | --- |
-| Linux 服务端 | 关闭 CGO，可部署 Native Naive 入站，不含 Cronet 出站。 |
-| macOS 与 Windows 客户端 | macOS 使用 CGO 接入 Cronet，Windows 使用独立标签和 purego。 |
-| Android 与 Apple Libbox | 共享构建包含 TrustTunnel、XHTTP、QUIC、uTLS 等，iOS/tvOS 和 Android 保留低内存档。Android legacy 档不含 Naive 出站。 |
-
-**当前正式构建采用 Lite 白名单。** WireGuard/AWG、Tailscale/Tailcat/DERP、OpenVPN、OpenConnect、IKEv2、SSTP、USB/IP、DHCP DNS、ACME、CCM、OCM、Cloudflared 的实现源码保留，其配置在默认构建中会被拒绝。后文涉及这些协议的实现和字段属于旧版本及对应源码构建。独立 Satelite 发布版本另行核对。
-
-[构建档位与验证方法](docs/BUILD-PROFILES.md) · [Lite 能力与实际包体](KNOWLEDGE/modules/lite-build-profile-0175.md) · [正式版附件](https://github.com/Piggy-Cat-bit-shadow/JiejieBox/releases/latest) · [升级变化](CHANGELOG.md)
 
 ## 支持的协议与传输
 
@@ -682,11 +699,17 @@ SFA 修复了启用 Xposed 后下载完成却等不到安装确认的问题，�
 
 [0.1.72](KNOWLEDGE/releases/v0.1.72.md) 将 iOS/macOS 的实际平台能力、规则集快照和核心选路协调起来，消除无效进程查询；同步 Go→Swift 回调在单次调用结束时释放 Foundation 临时对象。MASQUE 服务端 UDP 队列独立扩容。详见[跨语言内存调查与验证](KNOWLEDGE/reports/2027-01-01-ios-memory-ffi.md)。
 
-[0.1.73](KNOWLEDGE/releases/v0.1.73.md) 针对 iOS 增加四级水位和独立轻量采样硬熔断，统一撤销待执行回收、诊断，并按会话身份上报终态，Apple 默认关闭连续堆采样。跨启动保护记录的已知缺陷与实现边界见[内存熔断专项](KNOWLEDGE/modules/ios-memory-fuse-0173.md)。
+### 0.1.73–0.1.74　从分层回收到会话级内存保护
 
-[0.1.75 Lite](KNOWLEDGE/releases/v0.1.75.md) 是**永久保留的精简构建版**：不删除协议源码、不修改内核业务逻辑、不升级依赖；CLI、Windows、macOS、Apple 移动端与 Android 两个 ABI 都按明确白名单构建，发布后不恢复 Full，也不维护并行双档。本版保留 Hysteria/Hysteria2/TUIC、VLESS/Reality、XHTTP、Shadowsocks/SS2022、AnyTLS、MASQUE、Mieru、TUN/FakeIP、Naive、TrustTunnel uTLS/H2/H3 等；**默认构建不含 WireGuard/AWG、Tailscale/DERP、OpenVPN、OpenConnect、IKEv2、SSTP、USBIP、DHCP DNS transport、ACME/CCM/OCM、Cloudflared 等**，依赖这些能力的旧配置会被明确拒绝。同类正式附件总大小从上一版 476.85 MB 降至 384.95 MB（−19.3%）。各目标精确标签、实际包体与相应验收见[Lite 构建能力](KNOWLEDGE/modules/lite-build-profile-0175.md)、[发布交接](docs/releases/RELEASE-0.1.75-HANDOFF.md)和[施工回溯](docs/releases/RELEASE-0.1.75-RETROSPECTIVE.md)。
+[0.1.73](KNOWLEDGE/releases/v0.1.73.md) 为 iOS 建立 33 / 38 / 42 / 47 MiB 四级内存水位，通过独立的 100 ms 轻量采样检查硬熔断条件。触发终态后撤销后续回收和诊断权限，减少接近系统内存上限时的额外开销。Apple Libbox 同期关闭默认连续堆采样。[内存熔断机制](KNOWLEDGE/modules/ios-memory-fuse-0173.md)
 
-[0.1.74](KNOWLEDGE/releases/v0.1.74.md) 是 iOS 内存保护修复版：移除跨启动持久恢复锁和手动恢复入口，普通连接、自动重连及系统入口不再被旧记录拦截；保留 33/38/42/47 MiB 当前会话保护，并收紧新启动与旧 stop/cancel 清理的会话隔离。详见[会话级保护与清理](KNOWLEDGE/modules/ios-memory-fuse-session-0174.md)。
+[0.1.74](KNOWLEDGE/releases/v0.1.74.md) 修复持久恢复记录阻断正常连接的问题。保护随每次 VPN 会话自动生效，熔断后无需手动解锁即可正常重连。启动、停止、旧资源清理和异步取消均按实际会话治理，确保迟到的旧回调不能误断新连接。[会话级保护与资源清理](KNOWLEDGE/modules/ios-memory-fuse-session-0174.md)
+
+### 0.1.75　统一精简构建与平台内存档位
+
+[0.1.75 Lite](KNOWLEDGE/releases/v0.1.75.md) 将精简编译白名单保留为正式默认档位，统一 CLI、Android 和 Apple Libbox 的构建能力及验证合同。Linux CLI 的标签从 20 项降至 7 项，移动公共标签从 30 项降至 10 项。代理核心、资源治理和 iOS 会话级内存保护继续沿用原实现。
+
+本轮基于裁剪前 0.1.74 完整内核的低内存 A/B 对照也支持维持桌面标准档、移动低内存档的既有选择。高并发负载中观察到局部内存峰值收益，TrustTunnel H3 单流则存在 CPU 和吞吐代价信号。[构建档位对照](#构建档位) · [低内存 A/B 实测](KNOWLEDGE/reports/low-memory-ab-20270102/README.md)
 
 [完整更新日志](CHANGELOG.md) · [逐版证据与发布范围](KNOWLEDGE/releases/README.md) · [架构评估与历史实验](KNOWLEDGE/reports/core/JiejieBox_工程架构与改造最终评估报告_2026-11-01.md)
 
