@@ -26,24 +26,20 @@ JiejieBox 是基于 [sing-box](https://github.com/SagerNet/sing-box) 开发的�
 
 > **从 0.1.75 起，Lite 精简档位成为后续唯一正式默认构建配置。** 保留协议源码、现有依赖和内核运行机制，以编译标签裁剪默认产物的能力。升级前请核对下面的变更。
 
-| 构建目标 | 0.1.74 完整档位 | 0.1.75 起 Lite 档位 | Naive 出站 | 低内存档 |
-| --- | ---: | ---: | --- | --- |
-| Linux / 其他 CLI | 20 个标签 | **7 个标签** | — | 标准 |
-| macOS CLI | 21 个标签 | **8 个标签** | 支持 | 标准 |
-| Windows CLI | 22 个标签 | **9 个标签** | 支持 | 标准 |
-| Android Main | 31 个标签 | **11 个标签** | 支持 | 启用 |
-| Android Legacy | 30 个标签 | **10 个标签** | — | 启用 |
-| iOS / tvOS Libbox | 31 个标签 | **11 个标签** | 支持 | 启用 |
-| macOS Libbox | 30 个标签 | **10 个标签** | 支持 | 标准 |
+以下以各平台 0.1.74 的实际构建为基线。**共同项适用于表中所有目标**，每个平台另列自身的增量与保留差异。
 
-Windows Boxdd 在 CLI 档位基础上保留专用 WinDivert 等平台接入标签。表中为正式构建标签数量，Naive 入站继续保留，独立发布的 Satelite 能力以其实际发布版本为准。
+| 构建目标 | 本次移除 | 继续保留 |
+| --- | --- | --- |
+| **所有平台共同项** | WireGuard / AWG、Tailscale / Tailcat / DERP、OpenVPN、OpenConnect、IKEv2、SSTP、USB/IP、DHCP DNS transport | VLESS / REALITY / Vision / XHTTP、VMess、Trojan、Shadowsocks / 2022、AnyTLS、Mieru、Hysteria / Hysteria2、TUIC、TrustTunnel H2/H3、MASQUE、Native Naive 入站、Snell、ShadowTLS、HTTP / SOCKS、SSH、Tor；QUIC、uTLS、Clash API、DNS / FakeIP、TUN、分流、订阅、连接与内存治理 |
+| Linux / 其他 CLI | 共同移除项 + **ACME、CCM、OCM、Cloudflare Tunnel** | 共同保留项；标准内存档 |
+| macOS CLI | 共同移除项 + **ACME、CCM、OCM、Cloudflare Tunnel** | 共同保留项 + **Native Naive 出站**；标准内存档 |
+| Windows CLI / Boxdd | 共同移除项 + **ACME、CCM、OCM、Cloudflare Tunnel** | 共同保留项 + **Native Naive 出站**；标准内存档，Boxdd 保留 WinDivert 等平台接入 |
+| Android Main | 共同移除项 | 共同保留项 + **Native Naive 出站**；低内存档 |
+| Android Legacy | 共同移除项 | 共同保留项；低内存档 |
+| iOS / tvOS Libbox | 共同移除项 | 共同保留项 + **Native Naive 出站**；低内存档 |
+| macOS Libbox | 共同移除项 | 共同保留项 + **Native Naive 出站**；标准内存档 |
 
-| 功能 | 0.1.75 Lite |
-| --- | --- |
-| 常用代理与传输 | **保留** VLESS / REALITY / Vision / XHTTP、VMess、Trojan、Shadowsocks / 2022、AnyTLS、Mieru、Hysteria / Hysteria2、TUIC、TrustTunnel H2/H3、Native Naive、MASQUE 等 |
-| 核心网络与治理 | **保留** 双栈拨号、TUN、DNS、FakeIP、分流、链式代理、订阅、策略组、Clash API、连接与内存管理 |
-| VPN 与组网 | **移出默认构建** WireGuard / AWG、Tailscale / Tailcat / DERP、OpenVPN、OpenConnect、IKEv2、SSTP |
-| 可选网络服务 | **移出默认构建** USB/IP、DHCP DNS transport、ACME、CCM、OCM、Cloudflare Tunnel |
+ACME、CCM、OCM 和 Cloudflare Tunnel 此次从 CLI 档位裁剪，Android 与 Apple Libbox 的上一版公共档位原本未启用这些编译能力。移动端也随 Tailscale 一并移除了其专用裁剪标签。Linux / 其他 CLI 和 Android Legacy 在两版中均不含 Naive 出站，独立 Satelite 以实际发布版本为准。
 
 引用已移除类型的旧配置会在初始化时提示 `not included in this build`。后文中这些协议的实现和字段说明属于历史版本及对应源码构建。
 
@@ -707,7 +703,7 @@ SFA 修复了启用 Xposed 后下载完成却等不到安装确认的问题，�
 
 ### 0.1.75　统一精简构建与平台内存档位
 
-[0.1.75 Lite](KNOWLEDGE/releases/v0.1.75.md) 将精简编译白名单保留为正式默认档位，统一 CLI、Android 和 Apple Libbox 的构建能力及验证合同。Linux CLI 的标签从 20 项降至 7 项，移动公共标签从 30 项降至 10 项。代理核心、资源治理和 iOS 会话级内存保护继续沿用原实现。
+[0.1.75 Lite](KNOWLEDGE/releases/v0.1.75.md) 将精简编译白名单保留为正式默认档位，统一 CLI、Android 和 Apple Libbox 的构建能力及验证合同。各平台裁剪 VPN、组网及可选服务能力，继续保留常用代理、QUIC/HTTP 传输、DNS、TUN 与内存治理。具体移除与保留的能力见[平台构建对照](#构建档位)，iOS 会话级内存保护继续沿用原实现。
 
 本轮基于裁剪前 0.1.74 完整内核的低内存 A/B 对照也支持维持桌面标准档、移动低内存档的既有选择。高并发负载中观察到局部内存峰值收益，TrustTunnel H3 单流则存在 CPU 和吞吐代价信号。[构建档位对照](#构建档位) · [低内存 A/B 实测](KNOWLEDGE/reports/low-memory-ab-20270102/README.md)
 
