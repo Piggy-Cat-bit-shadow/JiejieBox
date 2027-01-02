@@ -1,48 +1,48 @@
 {
   "schema_version": "memorystudy-budget/2",
   "baseline": {
-    "captured_at": "2026-12-27T02:22:22Z",
-    "source_sha": "f8553b794873b935b731d0262071feac521d79a2",
+    "captured_at": "2027-01-02T07:32:32Z",
+    "source_sha": "605877f08db332be57b811e4eb5d08fb0a96d932",
     "source_dirty": false,
     "goos": "windows",
     "goarch": "amd64",
     "go_version": "go1.27.5",
     "tags": [
-      "with_quic,with_dhcp,with_wireguard,with_utls,with_acme,with_clash_api,with_tailscale,with_ccm,with_ocm,with_cloudflared,with_usbip,with_openvpn,with_openconnect,with_ikev2,with_xhttp,with_trusttunnel,with_awg,with_sstp,badlinkname,http2legacy,with_purego"
+      "with_quic,with_utls,with_clash_api,with_xhttp,with_trusttunnel,badlinkname,http2legacy,with_purego"
     ],
     "fixture_version": "memorystudy-fixture/1",
     "runs": [
-      "20261227T022201Z-56d0c7-00-empty-n0-g0-direct-static-none-forced-d5ef",
-      "20261227T022201Z-56d0c7-00-empty-n0-g0-direct-static-none-natural-7265",
-      "20261227T022201Z-56d0c7-00-ordinary-n0-g0-trojan-static-none-forced-2f9d",
-      "20261227T022201Z-56d0c7-00-ordinary-n100-g2-trojan-static-none-forced-3668",
-      "20261227T022201Z-56d0c7-00-empty-n0-g0-direct-static-traffic-forced-a79f",
-      "20261227T022201Z-56d0c7-00-ordinary-n8-g2-direct-static-probe-forced-4abd",
-      "20261227T022201Z-56d0c7-01-empty-n0-g0-direct-static-none-forced-ff5c",
-      "20261227T022201Z-56d0c7-01-empty-n0-g0-direct-static-none-natural-994e",
-      "20261227T022201Z-56d0c7-01-ordinary-n0-g0-trojan-static-none-forced-618b",
-      "20261227T022201Z-56d0c7-01-ordinary-n100-g2-trojan-static-none-forced-4ebf",
-      "20261227T022201Z-56d0c7-01-empty-n0-g0-direct-static-traffic-forced-b6d1",
-      "20261227T022201Z-56d0c7-01-ordinary-n8-g2-direct-static-probe-forced-a2bd",
-      "20261227T022201Z-56d0c7-02-empty-n0-g0-direct-static-none-forced-dc8c",
-      "20261227T022201Z-56d0c7-02-empty-n0-g0-direct-static-none-natural-15e0",
-      "20261227T022201Z-56d0c7-02-ordinary-n0-g0-trojan-static-none-forced-4e93",
-      "20261227T022201Z-56d0c7-02-ordinary-n100-g2-trojan-static-none-forced-b58b",
-      "20261227T022201Z-56d0c7-02-empty-n0-g0-direct-static-traffic-forced-a77a",
-      "20261227T022201Z-56d0c7-02-ordinary-n8-g2-direct-static-probe-forced-c39b"
+      "20270102T073210Z-efaba0-00-empty-n0-g0-direct-static-none-forced-455f",
+      "20270102T073210Z-efaba0-00-empty-n0-g0-direct-static-none-natural-6f36",
+      "20270102T073210Z-efaba0-00-ordinary-n0-g0-trojan-static-none-forced-a5f0",
+      "20270102T073210Z-efaba0-00-ordinary-n100-g2-trojan-static-none-forced-e5b6",
+      "20270102T073210Z-efaba0-00-empty-n0-g0-direct-static-traffic-forced-6e00",
+      "20270102T073210Z-efaba0-00-ordinary-n8-g2-direct-static-probe-forced-83ff",
+      "20270102T073210Z-efaba0-01-empty-n0-g0-direct-static-none-forced-9eff",
+      "20270102T073210Z-efaba0-01-empty-n0-g0-direct-static-none-natural-32de",
+      "20270102T073210Z-efaba0-01-ordinary-n0-g0-trojan-static-none-forced-ad3b",
+      "20270102T073210Z-efaba0-01-ordinary-n100-g2-trojan-static-none-forced-6285",
+      "20270102T073210Z-efaba0-01-empty-n0-g0-direct-static-traffic-forced-5862",
+      "20270102T073210Z-efaba0-01-ordinary-n8-g2-direct-static-probe-forced-9710",
+      "20270102T073210Z-efaba0-02-empty-n0-g0-direct-static-none-forced-cdbf",
+      "20270102T073210Z-efaba0-02-empty-n0-g0-direct-static-none-natural-a2c4",
+      "20270102T073210Z-efaba0-02-ordinary-n0-g0-trojan-static-none-forced-7795",
+      "20270102T073210Z-efaba0-02-ordinary-n100-g2-trojan-static-none-forced-9126",
+      "20270102T073210Z-efaba0-02-empty-n0-g0-direct-static-traffic-forced-91f0",
+      "20270102T073210Z-efaba0-02-ordinary-n8-g2-direct-static-probe-forced-d174"
     ],
     "notes": [
       "thresholds are derived from the runs listed in baseline.runs; they are not copied from another project and they are not a device footprint",
       "re-derive with: memorystudy -write-budget \u003cpath\u003e -from \u003cbaseline.jsonl\u003e -runs \u003cn\u003e (a reference budget additionally needs -reference-manifest)",
-      "provenance: kind=reference, ledger_sha256=bd09f1b018d50b905254d24a9cf8ae0d7638fa1871cb0814821723a3da1326b4, 3 repetitions x 6 specs"
+      "provenance: kind=reference, ledger_sha256=f282551c5a99ba2a6522785dfd041ff88e235431a97fd8cd18b8bbaca5333f0a, 3 repetitions x 6 specs"
     ]
   },
   "provenance": {
     "kind": "reference",
-    "ledger_path": "C:\\Deepseek\\.codex-collab\\0.1.71-upstream-fusion-evidence\\m08\\budget-go1.27.5-r35\\gate-reference-go1.27.5.jsonl",
-    "ledger_sha256": "bd09f1b018d50b905254d24a9cf8ae0d7638fa1871cb0814821723a3da1326b4",
-    "manifest_path": "C:\\Deepseek\\.codex-collab\\0.1.71-upstream-fusion-evidence\\m08\\budget-go1.27.5-r35\\gate-reference-go1.27.5.jsonl.manifest.json",
-    "manifest_sha256": "3cc25af70f120401e048273cc144b4d7b6676b97ef3d14d0b4296b3f2cbdac8c",
+    "ledger_path": "C:\\Deepseek\\JiejieBox\\evidence\\lite-v0.1.75\\memory-reference-clean\\memory-reference.jsonl",
+    "ledger_sha256": "f282551c5a99ba2a6522785dfd041ff88e235431a97fd8cd18b8bbaca5333f0a",
+    "manifest_path": "C:\\Deepseek\\JiejieBox\\evidence\\lite-v0.1.75\\memory-reference-clean\\memory-reference.jsonl.manifest.json",
+    "manifest_sha256": "db40b2dddad4791b27dbbc9b00fbddfb24a11531d2e688005f8cd4dd1b06a4f8",
     "repetitions": 3,
     "specs": 6,
     "fixture_digests": {
@@ -68,12 +68,12 @@
       "gc_mode": "forced",
       "stage": "earliest_observable",
       "metric": "readings.go.live_heap_bytes",
-      "max": 2783750,
-      "basis": "derived from 3 baseline run(s) of THIS tree: observed 2215128..2227000; threshold = ceil(max(observed)*1.25, observed+16384) with 16384 of noise allowance",
+      "max": 1895990,
+      "basis": "derived from 3 baseline run(s) of THIS tree: observed 1512752..1516792; threshold = ceil(max(observed)*1.25, observed+16384) with 16384 of noise allowance",
       "observed": [
-        2215128,
-        2227000,
-        2221664
+        1512752,
+        1516792,
+        1513104
       ],
       "required": true
     },
@@ -90,12 +90,12 @@
       "gc_mode": "forced",
       "stage": "idle_0s",
       "metric": "readings.go.live_heap_bytes",
-      "max": 3206990,
-      "basis": "derived from 3 baseline run(s) of THIS tree: observed 2555496..2565592; threshold = ceil(max(observed)*1.25, observed+16384) with 16384 of noise allowance",
+      "max": 2325390,
+      "basis": "derived from 3 baseline run(s) of THIS tree: observed 1855712..1860312; threshold = ceil(max(observed)*1.25, observed+16384) with 16384 of noise allowance",
       "observed": [
-        2565592,
-        2556520,
-        2555496
+        1859624,
+        1860312,
+        1855712
       ],
       "required": true
     },
@@ -112,12 +112,12 @@
       "gc_mode": "forced",
       "stage": "idle_0s",
       "metric": "readings.go.total_bytes",
-      "max": 25019190,
-      "basis": "derived from 3 baseline run(s) of THIS tree: observed 15812856..20015352; threshold = ceil(max(observed)*1.25, observed+65536) with 65536 of noise allowance",
+      "max": 25428790,
+      "basis": "derived from 3 baseline run(s) of THIS tree: observed 15288568..20343032; threshold = ceil(max(observed)*1.25, observed+65536) with 65536 of noise allowance",
       "observed": [
-        16353528,
-        20015352,
-        15812856
+        20343032,
+        15821048,
+        15288568
       ],
       "required": true
     },
@@ -156,12 +156,12 @@
       "gc_mode": "forced",
       "stage": "construct",
       "metric": "deltas.from_previous.live_heap_bytes",
-      "max": 33560,
-      "basis": "derived from 3 baseline run(s) of THIS tree: observed 18224..25368; threshold = ceil(max(observed)*1.25, observed+8192) with 8192 of noise allowance",
+      "max": 28592,
+      "basis": "derived from 3 baseline run(s) of THIS tree: observed 20384..20400; threshold = ceil(max(observed)*1.25, observed+8192) with 8192 of noise allowance",
       "observed": [
-        20288,
-        25368,
-        18224
+        20384,
+        20400,
+        20400
       ],
       "required": true
     },
@@ -200,12 +200,12 @@
       "gc_mode": "forced",
       "stage": "run_end",
       "metric": "deltas.from_entry.live_heap_bytes",
-      "max": 306070,
-      "basis": "derived from 3 baseline run(s) of THIS tree: observed 223848..244856; threshold = ceil(max(observed)*1.25, observed+16384) with 16384 of noise allowance",
+      "max": 303870,
+      "basis": "derived from 3 baseline run(s) of THIS tree: observed 236752..243096; threshold = ceil(max(observed)*1.25, observed+16384) with 16384 of noise allowance",
       "observed": [
-        244856,
-        223848,
-        228192
+        243096,
+        237664,
+        236752
       ],
       "required": true
     },
@@ -222,12 +222,12 @@
       "gc_mode": "forced",
       "stage": "idle_0s",
       "metric": "readings.go.live_heap_bytes",
-      "max": 3202900,
-      "basis": "derived from 3 baseline run(s) of THIS tree: observed 2559776..2562320; threshold = ceil(max(observed)*1.25, observed+16384) with 16384 of noise allowance",
+      "max": 2323470,
+      "basis": "derived from 3 baseline run(s) of THIS tree: observed 1857880..1858776; threshold = ceil(max(observed)*1.25, observed+16384) with 16384 of noise allowance",
       "observed": [
-        2561248,
-        2559776,
-        2562320
+        1858472,
+        1857880,
+        1858776
       ],
       "required": true
     },
@@ -244,12 +244,12 @@
       "gc_mode": "forced",
       "stage": "construct",
       "metric": "deltas.from_entry.live_heap_per_node_bytes",
-      "max": 7824,
-      "basis": "derived from 3 baseline run(s) of THIS tree: observed 6166..6259; threshold = ceil(max(observed)*1.25, observed+128) with 128 of noise allowance",
+      "max": 7768,
+      "basis": "derived from 3 baseline run(s) of THIS tree: observed 6155..6214; threshold = ceil(max(observed)*1.25, observed+128) with 128 of noise allowance",
       "observed": [
-        6166,
-        6175,
-        6259
+        6155,
+        6206,
+        6214
       ],
       "required": true
     },
@@ -266,12 +266,12 @@
       "gc_mode": "forced",
       "stage": "idle_0s",
       "metric": "deltas.from_entry.live_heap_per_node_bytes",
-      "max": 9323,
-      "basis": "derived from 3 baseline run(s) of THIS tree: observed 7371..7458; threshold = ceil(max(observed)*1.25, observed+128) with 128 of noise allowance",
+      "max": 9407,
+      "basis": "derived from 3 baseline run(s) of THIS tree: observed 7409..7525; threshold = ceil(max(observed)*1.25, observed+128) with 128 of noise allowance",
       "observed": [
-        7371,
-        7458,
-        7443
+        7508,
+        7409,
+        7525
       ],
       "required": true
     },
@@ -310,12 +310,12 @@
       "gc_mode": "forced",
       "stage": "idle_0s",
       "metric": "readings.process.threads",
-      "max": 28,
-      "basis": "derived from 3 baseline run(s) of THIS tree: observed 22..22; threshold = ceil(max(observed)*1.25, observed+1) with 1 of noise allowance",
+      "max": 25,
+      "basis": "derived from 3 baseline run(s) of THIS tree: observed 19..20; threshold = ceil(max(observed)*1.25, observed+1) with 1 of noise allowance",
       "observed": [
-        22,
-        22,
-        22
+        19,
+        20,
+        19
       ],
       "required": true
     },
@@ -354,12 +354,12 @@
       "gc_mode": "natural",
       "stage": "idle_1s",
       "metric": "deltas.from_previous.heap_objects_bytes",
-      "max": 44544,
-      "basis": "derived from 3 baseline run(s) of THIS tree: observed 8192..11776; threshold = ceil(max(observed)*1.25, observed+32768) with 32768 of noise allowance",
+      "max": 32768,
+      "basis": "derived from 3 baseline run(s) of THIS tree: observed 0..0; threshold = ceil(max(observed)*1.25, observed+32768) with 32768 of noise allowance",
       "observed": [
-        8192,
-        11776,
-        8192
+        0,
+        0,
+        0
       ],
       "required": true
     },
@@ -377,12 +377,12 @@
       "stage": "traffic_held",
       "metric": "deltas.from_previous.live_heap_bytes",
       "per": "spec.held_flows",
-      "max": 17090,
-      "basis": "derived from 3 baseline run(s) of THIS tree: observed 12028..13672; threshold = ceil(max(observed)*1.25, observed+2048) with 2048 of noise allowance",
+      "max": 27385,
+      "basis": "derived from 3 baseline run(s) of THIS tree: observed 20116..21908; threshold = ceil(max(observed)*1.25, observed+2048) with 2048 of noise allowance",
       "observed": [
-        13672,
-        12550,
-        12028
+        20184,
+        20116,
+        21908
       ],
       "required": true
     },
