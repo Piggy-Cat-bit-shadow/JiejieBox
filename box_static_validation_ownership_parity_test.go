@@ -51,26 +51,19 @@ func TestDestinationDNSOwnershipIsVacuousForEveryLocalDialer(t *testing.T) {
 	t.Parallel()
 
 	// --- MEASURED through Start: these reach the validator and must start. ---
+	// After the retained Lite profile removed WireGuard/OpenConnect, the measured endpoint is the
+	// shipped MASQUE client. direct remains the outbound control. The source table above is history
+	// for the removed implementations; it is not an assertion that they are present in this build.
 	measured := map[string]string{
 		"direct": `{
   "log": {"disabled": true},
   "outbounds": [{"type": "direct", "tag": "out", "destination_dns_ownership": true}],
   "route": {"final": "out"}
 }`,
-		"wireguard endpoint": `{
+		"masque-client endpoint": `{
   "log": {"disabled": true},
-  "endpoints": [{"type": "wireguard", "tag": "out", "system": false,
-    "address": ["10.0.0.2/32"],
-    "private_key": "yAnz5TF+lXXJte14tji3zlMNq+hd2rYUIgJBgB3fBmk=",
-    "peers": [{"address": "127.0.0.1", "port": 51820,
-               "public_key": "xTIBA5rboUvnH4htodjb6e697QjLERt1NAB4mZqp8Dg=",
-               "allowed_ips": ["0.0.0.0/0"]}],
-    "destination_dns_ownership": true}],
-  "route": {"final": "out"}
-}`,
-		"openconnect endpoint": `{
-  "log": {"disabled": true},
-  "endpoints": [{"type": "openconnect", "tag": "out", "server": "127.0.0.1",
+  "endpoints": [{"type": "masque-client", "tag": "out", "server": "127.0.0.1",
+                 "server_port": 443, "tls": {"enabled": true},
                  "destination_dns_ownership": true}],
   "route": {"final": "out"}
 }`,
@@ -132,18 +125,6 @@ func TestEveryLocalDialerTypeImplementsTheCapability(t *testing.T) {
 		"tailcat": `{
   "log": {"disabled": true},
   "outbounds": [{"type": "tailcat", "tag": "out", "destination_dns_ownership": true}],
-  "route": {"final": "out"}
-}`,
-		"masque-client": `{
-  "log": {"disabled": true},
-  "endpoints": [{"type": "masque-client", "tag": "out", "server": "127.0.0.1",
-                 "server_port": 443, "destination_dns_ownership": true}],
-  "route": {"final": "out"}
-}`,
-		"openvpn-client": `{
-  "log": {"disabled": true},
-  "endpoints": [{"type": "openvpn-client", "tag": "out", "server": "127.0.0.1",
-                 "destination_dns_ownership": true}],
   "route": {"final": "out"}
 }`,
 	} {

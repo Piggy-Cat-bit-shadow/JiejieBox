@@ -146,15 +146,14 @@ func TestAnHTTPClientDetourMustCarryTheConfiguredTransports(t *testing.T) {
 func TestAnHTTPClientDetourToAnEndpointStillStarts(t *testing.T) {
 	t.Parallel()
 
+	// MASQUE client is the endpoint type retained by the Lite profile. It is a real endpoint
+	// advertisement, so the cross-namespace control exercises the shipped registry without relying
+	// on the excluded WireGuard implementation that originally provided the fixture.
 	instance, err := newBoxFromConfig(t, `{
   "log": {"disabled": true},
-  "http_clients": [{"tag": "hc", "version": 2, "detour": "wg-ep"}],
-  "endpoints": [{"type": "wireguard", "tag": "wg-ep", "system": false,
-    "address": ["10.0.0.2/32"],
-    "private_key": "yAnz5TF+lXXJte14tji3zlMNq+hd2rYUIgJBgB3fBmk=",
-    "peers": [{"address": "127.0.0.1", "port": 51820,
-               "public_key": "xTIBA5rboUvnH4htodjb6e697QjLERt1NAB4mZqp8Dg=",
-               "allowed_ips": ["0.0.0.0/0"]}]}],
+  "http_clients": [{"tag": "hc", "version": 2, "detour": "ep"}],
+  "endpoints": [{"type": "masque-client", "tag": "ep", "server": "127.0.0.1",
+                 "server_port": 443, "tls": {"enabled": true}}],
   "outbounds": [{"type": "direct", "tag": "direct"}],
   "route": {"final": "direct"}
 }`)

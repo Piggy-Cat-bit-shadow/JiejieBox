@@ -32,6 +32,9 @@ import (
 //
 // MEASURED before the fix, with `{"endpoints":[{"type":"wireguard","tag":"direct",...}]}` and no
 // declared outbound: `Start` panicked with a nil dereference at the `currentOutbound.Tag()` call.
+// WireGuard is excluded from the retained v0.1.75 Lite profile, so the executable regression below
+// uses the still-shipped MASQUE client endpoint. The defect is in the manager's tag handling, not
+// in a particular tunnel implementation.
 //
 // # What the fix is, and what it is not
 //
@@ -40,14 +43,11 @@ import (
 // a diagnostic, which is the whole contract this file asserts: every case below either starts or
 // returns an error, and NONE of them panics.
 
-// svWireGuardEndpoint is a real, shipped endpoint type, because the defect was measured on one: a
-// stub would only prove that a stub can collide.
-func svWireGuardEndpoint(tag string) string {
-	return `{"type": "wireguard", "tag": "` + tag + `", "system": false,
-     "address": ["10.0.0.2/32"], "private_key": "yAnz5TF+lXXJte14tji3zlMNq+hd2rYUIgJBgB3fBmk=",
-     "peers": [{"address": "127.0.0.1", "port": 51820,
-                "public_key": "xTIBA5rboUvnH4htodjb6e697QjLERt1NAB4mZqp8Dg=",
-                "allowed_ips": ["0.0.0.0/0"]}]}`
+// svMASQUEClientEndpoint is a retained, shipped endpoint type, because the regression must exercise
+// the real Lite registry rather than a stub or an excluded protocol implementation.
+func svMASQUEClientEndpoint(tag string) string {
+	return `{"type": "masque-client", "tag": "` + tag + `", "server": "127.0.0.1",
+     "server_port": 443, "tls": {"enabled": true}}`
 }
 
 // svStartWithoutPanic runs Start inside a recover and reports what happened.
@@ -77,7 +77,7 @@ func TestAnEndpointTaggedDirectIsDiagnosedRatherThanCrashing(t *testing.T) {
 
 	startErr, recovered := svStartWithoutPanic(t, `{
   "log": {"disabled": true},
-  "endpoints": [ `+svWireGuardEndpoint("direct")+` ],
+  "endpoints": [ `+svMASQUEClientEndpoint("direct")+` ],
   "route": {"rules": [{"network": "tcp", "outbound": "direct"}]}
 }`)
 
@@ -103,7 +103,7 @@ func TestTheTagClashRefusalIdentifiesBothObjects(t *testing.T) {
 
 	startErr, recovered := svStartWithoutPanic(t, `{
   "log": {"disabled": true},
-  "endpoints": [ `+svWireGuardEndpoint("direct")+` ]
+  "endpoints": [ `+svMASQUEClientEndpoint("direct")+` ]
 }`)
 
 	require.Nil(t, recovered, "no panic even without a routing rule naming the tag")
@@ -112,7 +112,7 @@ func TestTheTagClashRefusalIdentifiesBothObjects(t *testing.T) {
 		// order the set without resolving the clash; the assertion is only that it does not crash.
 		return
 	}
-	require.Contains(t, startErr.Error(), "wireguard",
+	require.Contains(t, startErr.Error(), "masque-client",
 		"the message must say which endpoint type claimed the tag, not only that a clash exists; "+
 			"got: "+startErr.Error())
 }
@@ -126,8 +126,8 @@ func TestADistinctEndpointTagStarts(t *testing.T) {
 
 	startErr, recovered := svStartWithoutPanic(t, `{
   "log": {"disabled": true},
-  "endpoints": [ `+svWireGuardEndpoint("wg-endpoint")+` ],
-  "route": {"rules": [{"network": "tcp", "outbound": "wg-endpoint"}]}
+  "endpoints": [ `+svMASQUEClientEndpoint("ep")+` ],
+  "route": {"rules": [{"network": "tcp", "outbound": "ep"}]}
 }`)
 
 	require.Nil(t, recovered, "and it must not crash either")
@@ -150,7 +150,7 @@ func TestAFinalNamingTheEndpointTagAvoidsTheClashEntirely(t *testing.T) {
 
 	startErr, recovered := svStartWithoutPanic(t, `{
   "log": {"disabled": true},
-  "endpoints": [ `+svWireGuardEndpoint("direct")+` ],
+  "endpoints": [ `+svMASQUEClientEndpoint("direct")+` ],
   "route": {"final": "direct"}
 }`)
 

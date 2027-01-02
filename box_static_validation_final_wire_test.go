@@ -47,8 +47,10 @@ func TestTheCrossKindGraphReadsPublishedAdapterFacts(t *testing.T) {
 	t.Run("endpoint explicit domain_resolver closes a cycle", func(t *testing.T) {
 		t.Parallel()
 		// REFUSED: the endpoint names `remote`, and `remote` detours back through the endpoint.
-		cycle, err := newBoxFromConfig(t, svCycleConfig(`{"type": "openconnect", "tag": "ep",
-      "server": "vpn.example.com", "domain_resolver": "remote"}`, true))
+		// MASQUE client is retained by v0.1.75 Lite and supplies the same real endpoint facts.
+		cycle, err := newBoxFromConfig(t, svCycleConfig(`{"type": "masque-client", "tag": "ep",
+      "server": "vpn.example.com", "server_port": 443, "tls": {"enabled": true},
+      "domain_resolver": "remote"}`, true))
 		require.NoError(t, err)
 		t.Cleanup(func() { _ = cycle.Close() })
 		startErr := cycle.Start()
@@ -61,8 +63,8 @@ func TestTheCrossKindGraphReadsPublishedAdapterFacts(t *testing.T) {
 			"and it must name the endpoint; got: "+startErr.Error())
 
 		// The legal twin: the same endpoint with NO resolver reference of its own, so nothing closes.
-		acyclic, err := newBoxFromConfig(t, svCycleConfig(`{"type": "openconnect", "tag": "ep",
-      "server": "vpn.example.com"}`, true))
+		acyclic, err := newBoxFromConfig(t, svCycleConfig(`{"type": "masque-client", "tag": "ep",
+      "server": "vpn.example.com", "server_port": 443, "tls": {"enabled": true}}`, true))
 		require.NoError(t, err)
 		t.Cleanup(func() { _ = acyclic.Close() })
 		require.NoError(t, acyclic.Start(),
@@ -146,7 +148,8 @@ func TestAnEndpointPublishesItsOwnServerDomainFact(t *testing.T) {
 		return `{
   "log": {"disabled": true},
   "dns": {"servers": [{"tag": "remote", "type": "udp", "server": "8.8.8.8", "detour": "ep"}]},
-  "endpoints": [{"type": "openconnect", "tag": "ep", "server": "` + server + `"}],
+  "endpoints": [{"type": "masque-client", "tag": "ep", "server": "` + server + `",
+                 "server_port": 443, "tls": {"enabled": true}}],
   "route": {"default_domain_resolver": {"server": "remote"}, "final": "ep"}
 }`
 	}
@@ -174,7 +177,8 @@ func TestAnEndpointPublishesItsOwnServerDomainFact(t *testing.T) {
 	viaGroup, err := newBoxFromConfig(t, `{
   "log": {"disabled": true},
   "dns": {"servers": [{"tag": "remote", "type": "udp", "server": "8.8.8.8", "detour": "sel"}]},
-  "endpoints": [{"type": "openconnect", "tag": "ep", "server": "vpn.example.com"}],
+  "endpoints": [{"type": "masque-client", "tag": "ep", "server": "vpn.example.com",
+                 "server_port": 443, "tls": {"enabled": true}}],
   "outbounds": [{"type": "selector", "tag": "sel", "outbounds": ["ep"]}],
   "route": {"default_domain_resolver": {"server": "remote"}, "final": "sel"}
 }`)
