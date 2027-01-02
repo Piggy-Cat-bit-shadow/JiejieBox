@@ -3257,7 +3257,7 @@ SH
   # slice LISTING would still match while the bundle carried nothing.
   printf 'ios\n' > "$work/apple-slices/Libbox/CLibbox.xcframework/ios-arm64/Info.plist"
   printf 'macos\n' > "$work/apple-slices/Libbox/CLibbox.xcframework/macos-arm64/Info.plist"
-  LIBBOX_BUILD_TAGS="with_quic,with_trusttunnel,with_awg" PATH="$work/bin:$PATH" ./scripts/ci/apple-libbox-artifact.sh pack \
+  LIBBOX_BUILD_TAGS="with_quic,with_utls,with_naive_outbound,with_xhttp,with_trusttunnel,with_clash_api,badlinkname,tfogo_checklinkname0,grpcnotrace,http2legacy" PATH="$work/bin:$PATH" ./scripts/ci/apple-libbox-artifact.sh pack \
     "$work/apple-slices/Libbox" "$work/fixtures/apple" >/dev/null
   python3 - "$work/fixtures/apple/manifest.json" "$SHA" "$work/fixtures/apple/BUILD-INFO-LIBBOX.txt" <<'PY'
 import json, sys

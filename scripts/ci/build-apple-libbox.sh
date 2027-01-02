@@ -124,7 +124,7 @@ echo "source commit: $(git rev-parse HEAD)"
 # is not enough - the mobile builder composes mobilebuildtags, which is a different source of truth
 # (that is exactly how the Apple TestFlight artifact shipped without TrustTunnel).
 resolved_tags="$(go run ./cmd/internal/build_libbox -print-resolved-tags apple)"
-for required_tag in with_trusttunnel with_awg; do
+for required_tag in with_quic with_utls with_naive_outbound with_xhttp with_trusttunnel with_clash_api badlinkname tfogo_checklinkname0 grpcnotrace http2legacy; do
   case ",$resolved_tags," in
     *",$required_tag,"*)
       ;;
@@ -136,7 +136,16 @@ for required_tag in with_trusttunnel with_awg; do
       ;;
   esac
 done
-echo "  capability tags: with_trusttunnel, with_awg present"
+for retired_tag in with_wireguard with_awg with_tailscale with_openvpn with_openconnect with_ikev2 with_sstp with_usbip with_dhcp with_acme with_ccm with_ocm with_cloudflared ts_omit_logtail ts_omit_ssh ts_omit_drive ts_omit_taildrop ts_omit_webclient ts_omit_doctor ts_omit_capture ts_omit_kube ts_omit_aws ts_omit_synology ts_omit_bird; do
+  case ",$resolved_tags," in
+    *",$retired_tag,"*)
+      echo "FAIL: the Apple libbox tag set carries removed Lite tag $retired_tag." >&2
+      echo "      resolved: $resolved_tags" >&2
+      exit 1
+      ;;
+  esac
+done
+echo "  capability tags: one-off Lite whitelist present (including with_trusttunnel and with_quic)"
 
 # The Go runtime overlay is part of the product build, not a hidden experiment: the iOS-family
 # slices must compile it. Asserted against the builder's OWN resolution - the same function the

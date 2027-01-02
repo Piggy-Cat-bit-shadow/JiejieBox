@@ -20,8 +20,32 @@ from __future__ import annotations
 import json
 import sys
 
-REQUIRED_TOOLCHAIN_TAGS = ("with_quic", "with_wireguard", "with_utls", "with_xhttp", "with_trusttunnel", "with_awg")
-REQUIRED_BASE_TAGS = ("with_dhcp", "grpcnotrace", "http2legacy", "tfogo_checklinkname0", "badlinkname")
+REQUIRED_TOOLCHAIN_TAGS = ("with_quic", "with_utls", "with_naive_outbound", "with_xhttp", "with_trusttunnel", "with_clash_api")
+REQUIRED_BASE_TAGS = ("badlinkname", "tfogo_checklinkname0", "grpcnotrace", "http2legacy")
+REMOVED_FEATURE_TAGS = (
+    "with_wireguard", "with_awg", "with_tailscale", "with_openvpn", "with_openconnect",
+    "with_ikev2", "with_sstp", "with_usbip", "with_dhcp", "with_acme", "with_ccm", "with_ocm",
+    "with_cloudflared",
+)
+
+
+def lite_policy_error(tags, context, allow_naive=True):
+    """Return a Lite-policy violation for a resolved tag list, or None."""
+    for tag in REQUIRED_TOOLCHAIN_TAGS:
+        if tag == "with_naive_outbound" and not allow_naive:
+            continue
+        if tag not in tags:
+            return "%s omits retained Lite tag %s" % (context, tag)
+    for tag in REQUIRED_BASE_TAGS:
+        if tag not in tags:
+            return "%s omits retained Lite tag %s" % (context, tag)
+    for tag in REMOVED_FEATURE_TAGS:
+        if tag in tags:
+            return "%s unexpectedly carries removed Lite tag %s" % (context, tag)
+    for tag in tags:
+        if tag.startswith("ts_omit_"):
+            return "%s unexpectedly carries removed Tailscale tag %s" % (context, tag)
+    return None
 
 
 def fail(message: str) -> int:
@@ -49,6 +73,9 @@ def check_config(path: str) -> int:
     for tag in REQUIRED_TOOLCHAIN_TAGS + REQUIRED_BASE_TAGS:
         if tag not in tags:
             return fail("%s: build.tags omits %s" % (path, tag))
+    removed = [tag for tag in tags if tag in REMOVED_FEATURE_TAGS or tag.startswith("ts_omit_")]
+    if removed:
+        return fail("%s: build.tags carries removed Lite tags %s" % (path, removed))
     if "with_gvisor" in tags:
         return fail("%s: build.tags re-enables with_gvisor" % path)
     if "with_low_memory" in tags:
@@ -127,6 +154,9 @@ def check_dry_run(platform_id: str, path: str) -> int:
         for needed in ("with_naive_outbound", "with_low_memory"):
             if needed not in tags:
                 return fail("android-main dry-run tags omit %s" % needed)
+        violation = lite_policy_error(tags, "android-main dry-run")
+        if violation:
+            return fail(violation)
         if "with_gvisor" in tags:
             return fail("android-main dry-run tags carry with_gvisor")
         if "runtime.godebugDefault=" not in str(builds[0].get("ldflags") or ""):
@@ -139,6 +169,9 @@ def check_dry_run(platform_id: str, path: str) -> int:
             return fail("android-legacy dry-run tags still carry with_naive_outbound")
         if "with_low_memory" not in tags:
             return fail("android-legacy dry-run tags omit with_low_memory")
+        violation = lite_policy_error(tags, "android-legacy dry-run", allow_naive=False)
+        if violation:
+            return fail(violation)
     elif platform_id == "apple":
         if platform.get("output", "").rsplit("/", 1)[-1] != "Libbox":
             return fail("apple output is %r, want the SwiftPM Libbox directory" % platform.get("output"))
@@ -151,9 +184,10 @@ def check_dry_run(platform_id: str, path: str) -> int:
             return fail("apple iOS dry-run tags omit with_low_memory")
         if "with_low_memory" in macos_tags:
             return fail("apple macOS dry-run tags must not carry with_low_memory")
-        for needed in ("with_trusttunnel", "with_awg"):
-            if needed not in ios_tags or needed not in macos_tags:
-                return fail("apple dry-run tags omit %s" % needed)
+        for target, tags in (("ios/arm64", ios_tags), ("macos/arm64", macos_tags)):
+            violation = lite_policy_error(tags, "apple %s dry-run" % target)
+            if violation:
+                return fail(violation)
         if "runtime.godebugDefault=" not in str(by_target.get("macos/arm64", {}).get("ldflags") or ""):
             return fail("apple dry-run ldflags omit runtime.godebugDefault")
     else:

@@ -71,8 +71,12 @@ assert "with_naive_outbound" in platforms["android-legacy"].get("tags_remove", [
 apple = platforms["apple"]
 assert apple.get("targets") == ["ios/arm64", "macos/arm64"], "Apple targets drifted: %r" % (apple.get("targets"),)
 tags = set(config.get("build", {}).get("tags", []))
-for required in ("with_trusttunnel", "with_awg", "with_xhttp", "with_usbip"):
+for required in ("with_quic", "with_utls", "with_naive_outbound", "with_xhttp", "with_trusttunnel", "with_clash_api"):
     assert required in tags, "ffi.json build tags omit %s" % required
+for removed in ("with_wireguard", "with_awg", "with_tailscale", "with_openvpn", "with_openconnect",
+                "with_ikev2", "with_sstp", "with_usbip", "with_dhcp", "with_acme", "with_ccm", "with_ocm", "with_cloudflared"):
+    assert removed not in tags, "ffi.json still carries removed Lite tag %s" % removed
+assert not any(tag.startswith("ts_omit_") for tag in tags), "ffi.json still carries a removed Tailscale tag"
 assert "with_gvisor" not in tags, "ffi.json re-enabled with_gvisor"
 print("  PASS: ffi.json declares the fork's dual Android AARs and Apple SwiftPM package")
 PY

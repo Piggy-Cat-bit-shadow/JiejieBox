@@ -1,12 +1,14 @@
 #!/usr/bin/env bash
-# Representative runtime capability smoke for a built binary.
+# One-off v0.1.75 Lite representative runtime capability smoke for a built binary.
 #
 # Usage: verify-full-capabilities.sh <binary> [config-dir]
 #
 # # What this is, precisely
 #
 # This is a RUNTIME, construction-level smoke over a representative sample of the
-# feature set: 50 capabilities covering outbound and inbound protocols, DNS
+# Lite feature set, plus negative construction checks for every removed tag group:
+# the retained capabilities must pass and the removed ones must be rejected as
+# "not included in this build". Outbound and inbound protocols, DNS
 # transports, endpoints and services. Each one builds a minimal but valid
 # configuration and resolves it through the binary's own registry with
 # `sing-box check`.
@@ -55,6 +57,31 @@ if [ ! -x "$binary" ]; then
 fi
 mkdir -p "$work"
 
+# The binary's own version report is the final compiler tag evidence. The Lite
+# release profiles differ only in optional-client tags (macOS/Windows include
+# with_naive_outbound; Linux does not), so require the common retained set and
+# explicitly refuse every removed feature tag and desktop low-memory geometry.
+binary_tags="$("$binary" version | sed -n 's/^Tags: //p' | head -n 1)"
+if [ -z "$binary_tags" ]; then
+  echo "could not read Tags from $binary version" >&2
+  exit 2
+fi
+for required_tag in with_quic with_utls with_clash_api with_xhttp with_trusttunnel badlinkname http2legacy; do
+  case ",$binary_tags," in
+    *",$required_tag,"*) ;;
+    *) echo "FAIL: Lite binary is missing retained tag $required_tag: $binary_tags" >&2; exit 1 ;;
+  esac
+done
+for retired_tag in with_wireguard with_awg with_tailscale with_openvpn with_openconnect with_ikev2 with_sstp with_usbip with_dhcp with_acme with_ccm with_ocm with_cloudflared with_low_memory with_gvisor; do
+  case ",$binary_tags," in
+    *",$retired_tag,"*) echo "FAIL: Lite binary unexpectedly carries $retired_tag: $binary_tags" >&2; exit 1 ;;
+  esac
+done
+case "$binary_tags" in
+  *ts_omit_*) echo "FAIL: Lite binary unexpectedly carries a Tailscale ts_omit tag: $binary_tags" >&2; exit 1 ;;
+esac
+echo "PASS: binary tags            $binary_tags"
+
 # A certificate the TLS-bearing capabilities can point at. Generated into a
 # throwaway directory: nothing here is a real credential.
 cert_dir="$work/certs"
@@ -99,9 +126,30 @@ print(json.dumps(d))
   fi
 }
 
+# A removed capability is correctly unavailable when check exits non-zero with
+# the registry's explicit build-profile error, not because of an unrelated typo.
+check_config_rejected() {
+  local name="$1" body="$2"
+  local file="$work/$name.json"
+  printf '%s' "$body" > "$file"
+  if "$binary" check -c "$file" >"$work/$name.log" 2>&1; then
+    fail=$((fail + 1))
+    failures+=("$name")
+    echo "  FAIL: $name (removed capability unexpectedly accepted)"
+  elif grep -q "not included in this build" "$work/$name.log"; then
+    pass=$((pass + 1))
+    echo "  PASS: $name (rejected: not included in this build)"
+  else
+    fail=$((fail + 1))
+    failures+=("$name")
+    echo "  FAIL: $name (rejected for an unexpected reason)"
+    sed 's/^/        /' "$work/$name.log" | head -5
+  fi
+}
+
 # A capability counts as present when a minimal valid configuration naming it is
 # accepted. Each entry is [name] = config body.
-echo "== outbound protocols (full registry) =="
+echo "== outbound protocols (retained Lite registry) =="
 for spec in \
   "outbound-vmess:{\"type\":\"vmess\",\"tag\":\"o\",\"server\":\"127.0.0.1\",\"server_port\":1,\"uuid\":\"00000000-0000-0000-0000-000000000000\"}" \
   "outbound-trojan:{\"type\":\"trojan\",\"tag\":\"o\",\"server\":\"127.0.0.1\",\"server_port\":1,\"password\":\"p\"}" \
@@ -168,7 +216,21 @@ for spec in \
   check_config "$name" "{\"outbounds\":[{\"type\":\"direct\",\"tag\":\"direct\"},$body]}"
 done
 
-echo "== inbound protocols (full registry) =="
+echo "== retained tagged capabilities =="
+check_config "outbound-trusttunnel-h2" \
+  '{"outbounds":[{"type":"direct","tag":"direct"},{"type":"trusttunnel","tag":"tt-h2","server":"vpn.example.com","server_port":443,"username":"user","password":"secret","quic":false,"tls":{"enabled":true,"server_name":"vpn.example.com"}}]}'
+check_config "outbound-trusttunnel-h3" \
+  '{"outbounds":[{"type":"direct","tag":"direct"},{"type":"trusttunnel","tag":"tt-h3","server":"vpn.example.com","server_port":443,"username":"user","password":"secret","quic":true,"tls":{"enabled":true,"server_name":"vpn.example.com"}}]}'
+check_config "outbound-vless-utls" \
+  '{"outbounds":[{"type":"direct","tag":"direct"},{"type":"vless","tag":"utls","server":"127.0.0.1","server_port":443,"uuid":"00000000-0000-0000-0000-000000000000","tls":{"enabled":true,"server_name":"example.com","utls":{"enabled":true,"fingerprint":"chrome"}}}]}'
+case ",$binary_tags," in
+  *",with_naive_outbound,"*)
+    check_config "outbound-naive" \
+      '{"outbounds":[{"type":"direct","tag":"direct"},{"type":"naive","tag":"naive","server":"127.0.0.1","server_port":443,"username":"u","password":"p","tls":{"enabled":true,"server_name":"example.com"}}]}'
+    ;;
+esac
+
+echo "== inbound protocols (retained Lite registry) =="
 # Mieru inbound uses its secure TCP default: the legacy UDP carrier is
 # intentionally rejected unless allow_insecure_legacy_udp is set, and this
 # capability smoke must not opt into that insecure transport.
@@ -195,7 +257,7 @@ for spec in \
   check_config "$name" "{\"outbounds\":[{\"type\":\"direct\",\"tag\":\"direct\"}],\"inbounds\":[$body]}"
 done
 
-echo "== DNS transports (full registry) =="
+echo "== DNS transports (retained Lite registry) =="
 for spec in \
   "dns-udp:{\"tag\":\"d\",\"type\":\"udp\",\"server\":\"127.0.0.1\"}" \
   "dns-tcp:{\"tag\":\"d\",\"type\":\"tcp\",\"server\":\"127.0.0.1\"}" \
@@ -215,25 +277,10 @@ for spec in \
 done
 
 echo "== endpoints =="
-check_config "endpoint-wireguard" \
-  "{\"outbounds\":[{\"type\":\"direct\",\"tag\":\"direct\"}],\"endpoints\":[{\"type\":\"wireguard\",\"tag\":\"wg\",\"address\":[\"10.0.0.2/32\"],\"private_key\":\"AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA=\",\"peers\":[{\"address\":\"127.0.0.1\",\"port\":51820,\"public_key\":\"AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA=\",\"allowed_ips\":[\"0.0.0.0/0\"]}]}]}"
-check_config "endpoint-tailscale" \
-  "{\"outbounds\":[{\"type\":\"direct\",\"tag\":\"direct\"}],\"endpoints\":[{\"type\":\"tailscale\",\"tag\":\"ts\"}]}"
 check_config "endpoint-masque-client" \
   "{\"outbounds\":[{\"type\":\"direct\",\"tag\":\"direct\"}],\"endpoints\":[{\"type\":\"masque-client\",\"tag\":\"mc\",\"server\":\"127.0.0.1\",\"server_port\":443,\"tls\":{\"enabled\":true,\"server_name\":\"example.com\"}}]}"
 check_config "endpoint-masque-server" \
   "{\"outbounds\":[{\"type\":\"direct\",\"tag\":\"direct\"}],\"endpoints\":[{\"type\":\"masque-server\",\"tag\":\"ms\",\"listen\":\"127.0.0.1\",\"listen_port\":4443,\"address\":[\"10.0.0.1/24\"],\"tls\":{\"enabled\":true,\"certificate_path\":\"$cert_dir/cert.pem\",\"key_path\":\"$cert_dir/key.pem\"}}]}"
-check_config "endpoint-openconnect" \
-  "{\"outbounds\":[{\"type\":\"direct\",\"tag\":\"direct\"}],\"endpoints\":[{\"type\":\"openconnect\",\"tag\":\"oc\",\"server\":\"127.0.0.1\"}]}"
-
-# OpenVPN is modelled in static_key mode: TLS mode would need a real PKI, so this
-# stays a construction-level smoke rather than a fabricated handshake config. The
-# key is generated per run and is deliberately not a credential.
-ovpn_key="$(openssl rand -base64 256 | tr -d '\n')"
-check_config "endpoint-openvpn-client" \
-  "{\"outbounds\":[{\"type\":\"direct\",\"tag\":\"direct\"}],\"endpoints\":[{\"type\":\"openvpn-client\",\"tag\":\"ov\",\"servers\":[{\"server\":\"127.0.0.1\",\"server_port\":1194}],\"mode\":\"static_key\",\"address\":[\"10.8.0.2/24\"],\"peer_address\":\"10.8.0.1\",\"cipher\":\"AES-256-CBC\",\"static_key\":[\"$ovpn_key\"]}]}"
-check_config "endpoint-openvpn-server" \
-  "{\"outbounds\":[{\"type\":\"direct\",\"tag\":\"direct\"}],\"endpoints\":[{\"type\":\"openvpn-server\",\"tag\":\"ovs\",\"listen\":\"127.0.0.1\",\"listen_port\":1194,\"mode\":\"static_key\",\"address\":[\"10.8.0.1/24\"],\"peer_address\":\"10.8.0.2\",\"remote\":\"127.0.0.1\",\"remote_port\":1195,\"cipher\":\"AES-256-CBC\",\"static_key\":[\"$ovpn_key\"]}]}"
 
 echo "== experimental =="
 # The Clash API is restored from upstream and must remain constructible. It is the one
@@ -247,11 +294,42 @@ echo "== services =="
 check_config "service-api" \
   "{\"outbounds\":[{\"type\":\"direct\",\"tag\":\"direct\"}],\"services\":[{\"type\":\"api\",\"tag\":\"api\",\"listen\":\"127.0.0.1\",\"listen_port\":19090}]}"
 
+echo "== removed Lite capabilities (must be unavailable) =="
+ovpn_key="$(openssl rand -base64 256 | tr -d '\n')"
+check_config_rejected "removed-wireguard" \
+  '{"outbounds":[{"type":"direct","tag":"direct"}],"endpoints":[{"type":"wireguard","tag":"wg","address":["10.0.0.2/32"],"private_key":"AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA=","peers":[{"address":"127.0.0.1","port":51820,"public_key":"AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA=","allowed_ips":["0.0.0.0/0"]}]}]}'
+check_config_rejected "removed-awg-fields" \
+  '{"outbounds":[{"type":"direct","tag":"direct"}],"endpoints":[{"type":"wireguard","tag":"wg","address":["10.0.0.2/32"],"private_key":"AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA=","jc":4,"jmin":40,"jmax":70,"peers":[{"address":"127.0.0.1","port":51820,"public_key":"AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA=","allowed_ips":["0.0.0.0/0"]}]}]}'
+check_config_rejected "removed-tailscale" \
+  '{"outbounds":[{"type":"direct","tag":"direct"}],"endpoints":[{"type":"tailscale","tag":"ts"}]}'
+check_config_rejected "removed-openconnect" \
+  '{"outbounds":[{"type":"direct","tag":"direct"}],"endpoints":[{"type":"openconnect","tag":"oc","server":"127.0.0.1"}]}'
+check_config_rejected "removed-openvpn-client" \
+  "{\"outbounds\":[{\"type\":\"direct\",\"tag\":\"direct\"}],\"endpoints\":[{\"type\":\"openvpn-client\",\"tag\":\"ov\",\"servers\":[{\"server\":\"127.0.0.1\",\"server_port\":1194}],\"mode\":\"static_key\",\"address\":[\"10.8.0.2/24\"],\"peer_address\":\"10.8.0.1\",\"cipher\":\"AES-256-CBC\",\"static_key\":[\"$ovpn_key\"]}]}"
+check_config_rejected "removed-openvpn-server" \
+  "{\"outbounds\":[{\"type\":\"direct\",\"tag\":\"direct\"}],\"endpoints\":[{\"type\":\"openvpn-server\",\"tag\":\"ovs\",\"listen\":\"127.0.0.1\",\"listen_port\":1194,\"mode\":\"static_key\",\"address\":[\"10.8.0.1/24\"],\"peer_address\":\"10.8.0.2\",\"remote\":\"127.0.0.1\",\"remote_port\":1195,\"cipher\":\"AES-256-CBC\",\"static_key\":[\"$ovpn_key\"]}]}"
+check_config_rejected "removed-ikev2" \
+  '{"outbounds":[{"type":"direct","tag":"direct"}],"endpoints":[{"type":"ikev2-client","tag":"ik"}]}'
+check_config_rejected "removed-sstp" \
+  '{"outbounds":[{"type":"direct","tag":"direct"}],"endpoints":[{"type":"sstp-client","tag":"sstp"}]}'
+check_config_rejected "removed-usbip" \
+  '{"outbounds":[{"type":"direct","tag":"direct"}],"services":[{"type":"usbip-server","tag":"usb"}]}'
+check_config_rejected "removed-dhcp-dns" \
+  '{"outbounds":[{"type":"direct","tag":"direct"}],"dns":{"servers":[{"type":"dhcp","tag":"dhcp"}]}}'
+check_config_rejected "removed-acme" \
+  '{"outbounds":[{"type":"direct","tag":"direct"}],"certificate_providers":[{"type":"acme","tag":"acme","domain":["example.com"]}]}'
+check_config_rejected "removed-ccm" \
+  '{"outbounds":[{"type":"direct","tag":"direct"}],"services":[{"type":"ccm","tag":"ccm"}]}'
+check_config_rejected "removed-ocm" \
+  '{"outbounds":[{"type":"direct","tag":"direct"}],"services":[{"type":"ocm","tag":"ocm"}]}'
+check_config_rejected "removed-cloudflared" \
+  '{"outbounds":[{"type":"direct","tag":"direct"}],"inbounds":[{"type":"cloudflared","tag":"cf"}]}'
+
 echo
-echo "== capability smoke: $pass passed, $fail failed =="
+echo "== Lite capability smoke: $pass passed, $fail failed =="
 if [ "$fail" -ne 0 ]; then
-  echo "missing capabilities: ${failures[*]}" >&2
-  echo "the binary does not carry the full upstream feature profile" >&2
+  echo "Lite capability contract failures: ${failures[*]}" >&2
+  echo "retained capabilities must work and removed capabilities must be unavailable" >&2
   exit 1
 fi
-echo "PASS: full upstream feature profile present"
+echo "PASS: Lite retained capabilities present and removed capabilities unavailable"

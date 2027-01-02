@@ -293,59 +293,61 @@ func TestMobileVariantsShipTrustTunnel(t *testing.T) {
 	}
 }
 
-// TestMobileVariantsShipAWG is the same regression for the WireGuard endpoint's AmneziaWG layer.
-// A build without with_awg rejects AWG fields with a "not included in this build" error, so the
-// CLI profiles carrying the tag is not enough for a mobile artifact.
-func TestMobileVariantsShipAWG(t *testing.T) {
+// The one-off v0.1.75 Lite build intentionally removes AWG from every shipped variant.
+func TestMobileVariantsDoNotShipAWG(t *testing.T) {
 	for _, variant := range []string{"android-main", "android-legacy", "apple"} {
 		t.Run(variant, func(t *testing.T) {
-			if !HasBuildTag(variant, "with_awg") {
-				t.Fatalf("variant %s does not ship with_awg; an AWG endpoint will be rejected on device",
-					variant)
+			if HasBuildTag(variant, "with_awg") {
+				t.Fatalf("variant %s unexpectedly carries removed Lite tag with_awg", variant)
 			}
 		})
 	}
 }
 
-// TestShippedVariantsCarryIKEv2 is the regression for the IKEv2 feature gate: the CLI profile
-// files name with_ikev2, and the mobile builders compose mobilebuildtags rather than reading
-// those files. Every shipped mobile variant must carry it too, or the same configuration the
-// server accepts would fail on Android/Apple with "IKEv2 is not included in this build".
-func TestShippedVariantsCarryIKEv2(t *testing.T) {
+// The one-off v0.1.75 Lite build intentionally removes IKEv2 from every shipped variant.
+func TestShippedVariantsDoNotCarryIKEv2(t *testing.T) {
 	for _, variant := range []string{"android-main", "android-legacy", "apple"} {
 		t.Run(variant, func(t *testing.T) {
-			if !HasBuildTag(variant, "with_ikev2") {
-				t.Fatalf("variant %s must ship with_ikev2", variant)
+			if HasBuildTag(variant, "with_ikev2") {
+				t.Fatalf("variant %s unexpectedly carries removed Lite tag with_ikev2", variant)
 			}
 		})
 	}
 }
 
-// TestProfileTagFilesCarryIKEv2 keeps the three release profiles on the same side of the gate.
-func TestProfileTagFilesCarryIKEv2(t *testing.T) {
+// The one-off v0.1.75 Lite CLI profiles must not reintroduce any removed feature tag.
+func TestProfileTagFilesExcludeRemovedLiteTags(t *testing.T) {
 	root := repoRoot(t)
+	removed := []string{
+		"with_wireguard", "with_awg", "with_tailscale", "with_openvpn", "with_openconnect",
+		"with_ikev2", "with_sstp", "with_usbip", "with_dhcp", "with_acme", "with_ccm", "with_ocm",
+		"with_cloudflared",
+	}
 	for _, name := range []string{"DEFAULT_BUILD_TAGS", "DEFAULT_BUILD_TAGS_OTHERS", "DEFAULT_BUILD_TAGS_WINDOWS"} {
 		content, err := os.ReadFile(filepath.Join(root, "release", name))
 		if err != nil {
 			t.Fatal(err)
 		}
-		if !strings.Contains(string(content), "with_ikev2") {
-			t.Fatalf("release/%s must name with_ikev2, or the profile and the builder disagree", name)
+		tags := strings.Split(strings.TrimSpace(string(content)), ",")
+		for _, tag := range removed {
+			if slices.Contains(tags, tag) {
+				t.Fatalf("release/%s unexpectedly carries removed Lite tag %s", name, tag)
+			}
+		}
+		for _, tag := range tags {
+			if strings.HasPrefix(tag, "ts_omit_") {
+				t.Fatalf("release/%s unexpectedly carries removed Tailscale tag %s", name, tag)
+			}
 		}
 	}
 }
 
-// TestShippedVariantsCarrySSTP is the regression for the SSTP feature gate: the
-// three CLI profiles name with_sstp and the upstream commit that added SSTP put
-// it in the FFI list, but the mobile builders compose mobilebuildtags instead
-// of reading those files. Without this tag the same configuration works in the
-// CLI and is rejected on Android/Apple with "SSTP is not included in this build".
-func TestShippedVariantsCarrySSTP(t *testing.T) {
+// The one-off v0.1.75 Lite build intentionally removes SSTP from every shipped variant.
+func TestShippedVariantsDoNotCarrySSTP(t *testing.T) {
 	for _, variant := range []string{"android-main", "android-legacy", "apple"} {
 		t.Run(variant, func(t *testing.T) {
-			if !HasBuildTag(variant, "with_sstp") {
-				t.Fatalf("variant %s does not ship with_sstp; an SSTP configuration will be rejected on device",
-					variant)
+			if HasBuildTag(variant, "with_sstp") {
+				t.Fatalf("variant %s unexpectedly carries removed Lite tag with_sstp", variant)
 			}
 		})
 	}

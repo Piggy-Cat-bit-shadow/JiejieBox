@@ -50,21 +50,15 @@ import (
 // and recorded here rather than hidden by deleting the entries, because a frozen value that stopped
 // being compared would prove nothing. The apple and unknown entries otherwise remain the
 // pre-refactor bytes: macOS must not acquire the geometry.
+// 2027-01-02: v0.1.75 is a one-off Lite build. These frozen values record its
+// intentional tag whitelist; the Full values are restored with the configuration.
 var frozenResolvedTags = map[string]string{
-	"android-main": "with_quic,with_wireguard,with_utls,with_naive_outbound,with_xhttp,with_trusttunnel,with_awg," +
-		"with_clash_api,with_usbip,with_openvpn,with_openconnect,with_ikev2,with_sstp,badlinkname,tfogo_checklinkname0," +
-		"with_tailscale,ts_omit_logtail,ts_omit_ssh,ts_omit_drive,ts_omit_taildrop,ts_omit_webclient," +
-		"ts_omit_doctor,ts_omit_capture,ts_omit_kube,ts_omit_aws,ts_omit_synology,ts_omit_bird," +
-		"with_dhcp,grpcnotrace,http2legacy,with_low_memory",
-	"android-legacy": "with_quic,with_wireguard,with_utls,with_xhttp,with_trusttunnel,with_awg,with_clash_api,with_usbip," +
-		"with_openvpn,with_openconnect,with_ikev2,with_sstp,badlinkname,tfogo_checklinkname0,with_tailscale," +
-		"ts_omit_logtail,ts_omit_ssh,ts_omit_drive,ts_omit_taildrop,ts_omit_webclient,ts_omit_doctor," +
-		"ts_omit_capture,ts_omit_kube,ts_omit_aws,ts_omit_synology,ts_omit_bird,with_dhcp,grpcnotrace," +
-		"http2legacy,with_low_memory",
-	"apple": "with_quic,with_wireguard,with_utls,with_naive_outbound,with_xhttp,with_trusttunnel,with_awg,with_clash_api," +
-		"with_usbip,with_openvpn,with_openconnect,with_ikev2,with_sstp,badlinkname,tfogo_checklinkname0,with_tailscale," +
-		"ts_omit_logtail,ts_omit_ssh,ts_omit_drive,ts_omit_taildrop,ts_omit_webclient,ts_omit_doctor," +
-		"ts_omit_capture,ts_omit_kube,ts_omit_aws,ts_omit_synology,ts_omit_bird,with_dhcp,grpcnotrace,http2legacy",
+	"android-main": "with_quic,with_utls,with_naive_outbound,with_xhttp,with_trusttunnel,with_clash_api," +
+		"badlinkname,tfogo_checklinkname0,grpcnotrace,http2legacy,with_low_memory",
+	"android-legacy": "with_quic,with_utls,with_xhttp,with_trusttunnel,with_clash_api,badlinkname," +
+		"tfogo_checklinkname0,grpcnotrace,http2legacy,with_low_memory",
+	"apple": "with_quic,with_utls,with_naive_outbound,with_xhttp,with_trusttunnel,with_clash_api," +
+		"badlinkname,tfogo_checklinkname0,grpcnotrace,http2legacy",
 	// An unknown variant resolves to nothing. Frozen rather than omitted so a future variant added
 	// to ResolveBuildTags without updating sortedTagVariants is visible here as well.
 	"unknown": "",
@@ -79,35 +73,22 @@ var frozenResolvedTags = map[string]string{
 // differ. A single string would force a choice between freezing the wrong value and not freezing
 // the shared set at all. macOS must still resolve exactly this value, which is what the Apple
 // comparison below asserts.
-const preRefactorCommonTags = "with_quic,with_wireguard,with_utls,with_naive_outbound,with_xhttp,with_trusttunnel,with_awg," +
-	"with_clash_api,with_usbip,with_openvpn,with_openconnect,with_ikev2,with_sstp,badlinkname,tfogo_checklinkname0," +
-	"with_tailscale,ts_omit_logtail,ts_omit_ssh,ts_omit_drive,ts_omit_taildrop,ts_omit_webclient," +
-	"ts_omit_doctor,ts_omit_capture,ts_omit_kube,ts_omit_aws,ts_omit_synology,ts_omit_bird," +
-	"with_dhcp,grpcnotrace,http2legacy"
+const preRefactorCommonTags = "with_quic,with_utls,with_naive_outbound,with_xhttp,with_trusttunnel," +
+	"with_clash_api,badlinkname,tfogo_checklinkname0,grpcnotrace,http2legacy"
 
 // frozenApplePlatformTags is FullDeploymentTagString(platform) for every gomobile Apple target,
 // captured before the refactor.
 var frozenApplePlatformTags = map[string]string{
-	"ios": "badlinkname,grpcnotrace,http2legacy,tfogo_checklinkname0,ts_omit_aws,ts_omit_bird,ts_omit_capture," +
-		"ts_omit_doctor,ts_omit_drive,ts_omit_kube,ts_omit_logtail,ts_omit_ssh,ts_omit_synology," +
-		"ts_omit_taildrop,ts_omit_webclient,with_awg,with_clash_api,with_dhcp,with_ikev2,with_low_memory,with_naive_outbound," +
-		"with_openconnect,with_openvpn,with_quic,with_sstp,with_tailscale,with_trusttunnel,with_usbip,with_utls,with_wireguard,with_xhttp",
-	"iossimulator": "badlinkname,grpcnotrace,http2legacy,tfogo_checklinkname0,ts_omit_aws,ts_omit_bird,ts_omit_capture," +
-		"ts_omit_doctor,ts_omit_drive,ts_omit_kube,ts_omit_logtail,ts_omit_ssh,ts_omit_synology," +
-		"ts_omit_taildrop,ts_omit_webclient,with_awg,with_clash_api,with_dhcp,with_ikev2,with_low_memory,with_naive_outbound," +
-		"with_openconnect,with_openvpn,with_quic,with_sstp,with_tailscale,with_trusttunnel,with_usbip,with_utls,with_wireguard,with_xhttp",
-	"tvos": "badlinkname,grpcnotrace,http2legacy,tfogo_checklinkname0,ts_omit_aws,ts_omit_bird,ts_omit_capture," +
-		"ts_omit_doctor,ts_omit_drive,ts_omit_kube,ts_omit_logtail,ts_omit_ssh,ts_omit_synology," +
-		"ts_omit_taildrop,ts_omit_webclient,with_awg,with_clash_api,with_dhcp,with_ikev2,with_low_memory,with_naive_outbound," +
-		"with_openconnect,with_openvpn,with_quic,with_sstp,with_tailscale,with_trusttunnel,with_usbip,with_utls,with_wireguard,with_xhttp",
-	"tvossimulator": "badlinkname,grpcnotrace,http2legacy,tfogo_checklinkname0,ts_omit_aws,ts_omit_bird,ts_omit_capture," +
-		"ts_omit_doctor,ts_omit_drive,ts_omit_kube,ts_omit_logtail,ts_omit_ssh,ts_omit_synology," +
-		"ts_omit_taildrop,ts_omit_webclient,with_awg,with_clash_api,with_dhcp,with_ikev2,with_low_memory,with_naive_outbound," +
-		"with_openconnect,with_openvpn,with_quic,with_sstp,with_tailscale,with_trusttunnel,with_usbip,with_utls,with_wireguard,with_xhttp",
-	"macos": "badlinkname,grpcnotrace,http2legacy,tfogo_checklinkname0,ts_omit_aws,ts_omit_bird,ts_omit_capture," +
-		"ts_omit_doctor,ts_omit_drive,ts_omit_kube,ts_omit_logtail,ts_omit_ssh,ts_omit_synology," +
-		"ts_omit_taildrop,ts_omit_webclient,with_awg,with_clash_api,with_dhcp,with_ikev2,with_naive_outbound,with_openconnect," +
-		"with_openvpn,with_quic,with_sstp,with_tailscale,with_trusttunnel,with_usbip,with_utls,with_wireguard,with_xhttp",
+	"ios": "badlinkname,grpcnotrace,http2legacy,tfogo_checklinkname0,with_clash_api,with_low_memory," +
+		"with_naive_outbound,with_quic,with_trusttunnel,with_utls,with_xhttp",
+	"iossimulator": "badlinkname,grpcnotrace,http2legacy,tfogo_checklinkname0,with_clash_api,with_low_memory," +
+		"with_naive_outbound,with_quic,with_trusttunnel,with_utls,with_xhttp",
+	"tvos": "badlinkname,grpcnotrace,http2legacy,tfogo_checklinkname0,with_clash_api,with_low_memory," +
+		"with_naive_outbound,with_quic,with_trusttunnel,with_utls,with_xhttp",
+	"tvossimulator": "badlinkname,grpcnotrace,http2legacy,tfogo_checklinkname0,with_clash_api,with_low_memory," +
+		"with_naive_outbound,with_quic,with_trusttunnel,with_utls,with_xhttp",
+	"macos": "badlinkname,grpcnotrace,http2legacy,tfogo_checklinkname0,with_clash_api,with_naive_outbound," +
+		"with_quic,with_trusttunnel,with_utls,with_xhttp",
 }
 
 // TestResolvedTagSetsAreByteIdenticalToThePreRefactorTree freezes every shipped variant's resolved

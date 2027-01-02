@@ -51,6 +51,10 @@ notes_gate="$script_dir/release-notes.py"
 tag="v${VERSION:?}"
 repo="${GITHUB_REPOSITORY:?}"
 version="$VERSION"
+# One-off v0.1.75 Lite release: the GitHub title must identify the reduced
+# feature profile. Restore this override with the Full build configuration.
+release_title="$tag"
+if [ "$version" = "0.1.75" ]; then release_title="$tag Lite"; fi
 # GITHUB_SHA is the dispatch ref's commit (the branch head) in a workflow_dispatch, not the tag's
 # peeled commit. A tagged recovery therefore passes the verified checkout commit explicitly as
 # PUBLISH_SHA; a normal candidate release just uses GITHUB_SHA.
@@ -182,7 +186,7 @@ find_releases
 created=false
 if [ "$(jq -r '.id // empty' "$tmpdir/release.json")" = "" ]; then
   echo "creating draft release $tag"
-  gh release create "$tag" --verify-tag --draft --title "$tag" --notes-file "$notes_file"
+  gh release create "$tag" --verify-tag --draft --title "$release_title" --notes-file "$notes_file"
   created=true
   # The by-tag REST endpoint only returns published releases. Resolve the draft through the
   # paginated list and pin its numeric id; every read below then uses that id.
@@ -208,7 +212,7 @@ readback() {
   "$evidence_gate" verify-public-release \
     --repo "$repo" --tag "$tag" --version "$version" \
     --dir upload --notes-file "$notes_file" --expect-draft "$expect_draft" \
-    --expected-assets-file "$expected_file" --tag-sha "$sha" \
+    --title "$release_title" --expected-assets-file "$expected_file" --tag-sha "$sha" \
     --release-id "$release_id" "$@"
 }
 

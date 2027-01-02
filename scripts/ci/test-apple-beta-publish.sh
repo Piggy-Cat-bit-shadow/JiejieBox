@@ -91,7 +91,7 @@ PLIST
 build_artifact() {
   local package="$1" out="$2"
   make_package "$package"
-  LIBBOX_BUILD_TAGS="with_quic,with_trusttunnel,with_awg" "$artifact_tool" pack "$package" "$out" >/dev/null
+  LIBBOX_BUILD_TAGS="with_quic,with_utls,with_naive_outbound,with_xhttp,with_trusttunnel,with_clash_api,badlinkname,tfogo_checklinkname0,grpcnotrace,http2legacy" "$artifact_tool" pack "$package" "$out" >/dev/null
 }
 
 echo "== artifact attribution =="
@@ -204,16 +204,16 @@ json.dump(d, open(p, "w"), indent=2)
 expects_fail "an artifact built without with_trusttunnel is rejected" \
   "$artifact_tool" validate "$tmp/a_without_trusttunnel" --parent-sha "$parent_sha" --jj-version "$artifact_jj"
 
-cp -R "$tmp/a1" "$tmp/a_without_awg"
+cp -R "$tmp/a1" "$tmp/a_with_removed_awg"
 python3 -c '
 import json, sys
 p = sys.argv[1]
 d = json.load(open(p))
-d["build_tags"] = [tag for tag in d["build_tags"] if tag != "with_awg"]
+d["build_tags"] = d["build_tags"] + ["with_awg"]
 json.dump(d, open(p, "w"), indent=2)
-' "$tmp/a_without_awg/manifest.json"
-expects_fail "an artifact built without with_awg is rejected" \
-  "$artifact_tool" validate "$tmp/a_without_awg" --parent-sha "$parent_sha" --jj-version "$artifact_jj"
+' "$tmp/a_with_removed_awg/manifest.json"
+expects_fail "an artifact carrying removed Lite tag with_awg is rejected" \
+  "$artifact_tool" validate "$tmp/a_with_removed_awg" --parent-sha "$parent_sha" --jj-version "$artifact_jj"
 
 echo "== install =="
 

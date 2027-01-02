@@ -62,7 +62,7 @@ tags="$(cat "$tags_file")"
 # dependency (f857f0814, "Remove dependency on gVisor") and drives the TUN stack
 # through the in-process Go stack instead, so the tag no longer exists in the
 # upstream Darwin baseline this check mirrors.
-for required in with_quic with_utls with_naive_outbound with_wireguard with_tailscale with_clash_api; do
+for required in with_quic with_utls with_naive_outbound with_clash_api with_xhttp with_trusttunnel badlinkname http2legacy; do
   if ! grep -q "$required" <<<"$tags"; then
     echo "$tags_file is missing $required; the macOS core would lose part of the upstream feature profile" >&2
     exit 2
@@ -76,7 +76,7 @@ done
 # these reappears in the profile it means either a dependency was re-added without
 # the architecture decision behind it, or the file was merged from a stale branch -
 # both worth stopping for.
-for retired in with_gvisor; do
+for retired in with_gvisor with_low_memory with_wireguard with_awg with_tailscale with_openvpn with_openconnect with_ikev2 with_sstp with_usbip with_dhcp with_acme with_ccm with_ocm with_cloudflared ts_omit_logtail ts_omit_ssh ts_omit_drive ts_omit_taildrop ts_omit_webclient ts_omit_doctor ts_omit_capture ts_omit_kube ts_omit_aws ts_omit_synology ts_omit_bird; do
   if grep -q "$retired" <<<"$tags"; then
     echo "$tags_file names $retired, which upstream retired (the gVisor dependency was" >&2
     echo "removed in favour of the Go TUN stack); the macOS core would link it back in" >&2

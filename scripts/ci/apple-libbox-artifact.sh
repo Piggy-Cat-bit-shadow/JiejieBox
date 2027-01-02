@@ -56,6 +56,11 @@ fail() {
   exit 1
 }
 
+# One-off v0.1.75 Lite build policy. This is intentionally temporary and is
+# restored with the Full configuration after the release.
+required_apple_lite_tags=(with_quic with_utls with_naive_outbound with_xhttp with_trusttunnel with_clash_api badlinkname tfogo_checklinkname0 grpcnotrace http2legacy)
+retired_apple_lite_tags=(with_wireguard with_awg with_tailscale with_openvpn with_openconnect with_ikev2 with_sstp with_usbip with_dhcp with_acme with_ccm with_ocm with_cloudflared ts_omit_logtail ts_omit_ssh ts_omit_drive ts_omit_taildrop ts_omit_webclient ts_omit_doctor ts_omit_capture ts_omit_kube ts_omit_aws ts_omit_synology ts_omit_bird)
+
 # --- pack --------------------------------------------------------------------
 #
 # The payload is the generated SwiftPM package directory `Libbox` (Package.swift, Sources/Libbox and
@@ -142,7 +147,7 @@ pack() {
     runtime_overlay="$(sed -n 's/^runtime\.overlay=//p' libbox.provenance | head -n 1 | tr -d '\r')"
     runtime_overlay_go="$(sed -n 's/^runtime\.overlay\.go=//p' libbox.provenance | head -n 1 | tr -d '\r')"
   fi
-  for required_tag in with_trusttunnel with_awg; do
+  for required_tag in "${required_apple_lite_tags[@]}"; do
     case ",$build_tags," in
       *",$required_tag,"*)
         ;;
@@ -150,6 +155,13 @@ pack() {
         fail "the Apple Libbox build tags omit $required_tag: $build_tags
   The framework cannot construct the configuration the release advertises, so publishing it would
   ship a core that rejects the node. Rebuild the Apple Libbox from this commit."
+        ;;
+    esac
+  done
+  for retired_tag in "${retired_apple_lite_tags[@]}"; do
+    case ",$build_tags," in
+      *",$retired_tag,"*)
+        fail "the Apple Libbox build tags carry removed Lite tag $retired_tag: $build_tags"
         ;;
     esac
   done
@@ -385,15 +397,23 @@ validate() {
       "manifest.json has no build_tags array. The artifact cannot prove which protocols it was
   compiled with; re-run the Apple producer for this commit."
     [ -n "$declared_build_tags" ] || fail "manifest.json declares an empty build_tags array"
-    for required_tag in with_trusttunnel with_awg; do
+    for required_tag in "${required_apple_lite_tags[@]}"; do
       case " $declared_build_tags " in
         *" $required_tag "*)
           ;;
         *)
           fail "the Libbox artifact was not compiled with $required_tag:
   declared: $declared_build_tags
-  A configuration that needs it would be rejected by the shipped app. Rebuild the Apple Libbox from
-  a commit whose mobile tag set includes both with_trusttunnel and with_awg."
+  A retained capability would be rejected by the shipped app. Rebuild the Apple Libbox from
+  the Lite candidate whose mobile tag whitelist includes this tag."
+          ;;
+      esac
+    done
+    for retired_tag in "${retired_apple_lite_tags[@]}"; do
+      case " $declared_build_tags " in
+        *" $retired_tag "*)
+          fail "the Libbox artifact carries removed Lite tag $retired_tag:
+  declared: $declared_build_tags"
           ;;
       esac
     done

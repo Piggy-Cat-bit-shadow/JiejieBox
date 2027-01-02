@@ -74,7 +74,7 @@ printf 'macos-slice\n' > "$PKG/CLibbox.xcframework/macos-arm64/libCLibbox.a"
 
 if ! ( cd "$REPO" && GITHUB_RUN_ID="$RUN_ID" GITHUB_RUN_ATTEMPT="$ATTEMPT" \
        GITHUB_WORKFLOW_REF="example/core/.github/workflows/client-apple.yml@refs/heads/testing" \
-       LIBBOX_BUILD_TAGS="with_quic,with_trusttunnel,with_awg" \
+       LIBBOX_BUILD_TAGS="with_quic,with_utls,with_naive_outbound,with_xhttp,with_trusttunnel,with_clash_api,badlinkname,tfogo_checklinkname0,grpcnotrace,http2legacy" \
        bash ./scripts/ci/apple-libbox-artifact.sh pack "$PKG" "$work/libbox" >/dev/null 2>&1 ); then
   echo "FATAL: the producer packer could not build the fixture Libbox" >&2
   exit 1

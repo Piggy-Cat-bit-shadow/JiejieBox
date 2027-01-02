@@ -526,8 +526,8 @@ jobs:
           echo "PASS: the Clash API started and shut down cleanly"
 
       - name: full capability verification (compile-time package graph)
-        # This fork carries the complete upstream feature profile, so the contract is
-        # that capabilities are PRESENT, not that they are absent.
+        # One-off v0.1.75 Lite: retained capabilities must be PRESENT and the
+        # deliberately removed Tailscale/ACME providers must stay absent.
         #
         # `go list -deps` answers "is this package in the program" using the
         # compiler's own view, with no build step, and is stronger than reading a
@@ -571,8 +571,6 @@ jobs:
             "github.com/sagernet/sing-box/service/api"
             "github.com/sagernet/sing-box/experimental/clashapi"
             "github.com/sagernet/sing-box/dns/transport/quic"
-            "github.com/sagernet/sing-box/protocol/tailscale"
-            "github.com/caddyserver/certmagic"
             # The capabilities this fork actually serves must survive too.
             "github.com/sagernet/sing-box/protocol/http"
             "github.com/sagernet/sing-box/protocol/anytls"
@@ -599,6 +597,28 @@ jobs:
               failed=1
             fi
           done
+          forbidden=(
+            "github.com/sagernet/sing-box/service/derp"
+            "github.com/sagernet/sing-box/protocol/openvpn"
+            "github.com/sagernet/sing-box/protocol/openconnect"
+            "github.com/sagernet/sing-box/protocol/sstp"
+            "github.com/sagernet/sing-box/protocol/wireguard"
+            "github.com/sagernet/sing-box/transport/wireguard"
+            "github.com/sagernet/sing-box/service/acme"
+            "github.com/sagernet/sing-box/service/ccm"
+            "github.com/sagernet/sing-box/service/ocm"
+            "github.com/sagernet/sing-box/service/usbip"
+            "github.com/sagernet/sing-box/protocol/cloudflared"
+            "github.com/sagernet/sing-box/dns/transport/dhcp"
+          )
+          for pkg in "${forbidden[@]}"; do
+            if grep -qxF "$pkg" /tmp/deps.txt; then
+              echo "FAIL: removed Lite package $pkg is linked" >&2
+              failed=1
+            else
+              echo "PASS: removed Lite package absent: $pkg"
+            fi
+          done
 
           [ "$failed" -eq 0 ] || exit 1
           echo "AUDIT: PASS"
@@ -611,7 +631,7 @@ jobs:
         run: |
           set -euo pipefail
           ./scripts/ci/verify-full-capabilities.sh "$BINARY"
-          echo "PASS: full upstream feature profile verified against the shipped binary"
+          echo "PASS: retained Lite capabilities verified and removed capabilities unavailable"
 
       # -----------------------------------------------------------------------
       # Package: the artifact holds what was verified, and nothing else.

@@ -4,6 +4,24 @@
 
 [当前配置](docs/FORK-CONFIGURATION.md) · [版本索引与未发布标签](KNOWLEDGE/releases/README.md) · [早期详细记录](docs/archive/2026-10-dev-cycle/CHANGELOG-DETAIL-2026-11-01.md)
 
+## [v0.1.75](https://github.com/Piggy-Cat-bit-shadow/JiejieBox/releases/tag/v0.1.75) — 2027-01-02
+
+**v0.1.75 Lite 是一次性精简编译版。** 本次只裁剪编译标签，不删除协议源码、不清理或升级 `go.mod`、不修改内核业务逻辑，也不建立永久的 Full/Lite 双构建体系。发布验收完成后将立即以独立提交恢复原始 Full 编译配置，下一次正式版仍使用完整标签。
+
+### 保留的 Lite 能力
+
+- 保留 QUIC、uTLS、XHTTP、TrustTunnel（含原有 HTTP/2 与 HTTP/3）、Clash API、NaiveProxy 出站（原有支持平台）及完整的核心协议、DNS、TUN、Fake-IP、分流、策略组、规则集、订阅、连接复用和内存管理路径。Linux Others、macOS、Windows CLI 分别使用任务书确定的 7、8、9 项白名单；Android Main 11 项、Android Legacy 10 项、Apple 公共 10 项、macOS Libbox 10 项，iOS/Android 原有 `with_low_memory` 保持不变且不下沉到 macOS。
+- Windows Boxdd 继续由既有构建入口追加 `tfogo_checklinkname0,with_external_windivert,with_external_usbip_drivers`，不把这些专用标签写入普通 CLI 档位。
+
+### 本次移除的编译能力
+
+- 移除 WireGuard、AmneziaWG、Tailscale/Tailcat/DERP、OpenVPN、OpenConnect、IKEv2、SSTP、USB/IP、DHCP DNS、ACME、CCM、OCM、Cloudflare Tunnel，以及 11 项 Tailscale 裁剪标签；未重新引入 `with_gvisor`。
+- 保留功能以实际构建标签、包图及真实配置构造验收；被移除功能以实际构建不含相应标签、运行时不接受相应配置核验。Android AAR、客户端消费锁、BUILD-INFO 与 provenance 均重新绑定本版真实产物，不复用旧 Full 产物。
+
+### 发布范围与恢复
+
+- 本次仅发布 v0.1.75 Lite 内核；独立 Satelite APK 与 TestFlight 不在本次范围。全平台必要性验收、产物体积与限制见发布交接和知识页。Lite 发布成功后，通过独立提交恢复三个桌面标签文件、移动端公共标签、`ffi.json` 与本次临时适配的 Full 能力断言，不移动已发布的 Lite Tag。
+
 ## [v0.1.74](https://github.com/Piggy-Cat-bit-shadow/JiejieBox/releases/tag/v0.1.74) — 2027-01-01
 
 本次更新涉及 **3 个仓库，共 11 个新增提交**。主仓 8 个，Apple 1 个，Android 2 个；独立分发的 Satelite 另有 1 个提交。

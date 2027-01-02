@@ -282,7 +282,7 @@ printf 'macos\n' > "$SLICES/Libbox/CLibbox.xcframework/macos-arm64/Info.plist"
 
 GOLDEN="$work/golden"
 mkdir -p "$GOLDEN"
-if ! LIBBOX_BUILD_TAGS="with_quic,with_trusttunnel,with_awg" "$LIBBOX" pack "$SLICES/Libbox" "$GOLDEN" >/dev/null 2>&1; then
+if ! LIBBOX_BUILD_TAGS="with_quic,with_utls,with_naive_outbound,with_xhttp,with_trusttunnel,with_clash_api,badlinkname,tfogo_checklinkname0,grpcnotrace,http2legacy" "$LIBBOX" pack "$SLICES/Libbox" "$GOLDEN" >/dev/null 2>&1; then
   echo "FATAL: could not pack the golden fixture - the producer's packer is not working." >&2
   exit 1
 fi
@@ -652,12 +652,12 @@ json.dump(d,open(p,\"w\"),indent=2)
 "
 ' || true
 
-run_case build_tags_without_awg invalid '
+run_case build_tags_with_removed_awg invalid '
 python3 -c "
 import json
 p=\"manifest.json\"
 d=json.load(open(p))
-d[\"build_tags\"]=[t for t in d[\"build_tags\"] if t!=\"with_awg\"]
+d[\"build_tags\"]=d[\"build_tags\"]+[\"with_awg\"]
 json.dump(d,open(p,\"w\"),indent=2)
 "
 ' || true

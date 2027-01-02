@@ -59,61 +59,14 @@ import "strings"
 // exactly the mislabelling this package exists to remove.
 var sharedTags = []string{
 	"with_quic",
-	"with_wireguard",
 	"with_utls",
 	"with_naive_outbound",
-	// XHTTP is a mainstream VLESS transport in current Xray deployments, so the shipped clients
-	// carry it rather than leaving it opt-in: a node configured with it must work in the app. It
-	// needs with_quic for its HTTP/3 path, which this set already has.
 	"with_xhttp",
-	// TrustTunnel is this fork's native H2/H3 tunnel. The CLI profiles already carry it; the mobile
-	// builders compose THIS set, so omitting it here silently produced an Apple/Android artifact
-	// that rejected a trusttunnel configuration at config load despite the same source tree
-	// advertising the protocol. Like XHTTP it needs with_quic for H3, which this set has.
 	"with_trusttunnel",
-	// AWG (AmneziaWG) is the obfuscation layer on the WireGuard endpoint. The CLI profiles carry
-	// with_awg; the mobile builders compose this set, so omitting it made the same configuration
-	// fail on a device with an explicit "not included in this build" rejection.
-	"with_awg",
-	// Mieru intentionally has no entry here: it is not build-tag gated. include/registry.go
-	// imports and registers protocol/mieru unconditionally, so every mobile artifact already
-	// carries it. Inventing a with_mieru tag here would look like a capability switch without
-	// gating any code.
 	"with_clash_api",
-	"with_usbip",
-	"with_openvpn",
-	"with_openconnect",
-	// IKEv2 is a first-class endpoint and DNS transport in this tree. The CLI profiles carry
-	// with_ikev2; the mobile builders compose THIS set, so the same configuration that works in
-	// the CLI must not be rejected on Android or Apple with "not included in this build".
-	"with_ikev2",
-	// SSTP is a client and server endpoint and a DNS transport. The three CLI
-	// profiles carry with_sstp; the mobile builders compose THIS set, so the
-	// same configuration must not be rejected on Android or Apple.
-	"with_sstp",
 	"badlinkname",
 	"tfogo_checklinkname0",
-	"with_tailscale",
-	"ts_omit_logtail",
-	"ts_omit_ssh",
-	"ts_omit_drive",
-	"ts_omit_taildrop",
-	"ts_omit_webclient",
-	"ts_omit_doctor",
-	"ts_omit_capture",
-	"ts_omit_kube",
-	"ts_omit_aws",
-	"ts_omit_synology",
-	"ts_omit_bird",
-	"with_dhcp",
 	"grpcnotrace",
-	// Pin the HTTP/2 implementation to the legacy x/net path, matching the three
-	// release/DEFAULT_BUILD_TAGS profiles. On Go 1.27 x/net/http2 otherwise selects its
-	// net/http stdlib wrapper by default; that path lacks the verified extended-CONNECT
-	// behavior and fails the mobile low-memory data-path gate unless http2stdlibwrap is also
-	// passed. Mobile builds carry neither http2legacy nor http2stdlibwrap today, so they
-	// were accidentally selecting the wrap. Keep this tag in the shared mobile set so Android
-	// and Apple ship the same HTTP/2 path as the desktop profiles.
 	"http2legacy",
 }
 

@@ -176,12 +176,25 @@ func TestFFIJSONKeepsForkTagContract(t *testing.T) {
 		t.Fatalf("exclude = %v, want the unsupported option types and leak reporter factory", config.Exclude)
 	}
 	base := config.Build.Tags
-	for _, required := range []string{
-		"with_xhttp", "with_trusttunnel", "with_awg", "with_sstp",
-		"with_dhcp", "grpcnotrace", "http2legacy",
+	wantBase := []string{
+		"with_quic", "with_utls", "with_naive_outbound", "with_xhttp", "with_trusttunnel",
+		"with_clash_api", "badlinkname", "tfogo_checklinkname0", "grpcnotrace", "http2legacy",
+	}
+	if !slices.Equal(base, wantBase) {
+		t.Fatalf("build.tags = %v, want the one-off v0.1.75 Lite whitelist %v", base, wantBase)
+	}
+	for _, removed := range []string{
+		"with_wireguard", "with_awg", "with_tailscale", "with_openvpn", "with_openconnect",
+		"with_ikev2", "with_sstp", "with_usbip", "with_dhcp", "with_acme", "with_ccm", "with_ocm",
+		"with_cloudflared",
 	} {
-		if !slices.Contains(base, required) {
-			t.Errorf("build.tags does not carry %s", required)
+		if slices.Contains(base, removed) {
+			t.Errorf("build.tags unexpectedly carries removed Lite tag %s", removed)
+		}
+	}
+	for _, tag := range base {
+		if strings.HasPrefix(tag, "ts_omit_") {
+			t.Errorf("build.tags unexpectedly carries removed Tailscale tag %s", tag)
 		}
 	}
 	if slices.Contains(base, "with_gvisor") {
