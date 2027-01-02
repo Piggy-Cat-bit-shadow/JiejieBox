@@ -13,7 +13,7 @@
 
 ### v0.1.75 Lite 正式发布专题（2027-01-02）
 
-[版本页](releases/v0.1.75.md) · [发布交接](../docs/releases/RELEASE-0.1.75-HANDOFF.md) · [施工回溯](../docs/releases/RELEASE-0.1.75-RETROSPECTIVE.md) · [发布事实与下游状态](modules/ci-release.md)。[Lite 验收机制、逐项发布包体及低内存 A/B](modules/lite-build-profile-0175.md)。用户最终决定永久保留精简档位：不改业务逻辑/go.mod、不删除协议源码，CLI与移动端按明确白名单构建，不恢复 Full、不做双档。WireGuard/AWG、Tailscale/DERP、OpenVPN/OpenConnect、IKEv2、SSTP 等不在默认 Lite 构建中；Android 使用真实0.1.75/763双ABI锁，Windows 使用干净重捕获的 Lite 内存参考预算。知识刷新只覆盖本版发布范围，不把 CI/配置 smoke 当真实设备验收。
+[版本页](releases/v0.1.75.md) · [发布交接](../docs/releases/RELEASE-0.1.75-HANDOFF.md) · [施工回溯](../docs/releases/RELEASE-0.1.75-RETROSPECTIVE.md) · [发布事实与下游状态](modules/ci-release.md)。[Lite 验收机制、逐项发布包体及低内存 A/B](modules/lite-build-profile-0175.md)。用户最终决定永久保留精简档位：不改业务逻辑/go.mod、不删除协议源码，CLI与移动端按明确白名单构建，不恢复 Full、不做双档。WireGuard/AWG、Tailscale/DERP、OpenVPN/OpenConnect、IKEv2、SSTP 等不在默认 Lite 构建中；Android 使用真实0.1.75/763双ABI锁，Windows 使用干净重捕获的 Lite 内存参考预算。**用户后续要求启动的 iOS/macOS TestFlight 已上传成功**：build `202701021827`，durable 两平台 `uploaded`，`asc.state=not-checked`；不称 processing/内部测试组可用。独立 Satelite 未发布。知识刷新只覆盖本版发布范围，不把 CI/配置 smoke 当真实设备验收。
 
 ### v0.1.74 正式发布专题（2027-01-01）
 

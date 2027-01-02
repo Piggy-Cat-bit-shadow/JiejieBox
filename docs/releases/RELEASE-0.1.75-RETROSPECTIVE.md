@@ -10,8 +10,9 @@
   它们不进入本版及后续 Lite 默认构建。
 - 原定版本号 v0.1.74 已被此前正式 Release/Tag 占用。经用户授权改用 **v0.1.75 / Tag `v0.1.75`**；
   旧 Tag、Release、其提交与资产均未移动或重写。
-- 本次范围是**内核 Release**，并为真实 Lite 构建更新 Android 消费锁/绑定证据。未执行 Satelite APK、
-  iOS/macOS TestFlight；这里不把它们声称为已发布。
+- 首次交付范围是**内核 Release**，并为真实 Lite 构建更新 Android 消费锁/绑定证据。用户随后明确要求启动
+  iOS/macOS TestFlight；最终两平台已上传，详细重试与 durable 回执见文末“TestFlight 后续执行”。独立
+  Satelite APK 仍未执行，不把它声称为已发布。
 - 最终候选和正式发布身份见文末“正式事实”。任何较早 SHA 的绿色记录都只属于该 SHA，不是最终发布的批准证据。
 
 ## 2. 永久保留的编译配置
@@ -268,9 +269,10 @@ WSL 本地没有可用的 `/proc/net/tls_stat` kTLS 环境能力；`scripts/ci/t
   1,070 字符，SHA256 `a8d3333b23411429408fb0a1d75a022b1eeff4a67c155f50ed03279150b52250`，
   与候选树抽取的已审 notes 完全相同。11 项公开附件实际全部下载，大小/SHA256 与 API digest 11/11 一致，
   `SHA256SUMS` 10/10 载荷行一致（逐项表与证据见[正式交接](RELEASE-0.1.75-HANDOFF.md)）。
-- **发布面边界**：独立 Satelite 仓 APK 与 iOS/macOS TestFlight **未执行**；正式 Release 自带的 SFA 双 ABI
+- **发布面边界**：独立 Satelite 仓 APK **未执行**；正式 Release 自带的 SFA 双 ABI
   APK、Windows 安装器、unsigned 自签兼容 IPA、Apple Libbox 和四平台内核包是 kernel-release 附件。
-  CI、真实 AAR、配置 smoke 和内存矩阵不等于真机/长期网络/耗电/所有客户端验收。
+  首次内核发布时未派发 TestFlight，用户随后要求启动后的实际上传记录见下节。CI、真实 AAR、配置 smoke
+  和内存矩阵不等于真机/长期网络/耗电/所有客户端验收。
 - **回溯文档保留**：本页与[正式交接](RELEASE-0.1.75-HANDOFF.md)在公开回读后提交；它们只属于发布后知识/文档，
   不改已发布 Tag、已批准候选、附件、构建标签或历史失败记录。知识页、基线、索引与 README 指向同一正式事实。
 
@@ -283,3 +285,30 @@ Windows Lite 内存参考预算和公开发布产物**。不恢复 Full，不维
 
 
 发布后补充的[逐项包体对比与低内存 A/B 证据](../../KNOWLEDGE/modules/lite-build-profile-0175.md)按两个正式版本的 API 附件记录核算，旧 Full/low-memory 对照与本版 Lite 产物大小分开解释。
+
+## 8. TestFlight 后续执行：试错、恢复与真实回读
+
+用户在内核发布后明确要求为 `v0.1.75` 启动 TestFlight。随后使用仓库 `apple-testflight.yml` 的正式
+`source=release`、`kernel_tag=v0.1.75`、`confirm_tag=v0.1.75`、`platform=both`，没有改用候选来源，
+没有改公开 Tag/附件/批准。
+
+1. **预检成功**：run `53277689854` attempt1 success；authorize 校验批准、公开 Release/tag、资产与最新
+   exact-SHA 证据通过；签名能力探针在自托管 Mac 成功。预检只证明签名环境，不归档/不上传。
+2. **第一次上传失败（build `202701021723`）**：run `53277947607` attempt1 failure（m3）。durable
+   `jjb-tf-receipt/v1/0.1.75-202701021723` 只有 seq1 `7841e032…`（`uploading` intent，两平台
+   `uploading`，`asc=not-checked`）。签验步骤失败且 GitHub job log/blob 与 post 工件不可读；没有成功回执。
+   用户实际查询 App Store Connect **确认没有该构建**。该历史账本保留、不移动/删除/同号重传。
+3. **新 build 第一次失败（`202701021827`，run `53284566866`）**：用户确认旧 build 未被接收后，才按恢复规则
+   换新号。授权成功但签名脚本下载公开 `jiejie-libbox-apple-0.1.75.tar.gz` 时 GitHub 返回
+   `unexpected EOF`，在签名前失败，未为该 build 写 receipt、无上传。Mac 网络随后由用户调整。
+4. **同新 build 重试成功（run `53285463592`）**：使用相同已发布来源、tag、平台和新构建号
+   `202701021827`。run attempt1 completed/success，authorize success，m1 上两平台签名/导出/上传成功。
+   durable 分支 `jjb-tf-receipt/v1/0.1.75-202701021827`：seq1 commit `8a016b20…` 在签名前写入
+   `uploading` intent；seq2 commit `771076da…` 写入 `upload result: success`，identity SHA256
+   `ad4d19c5…`。iOS uploaded_at `2027-01-02T10:45:16Z`，macOS `10:51:51Z`；均 `upload_exit=0`、
+   attempts1、bundle `top.jiejie12131.jiejiebox`。
+
+**严格边界**：durable 的 `uploaded` 只表示 `xcodebuild -exportArchive`/Apple transport 接受；workflow
+不查 App Store Connect，`asc.state=not-checked`。因此本记录不声称 processing 完成、内部测试组可用或
+测试者可安装，需另取真实 ASC 状态。失败的旧 build `202701021723` 仍是不可变 `uploading` 历史，成功
+的是显式新 build `202701021827`；这条区别不得在交接中省略。

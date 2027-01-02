@@ -99,14 +99,45 @@ Windows 内存新参考预算在干净提交 `605877f08d…`、干净 detached �
 
 附件包含内核 Release 自己的 SFA 双 ABI APK、Windows x64 安装器、unsigned 自签兼容 IPA、Apple Libbox、
 Android ARM64/Linux/macOS/Windows 内核包与 metadata。它们是 **v0.1.75 Lite kernel-release 资产**；
-未据此声称独立 Satelite 仓已发布或 TestFlight 已上传。原始 API 快照与实际下载校验件保存在本地
+不是独立 Satelite 仓发布。原始 API 快照与实际下载校验件保存在本地
 `evidence/lite-v0.1.75/public-release/`（未提交为版本库内容）。
+
+## TestFlight 后续执行（用户要求启动后）
+
+内核首次发布时未派发 TestFlight；用户随后要求启动。此节记录真实上传层结果，不改正式 Tag、附件或原始施工结论。
+
+- **预检**：run `53277689854` attempt1 **success**，Release 来源、`v0.1.75`、`platform=both`、`mode=preflight`；
+  授权作业成功，签名能力探针在自托管 Mac 成功。此次只探测，不上传。
+- **正式成功身份**：构建号 **`202701021827`**，release 来源、内核 Tag `v0.1.75`、最终内核提交
+  `7429a6d373001d038a947d876d5542e4b0181757`；run **`53285463592`** attempt1 completed/success
+  （`2027-01-02T10:35:35Z–10:52:29Z`），authorize success，`TestFlight upload (both)` 在自托管
+  **`jiejie-mac-air-m1`** 上成功（`10:36:17Z–10:52:29Z`）。
+- **durable 回执**：`refs/heads/jjb-tf-receipt/v1/0.1.75-202701021827` 最终 head
+  **`771076da33404fcfd797a8d703eb8f532f035d72`**（sequence 2；parent `8a016b20…` sequence 1，
+  identity SHA256 `ad4d19c5…`）。seq1 于 `10:37:55Z` 记录 signing 前 `uploading` intent；seq2
+  `reason="upload result: success"`、recorded `10:52:06Z`。两平台 bundle `top.jiejie12131.jiejiebox`：
+  - **iOS**：`state=uploaded`、`uploaded_at=2027-01-02T10:45:16Z`、`upload_exit=0`、`attempts=1`；
+  - **macOS**：`state=uploaded`、`uploaded_at=2027-01-02T10:51:51Z`、`upload_exit=0`、`attempts=1`。
+  回执 `asc.state=not-checked`：**只证明签名/导出成功且 Apple transport 接受，不能写成 ASC processing
+  完成、processed、internal-testing 或测试者可用**；这些仍需真实 App Store Connect 回读。
+- **失败与恢复（保留历史，不伪写成功）**：
+  1. 首次新构建 `202701021723`、run `53277947607` attempt1 failure（m3）。durable 分支
+     `jjb-tf-receipt/v1/0.1.75-202701021723` 仍只有 seq1 head `7841e032…`，iOS/macOS 都 `uploading`。
+     作业失败、日志 blob 不可读且无 post 回执；用户实际查询 App Store Connect **确认没有该构建**。
+     未删除/移动旧账本，也未同号重传。
+  2. 按恢复规则改用新构建 `202701021827`；run `53284566866` attempt1 failure（m1），但失败发生在
+     签名/上传前：日志明确为下载公开 Apple Libbox 时 GitHub 返回 `unexpected EOF`，该 build 未创建
+     receipt、没有上传；用户随后修复 Mac 网络。
+  3. 同来源、同新构建 `202701021827` 再次派发 run `53285463592`，成功并写 seq1 intent→seq2 uploaded。
+  公开资产 SHA256 `e9d3500e…190d` 本身已由实际下载核验；第二次失败属网络传输，不是资产损坏。
+- **最终边界**：成功 run 的授权与 post 审计工件已保存于本地 `evidence/tf-v0.1.75/success-run53285463592/`；
+  历史失败证据在 `evidence/tf-v0.1.75/`。上传成功不代表 TestFlight 处理完成或内部测试组可安装。
 
 ## 范围、未运行面与边界
 
 - 正式范围是 JiejieBox 内核发布（含 kernel-release 自己负责/SFA 等发布附件，精确清单以公开 API 回读为准）。
-  用户本次任务只要求内核，不触发独立 Satelite 仓发布或 iOS/macOS TestFlight；不能把 Release 中可能出现的
-  SFA 资产说成 Satelite APK，也不能说 TestFlight 已上传。
+  独立 Satelite 仓发布未执行；不能把 Release 中的 SFA 资产说成 Satelite APK。TestFlight 在用户后续要求后
+  已按上节实际上传 iOS/macOS，当前只到 Apple transport 接受的 `uploaded` 层。
 - 本地 WSL kTLS 限制、没有真实设备长时/真实网络连通性/耗电/所有客户端安装验收，是独立边界；
   CI 编译、真实 AAR 字节、运行时配置 smoke 和内存矩阵不是这些设备结论。
 - 回溯页保留中间失败与纠正：版本占用、永久保留文案切换、Android bind 父链重做、自托管 Mac 离线回退、
